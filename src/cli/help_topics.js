@@ -334,10 +334,14 @@ modes as able to do anything you can. Needs Babysit Web (babysit web init).
 
 Options:
   --for 24h|7d|30d   How long the link lasts (default 7d)
+  --password         Visitors need a password: made for you, shown once. Anyone
+                     logged in to Babysit Web skips it. babysit share password
+                     sets a new one on a live link; the old one stops working
 
 Examples:
   babysit share
-  babysit share 2 --for 24h
+  babysit share 2 --for 24h --password
+  babysit share password 2
   babysit share revoke 2`,
 
     rename: () => `Usage: babysit rename <number|session_id> <name>

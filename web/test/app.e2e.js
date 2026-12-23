@@ -1128,12 +1128,13 @@ try {
     } )
 
     await step( `artifacts: the stream card shares too — Make public on a private one, Public link once shared`, async () => {
+        // The step above made the page public: private again
+        fixture.state.public = fixture.state.public.filter( link => link.artifact_id !== PAGE )
         await go( page, `/t/th-ask` )
         const share_of = id => `[aria-label="Timeline"] li[data-artifact="${ id }"] [data-share]`
 
         // Private page: the same review dialog as the viewer's
-        await page.waitForSelector( share_of( PAGE ) )
-        assert.equal( await page.$eval( share_of( PAGE ), button => button.getAttribute( `aria-label` ) ), `Make public` )
+        await page.waitForSelector( `${ share_of( PAGE ) }[aria-label="Make public"]` )
         await page.click( share_of( PAGE ) )
         await page.waitForSelector( `dialog[open][aria-label="Make public"]` )
         assert.match( await text_of( page, `dialog[open][aria-label="Make public"]` ), /index\.html/ )
@@ -1146,6 +1147,93 @@ try {
         await page.waitForSelector( `dialog[open][aria-label="Public link"] [data-public-link]` )
         await close_dialog( `Public link` )
         await no_dialog( `Public link` )
+    } )
+
+    await step( `artifacts: a link password — generated, posted, shown once, then replaced from Settings`, async () => {
+        // The page's link from the steps above goes first: Make public again
+        fixture.state.public = fixture.state.public.filter( link => link.artifact_id !== PAGE )
+        await go( page, `/t/th-ask?artifact=${ PAGE }` )
+        await page.waitForSelector( `dialog[open][aria-label="Density options"] [aria-label="Make public"]` )
+        await page.click( `dialog[open][aria-label="Density options"] [aria-label="Make public"]` )
+        const dialog = `dialog[open][aria-label="Make public"]`
+        await page.waitForSelector( `${ dialog } [role="switch"]` )
+        assert.equal( await page.$( `${ dialog } [data-link-password]` ), null )
+        await page.evaluate( selector => document.querySelector( selector ).click(), `${ dialog } [role="switch"]` )
+        await page.waitForSelector( `${ dialog } [data-link-password]` )
+        const suggested = await page.$eval( `${ dialog } [data-link-password]`, input => input.value )
+        assert.match( suggested, /^([a-z]+-){3}\d{2}$/ )
+        assert.match( await text_of( page, dialog ), /Anyone with the link and the password/ )
+
+        // Too short: no publishing
+        const type_over = async text => {
+            await page.$eval( `${ dialog } [data-link-password]`, input => input.select() )
+            await page.type( `${ dialog } [data-link-password]`, text )
+        }
+        await type_over( `short` )
+        assert.equal( await page.$eval( `[data-make-public]`, button => button.disabled ), true )
+        await type_over( `correct horse battery` )
+        await page.click( `[data-make-public]` )
+        const made = await posted( request => request.body?.op === `publicize` && request.body.password )
+        assert.equal( made.body.password, `correct horse battery` )
+        await page.waitForSelector( `dialog[open][aria-label="Public link"] [data-shown-password]` )
+        assert.equal( await text_of( page, `[data-shown-password]` ), `correct horse battery` )
+        await page.waitForSelector( `[data-copy-both]` )
+        await close_dialog( `Public link` )
+        await close_dialog( `Density options` )
+        await no_dialog( `Density options` )
+        assert.doesNotMatch( await page.evaluate( () => JSON.stringify( { ...localStorage } ) ), /correct horse/ )
+
+        // Reopened: the password is gone for good; the switch stays as it was left
+        await page.click( `[aria-label="Timeline"] li[data-artifact="${ PAGE }"] [data-share]` )
+        await page.waitForSelector( `dialog[open][aria-label="Public link"] [data-protect]` )
+        assert.equal( await page.$( `[data-shown-password]` ), null )
+        await close_dialog( `Public link` )
+        await no_dialog( `Public link` )
+        assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-link-password` ) ), `1` )
+
+        // The host takes it but its reply gets lost: the password still ends up on screen
+        await page.evaluate( body => fetch( `/api/host`, { method: `POST`, headers: { 'Content-Type': `application/json` }, body } ), JSON.stringify( {
+            protocol: 1, kind: `public_link`, op: `revoke`, public_id: fixture.state.public.find( candidate => candidate.artifact_id === PAGE ).public_id,
+        } ) )
+        await page.waitForSelector( `[aria-label="Timeline"] li[data-artifact="${ PAGE }"] [data-share][aria-label="Make public"]` )
+        await page.click( `[aria-label="Timeline"] li[data-artifact="${ PAGE }"] [data-share]` )
+        await page.waitForSelector( `${ dialog } [data-link-password]` )
+        const lost = await page.$eval( `${ dialog } [data-link-password]`, input => input.value )
+        await page.evaluate( () => {
+            const real = window.fetch
+            window.fetch = async ( path, options ) => {
+                const reply = await real( path, options )
+                if( path !== `/api/host` ) return reply
+                window.fetch = real
+                throw new TypeError( `Failed to fetch` )
+            }
+        } )
+        await page.click( `[data-make-public]` )
+        await page.waitForFunction( wanted => document.querySelector( `[data-shown-password]` )?.textContent === wanted, {}, lost )
+        // Error toasts stay until dismissed: none may claim it failed
+        assert.doesNotMatch( await text_of( page, `[role="status"][aria-live]` ), /Failed to fetch/ )
+        await close_dialog( `Public link` )
+        await no_dialog( `Public link` )
+
+        const link = fixture.state.public.find( candidate => candidate.artifact_id === PAGE )
+        await go( page, `/` )
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `#settings nav button`, `Public links` )
+        const row = `#settings li[data-public="${ link.public_id }"]`
+        await page.waitForSelector( row )
+        assert.match( await text_of( page, row ), /Password · Created/ )
+        await page.click( `${ row } [aria-label="Set new password"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Set new password"] [data-set-password]` )
+        await page.focus( `[data-link-password]` )
+        await page.keyboard.press( `Enter` )
+        const changed = await posted( request => request.body?.op === `protect` )
+        assert.equal( changed.body.public_id, link.public_id )
+        await page.waitForSelector( `dialog[open][aria-label="Password set"] [data-shown-password]` )
+        assert.equal( await text_of( page, `[data-shown-password]` ), changed.body.password )
+        await close_dialog( `Password set` )
+        await page.click( `[aria-label="Close settings"]` )
+        fixture.state.public = fixture.state.public.filter( candidate => candidate !== link )
+        await page.evaluate( () => localStorage.removeItem( `babysit-link-password` ) )
     } )
 
     await step( `settings: Public links lists live links; Revoke confirms and posts`, async () => {
@@ -1241,7 +1329,8 @@ try {
         assert.equal( launch.body.dns, undefined )
 
         // The launch toast sits top-center, clear of the composer
-        await page.waitForFunction( () => document.querySelector( `[role="status"][aria-live] > div` )?.textContent.includes( `Launching in couchcaster` ) )
+        // (error toasts of earlier steps stay above it until dismissed)
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `[role="status"][aria-live] > div` ) ].some( node => node.textContent.includes( `Launching in couchcaster` ) ) )
         const toast_box = await page.$eval( `[role="status"][aria-live] > div`, node => {
             const { top, left, right } = node.getBoundingClientRect()
             return { top, center: ( left + right ) / 2 }
@@ -2895,6 +2984,7 @@ try {
         // Change wake date: only wake_at, nothing launches
         await click_text( page, `[aria-label="Archived thread"] button`, `Change wake date` )
         // datetime-local typing is locale-bound: set it the way React hears it
+        await page.waitForSelector( `#wake-at` )
         await page.$eval( `#wake-at`, input => {
             Object.getOwnPropertyDescriptor( HTMLInputElement.prototype, `value` ).set.call( input, `2030-01-01T09:00` )
             input.dispatchEvent( new Event( `input`, { bubbles: true } ) )
@@ -2915,6 +3005,7 @@ try {
         // Wake and send… wakes with a first message
         await go( page, `/t/th-arch-2` )
         await click_text( page, `[aria-label="Archived thread"] button`, `Wake and send` )
+        await page.waitForSelector( `#wake-text` )
         await page.type( `#wake-text`, `Pick it back up` )
         await page.click( `[aria-label="Archived thread"] form button[type="submit"]` )
         const woken = await posted( request => request.body?.kind === `wake` && request.body.thread_id === `th-arch-2` )

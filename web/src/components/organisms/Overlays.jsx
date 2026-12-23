@@ -8,7 +8,7 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
 import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
-import { ArtifactViewer, ArtifactsSheet, PublicDialog } from './Artifacts.jsx'
+import { ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog } from './Artifacts.jsx'
 import { ForkSheet, NewThreadSheet } from './NewThreadSheet.jsx'
 import { GroupMessageSheet } from './GroupMessageSheet.jsx'
 import { Palette } from './Palette.jsx'
@@ -561,7 +561,7 @@ const use_artifact_links = () => {
 
 // Model-dependent overlays mount only when actually open, so Overlays itself
 // holds zero use_model() subscriptions at rest.
-function ActiveModelOverlays( { restart, snooze, loop_move, account, terminal, typing, menu, artifacts_id, artifact_id, publicize_id } ) {
+function ActiveModelOverlays( { restart, snooze, loop_move, account, terminal, typing, menu, artifacts_id, artifact_id, publicize_id, protect_id } ) {
     const model = use_model()
     const session_of = id => model.sessions.find( session => session.session_id === id )
     const row_of = id => model.rows.find( row => row.thread_id === id )
@@ -577,6 +577,7 @@ function ActiveModelOverlays( { restart, snooze, loop_move, account, terminal, t
         { artifacts && artifacts_id && <ArtifactsSheet thread_id={ artifacts_id } /> }
         { artifacts && artifact_id && <ArtifactViewer artifact_id={ artifact_id } key={ `viewer-${ artifact_id }` } /> }
         { artifacts && publicize_id && <PublicDialog artifact_id={ publicize_id } key={ `public-${ publicize_id }` } /> }
+        { artifacts && protect_id && <LinkPasswordDialog key={ `protect-${ protect_id }` } public_id={ protect_id } /> }
     </>
 }
 
@@ -601,10 +602,11 @@ export function Overlays() {
     const artifacts_id = use_store( state => state.ui.artifacts )
     const artifact_id = use_store( state => state.ui.artifact )
     const publicize_id = use_store( state => state.ui.publicize )
+    const protect_id = use_store( state => state.ui.protect )
     const confirm = use_store( state => state.ui.confirm )
     use_artifact_links()
 
-    const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id )
+    const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id || protect_id )
 
     return <>
         { /* Keyed: one fork's sheet never carries over into another's */ }
@@ -615,7 +617,7 @@ export function Overlays() {
         { prompts && <PromptsSheet /> }
         { labels && <Labels thread_id={ labels } /> }
         { notify && <Notify thread_id={ notify } /> }
-        { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
+        { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } protect_id={ protect_id } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
         { confirm && <Confirm confirm={ confirm } /> }
         <Toasts />
     </>

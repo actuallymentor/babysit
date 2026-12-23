@@ -31,6 +31,7 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *   state/host/prefs-<id>.json  each colleague's own web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
  *   state/host/artifacts.json  every artifact (+ whether it is served) and live public links
+ *   state/host/locked_links.json  live public links behind a password, with their verifiers
  *   state/host/system.json     whole-host CPU, memory, swap and disk usage
  *   state/threads/<id>.json closed threads (monitors publish live ones)
  *
@@ -224,10 +225,11 @@ export const thread_states = ( threads, live, threads_root, cache = null ) => th
 
 /**
  * The web's artifacts document (contract: .notes/ARTIFACTS_CONTRACT.md).
+ * Links behind a password come apart: they go to `locked_links.json`, never into this one.
  * @param {Object} index - Host artifact index
  * @param {Function} state_of - From thread_states
  * @param {Object} options - `{ now, root }` (answers store root)
- * @returns {{ artifacts: Object[], public: Object[] }}
+ * @returns {{ artifacts: Object[], public: Object[], locked: Object[] }} `artifacts` + `public` = the document
  */
 export const build_artifacts = ( index, state_of, { now = Date.now(), root = ARTIFACTS_DIR } = {} ) => {
 
@@ -250,17 +252,20 @@ export const build_artifacts = ( index, state_of, { now = Date.now(), root = ART
             ask_id: artifact.ask_id || null,
             answers: !artifact.ask_id ? `none` : read_answers( artifact.id, { root } )?.status === `submitted` ? `submitted` : `waiting`,
             serving: [ `live`, `archived` ].includes( state_of( artifact.thread_id ) ),
-            public_id: links.find( link => link.artifact_id === artifact.id )?.public_id || null,
+            // Open links only; the companion fills in the locked ones (bridge.js with_locked_links)
+            public_id: links.find( link => link.artifact_id === artifact.id && !link.lock )?.public_id || null,
         } ) )
 
     // A link belongs to its artifact's owner (a link outliving its artifact keeps the admin's)
     const link_owner = link => owner_of( index.artifacts.find( artifact => artifact.id === link.artifact_id ) )
+    const entries = links.map( link => {
+        const { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at, lock } = link
+        return { public_id, artifact_id, thread_id, owner: link_owner( link ), title, kind, entry, files, bytes, version, created_at, expires_at, ...lock && { lock } }
+    } )
     return {
         artifacts,
-        public: links.map( link => {
-            const { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at } = link
-            return { public_id, artifact_id, thread_id, owner: link_owner( link ), title, kind, entry, files, bytes, version, created_at, expires_at }
-        } ),
+        public: entries.filter( link => !link.lock ),
+        locked: entries.filter( link => link.lock ),
     }
 
 }
@@ -485,7 +490,11 @@ export const create_publisher = ( {
             log.debug( `Expired public links not pruned: ${ error.message }` )
         }
         const index = read_artifact_index( { root: artifacts_root } )
-        return publish_if_changed( `artifacts`, build_artifacts( index, thread_states( threads, live, threads_root, cache ), { now: now(), root: artifacts_root } ) )
+        const { locked, ...document } = build_artifacts( index, thread_states( threads, live, threads_root, cache ), { now: now(), root: artifacts_root } )
+        // This order: a link that just got a password leaves the open list first. Stopped
+        // halfway it is a 404, for companions of any version, never still open
+        const changed = publish_if_changed( `artifacts`, document )
+        return publish_if_changed( `locked_links`, { links: locked } ) || changed
     }
 
     return {
@@ -525,8 +534,9 @@ export const create_publisher = ( {
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
+                // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {

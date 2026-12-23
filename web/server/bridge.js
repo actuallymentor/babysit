@@ -2,7 +2,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, re
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 // ACTIONS: monitor actions (watch shortcuts + summarize), one list shared with the monitor
-import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_MOUNTS, MAX_TEXT_BYTES, MOUNT_NAME, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, LINK_LOCK, MAX_MOUNTS, MAX_TEXT_BYTES, MOUNT_NAME, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 import { scope_host_document } from './scope.js'
@@ -426,6 +426,8 @@ export class BridgeStore {
         this.pending = new Map()
         this.state_cache = new Map()
         this.published_cache = new Map()
+        // Parsed artifacts doc → the copy with locked links merged in (see host_file)
+        this.merged_cache = new WeakMap()
         // Parsed host doc → per-colleague filtered copies (see scoped_host_file)
         this.scoped_cache = new WeakMap()
         this.usage_cache = null
@@ -780,8 +782,55 @@ export class BridgeStore {
         }
 
         // The artifacts index lists every file of every artifact, so it gets more room
-        const maximum_bytes = name === `artifacts` ? MAX_ARTIFACTS_INDEX_BYTES : MAX_PUBLISHED_BYTES
-        return this.read_published( path, maximum_bytes )
+        if( name === `artifacts` ) return this.with_locked_links( this.read_published( path, MAX_ARTIFACTS_INDEX_BYTES ) )
+        return this.read_published( path )
+    }
+
+    /**
+     * Everything in locked_links.json, broken locks included: none of these may count as open.
+     * @returns {Object[]|null} Null when the file is there but unreadable: then nobody knows
+     */
+    locked_entries() {
+        const path = join( this.state_dir, `host`, `locked_links.json` )
+        const document = this.read_published( path, MAX_ARTIFACTS_INDEX_BYTES )
+        if( Array.isArray( document?.links ) ) return document.links.filter( link => typeof link?.public_id === `string` )
+        return existsSync( path ) ? null : []
+    }
+
+    /**
+     * Public links behind a password, WITH their verifiers: for the `/p/`
+     * handler only. Not a HOST_FILES name, so no route can return it.
+     * @returns {Object[]} Links whose `lock` is valid; a broken one is no link at all
+     */
+    locked_links( entries = this.locked_entries() ) {
+        return ( entries || [] ).filter( link => typeof link.lock === `string` && LINK_LOCK.test( link.lock ) )
+    }
+
+    /**
+     * The artifacts document as everyone reads it: locked links listed with the
+     * open ones as `locked: true`, without their verifier. A link in both is locked.
+     */
+    with_locked_links( document ) {
+        const entries = document ? this.locked_entries() : []
+        // Any open link could be one of the unreadable locked ones: none until the next good file
+        if( !entries ) return { ...document, public: [] }
+        if( !entries.length ) return document
+        const links = this.locked_links( entries )
+
+        // Same content, same object: app.js caches its JSON by identity
+        const key = entries.map( link => `${ link.public_id }|${ link.lock }|${ link.expires_at }|${ link.owner }` ).join( `\n` )
+        const cached = this.merged_cache.get( document )
+        if( cached?.key === key ) return cached.merged
+
+        // Broken locks count too: a link in both files must not fall back to its open entry
+        const ids = new Set( entries.map( link => link.public_id ) )
+        const open = ( Array.isArray( document.public ) ? document.public : [] ).filter( link => !ids.has( link?.public_id ) )
+        const listed = links.map( ( { lock: _, ...link } ) => ( { ...link, locked: true } ) )
+        const link_of = new Map( links.map( link => [ link.artifact_id, link.public_id ] ) )
+        const artifacts = ( document.artifacts || [] ).map( artifact => link_of.has( artifact?.id ) ? { ...artifact, public_id: link_of.get( artifact.id ) } : artifact )
+        const merged = { ...document, artifacts, public: [ ...open, ...listed ] }
+        this.merged_cache.set( document, { key, merged } )
+        return merged
     }
 
     /**
@@ -803,11 +852,14 @@ export class BridgeStore {
 
     // ── Change markers (cheap polling for the SSE hub) ───────────────
 
-    /** `mtime:size` of one file, null when absent; atomic renames always move it. */
+    /**
+     * `mtime:size:inode` of one file, null when absent. The inode is what moves on a
+     * same-size rewrite within one clock tick, such as a new link password.
+     */
     file_marker( path ) {
         try {
             const details = lstatSync( path )
-            return `${ details.mtimeMs }:${ details.size }`
+            return `${ details.mtimeMs }:${ details.size }:${ details.ino }`
         } catch {
             return null
         }
@@ -838,6 +890,8 @@ export class BridgeStore {
     host_marker( name ) {
         const path = join( this.state_dir, `host`, `${ name }.json` )
         const marker = this.file_marker( path )
+        // Locked links live in their own file but are part of the artifacts doc
+        if( name === `artifacts` && marker ) return `${ marker }|${ this.file_marker( join( this.state_dir, `host`, `locked_links.json` ) ) }`
         if( name === `system` && marker && Date.now() - Number.parseFloat( marker ) > SYSTEM_MAX_AGE_MS ) return null
         return marker
     }

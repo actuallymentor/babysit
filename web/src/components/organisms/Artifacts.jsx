@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { Copy, Download, ExternalLink, Globe, Maximize2, Minimize2, RefreshCw, Send, Trash2 } from 'lucide-react'
+import { Copy, Download, ExternalLink, Globe, KeyRound, Maximize2, Minimize2, RefreshCw, Send, Trash2 } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
+import { Switch } from '../atoms/Switch.jsx'
 import { ArtifactIcon, ArtifactStatus } from '../molecules/ArtifactCard.jsx'
-import { EXPIRY, artifact_url, copy_link, delete_artifact, download_url, expires_at, file_url, kind_size, public_of, public_url, publicize, revoke_link, submit_answers, tab_url } from '../../modules/artifacts.js'
+import { EXPIRY, artifact_url, copy_link, delete_artifact, download_url, expires_at, file_url, kind_size, link_with_password, passwords_on, protect_link, public_of, public_url, publicize, remember_wants_password, revoke_link, submit_answers, tab_url, wants_password } from '../../modules/artifacts.js'
 import { AGENT_NAMES, ago, day_time, disk_size, duration } from '../../modules/format.js'
+import { PASSWORD_LENGTH, make_password } from '../../modules/link_password.js'
 import { force_update } from '../../modules/pwa.js'
-import { set_ui, toast, use_store } from '../../modules/store.js'
+import { new_request_id } from '../../modules/data.js'
+import { retryable, set_ui, toast, use_store, wait_for_result } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 
 // The host's MAX_ARTIFACT_ANSWER_BYTES: bigger saves are ignored
@@ -363,6 +366,9 @@ const Field = styled.div`
     > span:first-child { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
     > small { color: var(--muted); font-size: 0.8125rem; }
     > div { align-items: center; display: flex; flex-wrap: wrap; font-size: 0.9375rem; gap: 0.5rem; }
+    > input { background: var(--surface); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); font: inherit; font-family: var(--mono, ui-monospace, monospace); min-height: 2.75rem; min-width: 0; padding: 0 0.75rem; width: 100%; }
+    > input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); outline: none; }
+    > input[aria-invalid='true'] { border-color: var(--danger); }
 `
 
 const LinkBox = styled.div`
@@ -375,6 +381,8 @@ const LinkBox = styled.div`
     padding: 0.25rem 0.25rem 0.25rem 0.75rem;
 
     code { flex: 1; font-size: 0.8125rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A password is read aloud and retyped: all of it, spaces included */
+    code[data-shown-password] { overflow-wrap: anywhere; user-select: all; white-space: pre-wrap; }
 `
 
 const Actions = styled.div`
@@ -383,6 +391,99 @@ const Actions = styled.div`
     gap: 0.75rem;
     justify-content: flex-end;
 `
+
+// The server's own rule (link_lock.js clean_password)
+const good_password = password => {
+    const clean = password.normalize( `NFC` ).trim()
+    return clean.length >= PASSWORD_LENGTH.min && clean.length <= PASSWORD_LENGTH.max && !/[\u0000-\u001f\u007f]/.test( clean )
+}
+
+// Plain text on purpose: you are about to share it, and see it only now
+const PasswordInput = ( { change, value, ...props } ) => <input aria-invalid={ !good_password( value ) } aria-label="Password for visitors" autoCapitalize="none" autoComplete="off" data-link-password maxLength={ PASSWORD_LENGTH.max } onChange={ event => change( event.target.value ) } spellCheck={ false } type="text" value={ value } { ...props } />
+
+const RULE = `${ PASSWORD_LENGTH.min } to ${ PASSWORD_LENGTH.max } characters`
+
+/**
+ * A live link to hand out, with its password while we still know it.
+ * @param {Object} props
+ * @param {Object} props.link
+ * @param {string} [props.password] - Just set here; never readable again
+ */
+const ShareLink = ( { link, password } ) => <>
+    <LinkBox>
+        <code data-public-link>{ public_url( link.public_id ) }</code>
+        <Button $quiet onClick={ () => copy_link( public_url( link.public_id ) ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy</Button>
+    </LinkBox>
+    { password && <Field>
+        <span>Password</span>
+        <LinkBox>
+            <code data-shown-password>{ password }</code>
+            <Button $quiet onClick={ () => copy_link( password, `Password copied`, { secret: true } ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy</Button>
+        </LinkBox>
+        <small>Shown only now. You can set a new one later.</small>
+    </Field> }
+</>
+
+/**
+ * Put a live link behind a password, or behind a new one.
+ * @param {Object} props
+ * @param {string} props.public_id
+ */
+export function LinkPasswordDialog( { public_id } ) {
+    const model = use_model()
+    const listed = model.public_links.find( candidate => candidate.public_id === public_id )
+    const [ password, set_password ] = useState( make_password )
+    // idle → sending → done, or back to idle with a problem
+    const [ step, set_step ] = useState( `idle` )
+    const [ problem, set_problem ] = useState( null )
+    // Not while it is on its way: closing would lose a password that still takes effect
+    const close = () => step !== `sending` && set_ui( { protect: null } )
+
+    // Mid-change the link can be off the list for a moment: keep the password on screen
+    const [ opened ] = useState( listed )
+    const link = listed || ( step !== `idle` || problem ? opened : null )
+
+    if( !link ) return <Sheet close={ () => set_ui( { protect: null } ) } title="Link password" width="32rem"><Empty>This public link is gone.</Empty></Sheet>
+
+    const save = async () => {
+        if( step === `sending` || !good_password( password ) ) return
+        set_step( `sending` )
+        set_problem( null )
+        try {
+            const { request_id } = await protect_link( link, password.trim() )
+            const receipt = await wait_for_result( request_id )
+            if( receipt?.state === `done` ) return set_step( `done` )
+            // The host may still apply it later: keep the password in sight
+            set_problem( receipt?.message || `The host has not answered yet. This password may still take effect.` )
+        } catch ( error ) {
+            set_problem( error.message )
+        }
+        set_step( `idle` )
+    }
+
+    const copy_both = <Button data-copy-both onClick={ () => copy_link( link_with_password( public_id, password.trim() ), `Link and password copied`, { secret: true } ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy link + password</Button>
+
+    if( step === `done` ) return <Sheet close={ close } title="Password set" width="32rem">
+        <p style={ { margin: 0 } }><b>{ link.title }</b> now needs this password. Earlier visitors do too.</p>
+        <ShareLink link={ link } password={ password.trim() } />
+        <Actions data-unsaved><Button $quiet onClick={ close } type="button">Done</Button>{ copy_both }</Actions>
+    </Sheet>
+
+    return <Sheet close={ close } title={ link.locked ? `Set new password` : `Add password` } width="32rem">
+        <p style={ { margin: 0 } }><b>{ link.title }</b></p>
+        <Notice>{ link.locked ? `The old password stops working at once, also for people who already opened the page.` : `The link stays the same. People who already opened the page need the password too.` }</Notice>
+        <Field>
+            <span>Password</span>
+            <PasswordInput change={ set_password } data-autofocus disabled={ step === `sending` } onKeyDown={ event => event.key === `Enter` && save() } value={ password } />
+            { !good_password( password ) && <small>{ RULE }</small> }
+        </Field>
+        { problem && <Notice $warning role="alert">{ problem }</Notice> }
+        <Actions data-unsaved>
+            <Button $quiet disabled={ step === `sending` } onClick={ close } type="button">Cancel</Button>
+            <Button data-set-password disabled={ step === `sending` || !good_password( password ) } onClick={ save } type="button"><KeyRound aria-hidden="true" strokeWidth={ 1.5 } />{ step === `sending` ? `Setting…` : `Set password` }</Button>
+        </Actions>
+    </Sheet>
+}
 
 /**
  * Make an artifact public, or refresh its public copy: what gets shared
@@ -393,51 +494,86 @@ const Actions = styled.div`
  */
 export function PublicDialog( { artifact_id } ) {
     const model = use_model()
+    const write = use_store( state => state.role ) === `write`
     const artifact = model.artifacts.find( candidate => candidate.id === artifact_id )
     const [ expiry, set_expiry ] = useState( `7d` )
     const [ request_id, set_request_id ] = useState( null )
     // Busy from the click: a second publish would revoke the link the first one made
     const [ sending, set_sending ] = useState( false )
+    const [ with_password, set_with_password ] = useState( wants_password )
+    const [ password, set_password ] = useState( make_password )
+    // The password this dialog sent, and with which request
+    const [ sent, set_sent ] = useState( null )
+    // Its receipt, kept here: the snapshot only lists recent ones. `late` after a minute without one
+    const [ settled, set_settled ] = useState( null )
     const close = () => set_ui( { publicize: null } )
 
     if( !artifact ) return <Sheet close={ close } title="Make public" width="32rem"><Empty>This artifact was deleted.</Empty></Sheet>
 
     const { link, outdated } = public_of( artifact, model.public_links )
     // Sent and not refused: wait for the host's copy (the link appears by itself)
-    const failed = request_id && model.results.find( result => result.request_id === request_id )?.state === `failed`
-    const working = Boolean( request_id ) && !failed && !( link && !outdated )
+    const listed = request_id && model.results.find( result => result.request_id === request_id )
+    const receipt = settled?.request_id === request_id && settled.state !== `late` ? settled : listed
+    const late = settled?.request_id === request_id && settled.state === `late`
+    const failed = receipt?.state === `failed`
+    // The receipt, however late, says which link got our password; a link someone else made has another one
+    const waiting = Boolean( sent ) && sent.request_id === request_id && ![ `done`, `failed` ].includes( receipt?.state )
+    const made = sent && sent.request_id === request_id && receipt?.state === `done` ? receipt.ref?.public_id : null
+    const working = Boolean( request_id ) && !failed && ( waiting || !( link && !outdated ) )
     const session = model.sessions.find( candidate => candidate.thread_id === artifact.thread_id )
     const thread = model.rows.find( row => row.thread_id === artifact.thread_id ) || model.history.find( entry => entry.thread_id === artifact.thread_id )
     const agent = session?.agent || artifact.agent
 
+    const can_lock = passwords_on( model.fleet )
+    // An update keeps the link's password on the host: nothing to choose
+    const keeps_password = Boolean( outdated && link.locked )
+    const locking = can_lock && with_password && !keeps_password
+    const ready = !locking || good_password( password )
+
     const send = async () => {
-        if( sending ) return
+        if( sending || working || !ready ) return
         set_sending( true )
+        const secret = locking ? password.trim() : undefined
+        const id = secret && new_request_id()
+        const watch = () => wait_for_result( id ).then( result => set_settled( { ...result || { state: `late` }, request_id: id } ) )
         try {
-            const reply = await publicize( artifact, expiry )
+            set_sent( secret ? { request_id: id, password: secret } : null )
+            set_request_id( id || null )
+            const reply = await publicize( artifact, expiry, { password: secret, keep_password: keeps_password, request_id: id } )
+            if( secret ) watch()
             set_request_id( reply?.request_id || `queued` )
         } catch ( error ) {
-            toast( error.message, { error: true } )
+            // No answer is not a no: the link may still come, with this password. The dialog says so
+            if( secret && retryable( error ) ) {
+                set_settled( { state: `late`, request_id: id } )
+                watch()
+            } else {
+                set_request_id( null )
+                toast( error.message, { error: true } )
+            }
         } finally {
             set_sending( false )
         }
     }
 
     // Live and current: the link to share
-    if( link && !outdated ) return <Sheet close={ close } title="Public link" width="32rem">
-        <p style={ { margin: 0 } }><b>{ artifact.title }</b> is public until { day_time( link.expires_at ) }.</p>
-        <LinkBox>
-            <code data-public-link>{ public_url( link.public_id ) }</code>
-            <Button $quiet onClick={ () => copy_link( public_url( link.public_id ) ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy</Button>
-        </LinkBox>
+    if( link && !outdated && !waiting ) return <Sheet close={ close } title="Public link" width="32rem">
+        <p style={ { margin: 0 } }><b>{ artifact.title }</b> is public{ link.locked && ` behind a password` } until { day_time( link.expires_at ) }.</p>
+        <ShareLink link={ link } password={ made === link.public_id ? sent.password : null } />
         { /* Just published: the link is about to be copied, an update waits until Done */ }
-        <Actions data-unsaved><Button $quiet onClick={ close } type="button">Done</Button></Actions>
+        <Actions data-unsaved>
+            { can_lock && write && made !== link.public_id && <Button $quiet data-protect onClick={ () => set_ui( { publicize: null, protect: link.public_id } ) } type="button"><KeyRound aria-hidden="true" strokeWidth={ 1.5 } />{ link.locked ? `Set new password` : `Add password` }</Button> }
+            <Button $quiet onClick={ close } type="button">Done</Button>
+            { made === link.public_id && <Button data-copy-both onClick={ () => copy_link( link_with_password( link.public_id, sent.password ), `Link and password copied`, { secret: true } ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy link + password</Button> }
+        </Actions>
     </Sheet>
 
-    return <Sheet close={ close } title={ outdated ? `Update public copy` : `Make public` } width="32rem">
+    // As in LinkPasswordDialog: a password on its way stays on screen
+    const hold = sending && locking || waiting && !late
+    return <Sheet close={ () => !hold && close() } title={ outdated ? `Update public copy` : `Make public` } width="32rem">
         <p style={ { margin: 0 } }><b>{ artifact.title }</b></p>
         { outdated && <Notice>The public copy is older than this version. Updating replaces it with what you see now.</Notice> }
-        <Notice $warning>Anyone with the link can view and download this. It was made by an AI agent — review it first.</Notice>
+        <Notice $warning>Anyone with the link{ keeps_password ? ` and its current password` : locking && ` and the password` } can view and download this. It was made by an AI agent — review it first.</Notice>
 
         <Field>
             <span>Files</span>
@@ -459,10 +595,21 @@ export function PublicDialog( { artifact_id } ) {
             <small data-expires>Until { day_time( expires_at( expiry ) ) }</small>
         </Field>
 
+        { can_lock && !keeps_password && <Field>
+            <Switch change={ on => {
+                set_with_password( on )
+                remember_wants_password( on )
+            } } checked={ with_password } disabled={ working || sending } hint="People logged in to Babysit don't need it" label="Password" />
+            { with_password && <PasswordInput change={ set_password } onKeyDown={ event => event.key === `Enter` && send() } readOnly={ working || sending } value={ password } /> }
+            { with_password && !ready && <small>{ RULE }</small> }
+        </Field> }
+
+        { waiting && late && <Notice $warning role="alert">The host has not answered yet. This link and password may still go live: note the password before you close this.</Notice> }
+
         { /* data-unsaved: the expiry pick and a publish in flight live only here: an update waits (pwa.js can_swap) */ }
         <Actions data-unsaved>
-            <Button $quiet onClick={ close } type="button">Cancel</Button>
-            <Button data-autofocus data-make-public disabled={ working || sending } onClick={ send } type="button"><Globe aria-hidden="true" strokeWidth={ 1.5 } />{ working ? `Publishing…` : outdated ? `Update public copy` : `Make public` }</Button>
+            <Button $quiet disabled={ hold } onClick={ close } type="button">Cancel</Button>
+            <Button data-autofocus data-make-public disabled={ working || sending || !ready } onClick={ send } type="button"><Globe aria-hidden="true" strokeWidth={ 1.5 } />{ working || sending ? `Publishing…` : outdated ? `Update public copy` : `Make public` }</Button>
         </Actions>
     </Sheet>
 }
@@ -473,6 +620,7 @@ export function PublicDialog( { artifact_id } ) {
 export function PublicLinksPane() {
     const model = use_model()
     const write = use_store( state => state.role ) === `write`
+    const can_lock = write && passwords_on( model.fleet )
     const links = [ ...model.public_links ].sort( ( first, second ) => ( second.created_at || 0 ) - ( first.created_at || 0 ) )
 
     if( !links.length ) return <Empty>No public links. Make one from an artifact's viewer.</Empty>
@@ -482,11 +630,12 @@ export function PublicLinksPane() {
             <span><ArtifactIcon kind={ link.kind } /></span>
             <div>
                 <h3>{ link.title }</h3>
-                <small>Created { since( link.created_at ) } · expires { until( link.expires_at ) }, { day_time( link.expires_at ) }</small>
+                <small>{ link.locked && `Password · ` }Created { since( link.created_at ) } · expires { until( link.expires_at ) }, { day_time( link.expires_at ) }</small>
             </div>
             <div>
                 <Button $quiet onClick={ () => copy_link( public_url( link.public_id ) ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy link</Button>
                 <IconLink href={ public_url( link.public_id ) } icon={ ExternalLink } label="Open" rel="noopener" target="_blank" />
+                { can_lock && <Button $bare $icon aria-label={ link.locked ? `Set new password` : `Add password` } onClick={ () => set_ui( { protect: link.public_id } ) } title={ link.locked ? `Set new password` : `Add password` } type="button"><KeyRound aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                 { write && <DangerIcon $bare $icon aria-label="Revoke" onClick={ () => revoke_link( link ) } title="Revoke" type="button"><Trash2 aria-hidden="true" strokeWidth={ 1.5 } /></DangerIcon> }
             </div>
         </li> ) }

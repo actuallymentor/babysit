@@ -130,7 +130,9 @@ export const ARTIFACT_ID = /^[0-9a-f]{32}$/
 // Artifact version: sha256 hex over its file manifest
 export const ARTIFACT_VERSION = /^[0-9a-f]{64}$/
 export const ARTIFACT_OPS = [ `submit`, `delete`, `publicize` ]
-export const PUBLIC_LINK_OPS = [ `revoke` ]
+export const PUBLIC_LINK_OPS = [ `revoke`, `protect` ]
+// A public link's password, only ever as its verifier (link_lock.js)
+export const LINK_LOCK = /^scrypt1:[0-9a-f]{32}:[0-9a-f]{64}$/
 // Public link lifetimes the user picks from; there is deliberately no "never"
 export const PUBLIC_EXPIRY_MS = { '24h': 24 * 60 * 60_000, '7d': 7 * 24 * 60 * 60_000, '30d': 30 * 24 * 60 * 60_000 }
 export const REPORT_ROLES = [ `user`, `assistant` ]
@@ -544,8 +546,8 @@ const HOST_SHAPES = {
     notify: [ [ `thread_id`, `level` ], [] ],
     ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
     queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at` ] ],
-    artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry` ] ],
-    public_link: [ [ `public_id`, `op` ], [] ],
+    artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry`, `lock`, `keep_lock` ] ],
+    public_link: [ [ `public_id`, `op` ], [ `lock` ] ],
     // The browser makes the colleague's token; only hashes travel
     user_accept: [ [ `invite_sha256`, `token_sha256` ], [] ],
     // Admin: create or edit a colleague (`profile.id` absent = create, which returns an invite).
@@ -562,17 +564,21 @@ const HOST_SHAPES = {
     setting: [ [ `name` ], [ `value` ] ],
 }
 
+const is_lock = value => typeof value === `string` && LINK_LOCK.test( value )
+
 /**
  * Artifact ops from the web. Only a person's write session reaches these:
  * agents have no path to `requests/` (see .notes/PAGES_RESEARCH.md).
  *   submit    — the page's saved answers, frozen by the viewer (JSON object)
  *   delete    — remove the artifact and its files
- *   publicize — snapshot exactly `version` into a public link for `expiry`
+ *   publicize — snapshot exactly `version` into a public link for `expiry`,
+ *               behind a password when `lock` (its verifier) is given;
+ *               `keep_lock`: only with the password of the link it replaces
  * @param {Object} request - Host request with kind `artifact`
  */
 const validate_artifact_op = request => {
 
-    const { artifact_id, op, payload, version, expiry } = request
+    const { artifact_id, op, payload, version, expiry, lock, keep_lock } = request
     if( !ARTIFACT_ID.test( artifact_id ) ) fail( `Invalid artifact id` )
     if( !is_one_of( op, ARTIFACT_OPS ) ) fail( `Unsupported artifact operation` )
 
@@ -591,6 +597,8 @@ const validate_artifact_op = request => {
         if( typeof version !== `string` || !ARTIFACT_VERSION.test( version ) ) fail( `Invalid artifact version` )
         if( !Object.hasOwn( PUBLIC_EXPIRY_MS, expiry ) ) fail( `Unsupported expiry` )
     }
+    if( lock !== undefined && ( op !== `publicize` || !is_lock( lock ) ) ) fail( `Invalid link password` )
+    if( keep_lock !== undefined && ( op !== `publicize` || keep_lock !== true || lock !== undefined ) ) fail( `Invalid link password` )
 
 }
 
@@ -691,6 +699,8 @@ export const validate_host_request = request => {
     if( kind === `public_link` ) {
         if( !ARTIFACT_ID.test( request.public_id ) ) fail( `Invalid public link id` )
         if( !is_one_of( request.op, PUBLIC_LINK_OPS ) ) fail( `Unsupported public link operation` )
+        const wanted = request.op === `protect`
+        if( wanted ? !is_lock( request.lock ) : request.lock !== undefined ) fail( `Invalid link password` )
     }
     if( kind === `user_accept` && ( !SHA256_HEX.test( request.invite_sha256 ) || !SHA256_HEX.test( request.token_sha256 ) ) ) fail( `Invalid invite` )
     if( kind === `user_save` ) {

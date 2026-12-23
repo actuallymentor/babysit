@@ -332,6 +332,11 @@ export class LoginLimiter {
         this.attempts.set( key, attempts )
         return true
     }
+
+    /** Give the latest attempt back: it succeeded, so only failures count. */
+    refund( key ) {
+        this.attempts.get( key )?.pop()
+    }
 }
 
 /**

@@ -7,6 +7,7 @@ import { log } from 'mentie'
 import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, public_user, SessionStore } from './auth.js'
 import { artifact_prefixed, create_artifact_handler, is_artifact_target } from './artifacts.js'
 import { BridgeStore } from './bridge.js'
+import { make_lock, PASSWORD_LENGTH } from './link_lock.js'
 import { REQUEST_ID, ATTACHMENT_MAX_BYTES } from './protocol.js'
 import { scope } from './scope.js'
 import { StreamHub } from './stream.js'
@@ -142,6 +143,17 @@ const valid_unsafe_origin = ( request, config ) => {
 }
 
 const secure_cookie = ( _, config ) => !config.allow_insecure_http
+
+// Secure cookies would never come back over plain HTTP
+const lacks_https = ( request, config ) => secure_cookie( request, config ) && !/^https:/i.test( request_origin( request, config ) )
+
+// Stricter, for the public password form only (login checks its Origin): with an https public
+// origin a proxy may still pass on http visitors. Browsers send Sec-Fetch-* over https alone,
+// which clears an inner proxy that says `http` about its own hop behind a tunnel
+const visitor_lacks_https = ( request, config ) => lacks_https( request, config ) || Boolean(
+    secure_cookie( request, config ) && !request.headers[ `sec-fetch-site` ]
+    && forwarded_value( request, `x-forwarded-proto` )?.toLowerCase() === `http`
+)
 
 const client_address = ( request, config ) => {
     const forwarded_addresses = config.trust_proxy ? request.headers[ `x-forwarded-for` ]?.split( `,` ) : null
@@ -331,6 +343,20 @@ const without_user = body => {
 }
 
 /**
+ * A public link's password becomes its verifier here: the plaintext never
+ * reaches the request spool, so no file on the host ever holds it.
+ */
+const with_lock = async ( { password, ...body } ) => {
+    if( Object.hasOwn( body, `lock` ) ) throw Object.assign( new Error( `Send a password; the server hashes it` ), { status_code: 400 } )
+    if( password === undefined ) return body
+    // Slow on purpose, so only for the two requests that take one
+    if( ![ `artifact publicize`, `public_link protect` ].includes( `${ body.kind } ${ body.op }` ) ) throw Object.assign( new Error( `This request takes no password` ), { status_code: 400 } )
+    const lock = await make_lock( password )
+    if( !lock ) throw Object.assign( new Error( `A password has ${ PASSWORD_LENGTH.min } to ${ PASSWORD_LENGTH.max } characters` ), { status_code: 400 } )
+    return { ...body, lock }
+}
+
+/**
  * POST endpoints for write keys. Each maps one body onto one bridge request;
  * `request_id` is the client's operation id, validated here and reused on retry.
  * `view` stamps `user` on every request and only finds sessions this person can see.
@@ -353,7 +379,7 @@ const write_route = async ( request, response, pathname, view ) => {
         const full_body = without_user( await request_body( request ) )
         const request_id = client_request_id( full_body )
         const { request_id: _, ...body } = full_body
-        return json( response, 202, view.host_request( body, { request_id } ) )
+        return json( response, 202, view.host_request( await with_lock( body ), { request_id } ) )
     }
 
     const match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }/(messages|queue|keys|actions|report)$` ) )
@@ -435,8 +461,7 @@ const api_route = async ( request, response, pathname, stores, config ) => {
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
 
-    // Secure cookies would never come back over plain HTTP
-    const needs_https = () => secure_cookie( request, config ) && new URL( request_origin( request, config ) ).protocol !== `https:`
+    const needs_https = () => lacks_https( request, config )
     const https_required = () => json( response, 400, { error: `HTTPS is required. Set BABYSIT_WEB_ALLOW_INSECURE_HTTP=1 only for local development.` } )
     const log_in = identity => json( response, 200, { role: identity.role, user: me( identity ) }, { 'Set-Cookie': session_cookie( sessions.create( identity ), request, config ) } )
 
@@ -514,8 +539,11 @@ export const create_app = config => {
         api_keys: stores.api_keys,
         bearer_of: bearer_token,
         bridge,
+        client_of: request => client_address( request, config ),
+        lacks_https: request => visitor_lacks_https( request, config ),
         origin_of: request => request_origin( request, config ),
         session_of: request => authenticated_session( request, stores.sessions, stores.access ),
+        secure_cookie: request => secure_cookie( request, config ),
         sessions: stores.sessions,
         state_dir: config.state_dir,
     } )
