@@ -145,13 +145,13 @@ const valid_unsafe_origin = ( request, config ) => {
 const secure_cookie = ( _, config ) => !config.allow_insecure_http
 
 // Secure cookies would never come back over plain HTTP
-const lacks_https = ( request, config ) => secure_cookie( request, config ) && new URL( request_origin( request, config ) ).protocol !== `https:`
+const lacks_https = ( request, config ) => secure_cookie( request, config ) && !/^https:/i.test( request_origin( request, config ) )
 
 // Stricter, for the public password form only (login checks its Origin): with an https public
 // origin a proxy may still pass on http visitors. Browsers send Sec-Fetch-* over https alone,
 // which clears an inner proxy that says `http` about its own hop behind a tunnel
 const visitor_lacks_https = ( request, config ) => lacks_https( request, config ) || Boolean(
-    secure_cookie( request, config ) && config.trust_proxy && !request.headers[ `sec-fetch-site` ]
+    secure_cookie( request, config ) && !request.headers[ `sec-fetch-site` ]
     && forwarded_value( request, `x-forwarded-proto` )?.toLowerCase() === `http`
 )
 

@@ -1191,6 +1191,28 @@ try {
         await no_dialog( `Public link` )
         assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-link-password` ) ), `1` )
 
+        // The host takes it but its reply gets lost: the password still ends up on screen
+        await page.evaluate( body => fetch( `/api/host`, { method: `POST`, headers: { 'Content-Type': `application/json` }, body } ), JSON.stringify( {
+            protocol: 1, kind: `public_link`, op: `revoke`, public_id: fixture.state.public.find( candidate => candidate.artifact_id === PAGE ).public_id,
+        } ) )
+        await page.waitForSelector( `[aria-label="Timeline"] li[data-artifact="${ PAGE }"] [data-share][aria-label="Make public"]` )
+        await page.click( `[aria-label="Timeline"] li[data-artifact="${ PAGE }"] [data-share]` )
+        await page.waitForSelector( `${ dialog } [data-link-password]` )
+        const lost = await page.$eval( `${ dialog } [data-link-password]`, input => input.value )
+        await page.evaluate( () => {
+            const real = window.fetch
+            window.fetch = async ( path, options ) => {
+                const reply = await real( path, options )
+                if( path !== `/api/host` ) return reply
+                window.fetch = real
+                throw new TypeError( `Failed to fetch` )
+            }
+        } )
+        await page.click( `[data-make-public]` )
+        await page.waitForFunction( wanted => document.querySelector( `[data-shown-password]` )?.textContent === wanted, {}, lost )
+        await close_dialog( `Public link` )
+        await no_dialog( `Public link` )
+
         const link = fixture.state.public.find( candidate => candidate.artifact_id === PAGE )
         await go( page, `/` )
         await page.click( `[aria-label="Settings"]` )

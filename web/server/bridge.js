@@ -786,10 +786,15 @@ export class BridgeStore {
         return this.read_published( path )
     }
 
-    /** Everything in locked_links.json, broken locks included: none of these may count as open. */
+    /**
+     * Everything in locked_links.json, broken locks included: none of these may count as open.
+     * @returns {Object[]|null} Null when the file is there but unreadable: then nobody knows
+     */
     locked_entries() {
-        const document = this.read_published( join( this.state_dir, `host`, `locked_links.json` ), MAX_ARTIFACTS_INDEX_BYTES )
-        return Array.isArray( document?.links ) ? document.links.filter( link => typeof link?.public_id === `string` ) : []
+        const path = join( this.state_dir, `host`, `locked_links.json` )
+        const document = this.read_published( path, MAX_ARTIFACTS_INDEX_BYTES )
+        if( Array.isArray( document?.links ) ) return document.links.filter( link => typeof link?.public_id === `string` )
+        return existsSync( path ) ? null : []
     }
 
     /**
@@ -798,7 +803,7 @@ export class BridgeStore {
      * @returns {Object[]} Links whose `lock` is valid; a broken one is no link at all
      */
     locked_links( entries = this.locked_entries() ) {
-        return entries.filter( link => typeof link.lock === `string` && LINK_LOCK.test( link.lock ) )
+        return ( entries || [] ).filter( link => typeof link.lock === `string` && LINK_LOCK.test( link.lock ) )
     }
 
     /**
@@ -807,6 +812,8 @@ export class BridgeStore {
      */
     with_locked_links( document ) {
         const entries = document ? this.locked_entries() : []
+        // Any open link could be one of the unreadable locked ones: none until the next good file
+        if( !entries ) return { ...document, public: [] }
         if( !entries.length ) return document
         const links = this.locked_links( entries )
 

@@ -713,9 +713,10 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
     const unlock = async ( request, response, link, headers ) => {
 
         // Other sites, and sandboxed agent pages, may not guess or use up the limits.
-        // Not `Origin`: this form's is `null`, since our pages send no referrer
-        const site = request.headers[ `sec-fetch-site` ]
-        if( site && ![ `same-origin`, `none` ].includes( site ) ) return send( request, response, 403, `Copy this address into a new tab to enter the password.`, headers )
+        // `Origin` is only the fallback: this form's own is `null`, since our pages send no referrer
+        const { origin: from, 'sec-fetch-site': site } = request.headers
+        const foreign = site ? ![ `same-origin`, `none` ].includes( site ) : from && from !== `null` && from !== origin_of( request )
+        if( foreign ) return send( request, response, 403, `Copy this address into a new tab to enter the password.`, headers )
 
         // The cookie would be dropped and the form would just come back
         if( lacks_https( request ) ) return password_page( request, response, { status_code: 400 } )
@@ -774,6 +775,12 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
             if( is_document_request( request ) ) return may_knock( request, query ) ? knock_again( request, response, query ) : redirect( request, response, 302, base, headers )
             return send( request, response, 401, `Password required`, headers )
         }
+        // knock_again did its work: off the address, so the next click may knock again
+        if( until && new URLSearchParams( query ).has( `again` ) ) {
+            const others = query.slice( 1 ).split( `&` ).filter( part => part !== `again` ).join( `&` )
+            return redirect( request, response, 303, `${ base }raw/${ segments.join( `/` ) }${ others && `?${ others }` }`, headers )
+        }
+
         const with_key = () => redirect( request, response, 302, `${ base }raw/~${ unlock_token( link, `path`, Math.floor( until / 1_000 ) ) }/${ encode_path( relative ) }${ query }`, headers )
 
         if( key === null ) {

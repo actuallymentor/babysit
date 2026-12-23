@@ -12,7 +12,8 @@ import { EXPIRY, artifact_url, copy_link, delete_artifact, download_url, expires
 import { AGENT_NAMES, ago, day_time, disk_size, duration } from '../../modules/format.js'
 import { PASSWORD_LENGTH, make_password } from '../../modules/link_password.js'
 import { force_update } from '../../modules/pwa.js'
-import { set_ui, toast, use_store, wait_for_result } from '../../modules/store.js'
+import { new_request_id } from '../../modules/data.js'
+import { retryable, set_ui, toast, use_store, wait_for_result } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 
 // The host's MAX_ARTIFACT_ANSWER_BYTES: bigger saves are ignored
@@ -430,13 +431,17 @@ const ShareLink = ( { link, password } ) => <>
  */
 export function LinkPasswordDialog( { public_id } ) {
     const model = use_model()
-    const link = model.public_links.find( candidate => candidate.public_id === public_id )
+    const listed = model.public_links.find( candidate => candidate.public_id === public_id )
     const [ password, set_password ] = useState( make_password )
     // idle → sending → done, or back to idle with a problem
     const [ step, set_step ] = useState( `idle` )
     const [ problem, set_problem ] = useState( null )
     // Not while it is on its way: closing would lose a password that still takes effect
     const close = () => step !== `sending` && set_ui( { protect: null } )
+
+    // Mid-change the link can be off the list for a moment: keep the password on screen
+    const [ opened ] = useState( listed )
+    const link = listed || ( step !== `idle` || problem ? opened : null )
 
     if( !link ) return <Sheet close={ () => set_ui( { protect: null } ) } title="Link password" width="32rem"><Empty>This public link is gone.</Empty></Sheet>
 
@@ -526,19 +531,24 @@ export function PublicDialog( { artifact_id } ) {
     const ready = !locking || good_password( password )
 
     const send = async () => {
-        if( sending || !ready ) return
+        if( sending || working || !ready ) return
         set_sending( true )
+        const secret = locking ? password.trim() : undefined
+        const id = secret && new_request_id()
+        const watch = () => wait_for_result( id ).then( result => set_settled( { ...result || { state: `late` }, request_id: id } ) )
         try {
-            const secret = locking ? password.trim() : undefined
-            const reply = await publicize( artifact, expiry, { password: secret, keep_password: keeps_password } )
-            if( secret ) {
-                const { request_id: id } = reply
-                set_sent( { request_id: id, password: secret } )
-                wait_for_result( id ).then( result => set_settled( { ...result || { state: `late` }, request_id: id } ) )
-            }
+            set_sent( secret ? { request_id: id, password: secret } : null )
+            set_request_id( id || null )
+            const reply = await publicize( artifact, expiry, { password: secret, keep_password: keeps_password, request_id: id } )
+            if( secret ) watch()
             set_request_id( reply?.request_id || `queued` )
         } catch ( error ) {
             toast( error.message, { error: true } )
+            // No answer is not a no: the link may still come, with this password
+            if( secret && retryable( error ) ) {
+                set_settled( { state: `late`, request_id: id } )
+                watch()
+            } else set_request_id( null )
         } finally {
             set_sending( false )
         }
@@ -588,7 +598,7 @@ export function PublicDialog( { artifact_id } ) {
                 set_with_password( on )
                 remember_wants_password( on )
             } } checked={ with_password } disabled={ working || sending } hint="People logged in to Babysit don't need it" label="Password" />
-            { with_password && <PasswordInput change={ set_password } disabled={ working || sending } value={ password } /> }
+            { with_password && <PasswordInput change={ set_password } onKeyDown={ event => event.key === `Enter` && send() } readOnly={ working || sending } value={ password } /> }
             { with_password && !ready && <small>{ RULE }</small> }
         </Field> }
 

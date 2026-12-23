@@ -517,7 +517,7 @@ const save_outbox = outbox => {
 }
 
 // Network failures and server hiccups retry; a 4xx is the server's final word
-const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
+export const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
 
 let retrying = false
 

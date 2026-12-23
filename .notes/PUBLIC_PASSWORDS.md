@@ -57,3 +57,4 @@ Host: split/merge, malformed lock, old-reader view of both files, inherit on upd
 - Hashing in `/api/host` has no cap of its own: only write logins reach it, and they can start agents.
 - A new link's receipt can say "Public until…" up to one publish pass (~3 s) before the link opens; it is a 404 until then.
 - Two password checks at once over all links; a third visitor reads "Busy for a moment".
+- Browsers without Sec-Fetch-* (Safari before 16.4, plain-http setups): pages, SVGs and `fetch( 'x.html' )` inside a locked site go to the password page, as under `/a/`. Open links don't have this.

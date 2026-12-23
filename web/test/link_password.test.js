@@ -203,6 +203,8 @@ test( `anyone logged in to Babysit skips the form, also from another site`, with
         assert.equal( ( await call( `/p/${ LOCKED }/raw/data.csv`, { headers: { Cookie } } ) ).status, 200, token )
         const again = await call( `/p/${ LOCKED }/?again`, { headers: { Cookie } } )
         assert.deepEqual( [ again.status, again.headers.location ], [ 303, `./` ] )
+        const raw = await call( `/p/${ LOCKED }/raw/sub/two.html?x=1&again`, { headers: { Cookie } } )
+        assert.deepEqual( [ raw.status, raw.headers.location ], [ 303, `/p/${ LOCKED }/raw/sub/two.html?x=1` ] )
     }
 
     // Cross-site: the browser held the login cookie back; one refresh brings it, never two
@@ -238,8 +240,10 @@ test( `a link with a broken lock is no link, never an open one`, with_server( as
     assert.equal( ( await call( `/p/${ BROKEN }/` ) ).status, 404 )
     assert.equal( ( await call( `/p/${ BROKEN }/raw/data.csv` ) ).status, 404 )
     // Nor does an unreadable file open anything
+    publish( { open: [ link( LOCKED ) ], locked: [ link( LOCKED, { lock } ) ] } )
     write( join( state_dir, `host`, `locked_links.json` ), `{` )
     assert.equal( ( await call( `/p/${ LOCKED }/` ) ).status, 404 )
+    assert.equal( ( await call( `/p/${ LOCKED }/raw/data.csv` ) ).status, 404 )
     publish( { open: [ link( BROKEN, { locked: true } ) ], locked: [ link( LOCKED, { lock } ) ] } )
     assert.equal( ( await call( `/p/${ BROKEN }/raw/data.csv` ) ).status, 404 )
 } ) )
@@ -251,6 +255,8 @@ test( `the form only takes our own form, on a locked link`, with_server( async (
     assert.equal( ( await form( `9`.repeat( 32 ), PASSWORD ) ).status, 404 )
     assert.equal( ( await call( `/p/${ LOCKED }/`, { method: `PUT` } ) ).status, 405 )
     for( const site of [ `cross-site`, `same-site` ] ) assert.equal( ( await form( LOCKED, PASSWORD, { 'Sec-Fetch-Site': site } ) ).status, 403 )
+    assert.equal( ( await form( LOCKED, PASSWORD, { Origin: `https://evil.example` } ) ).status, 403 )
+    assert.equal( ( await form( LOCKED, PASSWORD, { Origin: `null` } ) ).status, 303 )
     // As Chrome sends it: our pages send no referrer, so the Origin is null
     assert.equal( ( await form( LOCKED, PASSWORD, { 'Sec-Fetch-Site': `same-origin`, Origin: `null` } ) ).status, 303 )
     assert.equal( ( await form( LOCKED, `x`.repeat( 100_000 ) ) ).status, 413 )

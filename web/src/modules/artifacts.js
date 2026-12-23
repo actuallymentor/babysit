@@ -125,9 +125,11 @@ export const submit_answers = async ( artifact, state ) => {
  * Publish (or refresh) the frozen public copy of the version on screen.
  * A password never waits in the offline outbox, which is plain localStorage.
  */
-export const publicize = ( artifact, expiry, { password, keep_password = false } = {} ) => host( `artifact`, {
+export const publicize = ( artifact, expiry, { password, keep_password = false, request_id } = {} ) => host( `artifact`, {
     artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry,
     ...password && { password },
+    // Known before sending: a reply can get lost on the way back
+    ...request_id && { request_id },
     // "With its current password", or not at all
     ...keep_password && { keep_lock: true },
 }, `Make ${ artifact.title } public`, { queue: !password } )
