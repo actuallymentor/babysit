@@ -4,6 +4,7 @@ import { AdminPage } from '../components/pages/AdminPage.jsx'
 import { ApiDocsPage } from '../components/pages/ApiDocsPage.jsx'
 import { BoardPage } from '../components/pages/BoardPage.jsx'
 import { ArtifactTab } from '../components/organisms/Artifacts.jsx'
+import { UsagePage } from '../components/pages/UsagePage.jsx'
 import { ThreadList } from '../components/organisms/ThreadList.jsx'
 import { ThreadView } from '../components/organisms/ThreadView.jsx'
 import { set_ui } from '../modules/store.js'
@@ -52,6 +53,7 @@ export function Routes() {
         <Route element={ <ArtifactRoute /> } path="/artifact/:artifact_id" />
         <Route element={ <LegacySessionRoute /> } path="/sessions/:session_id" />
         <Route element={ <AboutRoute /> } path="/about" />
+        <Route element={ <UsagePage /> } path="/usage" />
         <Route element={ <ApiDocsPage /> } path="/api-docs" />
         <Route element={ <AdminPage /> } path="/admin" />
         <Route element={ <Navigate replace to="/" /> } path="*" />

@@ -1,0 +1,197 @@
+/**
+ * Usage statistics: what `GET /api/usage-stats` carries, cut into the series
+ * the /usage charts draw. Pure: the time zone is the browser's own (`Date`).
+ *
+ * Rows are `[ hour, model, repo, person, tokens ]`: UTC hours since 1970 and
+ * indexes into the name tables; repo and person -1 = no session claims the work.
+ */
+import { model_label } from './format.js'
+import { ADMIN_ID } from './users.js'
+
+const HOUR_MS = 3_600_000
+const MAX_SERIES = 5
+const MAX_RECENT = 30
+
+export const RANGES = [ [ 7, `7 days` ], [ 30, `30 days` ], [ 90, `90 days` ] ]
+export const DIMENSIONS = [ [ `model`, `Model` ], [ `repo`, `Repo` ], [ `person`, `User` ] ]
+export const WEEKDAYS = [ `Mon`, `Tue`, `Wed`, `Thu`, `Fri`, `Sat`, `Sun` ]
+
+export const OTHER = `other`
+export const UNLINKED = `unlinked`
+
+/** Range and split from the page address; anything unknown falls back to 30 days by model. */
+export const usage_picks = params => {
+    const known = ( options, value, fallback ) => options.find( ( [ option ] ) => String( option ) === value )?.[ 0 ] ?? fallback
+    return { days: known( RANGES, params.get( `days` ), 30 ), dimension: known( DIMENSIONS, params.get( `by` ), `model` ) }
+}
+
+const COLUMN = { model: 1, repo: 2, person: 3 }
+
+const sum = values => values.reduce( ( total, value ) => total + value, 0 )
+const list = value => Array.isArray( value ) ? value : []
+
+/**
+ * Check the document; malformed rows are dropped, not guessed.
+ * @param {Object|null} raw - Body of `/api/usage-stats`
+ * @returns {{ status: string, generated_at: number|null, names: Object, rows: number[][] }|null}
+ */
+export const normalize_usage_stats = raw => {
+
+    if( !raw || typeof raw !== `object` ) return null
+
+    const names = {
+        // Dated ids of one model read as one name: `claude-haiku-4-5-20251001` → `Haiku 4.5`
+        model: list( raw.models ).map( id => model_label( String( id ).replace( /-20\d{6}$/, `` ) ) ),
+        repo: list( raw.repos ).map( String ),
+        person: list( raw.people ).map( person => String( person?.name || person?.id || `Unknown` ) ),
+    }
+    const known = ( index, table, optional ) => Number.isInteger( index ) && index < table.length && index >= ( optional ? -1 : 0 )
+
+    return {
+        status: [ `ok`, `building`, `archive_off` ].includes( raw.status ) ? raw.status : `ok`,
+        generated_at: Date.parse( raw.generated_at ) || null,
+        names,
+        people: list( raw.people ).filter( person => person?.id && person.name ),
+        rows: list( raw.rows ).filter( row => Array.isArray( row )
+            && Number.isInteger( row[ 0 ] ) && known( row[ 1 ], names.model ) && known( row[ 2 ], names.repo, true ) && known( row[ 3 ], names.person, true )
+            && Number.isFinite( row[ 4 ] ) && row[ 4 ] > 0 ),
+    }
+
+}
+
+/** Local calendar day as a sortable key: `2026-12-23`. */
+export const day_key = date => `${ date.getFullYear() }-${ String( date.getMonth() + 1 ).padStart( 2, `0` ) }-${ String( date.getDate() ).padStart( 2, `0` ) }`
+
+/**
+ * The last N local days, oldest first, today included. Counted on the
+ * calendar, so a clock change never skips or repeats a day.
+ */
+export const last_days = ( count, now = Date.now() ) => Array.from( { length: count }, ( _, index ) => {
+    const date = new Date( now )
+    date.setHours( 12, 0, 0, 0 )
+    date.setDate( date.getDate() - ( count - 1 - index ) )
+    return { key: day_key( date ), at: date.getTime() }
+} )
+
+/**
+ * Series for one dimension: the five biggest names of the whole document, then
+ * Other, then Unlinked. The document decides, not the range on screen, so a
+ * name keeps its color when the range changes.
+ * @returns {{ series: { id: string, name: string }[], slot_of: Function }} `slot_of( name | null )` → index
+ */
+const build_series = ( stats, dimension ) => {
+
+    const names = stats.names[ dimension ]
+    const column = COLUMN[ dimension ]
+    const totals = new Map()
+    for( const row of stats.rows ) {
+        const name = names[ row[ column ] ] ?? null
+        totals.set( name, ( totals.get( name ) || 0 ) + row[ 4 ] )
+    }
+
+    const unlinked = totals.delete( null )
+    const ranked = [ ...totals ].sort( ( a, b ) => b[ 1 ] - a[ 1 ] || a[ 0 ].localeCompare( b[ 0 ] ) ).map( ( [ name ] ) => name )
+    const main = ranked.slice( 0, MAX_SERIES )
+
+    const series = main.map( ( name, index ) => ( { id: String( index + 1 ), name } ) )
+    if( ranked.length > MAX_SERIES ) series.push( { id: OTHER, name: `Other` } )
+    if( unlinked ) series.push( { id: UNLINKED, name: `Unlinked` } )
+
+    const slots = new Map( main.map( ( name, index ) => [ name, index ] ) )
+    const slot_of = name => name === null ? series.length - 1 : slots.get( name ) ?? MAX_SERIES
+    return { series, slot_of }
+
+}
+
+/**
+ * Everything the page draws for one range and dimension.
+ * @param {Object} stats - From normalize_usage_stats
+ * @param {Object} options
+ * @param {number} options.days - Range length, today included
+ * @param {string} options.dimension - `model`, `repo` or `person`
+ * @param {number} [options.now=Date.now()] - Clock
+ * @returns {{ total: number, series: Object[], days: Object[], ranking: Object[], hours: number[][] }}
+ *   days: `{ key, at, total, values }` with values in series order;
+ *   ranking: every name of the range, biggest first, `{ name, id, total, share, trend }`;
+ *   hours: 7 weekdays (Monday first) × 24 local hours
+ */
+export const summarize_usage = ( stats, { days, dimension, now = Date.now() } ) => {
+
+    const { series, slot_of } = build_series( stats, dimension )
+    const names = stats.names[ dimension ]
+    const column = COLUMN[ dimension ]
+
+    const range = last_days( days, now ).map( day => ( { ...day, total: 0, values: series.map( () => 0 ) } ) )
+    const by_day = new Map( range.map( day => [ day.key, day ] ) )
+    // The trend line always covers 30 days, whatever the range
+    const trend_index = new Map( last_days( 30, now ).map( ( day, index ) => [ day.key, index ] ) )
+
+    const hours = WEEKDAYS.map( () => Array( 24 ).fill( 0 ) )
+    const totals = new Map()
+    const trends = new Map()
+
+    for( const row of stats.rows ) {
+
+        const date = new Date( row[ 0 ] * HOUR_MS )
+        const key = day_key( date )
+        const name = names[ row[ column ] ] ?? null
+        const tokens = row[ 4 ]
+
+        if( trend_index.has( key ) ) {
+            if( !trends.has( name ) ) trends.set( name, Array( 30 ).fill( 0 ) )
+            trends.get( name )[ trend_index.get( key ) ] += tokens
+        }
+
+        const day = by_day.get( key )
+        if( !day ) continue
+        day.total += tokens
+        day.values[ slot_of( name ) ] += tokens
+        hours[ ( date.getDay() + 6 ) % 7 ][ date.getHours() ] += tokens
+        totals.set( name, ( totals.get( name ) || 0 ) + tokens )
+
+    }
+
+    const total = sum( range.map( day => day.total ) )
+    const ranking = [ ...totals ]
+        // Unlinked is not a contender: it closes the list
+        .sort( ( a, b ) => ( a[ 0 ] === null ) - ( b[ 0 ] === null ) || b[ 1 ] - a[ 1 ] || a[ 0 ].localeCompare( b[ 0 ] ) )
+        .map( ( [ name, tokens ] ) => ( { name: name ?? `Unlinked`, id: series[ slot_of( name ) ].id, total: tokens, share: tokens / total, trend: trends.get( name ) || Array( 30 ).fill( 0 ) } ) )
+
+    return { total, series, days: range, ranking, hours }
+
+}
+
+/** Round top for an axis, with its ticks: 0 and three to five even steps. */
+export const axis_ticks = max => {
+    if( !( max > 0 ) ) return [ 0 ]
+    const rough = max / 4
+    const power = 10 ** Math.floor( Math.log10( rough ) )
+    const step = [ 1, 2, 5, 10 ].find( factor => factor * power >= rough ) * power
+    return Array.from( { length: Math.ceil( max / step ) + 1 }, ( _, index ) => index * step )
+}
+
+/** Shade 0–5 for one cell; square root, so a single spike never flattens the rest. */
+export const heat_level = ( value, max ) => value > 0 ? Math.max( 1, Math.ceil( Math.sqrt( value / max ) * 5 ) ) : 0
+
+/** Tokens in few characters: `850`, `12K`, `4.2M`, `112M`. */
+export const token_count = value => {
+    const short = ( size, unit ) => `${ ( value / size ).toFixed( value / size < 9.95 ? 1 : 0 ).replace( /\.0$/, `` ) }${ unit }`
+    if( value >= 999.5e6 ) return short( 1e9, `B` )
+    if( value >= 999.5e3 ) return short( 1e6, `M` )
+    return value >= 1e3 ? short( 1e3, `K` ) : String( Math.round( value ) )
+}
+
+/** `45%`; tiny but present shares read `<1%`. */
+export const share_label = share => share > 0 && share < 0.01 ? `<1%` : `${ Math.round( share * 100 ) }%`
+
+/**
+ * Recent threads with their starter's name: a thread belongs to whoever started it.
+ * @param {Object|null} fleet - Normalized fleet document
+ * @param {Object[]} [people] - Everyone known, `{ id, name }`
+ * @returns {Object[]|null} Null when the host does not publish them (older babysit)
+ */
+export const recent_threads = ( fleet, people = [] ) => {
+    if( !fleet?.recent ) return null
+    const names = new Map( [ [ ADMIN_ID, `Admin` ], ...people.map( ( { id, name } ) => [ id, name ] ) ] )
+    return fleet.recent.slice( 0, MAX_RECENT ).map( thread => ( { ...thread, starter: names.get( thread.owner ) || `Unknown` } ) )
+}

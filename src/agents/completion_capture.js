@@ -7,6 +7,11 @@ export const COMPLETION_PLUGIN_PATH = `/home/node/.config/opencode/plugins/babys
 // The YOLO approval hook gets this long; the pane approver waits it out (babysit/monitor.js)
 export const APPROVAL_HOOK_TIMEOUT_S = 3
 
+// Which launch each Claude session ran in, one line per session start, in the
+// projects folder all launches share: usage statistics link nested `claude -p`
+// runs and /clear-ed conversations to their thread with it
+export const LAUNCHES_FILE = `babysit-launches.jsonl`
+
 // Claude hooks feeding message.json, identity.json and events.jsonl
 export const COMPLETION_HOOK_EVENTS = [ `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `Notification` ]
 
@@ -60,6 +65,7 @@ def codex_root_session(session):
     return codex_root_rollout(home / 'sessions', session)
 
 
+LAUNCHES_NAME = '` + LAUNCHES_FILE + String.raw`'
 ANTIGRAVITY_STATE = pathlib.Path.home() / '.gemini/antigravity-cli'
 UUID = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
 
@@ -253,7 +259,29 @@ def classify(agent, payload):
     return ('turn_completed', 'completed') if payload.get('text') else ('session_id', None)
 
 
+def note_launch(payload):
+    # Docker only: on the host this folder is the person's own
+    launch, session = os.environ.get('BABYSIT_CONTROL_ID'), payload.get('session_id')
+    if payload.get('hook_event_name') != 'SessionStart' or os.environ.get('BABYSIT_HOST_SESSION') or not launch:
+        return
+    if not isinstance(session, str) or not UUID.fullmatch(session):
+        return
+    line = json.dumps(dict(session_id=session, control_id=launch, at=now())) + '\n'
+    try:
+        # One short append: parallel sessions never mix their lines
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+        descriptor = os.open(pathlib.Path.home() / '.claude/projects' / LAUNCHES_NAME, flags, 0o600)
+        try:
+            os.write(descriptor, line.encode())
+        finally:
+            os.close(descriptor)
+    except OSError:
+        pass
+
+
 def save(agent, payload):
+    if agent == 'claude':
+        note_launch(payload)
     kind, status = classify(agent, payload)
     if not kind or not root_hook(agent):
         return

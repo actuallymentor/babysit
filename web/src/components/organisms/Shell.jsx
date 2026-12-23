@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Link, NavLink, useMatch } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, CloudOff, LayoutDashboard, MessagesSquare, RefreshCw, Settings as Gear, SquarePen } from 'lucide-react'
+import { ChartColumn, ChevronLeft, ChevronRight, CloudOff, LayoutDashboard, MessagesSquare, RefreshCw, Settings as Gear, SquarePen } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -89,6 +89,12 @@ const SideFoot = styled.div`
 const GearWrap = styled.span`
     display: inline-flex;
     position: relative;
+`
+
+// Usage statistics, beside the gear. On its page: brand color and a line under the icon
+const UsageButton = styled( Button )`
+    &[aria-current='page'] { color: var(--primary); }
+    &[aria-current='page']::after { background: var(--primary); border-radius: 2px; bottom: 0; content: ''; height: 2px; left: 0.5rem; position: absolute; right: 0.5rem; }
 `
 
 const LoadDot = styled.span`
@@ -279,6 +285,7 @@ export function Shell( { menu, children } ) {
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
     const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title="Settings" type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+    const usage_link = <UsageButton $bare $icon aria-label="Usage statistics" as={ NavLink } title="Usage statistics" to="/usage"><ChartColumn aria-hidden="true" strokeWidth={ 1.5 } /></UsageButton>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
     // Only the edge handle folds or unfolds the sidebar
@@ -323,6 +330,7 @@ export function Shell( { menu, children } ) {
             </SideScroll>
             <SideFoot $rail={ rail }>
                 { rail ? <ServerLoadRail /> : <><UsageFooter /><ServerLoadFooter /></> }
+                { usage_link }
                 { gear }
             </SideFoot>
         </Sidebar>
@@ -344,7 +352,7 @@ export function Shell( { menu, children } ) {
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
             { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit{ who_label }</Brand> }
-            <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }<PhoneGear open_settings={ open_settings } /></span>
+            <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ usage_link }<PhoneGear open_settings={ open_settings } /></span>
         </TopBar> }
         <StaleBar />
         <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>

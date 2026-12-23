@@ -11,7 +11,9 @@ import { SECRET_FILE, ship_archive } from './archive_remote.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { log } from '../utils/log.js'
 import { run } from '../utils/exec.js'
-import { is_host_session, session_workspace } from './store.js'
+import { is_host_session, session_original_workspace, session_workspace } from './store.js'
+import { owner_of } from '../users/store.js'
+import { thread_id_of } from '../threads/identity.js'
 import { STATE_READERS } from './state_readers.js'
 import { session_host_roots } from '../runtime/host/layout.js'
 
@@ -281,6 +283,11 @@ export const archive_index_entry = ( session, mounts ) => ( {
     name: session.name || null,
     agent: session.agent,
     workspace: session_workspace( session ),
+    // Usage statistics: the thread, its owner and repo survive the session record
+    owner: owner_of( session ),
+    thread_id: thread_id_of( session ),
+    original_workspace: session_original_workspace( session ),
+    control_id: session.control_id || null,
     started_at: session.started_at || null,
     archived_at: new Date().toISOString(),
     agent_session_id: session.agent_session_id || null,

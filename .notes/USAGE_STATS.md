@@ -1,0 +1,22 @@
+# Usage statistics panel (2026-12-23)
+
+- Ask: activity by model, user, repo, with good charts
+- Page (`--ask`): https://babysit.mylentor.life/?artifact=f39403de7307e7481cd4e84dcc4a4141 · read picks: `babysit artifact answers f39403de7307e7481cd4e84dcc4a4141`
+- **Page source is not in this repo on purpose**: it holds real usage totals and the repo is public. Never commit them
+- Decisions and ★: `charts` (multi) ★ daily, ranking, flow, hours · `place` ★ page · `user` ★ account · `measure` ★ written (output tokens)
+
+## Data findings
+- Cache reads are ~96% of all tokens: a total-token chart mostly shows conversation length
+- Repo cannot come from a transcript: container cwd is `/workspace` (~88% of calls). Join via the archive index `<root>/sessions/<babysit_id>.json` (`workspace`, `claude_account`, `account_switches`, native id)
+- Claude repeats usage on streamed records: keep the last per message id. Codex usage is cumulative
+- Raw session ids overcount threads (one day had ~7,000): do not chart them as threads
+
+## Owner's picks (2026-12-23)
+- Charts: daily, hours, ranking · own page · **named people** · written tokens. Added later: recent threads with who started them
+
+## Decisions (shipped 2.66.0)
+- "User" = thread owner of the multi-user web (2.62). An own named-people build was dropped when main turned out to have it (2.60-2.65 landed while this was built)
+- Colleague view is filtered on the server: rows AND name tables, `fleet.recent` too
+- Real archive check: index within 0.03% of an independent count over the same closed period; first pass ~35-70 s, later passes ~2.5 s
+- A large share of written tokens comes from nested `claude -p`; linked through `babysit-launches.jsonl` (SessionStart hook) from 2.66.0, unlinked before
+- Never commit real usage numbers: public repo

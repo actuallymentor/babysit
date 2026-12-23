@@ -50,3 +50,4 @@
 | [MULTI_USER_CONTRACT.md](MULTI_USER_CONTRACT.md) | Multi-user wire/record/enforcement contract (owner field, user stamp, kinds, web API) | Before changing who-can-do-what, owner publishing, or the multi-user web API |
 | [PILL_PALETTE.md](PILL_PALETTE.md) | Repo pill palette decision: page URL, how to read picks, options | Before recoloring repo pills (RepoPill / REPO_HUES) |
 | [UX_FIXES_DEC22.md](UX_FIXES_DEC22.md) | New thread size, repo list, `/` skills menu, phone header and Settings tabs: options page id, final picks, skill call syntax per agent | Before changing any of those |
+| [USAGE_STATS.md](USAGE_STATS.md) | Usage page: owner picks, how counting and attribution work, data findings | Before changing the Usage page or `src/usage_stats/` |

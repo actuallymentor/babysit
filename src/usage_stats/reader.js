@@ -1,0 +1,238 @@
+import { LAUNCHES_FILE } from '../agents/completion_capture.js'
+import { STATE_READERS } from '../sessions/state_readers.js'
+
+/*
+ * Usage index reader, run as one short python process by the dispatcher.
+ *
+ * It walks the transcript archive (files stay as each agent wrote them) and
+ * keeps one row per model reply in a private SQLite file:
+ *
+ *   turns  ( id, source, at, model, output )     id = the agent's own reply id, at = seconds
+ *   files  ( path, size, mtime, offset, carry )  where the next read resumes
+ *   links  ( child, parent )                     subagent → the session that spawned it
+ *
+ * Keying on the reply id is what keeps the counts right: Claude repeats a
+ * reply over several records while its usage grows, and resumed or forked
+ * conversations copy old replies into new files. The largest count wins and
+ * the reply stays with the launch that started first.
+ *
+ * stdin, JSON:
+ *   archive, index   paths
+ *   since            first UTC hour (hours since 1970) to report
+ *   seconds          time to spend; the next pass continues where this one stopped
+ *   places           [[ agent, dir, babysit_id|null ]], dirs relative to the archive
+ *   threads          { `<agent>:<native id>` | `launch:<control_id>` | `babysit:<babysit_id>`: thread_id }
+ *   started          { same keys as threads: second } when that launch started
+ * stdout: { rows: [[ hour, thread_id|null, dir, model, output ]], complete, errors }
+ */
+export const USAGE_READER = `${ STATE_READERS }
+import os, sys, time
+from datetime import datetime
+
+job = json.load(sys.stdin)
+archive, index = pathlib.Path(job['archive']), job['index']
+deadline = time.monotonic() + job['seconds']
+errors = []
+
+os.umask(0o077)
+VERSION = 1
+
+
+def open_index():
+    store = sqlite3.connect(index, timeout=10)
+    if store.execute('PRAGMA user_version').fetchone()[0] not in (0, VERSION): raise sqlite3.DatabaseError('older index')
+    if store.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok': raise sqlite3.DatabaseError('damaged index')
+    return store
+
+
+# The archive can always rebuild it, so an old or damaged index just goes
+try: db = open_index()
+except sqlite3.DatabaseError:
+    for suffix in ('', '-wal', '-shm'): pathlib.Path(index + suffix).unlink(missing_ok=True)
+    db = open_index()
+
+
+def started(source):
+    # Unknown launches come last: a fork never takes replies from a known parent
+    return job['started'].get(json.loads(source)[1], 1 << 40)
+
+
+db.create_function('started', 1, started, deterministic=True)
+db.execute('PRAGMA user_version = %d' % VERSION)
+db.executescript('''
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = OFF;
+    CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, offset INTEGER, carry TEXT);
+    CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, source TEXT, at INTEGER, model TEXT, output INTEGER) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS turns_at ON turns (at);
+    CREATE TABLE IF NOT EXISTS links (child TEXT PRIMARY KEY, parent TEXT);
+''')
+
+
+def second_of(at):
+    # ISO text or epoch milliseconds
+    try:
+        seconds = at / 1000 if isinstance(at, (int, float)) else datetime.fromisoformat(str(at).replace('Z', '+00:00')).timestamp()
+        return int(seconds)
+    except (ValueError, OverflowError, OSError): return None
+
+
+def add(ident, source, at, model, output):
+    second = second_of(at)
+    if second is None or not isinstance(output, int) or output <= 0: return
+    db.execute('''INSERT INTO turns VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET output = MAX(output, excluded.output),
+            source = CASE WHEN started(excluded.source) < started(source) THEN excluded.source ELSE source END''', (ident, source, second, str(model or 'unknown')[:80], output))
+
+
+def lines(file, offset, wanted):
+    # Complete lines only: a half-written last line is read next time.
+    # wanted: byte strings, one of which a useful line contains (parsing is the slow part)
+    with file.open('rb') as stream:
+        stream.seek(offset)
+        for raw in stream:
+            if not raw.endswith(b'\\n'): break
+            offset += len(raw)
+            record = None
+            if any(mark in raw for mark in wanted):
+                try: record = json.loads(raw)
+                except ValueError: pass
+            yield offset, record if isinstance(record, dict) else None
+
+
+def spawned_by(source):
+    if not isinstance(source, dict): return None
+    if isinstance(source.get('parent_thread_id'), str): return source['parent_thread_id']
+    return next(filter(None, map(spawned_by, source.values())), None)
+
+
+def claude(file, base, source_of, offset, carry):
+    # projects/<slug>/<session>.jsonl, subagents in projects/<slug>/<session>/subagents/
+    parts = file.relative_to(base).parts
+    session = parts[parts.index('subagents') - 1] if 'subagents' in parts else file.stem
+    for offset, record in lines(file, offset, (b'"usage"',)):
+        message = (record or {}).get('message')
+        if not isinstance(message, dict) or record.get('type') != 'assistant' or not message.get('id'): continue
+        if message.get('model') == '<synthetic>': continue
+        add('claude:' + message['id'], source_of(session), record.get('timestamp'), message.get('model'), (message.get('usage') or {}).get('output_tokens'))
+    return offset, carry
+
+
+def codex(file, base, source_of, offset, carry):
+    # Totals are cumulative: a reply is the step up from the previous total
+    for offset, record in lines(file, offset, (b'"session_meta"', b'"turn_context"', b'"token_count"')):
+        payload = (record or {}).get('payload')
+        if not isinstance(payload, dict): continue
+        # A fork's rollout repeats its parent's session_meta: the first one names this file
+        if record.get('type') == 'session_meta' and 'session' not in carry:
+            carry['session'] = str(payload.get('id'))
+            parent = spawned_by(payload.get('source'))
+            if parent: db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(carry['session']), source_of(parent)))
+        elif record.get('type') == 'turn_context' and payload.get('model'): carry['model'] = payload['model']
+        elif payload.get('type') == 'token_count':
+            total = ((payload.get('info') or {}).get('total_token_usage') or {}).get('output_tokens')
+            if not isinstance(total, int): continue
+            step = total - carry.get('total', 0) if total >= carry.get('total', 0) else total
+            carry['total'] = total
+            add('codex:%s:%d' % (record.get('timestamp'), total), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), step)
+    return offset, carry
+
+
+def antigravity(file, base, source_of, offset, carry):
+    # brain/<conversation>/.system_generated/logs/transcript_full.jsonl
+    session = file.parts[-4]
+    for offset, record in lines(file, offset, (b'"PLANNER_RESPONSE"',)):
+        if not record or record.get('source') != 'MODEL': continue
+        add('antigravity:%s:%s' % (session, record.get('step_index', offset)), source_of(session), record.get('created_at'), record.get('model') or 'gemini', record.get('output_tokens'))
+    return offset, carry
+
+
+def opencode(file, base, source_of, offset, carry):
+    with isolated_sqlite(file) as store:
+        parents = dict(store.execute('SELECT id, parent_id FROM session').fetchall())
+        for child, parent in parents.items():
+            if parent: db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(child), source_of(parent)))
+        after, waiting = carry.get('time', 0), None
+        for ident, session, created, data in store.execute('SELECT id, session_id, time_created, data FROM message WHERE time_created >= ? ORDER BY time_created', (after,)).fetchall():
+            message = json.loads(data)
+            if message.get('role') != 'assistant': continue
+            # An unfinished reply is read again later, for a day: a crashed one never finishes
+            if not (message.get('time') or {}).get('completed'):
+                if waiting is None and created > (time.time() - 86400) * 1000: waiting = created
+                continue
+            tokens = message.get('tokens') or {}
+            add('opencode:' + ident, source_of(session), created, message.get('modelID'), (tokens.get('output') or 0) + (tokens.get('reasoning') or 0))
+            carry['time'] = created
+        if waiting is not None: carry['time'] = min(waiting, carry.get('time', waiting))
+    return offset, carry
+
+
+READERS = {
+    'claude': (claude, '**/*.jsonl'),
+    'codex': (codex, '**/rollout-*.jsonl'),
+    'opencode': (opencode, '**/*.db'),
+    'antigravity': (antigravity, 'brain/*/.system_generated/logs/transcript_full.jsonl'),
+}
+
+complete = True
+pending = 0
+LAUNCHES = '${ LAUNCHES_FILE }'
+known = {row[0]: row[1:] for row in db.execute('SELECT path, size, mtime, offset, carry FROM files')}
+for agent, place, owner in job['places']:
+    base = archive / place
+    if agent not in READERS or not base.is_dir() or base.is_symlink(): continue
+    read, pattern = READERS[agent]
+    # A session's own dir names its launch; a shared volume leaves it to the native id
+    source_of = lambda ident, agent=agent, place=place, owner=owner: json.dumps([place, 'babysit:' + owner if owner else agent + ':' + ident])
+    # The start hook notes which launch each Claude session ran in, nested ones included
+    if agent == 'claude':
+        for record in json_records(base / LAUNCHES):
+            if isinstance(record.get('session_id'), str) and isinstance(record.get('control_id'), str):
+                db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(record['session_id']), json.dumps([place, 'launch:' + record['control_id']])))
+    for file in base.glob(pattern):
+        if time.monotonic() > deadline:
+            complete = False
+            break
+        path = str(file.relative_to(archive))
+        try:
+            if file.is_symlink() or not file.is_file() or file.name == LAUNCHES: continue
+            stat = file.stat()
+            size, mtime, offset, carry = known.get(path, (0, 0, 0, '{}'))
+            if (size, mtime) == (stat.st_size, stat.st_mtime_ns): continue
+            # A shorter file was rewritten: start over, reply ids keep it from counting twice
+            if stat.st_size < size: offset, carry = 0, '{}'
+            # One bad file undoes only itself; whole batches share a commit
+            db.execute('SAVEPOINT file')
+            offset, carry = read(file, base, source_of, offset, json.loads(carry))
+            db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, stat.st_size, stat.st_mtime_ns, offset, json.dumps(carry)))
+            db.execute('RELEASE file')
+            pending += 1
+            if pending % 500 == 0: db.commit()
+        except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error) as error:
+            if db.in_transaction:
+                try:
+                    db.execute('ROLLBACK TO file')
+                    db.execute('RELEASE file')
+                except sqlite3.OperationalError: pass
+            if len(errors) < 5: errors.append('%s: %s' % (path, str(error)[:200]))
+
+db.commit()
+
+# Work counts for the thread a person started, however deep it was spawned
+parents = dict(db.execute('SELECT child, parent FROM links'))
+def thread_of(source):
+    seen = set()
+    while source not in seen:
+        seen.add(source)
+        thread = job['threads'].get(json.loads(source)[1])
+        if thread or source not in parents: return thread
+        source = parents[source]
+
+totals, resolved = {}, {}
+for source, at, model, output in db.execute('SELECT source, at, model, output FROM turns WHERE at >= ?', (job['since'] * 3600,)):
+    if source not in resolved:
+        resolved[source] = (thread_of(source), json.loads(source)[0])
+    key = (at // 3600, *resolved[source], model)
+    totals[key] = totals.get(key, 0) + output
+print(json.dumps({'rows': [[*key, output] for key, output in totals.items()], 'complete': complete, 'errors': errors}))
+`

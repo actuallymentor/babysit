@@ -32,6 +32,8 @@ const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
 const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system` ]
+// Read when a page asks, never announced on the stream: big and rewritten every 10 minutes
+const QUIET_FILES = [ `usage_stats` ]
 // A colleague's own prefs (the admin keeps prefs.json)
 const USER_PREFS_FILE = /^prefs-u_[a-f0-9]{12}$/
 const OWNER = /^(admin|u_[a-f0-9]{12})$/
@@ -770,7 +772,7 @@ export class BridgeStore {
      * @returns {Object|null} Document
      */
     host_file( name ) {
-        if( !HOST_FILES.includes( name ) && !USER_PREFS_FILE.test( name ) ) return null
+        if( !HOST_FILES.includes( name ) && !QUIET_FILES.includes( name ) && !USER_PREFS_FILE.test( name ) ) return null
 
         const path = join( this.state_dir, `host`, `${ name }.json` )
         if( name === `system` ) {

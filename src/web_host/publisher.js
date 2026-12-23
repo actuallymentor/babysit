@@ -11,13 +11,13 @@ import { thread_id_of } from '../threads/identity.js'
 import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
 import { read_queue } from '../threads/queue.js'
-import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, USAGE_INDEX_PATH, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { prefs_path_for } from '../users/files.js'
-import { owner_of, read_users, users_path } from '../users/store.js'
+import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 
@@ -42,6 +42,8 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
 
 const MAX_HISTORY = 200
 const MAX_CLOSED_ASKS = 50
+// Per owner, so a colleague's list is as long as the admin's
+const MAX_RECENT = 30
 const MAX_THREAD_DOCS_PER_PASS = 25
 const RECOVER_REFRESH_MS = 60_000
 // Clone sizes for the archive drawer: measured in the background, one at a time
@@ -51,6 +53,8 @@ const DISK_TIMEOUT_MS = 60_000
 // figures republish at most once per minute so freshness stays alive without SSE churn
 const SYSTEM_REFRESH_MS = 10_000
 const SYSTEM_HEARTBEAT_MS = 60_000
+// The transcript archive itself is refreshed every 10 minutes
+const USAGE_REFRESH_MS = 10 * 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
@@ -195,6 +199,40 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             disk_bytes: archived && typeof latest.clone_path === `string` ? disk_bytes( latest.clone_path ) : null,
         }
     } )
+}
+
+/**
+ * The newest threads by first launch, live or closed, with whose they are.
+ * @param {Map<string, Object[]>} threads - From group_threads
+ * @param {Object} cache - `{ meta }` of this pass
+ * @param {string} threads_root - Thread store root
+ * @returns {Object[]} ≤ 30 per owner, newest first
+ */
+export const recent_threads = ( threads, cache, threads_root ) => {
+
+    const listed = new Map()
+    return [ ...threads ]
+        .filter( ( [ thread_id, launches ] ) => IDENTIFIER.test( thread_id ) && launches.at( -1 ).started_at )
+        .sort( ( [ , a ], [ , b ] ) => b.at( -1 ).started_at.localeCompare( a.at( -1 ).started_at ) )
+        .filter( ( [ , [ latest ] ] ) => {
+            const owner = owner_of( latest )
+            listed.set( owner, ( listed.get( owner ) || 0 ) + 1 )
+            return listed.get( owner ) <= MAX_RECENT
+        } )
+        .map( ( [ thread_id, launches ] ) => {
+            const [ latest ] = launches
+            if( !cache.meta.has( thread_id ) ) cache.meta.set( thread_id, read_thread_meta( thread_id, { root: threads_root } ) )
+            const workspace = session_original_workspace( latest )
+            return {
+                thread_id,
+                name: cache.meta.get( thread_id ).name || latest.name || null,
+                repo: workspace ? basename( workspace ) : null,
+                agent: latest.agent || null,
+                started_at: launches.at( -1 ).started_at,
+                owner: owner_of( latest ),
+            }
+        } )
+
 }
 
 /**
@@ -367,6 +405,9 @@ export const create_publisher = ( {
     // Babysit settings: names and whether each is set, never a value (src/settings/store.js)
     settings = () => [],
     models = () => ( {} ),
+    usage_index = USAGE_INDEX_PATH,
+    // Off unless given (serve.js): tests must never count the real archive
+    collect_usage = null,
     // Skills per repo and from the user's home (src/web_host/skills.js)
     skills = () => ( { user: [], shared: false, repos: {} } ),
     defaults = () => ( {} ),
@@ -393,6 +434,9 @@ export const create_publisher = ( {
     let system_published_at = -Infinity
     const disk_cache = new Map()
     let measuring = null
+    let counting = null
+    let counted_at = -Infinity
+    const stopping = new AbortController()
 
     // Write only when the body changed (published_at alone is no change)
     const publish_if_changed = ( name, body ) => {
@@ -497,6 +541,29 @@ export const create_publisher = ( {
         return publish_if_changed( `locked_links`, { links: locked } ) || changed
     }
 
+    // Counting reads the whole archive: one pass at a time, never awaited by the publish loop
+    const refresh_usage = ( records, colleagues ) => {
+        if( !collect_usage || counting || now() - counted_at < USAGE_REFRESH_MS ) return
+        counted_at = now()
+        counting = Promise.resolve()
+            .then( () => collect_usage( {
+                archive: archive_root(),
+                index: usage_index,
+                sessions: records,
+                people: [ { id: ADMIN_ID, name: `Admin` }, ...colleagues ],
+                signal: stopping.signal,
+                now,
+            } ) )
+            .then( ( { document, errors } ) => {
+                errors.forEach( error => log.debug( `Usage statistics skipped a file: ${ error }` ) )
+                publish_if_changed( `usage_stats`, document )
+                // A cut-short first pass goes on right away
+                if( document.status === `building` ) counted_at = -Infinity
+            } )
+            .catch( error => !stopping.signal.aborted && log.warn( `Usage statistics unavailable: ${ error.message }` ) )
+            .finally( () => counting = null )
+    }
+
     return {
 
         /**
@@ -528,6 +595,7 @@ export const create_publisher = ( {
                 repos: current.repos.map( ( { key, path, name, recent_at, kind, repo_count } ) => ( { key, path, name, recent_at: recent_at || null, kind: kind || `repo`, ...kind === `workspace` ? { repo_count } : {} } ) ),
                 presets: current.presets.map( ( { id, repo_key, label } ) => ( { id, repo_key, label } ) ),
                 history,
+                recent: recent_threads( threads, pass_cache, threads_root ),
                 recover: recover.filter( candidate => !settled.has( candidate.id ) ),
                 version,
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
@@ -606,8 +674,14 @@ export const create_publisher = ( {
             if( system_sample ) offer( `system`, system_sample )
 
             publish_closed_threads( history, threads, pass_cache )
+            refresh_usage( records, colleagues )
             return written
 
+        },
+
+        /** Stop the usage reader: the service's children outlive it otherwise */
+        close() {
+            stopping.abort()
         },
 
         /**

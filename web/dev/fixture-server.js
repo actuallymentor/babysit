@@ -697,7 +697,13 @@ const seed_state = ( { no_roots = false } = {} ) => {
             ],
             history,
             recover: [ { id: `bs-crashed`, name: `crashed-session`, blockers: [] }, { id: `bs-stale`, name: `stale-session`, status: `blocked`, blockers: [ `Docker daemon differs from the original launch` ] } ],
+            // Newest first, live and closed alike
+            recent: [ ...sessions, ...history ].filter( ( { thread_id }, index, all ) => all.findIndex( other => other.thread_id === thread_id ) === index ).slice( 0, 30 ).map( ( thread, index ) => ( {
+                thread_id: thread.thread_id, name: thread.name, repo: thread.repo_key, agent: thread.agent,
+                started_at: iso( now, 7 + index * index * 23 ), owner: PEOPLE[ index % 4 === 1 ? 1 : index % 7 === 5 ? 2 : 0 ].id,
+            } ) ),
         },
+        usage_stats: seed_usage_stats( now ),
         asks,
         prefs: {
             rev: 1,
@@ -731,6 +737,33 @@ const seed_state = ( { no_roots = false } = {} ) => {
             ],
         },
     }
+}
+
+// ── Usage statistics ────────────────────────────────────────────────
+
+const PEOPLE = [ { id: `admin`, name: `Admin` }, { id: `u_00000000a11a`, name: `Anna` }, { id: `u_000000005a11`, name: `Sam` } ]
+
+/** 90 days of made-up but repeatable hourly rows, the shape of state/host/usage_stats.json. */
+export const seed_usage_stats = now => {
+    const models = [ `claude-opus-5-6`, `claude-fable-5-2`, `gpt-6.3-astra`, `claude-sonnet-5-6`, `claude-haiku-4-5-20251001`, `gemini-4-neon`, `gpt-6.2-sol` ]
+    const repos = [ `babysit`, `dolist`, `couchcaster`, `loopneus`, `yolo-factory`, `mentie`, `a-repository-with-quite-a-long-name`, `notes`, `website`, `dotfiles` ]
+    const last = Math.floor( now / HOUR )
+    const rows = []
+    for( let back = 90 * 24; back >= 0; back-- ) {
+        const hour = last - back
+        const of_day = hour % 24
+        const awake = of_day > 7 && of_day < 22 ? 1 : 0.12
+        for( let k = 0; k < 4; k++ ) {
+            // Cheap repeatable noise in 0–1
+            const noise = Math.abs( Math.sin( hour * 12.9898 + k * 78.233 ) * 43758.5453 ) % 1
+            const pick = ( length, salt ) => Math.floor( ( Math.abs( Math.sin( hour * salt + k * 3.7 ) * 1e4 ) % 1 ) ** 2 * length )
+            const tokens = Math.round( awake * noise ** 3 * 160_000 * ( 1.4 - back / 3_000 ) )
+            if( tokens < 500 ) continue
+            const linked = noise < 0.85
+            rows.push( [ hour, pick( models.length, 1.3 ), linked ? pick( repos.length, 2.1 ) : -1, linked ? pick( PEOPLE.length, 0.7 ) : 0, tokens ] )
+        }
+    }
+    return { protocol: 1, generated_at: new Date( now - 4 * MINUTE ).toISOString(), since: last - 90 * 24, status: `ok`, models, repos, people: PEOPLE, rows }
 }
 
 // ── Derived documents ───────────────────────────────────────────────
@@ -1330,11 +1363,13 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/results': () => ( { results: fixture.state.results } ),
         '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/system': () => fixture.state.system,
+        '/api/usage-stats': () => fixture.state.usage_stats,
         '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
     }
 
     const handle_get = ( pathname, response ) => {
         if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
+        if( pathname === `/api/usage-stats` && !fixture.state.usage_stats ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
 
         const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)$/ )

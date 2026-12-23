@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.66.0 — 2026-12-23
+
+A Usage page with who, what and where, plus the newest threads and who started them. Web 0.91.0.
+
+### Added
+- Web: **Usage** page (chart icon beside Settings): tokens your agents wrote per day, by hour of the week, and ranked with a 30-day trend, split by model, repo or user over 7, 30 or 90 days
+- Web: **Recent threads** on the same page: the newest 30, live or closed, with who started each
+- Usage counts for the owner of the thread. The admin sees everyone; colleagues see only their own usage and threads
+- Host: the dispatcher counts from the transcript archive every 10 minutes at low priority (Claude, Codex, OpenCode, Antigravity). A reply copied into a fork counts once. The first count of a large archive can take a few minutes
+
+### Notes
+- `claude -p` runs started inside a session count for that session's repo from this version on; earlier ones show as **Unlinked** under Repo. Another agent's CLI run inside a session is not archived, so it is not counted
+- With `transcript_archive` off there is nothing to count; the page says so
+
 ## 2.65.1 — 2026-12-23
 
 Picking a saved prompt no longer sends it. Web 0.90.1.

@@ -1,0 +1,67 @@
+import { afterEach, beforeEach, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+import { update_thread_meta } from '../src/threads/journal.js'
+import { initialize_web_bridge } from '../src/web_bridge/init.js'
+import { create_publisher } from '../src/web_host/publisher.js'
+
+let dir
+beforeEach( () => dir = mkdtempSync( join( tmpdir(), `babysit-usage-publish-` ) ) )
+afterEach( () => rmSync( dir, { recursive: true, force: true } ) )
+
+const publisher_with = ( files, extra ) => {
+    const bridge_dir = join( dir, `bridge` )
+    initialize_web_bridge( { directory: bridge_dir } )
+    return create_publisher( {
+        bridge_dir, threads_root: join( dir, `threads` ), asks_root: join( dir, `asks` ), artifacts_root: join( dir, `artifacts` ), prefs_path: join( dir, `prefs.json` ),
+        archive_root: () => null, publish: ( name, body ) => files[ name ] = body, publish_thread_fn: () => {}, ...extra,
+    } )
+}
+
+it( `lists the newest threads with who started them; a resume does not move one up`, async () => {
+
+    update_thread_meta( `mine`, { name: `Fix login` }, { root: join( dir, `threads` ) } )
+
+    const files = {}
+    await publisher_with( files, { sessions: () => [
+        { babysit_id: `mine-2`, thread_id: `mine`, agent: `claude`, pwd: `/dev/app`, started_at: `2026-12-23T12:00:00.000Z` },
+        { babysit_id: `hers`, thread_id: `hers`, owner: `u_aaaaaaaaaaaa`, agent: `codex`, pwd: `/dev/other`, started_at: `2026-12-23T10:00:00.000Z` },
+        { babysit_id: `mine`, thread_id: `mine`, agent: `claude`, pwd: `/dev/app`, started_at: `2026-12-23T09:00:00.000Z` },
+    ] } ).publish_all()
+
+    expect( files.fleet.recent ).toEqual( [
+        { thread_id: `hers`, name: null, repo: `other`, agent: `codex`, started_at: `2026-12-23T10:00:00.000Z`, owner: `u_aaaaaaaaaaaa` },
+        { thread_id: `mine`, name: `Fix login`, repo: `app`, agent: `claude`, started_at: `2026-12-23T09:00:00.000Z`, owner: `admin` },
+    ] )
+
+} )
+
+it( `counts in the background, one pass at a time, and stops with the dispatcher`, async () => {
+
+    const files = {}
+    const passes = []
+    const publisher = publisher_with( files, { sessions: () => [], collect_usage: options => new Promise( resolve => passes.push( { options, resolve } ) ) } )
+
+    // A pass that never ends must not hold up publishing
+    await publisher.publish_all()
+    await publisher.publish_all()
+    expect( passes ).toHaveLength( 1 )
+    expect( files.usage_stats ).toBeUndefined()
+
+    // Cut short: the next publish goes on at once; complete: it waits ten minutes
+    passes[0].resolve( { document: { status: `building` }, errors: [] } )
+    await new Promise( resolve => setTimeout( resolve, 1 ) )
+    expect( files.usage_stats ).toEqual( { status: `building` } )
+    await publisher.publish_all()
+    expect( passes ).toHaveLength( 2 )
+    passes[1].resolve( { document: { status: `ok` }, errors: [] } )
+    await new Promise( resolve => setTimeout( resolve, 1 ) )
+    await publisher.publish_all()
+    expect( passes ).toHaveLength( 2 )
+
+    publisher.close()
+    expect( passes[0].options.signal.aborted ).toBe( true )
+
+} )
