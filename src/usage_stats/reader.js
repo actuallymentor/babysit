@@ -144,12 +144,12 @@ def codex(file, base, source_of, offset, carry):
             total = (info.get('total_token_usage') or {}).get('output_tokens')
             if not isinstance(total, int): continue
             before, carry['total'] = carry.get('total'), total
-            # Records copied into a fork are stamped with the second it was made
-            if record.get('timestamp') == carry.get('born'): continue
+            # Copied into a fork: stamped when the fork was made, or still as in its parent
+            if str(record.get('timestamp')) <= str(carry.get('born') or ''): continue
             last = (info.get('last_token_usage') or {}).get('output_tokens')
             if before is not None and total >= before: step = total - before
             else: step = min(last, total) if isinstance(last, int) else total
-            add('codex:%s:%d' % (record.get('timestamp'), total), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), step)
+            add('codex:%s:%s:%d' % (carry.get('session', file.stem), record.get('timestamp'), total), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), step)
     return offset, carry
 
 
@@ -176,7 +176,8 @@ def opencode(file, base, source_of, offset, carry):
                 if waiting is None and created > (time.time() - 86400) * 1000: waiting = created
                 continue
             tokens = message.get('tokens') or {}
-            add('opencode:' + ident, source_of(session), created, message.get('modelID'), (tokens.get('output') or 0) + (tokens.get('reasoning') or 0))
+            # A fork copies replies under new ids, their times stay
+            add('opencode:%s:%s:%s' % (created, message['time']['completed'], message.get('modelID')), source_of(session), created, message.get('modelID'), (tokens.get('output') or 0) + (tokens.get('reasoning') or 0))
             carry['time'] = created
         if waiting is not None: carry['time'] = min(waiting, carry.get('time', waiting))
     return offset, carry
@@ -194,6 +195,7 @@ pending = 0
 LAUNCHES = '${ LAUNCHES_FILE }'
 known = {row[0]: row[1:] for row in db.execute('SELECT path, size, mtime, offset, carry FROM files')}
 for agent, place, owner in job['places']:
+    if not complete: break
     base = archive / place
     if agent not in READERS or not base.is_dir() or base.is_symlink(): continue
     read, pattern = READERS[agent]
@@ -202,14 +204,17 @@ for agent, place, owner in job['places']:
     # The start hook notes which launch each Claude session ran in, nested ones included
     if agent == 'claude':
         for log in (base / (LAUNCHES + '.old'), base / LAUNCHES):
-            if log.is_symlink() or not log.is_file(): continue
-            stat, path = log.stat(), str(log.relative_to(archive))
-            size, mtime, offset, _ = known.get(path, (0, 0, 0, '{}'))
-            if (size, mtime) == (stat.st_size, stat.st_mtime_ns): continue
-            for offset, record in lines(log, offset if stat.st_size >= size else 0, (b'"control_id"',)):
-                if record and isinstance(record.get('session_id'), str) and isinstance(record.get('control_id'), str):
-                    db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(record['session_id']), json.dumps([place, 'launch:' + record['control_id']])))
-            db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, stat.st_size, stat.st_mtime_ns, offset, '{}'))
+            try:
+                if log.is_symlink() or not log.is_file(): continue
+                stat, path = log.stat(), str(log.relative_to(archive))
+                # The hook rotates at 4 MB; agents can write here too, so anything huge is not ours
+                if known.get(path, ())[:2] == (stat.st_size, stat.st_mtime_ns) or stat.st_size > 16_000_000: continue
+                # From the start: rotation swaps the file, and known links are ignored
+                for _, record in lines(log, 0, (b'"control_id"',)):
+                    if record and isinstance(record.get('session_id'), str) and isinstance(record.get('control_id'), str):
+                        db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(record['session_id']), json.dumps([place, 'launch:' + record['control_id']])))
+                db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, stat.st_size, stat.st_mtime_ns, 0, '{}'))
+            except OSError as error: errors.append('%s: %s' % (log.name, str(error)[:200]))
     for file in base.glob(pattern):
         path = str(file.relative_to(archive))
         try:

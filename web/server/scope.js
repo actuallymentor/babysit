@@ -83,7 +83,9 @@ const own_usage = ( document, identity ) => {
         // An index without a person is nobody's here, unlike a record without an owner
         .filter( ( [ , , , person ] ) => people[ person ] && visible( identity, people[ person ].id ) )
         .map( ( [ hour, model, repo, , tokens ] ) => [ hour, reindex( models, document.models, model ), reindex( repos, document.repos, repo ), 0, tokens ] )
-    return { ...document, models, repos, people: people.filter( ( { id } ) => visible( identity, id ) ), rows }
+    // Named fields only: a field added later stays the admin's until someone decides
+    const { protocol, generated_at, since, status } = document
+    return { protocol, generated_at, since, status, models, repos, people: people.filter( ( { id } ) => visible( identity, id ) ), rows }
 
 }
 
@@ -136,7 +138,7 @@ export const scope_host_document = ( name, document, identity ) => {
         return { ...document, artifacts, public: public_links }
     }
 
-    if( name === `recent_threads` ) return { ...document, threads: ( document.threads || [] ).filter( mine ) }
+    if( name === `recent_threads` ) return { protocol: document.protocol, threads: ( document.threads || [] ).filter( mine ) }
 
     if( name === `usage_stats` ) return own_usage( document, identity )
 

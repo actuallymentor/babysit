@@ -100,7 +100,7 @@ const build_series = ( stats, dimension ) => {
     if( unlinked ) series.push( { id: UNLINKED, name: `Unlinked` } )
 
     const slots = new Map( main.map( ( name, index ) => [ name, index ] ) )
-    const slot_of = name => name === null ? series.length - 1 : slots.get( name ) ?? MAX_SERIES
+    const slot_of = name => name === null ? series.length - 1 : slots.get( name ) ?? main.length
     return { series, slot_of }
 
 }

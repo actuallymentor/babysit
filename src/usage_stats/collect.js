@@ -185,7 +185,7 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
 
     // Codex, OpenCode and Antigravity volumes hold one workspace, so even an unclaimed run
     // has a repo. Claude's volume is shared by every workspace and never says which
-    const scoped = launches.filter( ( { agent } ) => agent !== `claude` )
+    const scoped = launches.filter( ( { agent, workspace } ) => agent !== `claude` && workspace )
     const place_workspaces = Map.groupBy( scoped.flatMap( ( { transcripts, workspace } ) => transcripts.map( place => ( { place, workspace } ) ) ), ( { place } ) => place )
     const only_workspace = place => {
         const found = new Set( ( place_workspaces.get( place ) || [] ).map( ( { workspace } ) => workspace ) )
@@ -196,7 +196,7 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
     const named = rows.map( ( [ hour, claimed, place, model, tokens ] ) => {
         const person = person_of( place, claimed )
         const thread_id = claimed && owners.get( claimed ) === person ? claimed : null
-        return { hour, model, tokens, person, repo: labels.get( thread_id ? workspace_of.get( thread_id ) : only_workspace( place ) ) || null }
+        return { hour, model, tokens, person, repo: labels.get( thread_id && workspace_of.get( thread_id ) || only_workspace( place ) ) || null }
     } )
 
     const pack = kept => {

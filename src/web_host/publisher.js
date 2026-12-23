@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { existsSync, readdirSync, rmSync, statSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
 import { basename, join, sep } from 'path'
 
 import pkg from '../../package.json' with { type: 'json' }
@@ -201,6 +201,16 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
     } )
 }
 
+// The numbers a previous dispatcher left, so an error after a restart keeps them
+const published_usage = bridge_dir => {
+    try {
+        const { published_at: _at, ...document } = JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).host, `usage_stats.json` ), `utf8` ) )
+        return document
+    } catch {
+        return { models: [], repos: [], people: [], rows: [] }
+    }
+}
+
 /**
  * The newest threads by first launch, live or closed, with whose they are.
  * @param {Map<string, Object[]>} threads - From group_threads
@@ -212,7 +222,7 @@ export const recent_threads = ( threads, cache, threads_root ) => {
 
     const listed = new Map()
     return [ ...threads ]
-        .filter( ( [ thread_id, launches ] ) => IDENTIFIER.test( thread_id ) && launches.at( -1 ).started_at )
+        .filter( ( [ thread_id, launches ] ) => IDENTIFIER.test( thread_id ) && typeof launches.at( -1 ).started_at === `string` )
         .sort( ( [ , a ], [ , b ] ) => b.at( -1 ).started_at.localeCompare( a.at( -1 ).started_at ) )
         .filter( ( [ , [ latest ] ] ) => {
             const owner = owner_of( latest )
@@ -436,7 +446,7 @@ export const create_publisher = ( {
     let measuring = null
     let counting = null
     let counted_at = -Infinity
-    let last_usage = { models: [], repos: [], people: [], rows: [] }
+    let last_usage = null
     const stopping = new AbortController()
 
     // Write only when the body changed (published_at alone is no change)
@@ -566,8 +576,11 @@ export const create_publisher = ( {
                 if( stopping.signal.aborted ) return
                 log.warn( `Usage statistics unavailable: ${ error.message }` )
                 // The page keeps the last numbers and says they stopped
+                last_usage ||= published_usage( bridge_dir )
                 publish_if_changed( `usage_stats`, { ...last_usage, status: `error` } )
             } )
+            // A full disk fails the notice too; the next pass tries again
+            .catch( error => log.warn( `Usage statistics not published: ${ error.message }` ) )
             .finally( () => counting = null )
     }
 

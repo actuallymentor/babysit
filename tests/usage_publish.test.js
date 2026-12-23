@@ -5,6 +5,7 @@ import { join } from 'path'
 
 import { update_thread_meta } from '../src/threads/journal.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
+import { publish_host_file } from '../src/web_bridge/publish.js'
 import { create_publisher } from '../src/web_host/publisher.js'
 
 let dir
@@ -37,6 +38,19 @@ it( `lists the newest threads with who started them; a resume does not move one 
         { thread_id: `hers`, name: null, repo: `other`, agent: `codex`, started_at: `2026-12-23T10:00:00.000Z`, owner: `u_aaaaaaaaaaaa` },
         { thread_id: `mine`, name: `Fix login`, repo: `app`, agent: `claude`, started_at: `2026-12-23T09:00:00.000Z`, owner: `admin` },
     ] )
+
+} )
+
+it( `keeps an earlier dispatcher's numbers when the first count after a restart fails`, async () => {
+
+    const files = {}
+    const publisher = publisher_with( files, { sessions: () => [], collect_usage: async () => {
+        throw new Error( `busy` )
+    } } )
+    publish_host_file( `usage_stats`, { status: `ok`, rows: [ 1 ] }, { directory: join( dir, `bridge` ) } )
+    await publisher.publish_all()
+    await new Promise( resolve => setTimeout( resolve, 5 ) )
+    expect( files.usage_stats ).toMatchObject( { status: `error`, rows: [ 1 ] } )
 
 } )
 

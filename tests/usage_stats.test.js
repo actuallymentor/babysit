@@ -128,10 +128,10 @@ describe( `usage statistics`, () => {
         const codex = `volumes/codex-app/2026/12/23`
         const total = ( at, output ) => ( { type: `event_msg`, timestamp: at, payload: { type: `token_count`, info: { total_token_usage: { output_tokens: output } } } } )
         launch( `b1`, `root`, { agent: `codex`, transcripts: [ `volumes/codex-app` ] } )
-        const parent = [ { type: `session_meta`, payload: { id: `root`, source: `cli` } }, { type: `turn_context`, payload: { model: `gpt-6.3-astra` } }, total( `2026-12-23T10:00:00Z`, 100 ), total( `2026-12-23T10:00:05Z`, 100 ) ]
+        const parent = [ { type: `session_meta`, timestamp: `2026-12-23T09:59:00Z`, payload: { id: `root`, source: `cli` } }, { type: `turn_context`, payload: { model: `gpt-6.3-astra` } }, total( `2026-12-23T10:00:00Z`, 100 ), total( `2026-12-23T10:00:05Z`, 100 ) ]
         put( `${ codex }/rollout-a-root.jsonl`, [ ...parent, total( `2026-12-23T10:01:00Z`, 130 ) ] )
         // A fork repeats its parent's records before its own
-        put( `${ codex }/rollout-b-kid.jsonl`, [ { type: `session_meta`, payload: { id: `kid`, source: { subagent: { thread_spawn: { parent_thread_id: `root` } } } } }, ...parent, total( `2026-12-23T10:02:00Z`, 107 ) ] )
+        put( `${ codex }/rollout-b-kid.jsonl`, [ { type: `session_meta`, timestamp: `2026-12-23T10:01:30Z`, payload: { id: `kid`, source: { subagent: { thread_spawn: { parent_thread_id: `root` } } } } }, ...parent, total( `2026-12-23T10:02:00Z`, 107 ) ] )
 
         expect( named( await collect() ) ).toEqual( [ [ `gpt-6.3-astra`, `app`, `Admin`, 137 ] ] )
         put( `${ codex }/rollout-a-root.jsonl`, [ total( `2026-12-23T10:03:00Z`, 150 ) ] )
@@ -187,16 +187,18 @@ describe( `usage statistics`, () => {
         db.run( `CREATE TABLE session (id TEXT, parent_id TEXT)` )
         db.run( `CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)` )
         db.run( `INSERT INTO session VALUES ('ses_1', NULL), ('ses_2', 'ses_1')` )
-        const message = ( id, session, output, completed ) => db.run( `INSERT INTO message VALUES (?, ?, ?, ?)`, [ id, session, at, JSON.stringify( { role: `assistant`, modelID: `free`, time: { completed }, tokens: { output, reasoning: 2 } } ) ] )
+        const message = ( id, session, output, completed, created = at ) => db.run( `INSERT INTO message VALUES (?, ?, ?, ?)`, [ id, session, created, JSON.stringify( { role: `assistant`, modelID: `free`, time: { completed }, tokens: { output, reasoning: 2 } } ) ] )
         message( `a`, `ses_2`, 8, 1 )
+        // A fork's copy: new id, same times
+        message( `a-copy`, `ses_1`, 8, 1 )
         message( `b`, `ses_1`, 1, undefined )
         // A reply that never finishes must not hold up the ones after it
-        message( `c`, `ses_1`, 3, 1 )
+        message( `c`, `ses_1`, 3, 2, at + 1 )
         put( `volumes/agy/brain/conv/.system_generated/logs/transcript_full.jsonl`, [ { source: `MODEL`, type: `PLANNER_RESPONSE`, step_index: 4, created_at: `2026-12-23T10:00:00Z`, output_tokens: 50 } ] )
 
         expect( named( await collect() ).sort( ( a, b ) => a[3] - b[3] ) ).toEqual( [ [ `free`, `app`, `Admin`, 15 ], [ `gemini`, `other`, `Admin`, 50 ] ] )
 
-        db.run( `UPDATE message SET data = ? WHERE id = 'b'`, [ JSON.stringify( { role: `assistant`, modelID: `free`, time: { completed: 1 }, tokens: { output: 30 } } ) ] )
+        db.run( `UPDATE message SET data = ? WHERE id = 'b'`, [ JSON.stringify( { role: `assistant`, modelID: `free`, time: { completed: 3 }, tokens: { output: 30 } } ) ] )
         db.close()
         utimesSync( join( archive, `volumes/oc/opencode.db` ), 5, 5 )
         expect( named( await collect() ).find( row => row[0] === `free` )[3] ).toBe( 45 )

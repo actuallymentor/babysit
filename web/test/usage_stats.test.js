@@ -122,11 +122,22 @@ test( `a colleague gets only their own usage and threads, names included`, () =>
         status: `ok`, models: [ `opus`, `astra` ], repos: [ `secret`, `app` ], people: [ { id: `admin`, name: `Admin` }, { id: ada.user, name: `Ada` } ],
         rows: [ [ 1, 0, 0, 0, 500 ], [ 1, 1, 1, 1, 20 ], [ 2, 1, -1, 1, 3 ], [ 2, 0, 0, -1, 9 ] ],
     }
-    assert.deepEqual( scope_host_document( `usage_stats`, document, ada ), {
+    // `later` stands for any field added after this was written
+    assert.deepEqual( JSON.parse( JSON.stringify( scope_host_document( `usage_stats`, { ...document, later: `secret` }, ada ) ) ), {
         status: `ok`, models: [ `astra` ], repos: [ `app` ], people: [ { id: ada.user, name: `Ada` } ], rows: [ [ 1, 0, 0, 0, 20 ], [ 2, 0, -1, 0, 3 ] ],
     } )
 
     const threads = [ { thread_id: `t1`, owner: `admin` }, { thread_id: `t2`, owner: ada.user }, { thread_id: `t3` } ]
     assert.deepEqual( scope_host_document( `recent_threads`, { threads }, ada ).threads.map( ( { thread_id } ) => thread_id ), [ `t2` ] )
 
+} )
+
+test( `a folded Other has its own slot, however few repos are named`, () => {
+    const now = Date.parse( `2026-12-23T12:00:00Z` )
+    const hour = Math.floor( now / 3_600_000 )
+    const stats = normalize_usage_stats( { status: `ok`, models: [ `opus` ], repos: [ `Other`, `app` ], people: [ { id: `admin`, name: `Admin` } ], rows: [ [ hour, 0, 0, 0, 50 ], [ hour, 0, 1, 0, 7 ], [ hour, 0, -1, 0, 3 ] ] } )
+    const { series, ranking, days } = summarize_usage( stats, { days: 7, dimension: `repo`, now } )
+    assert.deepEqual( series.map( ( { name } ) => name ), [ `app`, `Other`, `Unlinked` ] )
+    assert.deepEqual( days.at( -1 ).values, [ 7, 50, 3 ] )
+    assert.deepEqual( ranking.map( ( { id, total } ) => [ id, total ] ), [ [ `other`, 50 ], [ `1`, 7 ], [ `unlinked`, 3 ] ] )
 } )

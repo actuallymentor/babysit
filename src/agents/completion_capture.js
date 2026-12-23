@@ -279,7 +279,8 @@ def note_launch(payload):
                 return
             os.write(descriptor, line.encode())
             # Weeks of launches; usage statistics read the older half once and keep the links
-            if info.st_size > 4_000_000:
+            # (the same file still: a parallel session may just have moved it)
+            if info.st_size > 4_000_000 and os.stat(log).st_ino == info.st_ino:
                 os.replace(log, str(log) + '.old')
         finally:
             os.close(descriptor)
