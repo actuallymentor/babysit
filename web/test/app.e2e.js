@@ -2796,8 +2796,8 @@ try {
     await step( `sections: an older dispatcher (no sections feature) keeps section defaults, Threads keeps its view`, async () => {
         await go( page, `/` )
         fixture.set_fleet( { host_features: [ `prompts` ] } )
-        await page.waitForFunction( () => !document.querySelector( `button[aria-label="Group Loops by repo"]` ) )
-        assert.equal( await page.$( `button[aria-label="Group Archive by repo"]` ), null )
+        // Each section re-renders by itself: wait for both, not one and then look
+        await page.waitForFunction( () => !document.querySelector( `button[aria-label="Group Loops by repo"], button[aria-label="Group Archive by repo"]` ) )
         // Threads writes `view`, which every host takes; Select stays in every View menu
         await page.waitForSelector( `button[aria-label="Group Threads by repo"]` )
         await page.$eval( `button[aria-label="Loops view options"]`, button => button.click() )

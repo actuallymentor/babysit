@@ -243,6 +243,17 @@ describe( `usage statistics`, () => {
         launch( `b3`, `conv`, { agent: `antigravity`, transcripts: [ `volumes/agy-app` ] } )
         put( `volumes/agy-app/brain/conv/.system_generated/logs/transcript_full.jsonl`, [ { type: `PLANNER_RESPONSE`, source: `MODEL`, step_index: 1, created_at: at, model: `gemini-4-hydrogen-tiered-xhigh`, input_tokens: 10_000, cache_read_tokens: 100_000, output_tokens: 1_000 } ] )
 
+        // OpenCode: input, reads and writes apart, thinking beside the output; a fork's copy is free
+        const place = `sandbox/b4/opencode`
+        launch( `b4`, `ses_1`, { agent: `opencode`, transcripts: [ place ] } )
+        mkdirSync( join( archive, place ), { recursive: true } )
+        const db = new Database( join( archive, place, `opencode.db` ) )
+        db.run( `CREATE TABLE session (id TEXT, parent_id TEXT)` )
+        db.run( `CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)` )
+        const data = JSON.stringify( { role: `assistant`, modelID: `gpt-6.1-terra`, time: { completed: 5 }, tokens: { input: 10_000, output: 1_000, reasoning: 1_000, cache: { read: 100_000, write: 10_000 } } } )
+        for( const id of [ `a`, `a-copy` ] ) db.run( `INSERT INTO message VALUES (?, ?, ?, ?)`, [ id, `ses_1`, Date.parse( at ), data ] )
+        db.close()
+
         const { models, rows, prices_at } = await collect()
         const cost = Object.fromEntries( rows.map( ( [ , model, , , , dollars ] ) => [ models[ model ], dollars ] ) )
         expect( prices_at ).toMatch( /^\d{4}-\d\d-\d\d$/ )
@@ -256,6 +267,8 @@ describe( `usage statistics`, () => {
             // 100K fresh, 100K cached, 1K out; then a 300K prompt: 10K fresh, 290K cached, 2K out at the long price
             'gpt-6.2-sol': 0.22 + 0.128,
             'gemini-4-hydrogen-tiered-xhigh': 0.03,
+            // 0.01 + 0.005 + 0.0125 + 0.01
+            'gpt-6.1-terra': 0.0375,
         } )
 
     } )

@@ -33,3 +33,4 @@
 - Input means different things: Codex `input_tokens` includes cached, Antigravity's excludes it (checked on 6,378 real replies), Claude lists input, reads and writes apart
 - Checked: Claude cost on real transcripts equals an independent calculation to the cent, per model
 - Index VERSION 1 → 2 migrates in place (columns added, files read again): dropping it would lose sandbox work already moved to a remote archive. Do the same next time
+- Council on the cost estimate: 7.3 → 7.4 → 7.4 → 7.3 (4 rounds, the maximum); no leak found. OpenCode multi-step undercount was claimed, unverified: no OpenCode data on chonki

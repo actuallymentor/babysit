@@ -11,6 +11,9 @@ const TOP = 12
 
 const DAY = new Intl.DateTimeFormat( undefined, { day: `numeric`, month: `short` } )
 
+// A day with only unpriced work has no known sum
+const sum_of = ( { total, unknown } ) => total || !unknown ? total : null
+
 // One column: parts stacked with a hairline gap, only the top one rounded
 const column_paths = ( values, y, x, width ) => {
     let sum = 0
@@ -56,7 +59,7 @@ export function DailyUsage( { days, series, text } ) {
                 { days.map( ( day, index ) => {
                     const left = LEFT + index * step
                     const label = DAY.format( day.at )
-                    const rows = [ [ null, `Total`, text.format( day.total ) ], ...day.values.map( ( value, slot ) => [ series_color( series[ slot ].id ), series[ slot ].name, text.format( value ) ] ).filter( ( _, slot ) => day.values[ slot ] ) ]
+                    const rows = [ [ null, `Total`, text.format( sum_of( day ) ) ], ...day.values.map( ( value, slot ) => [ series_color( series[ slot ].id ), series[ slot ].name, text.format( value ) ] ).filter( ( _, slot ) => day.values[ slot ] ) ]
                     return <g key={ day.key }>
                         { column_paths( day.values, y, left + ( step - bar ) / 2, bar ).map( path => <path d={ path.d } fill={ series_color( series[ path.index ].id ) } key={ path.index } /> ) }
                         { index % every === 0 && left + 40 < width && <text x={ left + ( step - bar ) / 2 } y={ HEIGHT - 6 }>{ label }</text> }
@@ -65,7 +68,7 @@ export function DailyUsage( { days, series, text } ) {
                 } ) }
             </ChartSvg> }
         </div>
-        <ChartTable head={ [ `Day`, `Total`, ...series.map( ( { name } ) => name ) ] } rows={ days.map( day => [ DAY.format( day.at ), ...[ day.total, ...day.values ].map( text.format ) ] ) } />
+        <ChartTable head={ [ `Day`, `Total`, ...series.map( ( { name } ) => name ) ] } rows={ days.map( day => [ DAY.format( day.at ), ...[ sum_of( day ), ...day.values ].map( text.format ) ] ) } />
         <ChartTip tip={ tip } />
     </div>
 

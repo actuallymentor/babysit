@@ -163,12 +163,17 @@ test( `cost adds up dollars, names models without a price and never counts them 
     // The biggest spender leads the cost chart, whoever writes most
     const tokens = summarize_usage( stats, { days: 7, dimension: `model`, now } )
     assert.deepEqual( [ cost, tokens ].map( ( { series } ) => series.map( ( { name } ) => name ) ), [ [ stats.names.model[ 0 ] ], [ stats.names.model[ 1 ], stats.names.model[ 0 ] ] ] )
+    // An hour with only unpriced work is unknown, not $0
+    assert.deepEqual( [ cost.hours.flat().filter( value => value === null ).length, dollar_count( null ) ], [ 0, `–` ] )
     // Asked, never answered, no price: still named
     assert.deepEqual( summarize_usage( normalize_usage_stats( { prices_at: `2026-12-23`, models: [ `mystery-1` ], rows: [ [ hour, 0, -1, -1, 0, null ] ] } ), { days: 7, dimension: `model`, now } ).unpriced, [ stats.names.model[ 1 ] ] )
     assert.deepEqual( cost.days.at( -1 ).values, [ 2.5 ] )
     assert.equal( tokens.total, 1050 )
     // Only unpriced work: unknown, not $0
     const unknown = summarize_usage( { ...stats, rows: stats.rows.filter( row => row[ 5 ] === null ) }, { days: 7, dimension: `model`, measure: `cost`, now } )
+    assert.deepEqual( [ unknown.hours.flat().filter( value => value === null ).length, unknown.days.at( -1 ).unknown ], [ 1, true ] )
+    // Unanswered work costs, but writes nothing to rank
+    assert.deepEqual( summarize_usage( { ...stats, rows: [ ...stats.rows, [ hour, 0, -1, 0, 0, 3 ] ] }, { days: 7, dimension: `repo`, now } ).ranking.map( ( { name } ) => name ), [ `app` ] )
     assert.deepEqual( [ unknown.tokens, unknown.cost, unknown.total ], [ 900, null, 0 ] )
     // An older host sends no prices
     assert.equal( normalize_usage_stats( { rows: [] } ).prices_at, null )

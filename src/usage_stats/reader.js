@@ -125,6 +125,7 @@ def add(ident, source, at, model, output, input=0, cached=0, stored=0, stored_lo
     db.execute('''INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET output = MAX(output, excluded.output), input = MAX(input, excluded.input), cached = MAX(cached, excluded.cached),
             stored = MAX(stored, excluded.stored), stored_long = MAX(stored_long, excluded.stored_long), fast = MAX(fast, excluded.fast),
+            model = CASE model WHEN 'unknown' THEN excluded.model ELSE model END,
             source = CASE WHEN started(excluded.source) < started(source) THEN excluded.source ELSE source END''', (ident, source, second, str(model or 'unknown')[:80], *tokens, count(fast)))
 
 
@@ -221,7 +222,10 @@ def codex(file, base, source_of, offset, carry):
             else: step = [0] * 4 if carry.get('fork') else total
             # Codex counts cached and stored tokens as input too
             output, input, cached, stored = step
-            add('codex:%s:%s:%d' % (carry.get('session', file.stem), record.get('timestamp'), total[0]), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), output, input - cached - stored, cached, stored)
+            # Unanswered requests share an output total: their input tells them apart
+            ident = 'codex:%s:%s:%d' % (carry.get('session', file.stem), record.get('timestamp'), total[0])
+            if not output: ident += ':%d' % total[1]
+            add(ident, source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), output, input - cached - stored, cached, stored)
     return each(file, offset, (b'"session_meta"', b'"turn_context"', b'"token_count"'), take), carry
 
 
@@ -229,7 +233,7 @@ def antigravity(file, base, source_of, offset, carry):
     # brain/<conversation>/.system_generated/logs/transcript_full.jsonl
     session = file.parts[-4]
     def take(record, at):
-        if record.get('source') != 'MODEL': return
+        if record.get('source') != 'MODEL' or record.get('type') != 'PLANNER_RESPONSE': return
         add('antigravity:%s:%s' % (session, record.get('step_index', at)), source_of(session), record.get('created_at'), record.get('model') or 'gemini', record.get('output_tokens'),
             record.get('input_tokens'), record.get('cache_read_tokens'))
     return each(file, offset, (b'"PLANNER_RESPONSE"',), take), carry
@@ -345,7 +349,7 @@ def thread_of(source):
         source = parent
 
 # Agents add effort and dates to a name: gemini-4-neon-high, claude-haiku-4-5-20251001
-DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max|-preview|\\[1m\\])+$')
+DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max|-preview|-customtools|\\[1m\\])+$')
 def price_of(model):
     name = model.rsplit('/', 1)[-1]
     # OpenRouter writes claude-opus-4.6

@@ -96,7 +96,7 @@ function Charts( { stats, days, dimension, measure } ) {
     return <>
         <Totals>
             <p><strong>{ token_count( usage.tokens ) }</strong>tokens written in the last { days } days</p>
-            { stats.prices_at && <p><strong>{ usage.cost === null ? `–` : dollar_count( usage.cost ) }</strong>estimated API cost</p> }
+            { stats.prices_at && <p><strong>{ dollar_count( usage.cost ) }</strong>estimated API cost</p> }
             { stats.prices_at && <small>
                 What the same work would cost per token on each provider&apos;s API, input and cache included, at list prices of { DATE.format( stats.prices_at ) }. Not what your subscriptions cost.
                 { usage.unpriced.length > 0 && ` No known price, so left out: ${ usage.unpriced.join( `, ` ) }.` }

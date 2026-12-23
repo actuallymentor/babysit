@@ -67,7 +67,7 @@ export const normalize_usage_stats = raw => {
         counted_from: Number.isInteger( raw.counted_from ) ? raw.counted_from * HOUR_MS : null,
         rows: list( raw.rows ).filter( row => Array.isArray( row )
             && Number.isInteger( row[ 0 ] ) && known( row[ 1 ], names.model ) && known( row[ 2 ], names.repo, true ) && known( row[ 3 ], names.person, true )
-            && row[ 4 ] >= 0 && ( row[ 4 ] > 0 || row[ 5 ] > 0 || row[ 5 ] === null ) ),
+            && Number.isFinite( row[ 4 ] ) && row[ 4 ] >= 0 && ( row[ 4 ] > 0 || row[ 5 ] > 0 || row[ 5 ] === null ) ),
     }
 
 }
@@ -99,7 +99,8 @@ const build_series = ( stats, dimension, measure ) => {
     const totals = new Map()
     for( const row of stats.rows ) {
         const name = names[ row[ column ] ] ?? null
-        totals.set( name, ( totals.get( name ) || 0 ) + ( measure === `cost` ? row[ 5 ] || 0 : row[ 4 ] ) )
+        const value = measure === `cost` ? row[ 5 ] : row[ 4 ]
+        if( value ) totals.set( name, ( totals.get( name ) || 0 ) + value )
     }
 
     const unlinked = totals.delete( null )
@@ -128,9 +129,9 @@ const build_series = ( stats, dimension, measure ) => {
  * @param {number} [options.now=Date.now()] - Clock
  * @returns {{ tokens: number, cost: number|null, unpriced: string[], total: number, series: Object[], days: Object[], ranking: Object[], hours: number[][] }}
  *   tokens, cost: both sums of the range; unpriced: models left out of cost;
- *   days: `{ key, at, total, values }` with values in series order;
+ *   days: `{ key, at, total, values, unknown }` with values in series order, unknown = has work without a price;
  *   ranking: every name of the range, biggest first, `{ name, id, total, share, trend }`;
- *   hours: 7 weekdays (Monday first) × 24 local hours
+ *   hours: 7 weekdays (Monday first) × 24 local hours, null = only work without a price
  */
 export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, now = Date.now() } ) => {
 
@@ -139,12 +140,13 @@ export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, n
     const names_of_model = stats.names.model
     const column = COLUMN[ dimension ]
 
-    const range = last_days( days, now ).map( day => ( { ...day, total: 0, values: series.map( () => 0 ) } ) )
+    const range = last_days( days, now ).map( day => ( { ...day, total: 0, unknown: false, values: series.map( () => 0 ) } ) )
     const by_day = new Map( range.map( day => [ day.key, day ] ) )
     // The trend line always covers 30 days, whatever the range
     const trend_index = new Map( last_days( 30, now ).map( ( day, index ) => [ day.key, index ] ) )
 
     const hours = WEEKDAYS.map( () => Array( 24 ).fill( 0 ) )
+    const unknown_hours = WEEKDAYS.map( () => [] )
     const totals = new Map()
     const trends = new Map()
     const unpriced = new Set()
@@ -167,7 +169,12 @@ export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, n
             else unpriced.add( names_of_model[ model ] )
         }
         // No price is not free: such work stays out of the cost charts
-        if( measure === `cost` && !priced ) continue
+        if( measure === `cost` && !priced ) {
+            if( day ) day.unknown = unknown_hours[ ( date.getDay() + 6 ) % 7 ][ date.getHours() ] = true
+            continue
+        }
+        // Asked but never answered: costs money, writes nothing
+        if( !value ) continue
 
         if( trend_index.has( key ) ) {
             if( !trends.has( name ) ) trends.set( name, Array( 30 ).fill( 0 ) )
@@ -192,7 +199,12 @@ export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, n
         .sort( ( a, b ) => ( a[ 0 ] === null ) - ( b[ 0 ] === null ) || b[ 1 ] - a[ 1 ] || a[ 0 ].localeCompare( b[ 0 ] ) )
         .map( ( [ name, value ] ) => ( { name: name ?? `Unlinked`, id: series[ slot_of( name ) ].id, total: value, share: total ? value / total : 0, trend: trends.get( name ) || Array( 30 ).fill( 0 ) } ) )
 
-    return { ...both, unpriced: [ ...unpriced ].sort(), total, series: series.filter( ( _, slot ) => shown[ slot ] ), days: range, ranking, hours }
+    return {
+        ...both, unpriced: [ ...unpriced ].sort(), total, ranking,
+        series: series.filter( ( _, slot ) => shown[ slot ] ),
+        days: range,
+        hours: hours.map( ( row, day ) => row.map( ( value, hour ) => !value && unknown_hours[ day ][ hour ] ? null : value ) ),
+    }
 
 }
 
@@ -216,8 +228,9 @@ export const token_count = value => {
     return value >= 1e3 ? short( 1e3, `K` ) : String( Math.round( value ) )
 }
 
-/** Dollars in few characters: `<$0.01`, `$4.20`, `$310`, `$12.4K`. */
+/** Dollars in few characters: `<$0.01`, `$4.20`, `$310`, `$12K`; null (no known price) is `–`. */
 export const dollar_count = value => {
+    if( value === null ) return `–`
     if( value > 0 && value < 0.01 ) return `<$0.01`
     if( value >= 9_999.5 ) return `$${ token_count( value ) }`
     if( value >= 99.95 ) return `$${ Math.round( value ).toLocaleString( `en-US` ) }`
