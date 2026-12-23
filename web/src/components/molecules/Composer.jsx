@@ -77,7 +77,7 @@ const Split = styled.div`
     > div > button:disabled { border-left-color: transparent; }
 `
 
-// Saved prompt quicksend: an outline pill, the ▾ lists the others
+// Saved prompt quicksend: an outline pill, the ▾ picks which prompt it holds
 const Quick = styled.div`
     display: inline-flex;
     min-width: 0;
@@ -134,7 +134,7 @@ const QueueMenu = styled.fieldset`
  * this browser. In answer mode it responds to an ask: delivered on idle by default.
  * ↑/↓ walk the thread's sent messages like a shell (see modules/history.js).
  * Typing / first lists the thread's skills; a pick fills in the call, never sends.
- * The ⚡ pill quicksends the last used saved prompt; its ▾ picks another or edits them.
+ * The ⚡ pill quicksends the saved prompt it shows; its ▾ puts another on the pill (never sends) or edits them.
  * @param {Object} props
  * @param {Object|null} props.session - Live session, null for a closed thread
  * @param {string} props.thread_id - Thread (draft key, dormant queue target)
@@ -393,9 +393,12 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         }
     }
 
-    // The default carries a ✓; the body's first line shows only when the name doesn't say it
+    // A pick only loads the pill; pressing the pill sends. Always written, as in quick_send
+    const pick_prompt = prompt => patch_prefs( { last_prompt: prompt.id } )
+
+    // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it
     const prompt_options = [
-        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: prompt === current_prompt ? Check : Zap, run: () => quick_send( prompt ), group: `Send` } ) ),
+        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: prompt === current_prompt ? Check : Zap, run: () => pick_prompt( prompt ) } ) ),
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
     ]
 

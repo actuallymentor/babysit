@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.65.1 — 2026-12-23
+
+Picking a saved prompt no longer sends it. Web 0.90.1.
+
+### Changed
+- Web: in a thread, choosing a saved prompt from the ▾ puts it on the ⚡ button; pressing the button sends it. Before, choosing one sent it right away
+
 ## 2.65.0 — 2026-12-23
 
 Public links can sit behind a password. Web 0.90.0.
