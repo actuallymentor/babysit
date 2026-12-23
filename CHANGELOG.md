@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.65.0 — 2026-12-23
+
+Public links can sit behind a password. Web 0.90.0.
+
+### Added
+- Web: **Make public** has a Password switch (off by default, remembers your last choice). It suggests one like `maple-river-stone-42`, which you can edit; link and password are shown together once, with *Copy link + password*. Visitors get a small password page that says nothing about what is behind it, then see the page, site or file for 12 hours or until the link expires. Anyone logged in to Babysit skips it
+- Web: *Set new password* / *Add password* on a live link, in its dialog and in Settings → Public links. The link stays the same; everyone who opened it before needs the new password
+- `babysit share <n|id> --password` and `babysit share password <n|id>` do the same from the terminal
+- Only a salted hash is stored, on the host. Wrong passwords are limited to 8 a minute per visitor and 30 a minute per link. Needs host and web on 2.65: an older companion answers a protected link with "not found", never with the page
+
+
 ## 2.64.2 — 2026-12-22
 
 YOLO no longer depends on how Claude draws its permission dialogs.

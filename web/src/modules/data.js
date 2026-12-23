@@ -366,6 +366,8 @@ export const normalize_artifacts = raw => ( {
         version: text( link.version ),
         created_at: time( link.created_at ),
         expires_at: time( link.expires_at ),
+        // Behind a password (the companion keeps its hash to itself)
+        locked: link.locked === true,
     } ) ),
 } )
 

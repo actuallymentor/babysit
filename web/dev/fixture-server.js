@@ -665,7 +665,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords` ],
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -1200,9 +1200,9 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 state.public = state.public.filter( link => link.artifact_id !== artifact.id )
                 const { id, thread_id, title, kind, entry, files, bytes, version } = artifact
                 const expires = new Date( Date.now() + PUBLIC_EXPIRY_MS[ body.expiry ] ).toISOString()
-                state.public.unshift( { public_id: randomBytes( 16 ).toString( `hex` ), artifact_id: id, thread_id, title, kind, entry, files, bytes, version, created_at: new Date().toISOString(), expires_at: expires } )
+                state.public.unshift( { public_id: randomBytes( 16 ).toString( `hex` ), artifact_id: id, thread_id, title, kind, entry, files, bytes, version, created_at: new Date().toISOString(), expires_at: expires, ...body.password && { locked: true } } )
                 add_entry( thread_id, `event`, `Made "${ title }" public until ${ expires.slice( 0, 10 ) }`, { type: `share` } )
-                return { message: `${ title } is public`, host: [ `artifacts` ], threads: [ thread_id ] }
+                return { message: `${ title } is public`, ref: { artifact_id: id, public_id: state.public[ 0 ].public_id }, host: [ `artifacts` ], threads: [ thread_id ] }
             }
 
             throw failure( 400, `Unsupported artifact operation` )
@@ -1212,6 +1212,11 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const link = state.public.find( ( { public_id } ) => public_id === body.public_id ) || ( () => {
                 throw failure( 404, `Public link not found` )
             } )()
+            if( body.op === `protect` ) {
+                if( !body.password ) throw failure( 400, `Invalid link password` )
+                link.locked = true
+                return { message: `Password set`, ref: { public_id: link.public_id }, host: [ `artifacts` ], threads: [ link.thread_id ] }
+            }
             state.public = state.public.filter( other => other !== link )
             add_entry( link.thread_id, `event`, `Revoked public link for "${ link.title }"`, { type: `share` } )
             return { message: `Revoked the public link`, host: [ `artifacts` ], threads: [ link.thread_id ] }

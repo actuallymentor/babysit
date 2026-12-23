@@ -306,12 +306,19 @@ export const create_dispatcher = ( {
         return { message: `Link revoked`, ref: { public_id: removed.public_id } }
     }
 
+    const protect_public = request => {
+        const link = sharing.protect( request )
+        return { message: `Password set`, ref: { public_id: link.public_id } }
+    }
+
     // The web should not wait a publish pass for what it just asked
-    const then_publish = async outcome => {
+    // `must`: the outcome is only true once published (a new password)
+    const then_publish = async ( outcome, { must = false } = {} ) => {
         try {
             await publish_artifacts()
         } catch ( error ) {
             log.debug( `Artifacts doc not republished: ${ error.message }` )
+            if( must ) refuse( `The new password is saved but not in force yet: the link still opens as before. Try again` )
         }
         return outcome
     }
@@ -689,7 +696,7 @@ export const create_dispatcher = ( {
         }
 
         case `public_link`:
-            return then_publish( revoke_public( request ) )
+            return request.op === `protect` ? then_publish( protect_public( request ), { must: true } ) : then_publish( revoke_public( request ) )
 
             // ── Multi-user kinds ────────────────────────────────────────
 

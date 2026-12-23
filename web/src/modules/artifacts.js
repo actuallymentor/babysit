@@ -71,12 +71,12 @@ export const expires_at = expiry => Date.now() + ( EXPIRY.find( ( [ key ] ) => k
 const report = error => toast( error.message, { error: true } )
 
 /** Copy a link; insecure origins have no clipboard, so say the link instead. */
-export const copy_link = async url => {
+export const copy_link = async ( url, said = `Link copied` ) => {
     try {
         await navigator.clipboard.writeText( url )
-        toast( `Link copied` )
+        toast( said )
     } catch {
-        toast( `Copy this link: ${ url }` )
+        toast( `Copy this: ${ url }` )
     }
 }
 
@@ -121,5 +121,34 @@ export const submit_answers = async ( artifact, state ) => {
     }
 }
 
-/** Publish (or refresh) the frozen public copy of the version on screen. */
-export const publicize = ( artifact, expiry ) => host( `artifact`, { artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry }, `Make ${ artifact.title } public` )
+/**
+ * Publish (or refresh) the frozen public copy of the version on screen.
+ * A password never waits in the offline outbox, which is plain localStorage.
+ */
+export const publicize = ( artifact, expiry, password ) => host( `artifact`, { artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry, ...password && { password } }, `Make ${ artifact.title } public`, { queue: !password } )
+
+/** Put a live link behind a (new) password; whoever opened it before needs this one. */
+export const protect_link = ( link, password ) => host( `public_link`, { public_id: link.public_id, op: `protect`, password }, `Set password`, { queue: false } )
+
+// ── Link passwords ──────────────────────────────────────────────────
+
+/** Whether this host puts public links behind passwords (2.65). */
+export const passwords_on = fleet => Boolean( fleet?.host_features?.includes( `public_passwords` ) )
+
+/** The link and its password in one paste, for a chat or an email. */
+export const link_with_password = ( public_id, password ) => `${ public_url( public_id ) }\nPassword: ${ password }`
+
+// Make public starts with the switch as you last left it, on this device
+const WANTS_PASSWORD_KEY = `babysit-link-password`
+export const wants_password = () => {
+    try {
+        return localStorage.getItem( WANTS_PASSWORD_KEY ) === `1`
+    } catch {
+        return false
+    }
+}
+export const remember_wants_password = on => {
+    try {
+        localStorage.setItem( WANTS_PASSWORD_KEY, on ? `1` : `0` )
+    } catch { /* private mode: off next time */ }
+}

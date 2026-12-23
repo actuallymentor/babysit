@@ -1,5 +1,6 @@
 import { createInterface } from 'readline/promises'
 
+import { make_password } from '../artifacts/link_password.js'
 import { create_sharing, date_text, secret_looking, ShareRefused } from '../artifacts/share.js'
 import { read_artifact_index } from '../artifacts/store.js'
 import { public_origin } from '../control/artifact.js'
@@ -8,13 +9,15 @@ import { load_session } from '../sessions/store.js'
 import { read_thread_meta } from '../threads/journal.js'
 import { ARTIFACTS_DIR, THREADS_DIR } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
+import { make_lock } from '../web_bridge/link_lock.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 
 export { SHARE_USAGE, parse_share_args } from './share_args.js'
 
 /*
  * babysit share                              artifacts, newest first, then every live public link
- * babysit share <n|id> [--for 7d]            make one public (frozen copy of today's version)
+ * babysit share <n|id> [--for 7d] [--password]  make one public (frozen copy of today's version)
+ * babysit share password <n|id>              put its live public link behind a new password
  * babysit share revoke <n|id>                take its public link down
  *
  * Host only, for the person: refused inside a managed session, and every
@@ -102,6 +105,7 @@ export const cmd_share = async ( cmd, {
     load = load_session,
     input = process.stdin,
     output = process.stdout,
+    in_force_ms = 10_000,
 } = {} ) => {
 
     const say = line => output.write( `${ line }\n` )
@@ -119,6 +123,19 @@ export const cmd_share = async ( cmd, {
     }
 
     const origin = public_origin( env, bridge_dir ) || ``
+    // Shown here and nowhere else: only its hash is stored
+    const say_password = password => say( `  Password: ${ password }\n  Shown once. Forgot it? babysit share password sets a new one.` )
+
+    // The dispatcher ships changes to the web; until it has, the link opens as before
+    const wait_in_force = async ( { public_id }, lock ) => {
+        const deadline = Date.now() + in_force_ms
+        while( !sharing.in_force( public_id, lock ) ) {
+            if( Date.now() >= deadline ) return false
+            await new Promise( resolve => setTimeout( resolve, 250 ) )
+        }
+        return true
+    }
+
     const url = link => `${ origin }/p/${ link.public_id }/`
     const index = read_artifact_index( { root: artifacts_root } )
     const artifacts = newest_first( index.artifacts )
@@ -152,7 +169,7 @@ export const cmd_share = async ( cmd, {
                 say( `\nPublic links (${ live.length }):` )
                 live.forEach( link => {
                     const gone = artifacts.some( artifact => artifact.id === link.artifact_id ) ? `` : ` (artifact since replaced or deleted)`
-                    say( `  ● ${ plain( link.title ) }${ gone }  ${ short( link.public_id ) } · until ${ date_text( link.expires_at ) }` )
+                    say( `  ● ${ plain( link.title ) }${ gone }  ${ short( link.public_id ) } · ${ link.lock ? `password · ` : `` }until ${ date_text( link.expires_at ) }` )
                     say( `    ${ url( link ) }` )
                 } )
                 if( !origin ) say( `\nLinks are relative: set BABYSIT_WEB_PUBLIC_ORIGIN, or keep Babysit Web running so it announces its address.` )
@@ -161,7 +178,7 @@ export const cmd_share = async ( cmd, {
 
         }
 
-        const { artifact, link } = resolve_share_target( cmd.selector, { artifacts, public: live }, { links_only: cmd.action === `revoke` } )
+        const { artifact, link } = resolve_share_target( cmd.selector, { artifacts, public: live }, { links_only: cmd.action !== `publicize` } )
 
         if( cmd.action === `revoke` ) {
             if( !link ) throw new ShareRefused( `"${ plain( artifact.title ) }" has no public link` )
@@ -176,12 +193,37 @@ export const cmd_share = async ( cmd, {
             return 0
         }
 
+        if( cmd.action === `password` ) {
+            if( !link ) throw new ShareRefused( `"${ plain( artifact.title ) }" has no public link; share it with --password` )
+            say( `Set a new password on the public link for "${ plain( link.title ) }"  ${ short( link.public_id ) }` )
+            say( `  ${ url( link ) }` )
+            say( `  Everyone who has opened it needs the new password, except people logged in to Babysit Web.` )
+            if( !await confirm( `Set a new password? [y/N] `, { input, output } ) ) {
+                say( `Nothing changed.` )
+                return 1
+            }
+            const password = make_password()
+            const lock = await make_lock( password )
+            sharing.protect( { public_id: link.public_id, lock, via: `cli` } )
+            say_password( password )
+            if( await wait_in_force( link, lock ) ) {
+                say( `In force now.` )
+                return 0
+            }
+            say( `⚠ NOT in force yet: the link may still open as before. Babysit Web's dispatcher has not picked it up; is it running? (babysit web)` )
+            return 1
+        }
+
         if( !artifact ) throw new ShareRefused( `That public link's artifact was replaced or deleted; share the current one instead` )
 
         // Already public and current: re-sharing would only change the URL
         if( link && link.version === artifact.version ) {
             say( `"${ plain( artifact.title ) }" is already public until ${ date_text( link.expires_at ) }:` )
             say( `  ${ url( link ) }` )
+            if( cmd.password ) {
+                say( `To put it behind a ${ link.lock ? `new ` : `` }password: babysit share password ${ short( artifact.id ) }` )
+                return 1
+            }
             if( cmd.explicit_expiry ) {
                 say( `To change how long it lasts, revoke it and share again (that gives a new link): babysit share revoke ${ short( artifact.id ) }` )
                 return 1
@@ -199,16 +241,20 @@ export const cmd_share = async ( cmd, {
         say( `  ${ artifact.files.length } ${ artifact.files.length === 1 ? `file` : `files` } · ${ format_bytes( artifact.bytes ) } · link lasts ${ cmd.expiry }` )
         // Full paths, every one, last before the question so they never scroll away
         if( secrets.length ) say( `  ⚠ These names look like secrets:\n${ secrets.map( path => `      ${ plain( path, 1_024 ) }` ).join( `\n` ) }` )
-        say( `  Anyone with the link can view and download this. An AI agent made it; review it first.` )
+        const access = cmd.password ? `Anyone with the link and its password` : link?.lock ? `Anyone with the link and its current password` : `Anyone with the link`
+        say( `  ${ access } can view and download this. An AI agent made it; review it first.` )
 
         if( !await confirm( `Make public? [y/N] `, { input, output } ) ) {
             say( `Nothing shared.` )
             return 1
         }
 
-        const { link: made } = await sharing.publicize( { artifact_id: artifact.id, version: artifact.version, expiry: cmd.expiry, via: `cli` } )
+        const password = cmd.password ? make_password() : null
+        const lock = password ? await make_lock( password ) : undefined
+        const { link: made } = await sharing.publicize( { artifact_id: artifact.id, version: artifact.version, expiry: cmd.expiry, lock, via: `cli` } )
         say( `Public until ${ date_text( made.expires_at ) }; live once the Babysit Web dispatcher's next pass runs (seconds):` )
         say( `  ${ url( made ) }` )
+        if( password ) say_password( password )
         if( !origin ) say( `(relative link: set BABYSIT_WEB_PUBLIC_ORIGIN for a full URL)` )
         return 0
 

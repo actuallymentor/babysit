@@ -503,3 +503,4 @@
 - 2026-12-22: 2.63.1 + 2.64.0 merged (#84, #85), released and deployed to chonki.
 - 2026-12-22: 2.64.1 / web 0.89.1: answer pages submit from their own tab via `/artifact/<id>` (viewer without app chrome) + server redirect of top-level `/a/<id>/`.
 - 2026-12-22: 2.64.2: YOLO stalled in 'Implement serverless inference' because Claude 2.1.353's right-hand diff panel shared every row with the dialog. Fourth layout drift in two weeks, so approval moved to the `PermissionRequest` hook; pane approver kept as fallback behind a column cut. Stuck session unblocked by hand (2 dialogs).
+- 2026-12-23: 2.65.0 / web 0.90.0 built: public links behind a password (PUBLIC_PASSWORDS.md). Plan council R1 6, R2 6.7: links moved to their own list, clean refusal of races, publish order.

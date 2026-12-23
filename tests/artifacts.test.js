@@ -23,6 +23,9 @@ import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
 import { create_publisher } from '../src/web_host/publisher.js'
+import { build_artifacts } from '../src/web_host/publisher.js'
+import { make_lock, opens_lock } from '../src/web_bridge/link_lock.js'
+import { make_password } from '../src/artifacts/link_password.js'
 import { secret_looking } from '../src/artifacts/share.js'
 import { cmd_share, parse_share_args, resolve_share_target } from '../src/cli/share.js'
 
@@ -493,14 +496,14 @@ describe( `dispatcher artifacts`, () => {
         return entry_doc
     }
 
-    const dispatcher_for = world => {
+    const dispatcher_for = ( world, overrides = {} ) => {
         let published = 0
         const dispatcher = create_dispatcher( {
             bridge_dir: world.bridge_dir, host_root: join( dir, `web-host` ),
             threads_root: world.stores.threads.root, asks_root: world.stores.asks.root, artifacts_root: world.stores.artifacts.root,
             now: () => Date.parse( `2026-11-30T12:00:00.000Z` ),
             sessions: () => [], roots: () => [], lock: () => () => {}, initialized: () => true,
-            publish_artifacts: async () => published++,
+            publish_artifacts: async () => published++, ...overrides,
         } )
         return { dispatcher, published: () => published }
     }
@@ -585,7 +588,7 @@ describe( `dispatcher artifacts`, () => {
             return cmd_share( parse_share_args( [ `share`, ...argv ] ), {
                 env: { BABYSIT_WEB_PUBLIC_ORIGIN: `https://babysit.example`, ...env },
                 bridge_dir: world.bridge_dir, artifacts_root: world.stores.artifacts.root, threads_root: world.stores.threads.root,
-                now, input, output, load: () => null,
+                now, input, output, load: () => null, in_force_ms: 600,
             } )
         }
         return { run, text: () => lines.join( `` ) }
@@ -674,6 +677,156 @@ describe( `dispatcher artifacts`, () => {
         expect( readdirSync( world.paths.public ) ).toEqual( [ first.ref.public_id ] )
     } )
 
+    // ── Links behind a password (.notes/PUBLIC_PASSWORDS.md) ────────
+
+    const stored_index = world => JSON.parse( readFileSync( join( world.stores.artifacts.root, `index.json` ), `utf8` ) )
+    const publish_for = world => create_publisher( {
+        bridge_dir: world.bridge_dir, threads_root: world.stores.threads.root, asks_root: world.stores.asks.root, artifacts_root: world.stores.artifacts.root,
+        prefs_path: join( dir, `prefs.json` ), now: () => Date.parse( `2026-11-30T12:00:00.000Z` ), sessions: () => [], live_tmux: async () => new Set(), archive_root: () => null,
+    } )
+    const host_doc = ( world, name ) => JSON.parse( readFileSync( join( world.paths.host, `${ name }.json` ), `utf8` ) )
+
+    it( `a locked link stays out of every list an older dispatcher or companion reads`, async () => {
+        const world = make_world()
+        site( dir )
+        const artifact = await publish( world, join( dir, `site` ) )
+        const { dispatcher } = dispatcher_for( world )
+        const lock = await make_lock( `correct horse battery` )
+        const { ref: { public_id } } = await dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry: `7d`, lock } )
+
+        expect( stored_index( world ).public ).toEqual( [] )
+        expect( stored_index( world ).locked ).toMatchObject( [ { public_id, lock } ] )
+        expect( read_artifact_index( world.stores.artifacts ).public ).toMatchObject( [ { public_id, lock } ] )
+        expect( read_journal( `t1`, world.stores.threads ).at( -1 ).text ).toContain( `public behind a password until` )
+
+        await publish_for( world ).publish_artifacts()
+        expect( JSON.stringify( host_doc( world, `artifacts` ) ) ).not.toContain( public_id )
+        expect( JSON.stringify( host_doc( world, `artifacts` ) ) ).not.toContain( `scrypt1` )
+        expect( host_doc( world, `locked_links` ).links ).toMatchObject( [ { public_id, lock, owner: `admin`, title: artifact.title } ] )
+
+        await dispatcher.handle( { kind: `public_link`, public_id, op: `revoke` } )
+        await publish_for( world ).publish_artifacts()
+        expect( stored_index( world ).locked ).toEqual( [] )
+        expect( host_doc( world, `locked_links` ).links ).toEqual( [] )
+        expect( existsSync( join( world.paths.public, public_id ) ) ).toBe( false )
+    } )
+
+    it( `a broken lock in the index drops the link; it never turns into an open one`, async () => {
+        const world = make_world()
+        const id = `a`.repeat( 32 )
+        const link = { public_id: id, artifact_id: `b`.repeat( 32 ), expires_at: `2099-01-01T00:00:00.000Z` }
+        mkdirSync( world.stores.artifacts.root, { recursive: true } )
+        const path = join( world.stores.artifacts.root, `index.json` )
+        for( const stored of [ { public: [], locked: [ link ] }, { public: [ { ...link, lock: `` } ] }, { public: [], locked: [ { ...link, lock: `scrypt1:x` } ] } ] ) {
+            writeFileSync( path, JSON.stringify( { artifacts: [], ...stored } ) )
+            expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
+            expect( mutate_artifact_index( () => {}, world.stores.artifacts ).public ).toEqual( [] )
+            expect( stored_index( world ).public ).toEqual( [] )
+        }
+        // In both lists: locked
+        const lock = await make_lock( `correct horse battery` )
+        writeFileSync( path, JSON.stringify( { artifacts: [], public: [ link ], locked: [ { ...link, lock } ] } ) )
+        expect( build_artifacts( read_artifact_index( world.stores.artifacts ), () => `live` ) ).toMatchObject( { public: [], locked: [ { public_id: id, lock } ] } )
+    } )
+
+    it( `protect: same link, new lock; the open list lets go first; a failed publish fails the request`, async () => {
+        const world = make_world()
+        site( dir )
+        const artifact = await publish( world, join( dir, `site` ) )
+        const { dispatcher } = dispatcher_for( world )
+        const { ref: { public_id } } = await dispatcher.handle( { kind: `artifact`, artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry: `7d` } )
+
+        const written = []
+        const publisher = create_publisher( {
+            bridge_dir: world.bridge_dir, threads_root: world.stores.threads.root, asks_root: world.stores.asks.root, artifacts_root: world.stores.artifacts.root,
+            prefs_path: join( dir, `prefs.json` ), now: () => Date.parse( `2026-11-30T12:00:00.000Z` ), sessions: () => [], live_tmux: async () => new Set(), archive_root: () => null,
+            publish: ( name, body ) => written.push( [ name, ( body.links || body.public ).map( link => link.public_id ) ] ),
+        } )
+        await publisher.publish_artifacts()
+        const lock = await make_lock( `correct horse battery` )
+        await dispatcher.handle( { kind: `public_link`, public_id, op: `protect`, lock } )
+        await publisher.publish_artifacts()
+        expect( written ).toEqual( [ [ `artifacts`, [ public_id ] ], [ `locked_links`, [] ], [ `artifacts`, [] ], [ `locked_links`, [ public_id ] ] ] )
+        expect( read_journal( `t1`, world.stores.threads ).at( -1 ).text ).toBe( `Set a password on the public link for "${ artifact.title }"` )
+
+        const failing = dispatcher_for( world, { publish_artifacts: async () => {
+            throw new Error( `disk full` )
+        } } ).dispatcher
+        await expect( failing.handle( { kind: `public_link`, public_id, op: `protect`, lock } ) ).rejects.toThrow( /not in force yet/ )
+        await expect( dispatcher.handle( { kind: `public_link`, public_id: `9`.repeat( 32 ), op: `protect`, lock } ) ).rejects.toThrow( /no longer exists/ )
+    } )
+
+    it( `two shares of one version with passwords: the loser hears it, an update keeps the password`, async () => {
+        const world = make_world()
+        site( dir )
+        const artifact = await publish( world, join( dir, `site` ) )
+        const { dispatcher } = dispatcher_for( world )
+        const request = { kind: `artifact`, artifact_id: artifact.id, op: `publicize`, version: artifact.version, expiry: `7d` }
+        const [ one, two ] = await Promise.all( [ make_lock( `correct horse battery` ), make_lock( `another password` ) ] )
+        const settled = await Promise.allSettled( [ dispatcher.handle( { ...request, lock: one } ), dispatcher.handle( { ...request, lock: two } ) ] )
+        expect( settled.map( ( { status } ) => status ).sort() ).toEqual( [ `fulfilled`, `rejected` ] )
+        await expect( dispatcher.handle( request ) ).rejects.toThrow( /just shared this version/ )
+        const [ link ] = read_artifact_index( world.stores.artifacts ).public
+        expect( readdirSync( world.paths.public ) ).toEqual( [ link.public_id ] )
+
+        // An older copy behind a password, replaced without saying anything about one
+        mutate_artifact_index( document => {
+            document.public[0].version = `0`.repeat( 64 )
+        }, world.stores.artifacts )
+        const { ref } = await dispatcher.handle( request )
+        expect( ref.public_id ).not.toBe( link.public_id )
+        expect( read_artifact_index( world.stores.artifacts ).public ).toMatchObject( [ { public_id: ref.public_id, lock: link.lock } ] )
+    } )
+
+    it( `babysit share --password prints it once; share password replaces it and waits until it is in force`, async () => {
+        const world = make_world()
+        site( dir )
+        const artifact = await publish( world, join( dir, `site` ) )
+        const cli = share_world( world )
+        const shown = () => cli.text().match( /Password: (\S+)/ )[ 1 ]
+        const stored = () => read_artifact_index( world.stores.artifacts ).public[0]
+
+        expect( await cli.run( [ `1`, `--password` ], { tty: true, answer: `y` } ) ).toBe( 0 )
+        expect( cli.text() ).toContain( `Anyone with the link and its password can view` )
+        const first = shown()
+        expect( await opens_lock( first, stored().lock ) ).toBe( true )
+        expect( readFileSync( join( world.stores.artifacts.root, `index.json` ), `utf8` ) ).not.toContain( first )
+        expect( JSON.stringify( read_journal( `t1`, world.stores.threads ) ) ).not.toContain( first )
+
+        expect( await cli.run( [] ) ).toBe( 0 )
+        expect( cli.text() ).toContain( `password · until` )
+        expect( cli.text() ).not.toContain( first )
+        expect( await cli.run( [ `1`, `--password` ] ) ).toBe( 1 )
+        expect( cli.text() ).toContain( `babysit share password ${ artifact.id.slice( 0, 8 ) }` )
+
+        // Declined, then no dispatcher around: said out loud, exit 1
+        expect( await cli.run( [ `password`, `1` ], { tty: true, answer: `n` } ) ).toBe( 1 )
+        expect( await opens_lock( first, stored().lock ) ).toBe( true )
+        expect( await cli.run( [ `password`, `1` ], { tty: true, answer: `y` } ) ).toBe( 1 )
+        expect( cli.text() ).toContain( `NOT in force yet` )
+
+        const pass = setInterval( () => publish_for( world ).publish_artifacts(), 50 )
+        try {
+            expect( await cli.run( [ `password`, stored().public_id.slice( 0, 8 ) ], { tty: true, answer: `y` } ) ).toBe( 0 )
+        } finally {
+            clearInterval( pass )
+        }
+        expect( cli.text() ).toContain( `In force now` )
+        expect( await opens_lock( shown(), stored().lock ) ).toBe( true )
+        expect( await opens_lock( first, stored().lock ) ).toBe( false )
+    } )
+
+    it( `the companion and the browser carry the same password code as the host`, () => {
+        const read = path => readFileSync( new URL( `../${ path }`, import.meta.url ), `utf8` )
+        expect( read( `web/server/link_lock.js` ) ).toBe( read( `src/web_bridge/link_lock.js` ) )
+        expect( read( `web/src/modules/link_password.js` ) ).toBe( read( `src/artifacts/link_password.js` ) )
+        const [ , min, max ] = read( `src/artifacts/link_password.js` ).match( /min: (\d+), max: (\d+)/ )
+        expect( read( `src/web_bridge/link_lock.js` ) ).toContain( `{ min: ${ min }, max: ${ max } }` )
+        const made = Array.from( { length: 500 }, make_password )
+        expect( new Set( made ).size ).toBe( 500 )
+        for( const password of made ) expect( password ).toMatch( /^([a-z]+-){3}[1-9]\d$/ )
+    } )
+
     it( `share grammar, selectors, and secret-looking names`, () => {
         expect( parse_share_args( [ `share` ] ) ).toMatchObject( { action: `list`, expiry: `7d`, explicit_expiry: false } )
         expect( parse_share_args( [ `share`, `revoke`, `3` ] ) ).toMatchObject( { action: `revoke`, selector: `3` } )
@@ -682,6 +835,11 @@ describe( `dispatcher artifacts`, () => {
         expect( () => parse_share_args( [ `share`, `1`, `--for`, `1y` ] ) ).toThrow( /--for takes/ )
         expect( () => parse_share_args( [ `share`, `1`, `--for`, `7d`, `--for`, `24h` ] ) ).toThrow( /twice/ )
         expect( () => parse_share_args( [ `share`, `revoke` ] ) ).toThrow( /Usage/ )
+        expect( parse_share_args( [ `share`, `1`, `--password` ] ) ).toMatchObject( { action: `publicize`, password: true } )
+        expect( parse_share_args( [ `share`, `password`, `1` ] ) ).toMatchObject( { action: `password`, selector: `1` } )
+        expect( () => parse_share_args( [ `share`, `password` ] ) ).toThrow( /Usage/ )
+        expect( () => parse_share_args( [ `share`, `1`, `--password=hunter2` ] ) ).toThrow( /takes no value/ )
+        expect( () => parse_share_args( [ `share`, `--password` ] ) ).toThrow( /takes no options/ )
         expect( () => parse_share_args( [ `share`, `--for`, `7d` ] ) ).toThrow( /takes no options/ )
         expect( () => parse_share_args( [ `share`, `revoke`, `1`, `--for`, `7d` ] ) ).toThrow( /no --for/ )
         expect( secret_looking( [ `.env.local`, `.envrc`, `keys/id_ed25519`, `keys/id_ed25519.pub`, `site/index.html`, `server.pem`, `aws/credentials`, `.credentials.json`, `codex/auth.json`, `home/.ssh/config` ].map( path => ( { path } ) ) ) )
