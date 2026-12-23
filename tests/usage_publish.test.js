@@ -31,7 +31,9 @@ it( `lists the newest threads with who started them; a resume does not move one 
         { babysit_id: `mine`, thread_id: `mine`, agent: `claude`, pwd: `/dev/app`, started_at: `2026-12-23T09:00:00.000Z` },
     ] } ).publish_all()
 
-    expect( files.fleet.recent ).toEqual( [
+    // Never in fleet: older web servers would show it to colleagues
+    expect( files.fleet ).not.toHaveProperty( `recent` )
+    expect( files.recent_threads.threads ).toEqual( [
         { thread_id: `hers`, name: null, repo: `other`, agent: `codex`, started_at: `2026-12-23T10:00:00.000Z`, owner: `u_aaaaaaaaaaaa` },
         { thread_id: `mine`, name: `Fix login`, repo: `app`, agent: `claude`, started_at: `2026-12-23T09:00:00.000Z`, owner: `admin` },
     ] )
@@ -42,7 +44,8 @@ it( `counts in the background, one pass at a time, and stops with the dispatcher
 
     const files = {}
     const passes = []
-    const publisher = publisher_with( files, { sessions: () => [], collect_usage: options => new Promise( resolve => passes.push( { options, resolve } ) ) } )
+    let clock = Date.parse( `2026-12-23T12:00:00Z` )
+    const publisher = publisher_with( files, { now: () => clock, sessions: () => [], collect_usage: options => new Promise( ( resolve, reject ) => passes.push( { options, resolve, reject } ) ) } )
 
     // A pass that never ends must not hold up publishing
     await publisher.publish_all()
@@ -56,10 +59,17 @@ it( `counts in the background, one pass at a time, and stops with the dispatcher
     expect( files.usage_stats ).toEqual( { status: `building` } )
     await publisher.publish_all()
     expect( passes ).toHaveLength( 2 )
-    passes[1].resolve( { document: { status: `ok` }, errors: [] } )
+    passes[1].resolve( { document: { status: `ok`, rows: [ 1 ] }, errors: [] } )
     await new Promise( resolve => setTimeout( resolve, 1 ) )
     await publisher.publish_all()
     expect( passes ).toHaveLength( 2 )
+
+    // A failing pass keeps the numbers and says so
+    clock += 11 * 60_000
+    await publisher.publish_all()
+    passes[2].reject( new Error( `no python3` ) )
+    await new Promise( resolve => setTimeout( resolve, 1 ) )
+    expect( files.usage_stats ).toEqual( { status: `error`, rows: [ 1 ] } )
 
     publisher.close()
     expect( passes[0].options.signal.aborted ).toBe( true )

@@ -36,17 +36,25 @@ errors = []
 
 os.umask(0o077)
 VERSION = 1
+# Paths in the index are relative to the archive: another archive needs another index
+ARCHIVE = str(archive.resolve())
 
 
 def open_index():
     store = sqlite3.connect(index, timeout=10)
     if store.execute('PRAGMA user_version').fetchone()[0] not in (0, VERSION): raise sqlite3.DatabaseError('older index')
     if store.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok': raise sqlite3.DatabaseError('damaged index')
+    store.execute('CREATE TABLE IF NOT EXISTS origin (archive TEXT)')
+    origin = store.execute('SELECT archive FROM origin').fetchone()
+    if origin and origin[0] != ARCHIVE: raise sqlite3.DatabaseError('index of another archive')
+    if not origin: store.execute('INSERT INTO origin VALUES (?)', (ARCHIVE,))
     return store
 
 
 # The archive can always rebuild it, so an old or damaged index just goes
 try: db = open_index()
+# Busy or unreadable right now is no damage: this pass fails, the index stays
+except sqlite3.OperationalError: raise
 except sqlite3.DatabaseError:
     for suffix in ('', '-wal', '-shm'): pathlib.Path(index + suffix).unlink(missing_ok=True)
     db = open_index()
@@ -119,21 +127,28 @@ def claude(file, base, source_of, offset, carry):
 
 
 def codex(file, base, source_of, offset, carry):
-    # Totals are cumulative: a reply is the step up from the previous total
+    # Totals are cumulative: a reply is the step up from the previous total. A fork goes
+    # on from its parent's total, so its first step is only what Codex says the reply took
     for offset, record in lines(file, offset, (b'"session_meta"', b'"turn_context"', b'"token_count"')):
         payload = (record or {}).get('payload')
         if not isinstance(payload, dict): continue
         # A fork's rollout repeats its parent's session_meta: the first one names this file
         if record.get('type') == 'session_meta' and 'session' not in carry:
             carry['session'] = str(payload.get('id'))
+            carry['born'] = record.get('timestamp')
             parent = spawned_by(payload.get('source'))
             if parent: db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(carry['session']), source_of(parent)))
         elif record.get('type') == 'turn_context' and payload.get('model'): carry['model'] = payload['model']
         elif payload.get('type') == 'token_count':
-            total = ((payload.get('info') or {}).get('total_token_usage') or {}).get('output_tokens')
+            info = payload.get('info') or {}
+            total = (info.get('total_token_usage') or {}).get('output_tokens')
             if not isinstance(total, int): continue
-            step = total - carry.get('total', 0) if total >= carry.get('total', 0) else total
-            carry['total'] = total
+            before, carry['total'] = carry.get('total'), total
+            # Records copied into a fork are stamped with the second it was made
+            if record.get('timestamp') == carry.get('born'): continue
+            last = (info.get('last_token_usage') or {}).get('output_tokens')
+            if before is not None and total >= before: step = total - before
+            else: step = min(last, total) if isinstance(last, int) else total
             add('codex:%s:%d' % (record.get('timestamp'), total), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), step)
     return offset, carry
 
@@ -186,19 +201,26 @@ for agent, place, owner in job['places']:
     source_of = lambda ident, agent=agent, place=place, owner=owner: json.dumps([place, 'babysit:' + owner if owner else agent + ':' + ident])
     # The start hook notes which launch each Claude session ran in, nested ones included
     if agent == 'claude':
-        for record in json_records(base / LAUNCHES):
-            if isinstance(record.get('session_id'), str) and isinstance(record.get('control_id'), str):
-                db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(record['session_id']), json.dumps([place, 'launch:' + record['control_id']])))
+        for log in (base / (LAUNCHES + '.old'), base / LAUNCHES):
+            if log.is_symlink() or not log.is_file(): continue
+            stat, path = log.stat(), str(log.relative_to(archive))
+            size, mtime, offset, _ = known.get(path, (0, 0, 0, '{}'))
+            if (size, mtime) == (stat.st_size, stat.st_mtime_ns): continue
+            for offset, record in lines(log, offset if stat.st_size >= size else 0, (b'"control_id"',)):
+                if record and isinstance(record.get('session_id'), str) and isinstance(record.get('control_id'), str):
+                    db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(record['session_id']), json.dumps([place, 'launch:' + record['control_id']])))
+            db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, stat.st_size, stat.st_mtime_ns, offset, '{}'))
     for file in base.glob(pattern):
-        if time.monotonic() > deadline:
-            complete = False
-            break
         path = str(file.relative_to(archive))
         try:
             if file.is_symlink() or not file.is_file() or file.name == LAUNCHES: continue
             stat = file.stat()
             size, mtime, offset, carry = known.get(path, (0, 0, 0, '{}'))
             if (size, mtime) == (stat.st_size, stat.st_mtime_ns): continue
+            # Only changed files cost time, so every pass gets further than the last
+            if time.monotonic() > deadline:
+                complete = False
+                break
             # A shorter file was rewritten: start over, reply ids keep it from counting twice
             if stat.st_size < size: offset, carry = 0, '{}'
             # One bad file undoes only itself; whole batches share a commit
@@ -214,8 +236,12 @@ for agent, place, owner in job['places']:
                     db.execute('ROLLBACK TO file')
                     db.execute('RELEASE file')
                 except sqlite3.OperationalError: pass
+            # A file that cannot be read is tried again when it changes, not every pass
+            if not isinstance(error, OSError): db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, stat.st_size, stat.st_mtime_ns, offset, carry if isinstance(carry, str) else json.dumps(carry)))
             if len(errors) < 5: errors.append('%s: %s' % (path, str(error)[:200]))
 
+# Older than anything reported
+db.execute('DELETE FROM turns WHERE at < ?', (job['since'] * 3600,))
 db.commit()
 
 # Work counts for the thread a person started, however deep it was spawned

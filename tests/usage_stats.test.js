@@ -139,6 +139,43 @@ describe( `usage statistics`, () => {
 
     } )
 
+    it( `counts only a Codex fork's own work: its total goes on from the parent's`, async () => {
+
+        // As Codex 0.17x writes them: the fork repeats no counts, or restamps them to its first second
+        const count = ( at, total, last ) => ( { type: `event_msg`, timestamp: at, payload: { type: `token_count`, info: { total_token_usage: { output_tokens: total }, last_token_usage: { output_tokens: last } } } } )
+        const meta = ( id, at ) => ( { type: `session_meta`, timestamp: at, payload: { id, source: `exec` } } )
+        launch( `b1`, `root`, { agent: `codex`, transcripts: [ `volumes/codex-app` ] } )
+        put( `volumes/codex-app/rollout-a-root.jsonl`, [ meta( `root`, `2026-12-23T10:00:00Z` ), count( `2026-12-23T10:01:00Z`, 252, 252 ) ] )
+        put( `volumes/codex-app/rollout-b-fork.jsonl`, [ meta( `fork`, `2026-12-23T10:05:00Z` ), count( `2026-12-23T10:06:00Z`, 257, 5 ) ] )
+        put( `volumes/codex-app/rollout-c-copy.jsonl`, [ meta( `copy`, `2026-12-23T10:07:00Z` ), count( `2026-12-23T10:07:00Z`, 252, 252 ), count( `2026-12-23T10:08:00Z`, 262, 10 ) ] )
+        expect( named( await collect() )[0][3] ).toBe( 252 + 5 + 10 )
+
+    } )
+
+    it( `keeps a colleague's work theirs when their old entry has no owner, and never trusts a claim across volumes`, async () => {
+
+        const theirs = `${ CLAUDE }-${ ANNA }`
+        launch( `old`, uuid( 1 ), { workspace: `/dev/other`, transcripts: [ theirs ] } )
+        put( `${ theirs }/-workspace/${ uuid( 1 ) }.jsonl`, [ reply( `m1`, 20 ) ] )
+        // The same conversation id in the admin's volume is not hers
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ reply( `m2`, 1 ) ] )
+        launch( `mine`, uuid( 2 ) )
+        expect( named( await collect() ).sort( ( a, b ) => a[3] - b[3] ).map( row => row.slice( 1 ) ) ).toEqual( [ [ null, `Admin`, 1 ], [ `other`, `Anna`, 20 ] ] )
+
+    } )
+
+    it( `starts a new index for another archive`, async () => {
+
+        launch( `b1`, uuid( 1 ) )
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ reply( `m1`, 10 ) ] )
+        await collect()
+        archive = join( dir, `elsewhere` )
+        launch( `b1`, uuid( 1 ) )
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ reply( `m2`, 3 ) ] )
+        expect( named( await collect() )[0][3] ).toBe( 3 )
+
+    } )
+
     it( `reads OpenCode and Antigravity, and re-reads an unfinished reply`, async () => {
 
         // Real time: unfinished replies are awaited for a day
@@ -187,11 +224,18 @@ describe( `usage statistics`, () => {
         mkdirSync( join( home, `.claude/projects` ), { recursive: true } )
         const script = join( dir, `capture.py` )
         writeFileSync( script, COMPLETION_HELPER_SOURCE )
-        const start = env => spawnSync( `python3`, [ script, `claude` ], { env: { PATH: process.env.PATH, HOME: home, ...env }, input: JSON.stringify( { hook_event_name: `SessionStart`, session_id: uuid( 1 ) } ), encoding: `utf8` } )
+        const start = env => spawnSync( `python3`, [ script, `claude` ], { env: { PATH: process.env.PATH, HOME: home, ...env }, timeout: 3_000, input: JSON.stringify( { hook_event_name: `SessionStart`, session_id: uuid( 1 ) } ), encoding: `utf8` } )
 
         start( { BABYSIT_CONTROL_ID: `c1` } )
         start( { BABYSIT_CONTROL_ID: `c1`, BABYSIT_HOST_SESSION: `b1` } )
         start( {} )
+
+        // A pipe in the way must not hang the session
+        const other = join( dir, `piped` )
+        mkdirSync( join( other, `.claude/projects` ), { recursive: true } )
+        spawnSync( `mkfifo`, [ join( other, `.claude/projects`, LAUNCHES_FILE ) ] )
+        const piped = start( { BABYSIT_CONTROL_ID: `c1`, HOME: other } )
+        expect( [ piped.signal, piped.status ] ).toEqual( [ null, 0 ] )
 
         const lines = readFileSync( join( home, `.claude/projects`, LAUNCHES_FILE ), `utf8` ).trim().split( `\n` ).map( line => JSON.parse( line ) )
         expect( lines ).toHaveLength( 1 )

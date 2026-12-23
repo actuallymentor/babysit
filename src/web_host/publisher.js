@@ -436,6 +436,7 @@ export const create_publisher = ( {
     let measuring = null
     let counting = null
     let counted_at = -Infinity
+    let last_usage = { models: [], repos: [], people: [], rows: [] }
     const stopping = new AbortController()
 
     // Write only when the body changed (published_at alone is no change)
@@ -556,11 +557,17 @@ export const create_publisher = ( {
             } ) )
             .then( ( { document, errors } ) => {
                 errors.forEach( error => log.debug( `Usage statistics skipped a file: ${ error }` ) )
+                last_usage = document
                 publish_if_changed( `usage_stats`, document )
                 // A cut-short first pass goes on right away
                 if( document.status === `building` ) counted_at = -Infinity
             } )
-            .catch( error => !stopping.signal.aborted && log.warn( `Usage statistics unavailable: ${ error.message }` ) )
+            .catch( error => {
+                if( stopping.signal.aborted ) return
+                log.warn( `Usage statistics unavailable: ${ error.message }` )
+                // The page keeps the last numbers and says they stopped
+                publish_if_changed( `usage_stats`, { ...last_usage, status: `error` } )
+            } )
             .finally( () => counting = null )
     }
 
@@ -595,7 +602,6 @@ export const create_publisher = ( {
                 repos: current.repos.map( ( { key, path, name, recent_at, kind, repo_count } ) => ( { key, path, name, recent_at: recent_at || null, kind: kind || `repo`, ...kind === `workspace` ? { repo_count } : {} } ) ),
                 presets: current.presets.map( ( { id, repo_key, label } ) => ( { id, repo_key, label } ) ),
                 history,
-                recent: recent_threads( threads, pass_cache, threads_root ),
                 recover: recover.filter( candidate => !settled.has( candidate.id ) ),
                 version,
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
@@ -636,6 +642,8 @@ export const create_publisher = ( {
                 models: safely( models ),
                 defaults: launch_defaults_of( safely( defaults ) ),
             } )
+            // Not in fleet: a web server from before 2.66 would hand colleagues the whole list
+            offer( `recent_threads`, { threads: recent_threads( threads, pass_cache, threads_root ) } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
             // A broken users.json publishes no colleague prefs this pass, never someone else's

@@ -16,7 +16,9 @@
 
 ## Decisions (shipped 2.66.0)
 - "User" = thread owner of the multi-user web (2.62). An own named-people build was dropped when main turned out to have it (2.60-2.65 landed while this was built)
-- Colleague view is filtered on the server: rows AND name tables, `fleet.recent` too
+- Colleague view is filtered on the server: rows AND name tables, `recent_threads` too
 - Real archive check: index within 0.03% of an independent count over the same closed period; first pass ~35-70 s, later passes ~2.5 s
 - A large share of written tokens comes from nested `claude -p`; linked through `babysit-launches.jsonl` (SessionStart hook) from 2.66.0, unlinked before
 - Never commit real usage numbers: public repo
+- New host documents with other people's data get their OWN file, never a new field in `fleet`: an older web server spreads fleet and filters only fields it knows
+- Codex 0.17x forks (checked live 2026-12-23): no token counts copied, records restamped, cumulative total goes on from the parent: a fork's first count must use `last_token_usage`

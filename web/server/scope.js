@@ -92,7 +92,7 @@ const under = ( path, folder ) => typeof path === `string` && ( path === folder 
 
 /**
  * Filter one host document for a colleague. Pure: callers cache the result.
- * @param {string} name - fleet, asks, results, artifacts, system, prefs, usage_stats
+ * @param {string} name - fleet, asks, results, artifacts, system, prefs, usage_stats, recent_threads
  * @param {Object} document - Published document
  * @param {Object} identity - A colleague, or an admin who may not see invites (results only)
  * @returns {Object} A filtered copy
@@ -113,7 +113,6 @@ export const scope_host_document = ( name, document, identity ) => {
             repos,
             presets: ( document.presets || [] ).filter( preset => keys.has( preset.repo_key ) ),
             history: ( document.history || [] ).filter( mine ),
-            recent: ( document.recent || [] ).filter( mine ),
             recover: ( document.recover || [] ).filter( mine ),
             mounts: ( document.mounts || [] ).filter( mount => mounts.has( typeof mount === `string` ? mount : mount?.name ) ),
             // Shared home skills reach colleagues' sessions, the admin's own Claude skills do not;
@@ -136,6 +135,8 @@ export const scope_host_document = ( name, document, identity ) => {
         const public_links = ( document.public || [] ).filter( link => link?.owner !== undefined ? mine( link ) : ids.has( link?.artifact_id ) )
         return { ...document, artifacts, public: public_links }
     }
+
+    if( name === `recent_threads` ) return { ...document, threads: ( document.threads || [] ).filter( mine ) }
 
     if( name === `usage_stats` ) return own_usage( document, identity )
 

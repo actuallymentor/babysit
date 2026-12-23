@@ -6,7 +6,7 @@
  * indexes into the name tables; repo and person -1 = no session claims the work.
  */
 import { model_label } from './format.js'
-import { ADMIN_ID } from './users.js'
+import { ADMIN_ID, owner_of } from './users.js'
 
 const HOUR_MS = 3_600_000
 const MAX_SERIES = 5
@@ -48,7 +48,7 @@ export const normalize_usage_stats = raw => {
     const known = ( index, table, optional ) => Number.isInteger( index ) && index < table.length && index >= ( optional ? -1 : 0 )
 
     return {
-        status: [ `ok`, `building`, `archive_off` ].includes( raw.status ) ? raw.status : `ok`,
+        status: [ `ok`, `building`, `archive_off`, `error` ].includes( raw.status ) ? raw.status : `ok`,
         generated_at: Date.parse( raw.generated_at ) || null,
         names,
         people: list( raw.people ).filter( person => person?.id && person.name ),
@@ -91,10 +91,12 @@ const build_series = ( stats, dimension ) => {
 
     const unlinked = totals.delete( null )
     const ranked = [ ...totals ].sort( ( a, b ) => b[ 1 ] - a[ 1 ] || a[ 0 ].localeCompare( b[ 0 ] ) ).map( ( [ name ] ) => name )
-    const main = ranked.slice( 0, MAX_SERIES )
+    // The host folds small repos into Other itself when there are very many
+    const folded = totals.has( `Other` ) && dimension === `repo`
+    const main = ranked.filter( name => !folded || name !== `Other` ).slice( 0, MAX_SERIES )
 
     const series = main.map( ( name, index ) => ( { id: String( index + 1 ), name } ) )
-    if( ranked.length > MAX_SERIES ) series.push( { id: OTHER, name: `Other` } )
+    if( ranked.length > main.length ) series.push( { id: OTHER, name: `Other` } )
     if( unlinked ) series.push( { id: UNLINKED, name: `Unlinked` } )
 
     const slots = new Map( main.map( ( name, index ) => [ name, index ] ) )
@@ -184,14 +186,23 @@ export const token_count = value => {
 /** `45%`; tiny but present shares read `<1%`. */
 export const share_label = share => share > 0 && share < 0.01 ? `<1%` : `${ Math.round( share * 100 ) }%`
 
+/** `/api/recent-threads`, newest first; null when the host does not publish it. */
+export const normalize_recent = raw => Array.isArray( raw?.threads ) ? raw.threads.filter( thread => typeof thread?.thread_id === `string` ).slice( 0, MAX_RECENT ).map( thread => ( {
+    thread_id: thread.thread_id,
+    name: thread.name || null,
+    repo: thread.repo || null,
+    agent: thread.agent || null,
+    started_at: Date.parse( thread.started_at ) || null,
+    owner: owner_of( thread ),
+} ) ) : null
+
 /**
- * Recent threads with their starter's name: a thread belongs to whoever started it.
- * @param {Object|null} fleet - Normalized fleet document
- * @param {Object[]} [people] - Everyone known, `{ id, name }`
- * @returns {Object[]|null} Null when the host does not publish them (older babysit)
+ * Name whoever started each thread: it belongs to them.
+ * @param {Object[]} threads - From normalize_recent
+ * @param {Object[]} people - Everyone known, `{ id, name }`
+ * @returns {Object[]}
  */
-export const recent_threads = ( fleet, people = [] ) => {
-    if( !fleet?.recent ) return null
+export const with_starters = ( threads, people ) => {
     const names = new Map( [ [ ADMIN_ID, `Admin` ], ...people.map( ( { id, name } ) => [ id, name ] ) ] )
-    return fleet.recent.slice( 0, MAX_RECENT ).map( thread => ( { ...thread, starter: names.get( thread.owner ) || `Unknown` } ) )
+    return threads.map( thread => ( { ...thread, starter: names.get( thread.owner ) || `Unknown` } ) )
 }

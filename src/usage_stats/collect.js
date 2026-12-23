@@ -1,6 +1,7 @@
 import { spawn } from 'child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'fs'
-import { basename, dirname, join } from 'path'
+import { existsSync, mkdirSync } from 'fs'
+import { readdir, readFile } from 'fs/promises'
+import { dirname, join } from 'path'
 
 import { session_original_workspace } from '../sessions/store.js'
 import { thread_id_of } from '../threads/identity.js'
@@ -31,6 +32,9 @@ const OTHER = `Other`
 
 const seconds_of = iso => Math.floor( Date.parse( iso ) / 1_000 )
 
+// Colleagues' volumes end in their id (state_volume in src/docker/run.js)
+const volume_owner = place => place.match( /^volumes\/.*-(u_[a-f0-9]{12})$/ )?.[1] || null
+
 // Archive entries from before 2.60 name a clone's own folder, which is no repo
 const repo_path = workspace => workspace && !workspace.startsWith( `${ CLONES_DIR }/` ) ? workspace : null
 
@@ -38,33 +42,37 @@ const repo_path = workspace => workspace && !workspace.startsWith( `${ CLONES_DI
  * Every launch the archive or the session store knows.
  * @param {string} archive - Archive root
  * @param {Object[]} sessions - Stored session records
- * @returns {Object[]} `{ babysit_id, agent, thread_id, owner, started_at, workspace, natives, control_id, transcripts }`
+ * @returns {Promise<Object[]>} `{ babysit_id, agent, thread_id, owner, started_at, workspace, natives, control_id, transcripts }`
  */
-export const known_launches = ( archive, sessions ) => {
+export const known_launches = async ( archive, sessions ) => {
 
     const stored = new Map( sessions.map( session => [ session.babysit_id, session ] ) )
     const directory = join( archive, `sessions` )
-    const entries = !existsSync( directory ) ? [] : readdirSync( directory ).filter( name => name.endsWith( `.json` ) ).flatMap( name => {
+    const names = existsSync( directory ) ? ( await readdir( directory ) ).filter( name => name.endsWith( `.json` ) ) : []
+    const entries = []
+    // One at a time: the dispatcher keeps answering in between
+    for( const name of names ) {
         try {
-            const entry = JSON.parse( readFileSync( join( directory, name ), `utf8` ) )
-            return entry?.babysit_id ? [ entry ] : []
+            const entry = JSON.parse( await readFile( join( directory, name ), `utf8` ) )
+            if( entry?.babysit_id ) entries.push( entry )
         } catch {
-            return []
+            // Half-written or gone: the next pass has it
         }
-    } )
+    }
 
     // A launch not archived yet can already have replies in a shared volume
     const archived = new Set( entries.map( ( { babysit_id } ) => babysit_id ) )
     const waiting = sessions.filter( ( { babysit_id } ) => !archived.has( babysit_id ) ).map( ( { babysit_id, agent } ) => ( { babysit_id, agent } ) )
 
-    return [ ...entries, ...waiting ].map( entry => {
+    const launches = [ ...entries, ...waiting ].map( entry => {
         // The live record wins; the archive entry outlives a pruned one
         const session = stored.get( entry.babysit_id )
         return {
             babysit_id: entry.babysit_id,
             agent: entry.agent,
             thread_id: session ? thread_id_of( session, id => stored.get( id ) || null ) : entry.thread_id || entry.babysit_id,
-            owner: owner_of( session || entry ),
+            // Entries from before 2.66 carry no owner; a colleague's volume does
+            owner: session || entry.owner ? owner_of( session || entry ) : ( entry.transcripts || [] ).map( volume_owner ).find( Boolean ) || ADMIN_ID,
             started_at: session?.started_at || entry.started_at || null,
             workspace: session && session_original_workspace( session ) || entry.original_workspace || repo_path( entry.workspace ),
             natives: [ entry.agent_session_id, session?.agent_session_id ].filter( Boolean ),
@@ -72,6 +80,8 @@ export const known_launches = ( archive, sessions ) => {
             transcripts: entry.transcripts || [],
         }
     } )
+    // Oldest first, whatever order the folder lists them in
+    return launches.sort( ( a, b ) => String( a.started_at ).localeCompare( String( b.started_at ) ) )
 
 }
 
@@ -137,11 +147,15 @@ export const run_reader = ( job, { signal, spawn_fn = spawn, timeout_ms = PASS_T
 
 } )
 
-// Folder names, longer where two repos share one: `app` and `app` → `work/app`, `home/app`
-const repo_labels = paths => {
-    const counts = Map.groupBy( paths, path => basename( path ) )
-    return new Map( paths.map( path => [ path, counts.get( basename( path ) ).length > 1 ? `${ basename( dirname( path ) ) }/${ basename( path ) }` : basename( path ) ] ) )
-}
+// Folder names, longer where repos share one: `app` and `app` → `work/app`, `home/app`
+const repo_labels = paths => new Map( paths.map( path => {
+    const parts = path.split( `/` ).filter( Boolean )
+    const tail = ( size, of = parts ) => of.slice( -size ).join( `/` )
+    const shared = size => paths.filter( other => tail( size, other.split( `/` ).filter( Boolean ) ) === tail( size ) ).length > 1
+    let size = 1
+    while( size < parts.length && shared( size ) ) size++
+    return [ path, tail( size ) ]
+} ) )
 
 // The people file lists colleagues; one removed from it by hand still owns old threads
 const known_people = ( people, launches ) => {
@@ -161,11 +175,12 @@ const known_people = ( people, launches ) => {
  */
 export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_BYTES } ) => {
 
-    const workspace_of = new Map( launches.map( ( { thread_id, workspace } ) => [ thread_id, workspace ] ) )
+    // A thread's launches share a repo, but an old clone's entry may not know it
+    const workspace_of = new Map( launches.filter( ( { workspace } ) => workspace ).map( ( { thread_id, workspace } ) => [ thread_id, workspace ] ) )
     const owners = new Map( launches.map( ( { thread_id, owner } ) => [ thread_id, owner ] ) )
-    // Colleagues' volumes end in their id (state_volume), all others are the admin's:
-    // work without a thread still has a person
-    const place_owner = place => place.match( /-(u_[a-f0-9]{12})$/ )?.[1] || ADMIN_ID
+    // A volume belongs to one person whatever its files claim, so nothing in it can
+    // count for someone else, and work without a thread still has a person
+    const person_of = ( place, thread_id ) => place.startsWith( `volumes/` ) ? volume_owner( place ) || ADMIN_ID : owners.get( thread_id ) || ADMIN_ID
     const everyone = known_people( people, launches )
 
     // Codex, OpenCode and Antigravity volumes hold one workspace, so even an unclaimed run
@@ -178,11 +193,11 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
     }
 
     const labels = repo_labels( [ ...new Set( launches.map( ( { workspace } ) => workspace ).filter( Boolean ) ) ] )
-    const named = rows.map( ( [ hour, thread_id, place, model, tokens ] ) => ( {
-        hour, model, tokens,
-        repo: labels.get( thread_id ? workspace_of.get( thread_id ) : only_workspace( place ) ) || null,
-        person: thread_id ? owners.get( thread_id ) : place_owner( place ),
-    } ) )
+    const named = rows.map( ( [ hour, claimed, place, model, tokens ] ) => {
+        const person = person_of( place, claimed )
+        const thread_id = claimed && owners.get( claimed ) === person ? claimed : null
+        return { hour, model, tokens, person, repo: labels.get( thread_id ? workspace_of.get( thread_id ) : only_workspace( place ) ) || null }
+    } )
 
     const pack = kept => {
 
@@ -205,13 +220,16 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
 
     }
 
+    const size_of = body => Buffer.byteLength( JSON.stringify( body ) )
     // Keep the biggest repos, half as many each round, until it fits
     let document = pack( null )
     const by_size = [ ...Map.groupBy( named.filter( ( { repo } ) => repo ), ( { repo } ) => repo ) ]
         .map( ( [ repo, list ] ) => [ repo, list.reduce( ( sum, { tokens } ) => sum + tokens, 0 ) ] )
         .sort( ( a, b ) => b[1] - a[1] )
         .map( ( [ repo ] ) => repo )
-    for( let keep = Math.floor( by_size.length / 2 ); keep >= 1 && JSON.stringify( document ).length > max_bytes; keep = Math.floor( keep / 2 ) ) document = pack( new Set( by_size.slice( 0, keep ) ) )
+    for( let keep = Math.floor( by_size.length / 2 ); keep >= 1 && size_of( document ) > max_bytes; keep = Math.floor( keep / 2 ) ) document = pack( new Set( by_size.slice( 0, keep ) ) )
+    // Still too big: the oldest hours go, so the page always gets something
+    while( document.rows.length && size_of( document ) > max_bytes ) document = { ...document, rows: document.rows.slice( Math.ceil( document.rows.length / 10 ) ) }
     return document
 
 }
@@ -234,7 +252,7 @@ export const collect_usage_stats = async ( { archive, index, sessions, people, s
     const base = { generated_at: new Date( now() ).toISOString(), since }
     if( !archive || !existsSync( archive ) ) return { document: { ...base, status: `archive_off`, models: [], repos: [], people: [], rows: [] }, errors: [] }
 
-    const launches = known_launches( archive, sessions )
+    const launches = await known_launches( archive, sessions )
     const { rows, complete, errors } = await read( { archive, index, since, seconds: PASS_SECONDS, ...reader_job( launches ) }, { signal } )
     return { document: { ...base, status: complete ? `ok` : `building`, ...pack_usage( { rows, launches, people } ) }, errors }
 

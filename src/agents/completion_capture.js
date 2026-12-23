@@ -20,7 +20,7 @@ export const COMPLETION_HOOK_EVENTS = [ `SessionStart`, `UserPromptSubmit`, `Sto
 // existing Codex notify arrays without guessing at TOML syntax. The shared
 // state readers ride along (codex_root_rollout).
 export const COMPLETION_HELPER_SOURCE = STATE_READERS + String.raw`
-import json, os, pathlib, shlex, subprocess, sys, tempfile, datetime, re, fcntl, time, uuid
+import json, os, pathlib, shlex, stat, subprocess, sys, tempfile, datetime, re, fcntl, time, uuid
 
 
 def root_hook(agent):
@@ -269,10 +269,18 @@ def note_launch(payload):
     line = json.dumps(dict(session_id=session, control_id=launch, at=now())) + '\n'
     try:
         # One short append: parallel sessions never mix their lines
-        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
-        descriptor = os.open(pathlib.Path.home() / '.claude/projects' / LAUNCHES_NAME, flags, 0o600)
+        # Agents can write this folder: a pipe left here must not hang the session start
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK
+        log = pathlib.Path.home() / '.claude/projects' / LAUNCHES_NAME
+        descriptor = os.open(log, flags, 0o600)
         try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                return
             os.write(descriptor, line.encode())
+            # Weeks of launches; usage statistics read the older half once and keep the links
+            if info.st_size > 4_000_000:
+                os.replace(log, str(log) + '.old')
         finally:
             os.close(descriptor)
     except OSError:

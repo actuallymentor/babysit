@@ -3,9 +3,8 @@ process.env.TZ = `Europe/Amsterdam`
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { axis_ticks, heat_level, last_days, normalize_usage_stats, recent_threads, share_label, summarize_usage, token_count, usage_picks } from '../src/modules/usage_stats.js'
+import { axis_ticks, heat_level, last_days, normalize_usage_stats, normalize_recent, share_label, summarize_usage, token_count, usage_picks, with_starters } from '../src/modules/usage_stats.js'
 import { scope_host_document } from '../server/scope.js'
-import { normalize_fleet } from '../src/modules/data.js'
 
 const hour_of = iso => Date.parse( iso ) / 3_600_000
 const NOW = Date.parse( `2026-12-23T12:00:00Z` )
@@ -101,15 +100,14 @@ test( `axis, shade and number labels`, () => {
 } )
 
 test( `recent threads carry the starter's name; an older host has none`, () => {
-    const fleet = normalize_fleet( { recent: [
+    const recent = normalize_recent( { threads: [
         { thread_id: `t1`, name: `One`, repo: `babysit`, agent: `claude`, started_at: `2026-12-23T10:00:00Z`, owner: `u_aaaaaaaaaaaa` },
         { thread_id: `t2`, name: null, repo: null, agent: `codex`, started_at: null },
         { thread_id: `t3`, owner: `u_bbbbbbbbbbbb` },
         { name: `no id` },
     ] } )
-    assert.deepEqual( recent_threads( fleet, [ { id: `u_aaaaaaaaaaaa`, name: `Ada` } ] ).map( ( { thread_id, starter } ) => [ thread_id, starter ] ), [ [ `t1`, `Ada` ], [ `t2`, `Admin` ], [ `t3`, `Unknown` ] ] )
-    assert.equal( recent_threads( normalize_fleet( {} ) ), null )
-    assert.equal( recent_threads( null ), null )
+    assert.deepEqual( with_starters( recent, [ { id: `u_aaaaaaaaaaaa`, name: `Ada` } ] ).map( ( { thread_id, starter } ) => [ thread_id, starter ] ), [ [ `t1`, `Ada` ], [ `t2`, `Admin` ], [ `t3`, `Unknown` ] ] )
+    assert.equal( normalize_recent( null ), null )
 } )
 
 test( `range and split come from the address, unknown values fall back`, () => {
@@ -128,7 +126,7 @@ test( `a colleague gets only their own usage and threads, names included`, () =>
         status: `ok`, models: [ `astra` ], repos: [ `app` ], people: [ { id: ada.user, name: `Ada` } ], rows: [ [ 1, 0, 0, 0, 20 ], [ 2, 0, -1, 0, 3 ] ],
     } )
 
-    const recent = [ { thread_id: `t1`, owner: `admin` }, { thread_id: `t2`, owner: ada.user }, { thread_id: `t3` } ]
-    assert.deepEqual( scope_host_document( `fleet`, { recent }, ada ).recent.map( ( { thread_id } ) => thread_id ), [ `t2` ] )
+    const threads = [ { thread_id: `t1`, owner: `admin` }, { thread_id: `t2`, owner: ada.user }, { thread_id: `t3` } ]
+    assert.deepEqual( scope_host_document( `recent_threads`, { threads }, ada ).threads.map( ( { thread_id } ) => thread_id ), [ `t2` ] )
 
 } )

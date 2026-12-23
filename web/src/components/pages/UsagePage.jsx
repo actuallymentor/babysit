@@ -12,7 +12,7 @@ import { RecentThreads } from '../molecules/RecentThreads.jsx'
 import { UsageRanking } from '../molecules/UsageRanking.jsx'
 import { clock } from '../../modules/format.js'
 import { use_store } from '../../modules/store.js'
-import { DIMENSIONS, RANGES, recent_threads, summarize_usage, token_count, UNLINKED, usage_picks } from '../../modules/usage_stats.js'
+import { DIMENSIONS, RANGES, summarize_usage, token_count, UNLINKED, usage_picks, with_starters } from '../../modules/usage_stats.js'
 import { use_usage_stats } from '../../hooks/use_usage_stats.js'
 
 const Page = styled.div`
@@ -70,6 +70,7 @@ const status_text = ( stats, older_host ) => {
     if( !stats && older_host ) return `This host runs an older babysit. Update it to see usage.`
     if( !stats ) return `No usage yet. The host is still counting; check back in a few minutes.`
     if( stats.status === `building` ) return `The host is still counting older work, so these numbers will go up.`
+    if( stats.status === `error` ) return `The host could not count usage, so these numbers may be old. It tries again every 10 minutes; the babysit web log says why.`
     if( stats.status === `archive_off` ) return `The transcript archive is off, so new work is not counted. Set transcript_archive in the babysit config to turn it on.`
     return null
 }
@@ -109,7 +110,7 @@ function Charts( { stats, days, dimension } ) {
 /** Usage statistics and the newest threads with who started them. */
 export function UsagePage() {
 
-    const { stats, loading, error, reload } = use_usage_stats()
+    const { stats, recent, loading, error, reload } = use_usage_stats()
 
     // Picks live in the address: they survive rotation, reloads and app updates
     const [ params, set_params ] = useSearchParams()
@@ -119,16 +120,15 @@ export function UsagePage() {
         return before
     }, { replace: true } )
 
-    const fleet = use_store( state => state.snapshot?.fleet || null )
     const me = use_store( state => state.me )
     const users = use_store( state => state.users )
-    const threads = useMemo( () => recent_threads( fleet, [ ...stats?.people || [], ...users || [] ] ), [ fleet, stats, users ] )
+    const threads = useMemo( () => recent && with_starters( recent, [ ...stats?.people || [], ...users || [], ...me ? [ me ] : [] ] ), [ recent, stats, users, me ] )
     // Colleagues get only their own work: nobody to split by
     const dimensions = me?.admin === false ? DIMENSIONS.filter( ( [ id ] ) => id !== `person` ) : DIMENSIONS
     const dimension = dimensions.some( ( [ id ] ) => id === picked ) ? picked : `model`
 
     const first_load = loading && !stats && !error
-    const notice = first_load || error ? null : status_text( stats, Boolean( fleet ) && !threads )
+    const notice = first_load || error ? null : status_text( stats, !threads )
 
     return <Page>
         <Header>
@@ -147,7 +147,7 @@ export function UsagePage() {
         { notice && <Notice role="status">{ notice }</Notice> }
 
         { first_load && <Skeleton /> }
-        { stats?.rows.length > 0 && <Charts days={ days } dimension={ dimension } stats={ stats } /> }
+        { stats && ( stats.rows.length > 0 || stats.status === `ok` ) && <Charts days={ days } dimension={ dimension } stats={ stats } /> }
 
         { threads && <Panel>
             <SectionHeading><h2>Recent threads</h2></SectionHeading>

@@ -697,13 +697,15 @@ const seed_state = ( { no_roots = false } = {} ) => {
             ],
             history,
             recover: [ { id: `bs-crashed`, name: `crashed-session`, blockers: [] }, { id: `bs-stale`, name: `stale-session`, status: `blocked`, blockers: [ `Docker daemon differs from the original launch` ] } ],
+        },
+        usage_stats: seed_usage_stats( now ),
+        recent_threads: {
             // Newest first, live and closed alike
-            recent: [ ...sessions, ...history ].filter( ( { thread_id }, index, all ) => all.findIndex( other => other.thread_id === thread_id ) === index ).slice( 0, 30 ).map( ( thread, index ) => ( {
+            threads: [ ...sessions, ...history ].filter( ( { thread_id }, index, all ) => all.findIndex( other => other.thread_id === thread_id ) === index ).slice( 0, 30 ).map( ( thread, index ) => ( {
                 thread_id: thread.thread_id, name: thread.name, repo: thread.repo_key, agent: thread.agent,
                 started_at: iso( now, 7 + index * index * 23 ), owner: PEOPLE[ index % 4 === 1 ? 1 : index % 7 === 5 ? 2 : 0 ].id,
             } ) ),
         },
-        usage_stats: seed_usage_stats( now ),
         asks,
         prefs: {
             rev: 1,
@@ -1364,6 +1366,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/system': () => fixture.state.system,
         '/api/usage-stats': () => fixture.state.usage_stats,
+        '/api/recent-threads': () => fixture.state.recent_threads,
         '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
     }
 
