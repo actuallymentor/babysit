@@ -536,16 +536,21 @@ try {
         const reviews = () => fixture.requests.filter( request => request.path === `/api/sessions/bs-run/messages` && request.body?.text === `Review the diff` ).length
         await wait( 500 )
         assert.equal( reviews(), 0 )
-        // Another device moving the shared default doesn't swap a loaded pill
-        fixture.remote_prefs( { last_prompt: saved.body.patch.prompts[0].id } )
-        await wait( 500 )
-        await page.click( `[aria-label="Composer"] button[title="Send “Review”"]` )
+        // Another device moving the shared default doesn't swap a loaded pill. It renames
+        // the prompt too: the new name on the pill proves the change has arrived
+        const [ first, second ] = saved.body.patch.prompts
+        fixture.remote_prefs( { last_prompt: first.id, prompts: [ first, { ...second, name: `Review it` } ] } )
+        await page.waitForSelector( `[aria-label="Composer"] button[title="Send “Review it”"]` )
+        await page.click( `[aria-label="Composer"] button[title="Send “Review it”"]` )
         await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Review the diff` )
         assert.equal( reviews(), 1 )
         // The composer's own text is untouched
         assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `My draft` )
         await page.click( `textarea[aria-label="Message"]`, { count: 3 } )
         await page.keyboard.press( `Backspace` )
+        // Out of the box, so the next step's shortcuts aren't typed into it
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => document.activeElement?.tagName !== `TEXTAREA` )
     } )
 
     await step( `finished plan: the latest card folds it into a chip that opens the rail`, async () => {

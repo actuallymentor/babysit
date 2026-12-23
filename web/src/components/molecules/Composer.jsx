@@ -361,9 +361,9 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     // Saved prompts: send the body as-is like Send would (archived wakes, closed queues
     // for idle). The composer's own text is left alone.
-    // A pick from the ▾ is held here until it is sent: the shared default can move under
-    // it (another device, a late sync), and the pill must send what was picked
-    const [ picked, set_picked ] = useState( null )
+    // A pick from the ▾ is held until it is sent or the thread is left: the shared default
+    // can move under it (another device, a late sync), and the pill must send what was picked
+    const [ picked, set_picked ] = use_draft( `picked-prompt:${ thread_id }`, null )
     const current_prompt = [ picked, last_prompt ].map( id => prompts.find( prompt => prompt.id === id ) ).find( Boolean ) || prompts[0]
     // Older dispatchers reject the prompts prefs keys: hide the feature there
     const can_quick = !answer && has_prompts_feature && ( live || wakes || can_queue )
