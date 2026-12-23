@@ -208,7 +208,7 @@ describe( `publisher`, () => {
         add_ask( { repo: `/code/app`, thread_id: `live-1`, babysit_id: `live-2`, agent: `claude`, text: `Merge it?` }, { root: world.asks_root } )
         patch_prefs( { pins: [ `live-1` ] }, { path: world.prefs_path } )
 
-        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `artifacts`, `asks`, `fleet`, `prefs` ] )
+        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `artifacts`, `asks`, `fleet`, `prefs`, `recent_threads` ] )
         await world.publisher.settled()
 
         const { fleet, asks, prefs } = world.files

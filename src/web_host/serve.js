@@ -13,6 +13,7 @@ import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
 import { published_settings } from '../settings/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
+import { collect_usage_stats } from '../usage_stats/collect.js'
 import { prune_receipts } from './receipts.js'
 import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
 import { create_skill_reader } from './skills.js'
@@ -114,6 +115,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         },
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
         sample_system: create_system_sampler(),
+        collect_usage: collect_usage_stats,
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
@@ -179,6 +181,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         process.off( `SIGTERM`, stop )
         process.off( `SIGINT`, stop )
         dispatcher.close()
+        publisher.close()
     }
 
     print( `Babysit web dispatcher stopped; running operations continue on their own.` )

@@ -6,6 +6,7 @@ import { api } from './api.js'
 import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
 import { MODEL_ID } from './launch_options.js'
+import { normalize_recent, normalize_usage_stats } from './usage_stats.js'
 
 // Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
 export const MAX_TEXT_BYTES = 16_384
@@ -526,6 +527,12 @@ export const load_host_files = async names => {
     const values = await Promise.all( known.map( name => optional( ...HOST_FILES[ name ] ) ) )
     return Object.fromEntries( known.map( ( name, index ) => [ name, values[ index ] ] ) )
 }
+
+/** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
+export const load_usage_stats = () => optional( `/api/usage-stats`, normalize_usage_stats )
+
+/** The newest threads and whose they are; null on hosts that don't publish them (before 2.66). */
+export const load_recent_threads = () => optional( `/api/recent-threads`, normalize_recent )
 
 /** Every top-level resource in one parallel round, the polling fallback for SSE. */
 export const load_snapshot = async () => {

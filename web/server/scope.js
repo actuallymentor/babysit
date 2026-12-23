@@ -66,12 +66,35 @@ export const scope_usage = ( usage, grants ) => {
     return { ...usage, agents: ( usage.agents || [] ).filter( granted ) }
 }
 
+// Usage rows `[ hour, model, repo, person, tokens ]` index the name tables: a
+// colleague gets their own rows, and only the names those rows use
+const own_usage = ( document, identity ) => {
+
+    const models = []
+    const repos = []
+    const reindex = ( names, table, index ) => {
+        const name = table?.[ index ]
+        if( name === undefined ) return -1
+        return names.includes( name ) ? names.indexOf( name ) : names.push( name ) - 1
+    }
+
+    const people = document.people || []
+    const rows = ( document.rows || [] )
+        // An index without a person is nobody's here, unlike a record without an owner
+        .filter( ( [ , , , person ] ) => people[ person ] && visible( identity, people[ person ].id ) )
+        .map( ( [ hour, model, repo, , tokens ] ) => [ hour, reindex( models, document.models, model ), reindex( repos, document.repos, repo ), 0, tokens ] )
+    // Named fields only: a field added later stays the admin's until someone decides
+    const { protocol, generated_at, since, counted_from, status } = document
+    return { protocol, generated_at, since, counted_from, status, models, repos, people: people.filter( ( { id } ) => visible( identity, id ) ), rows }
+
+}
+
 // `path` is the granted folder or inside it (grants are host realpaths)
 const under = ( path, folder ) => typeof path === `string` && ( path === folder || path.startsWith( folder.endsWith( `/` ) ? folder : `${ folder }/` ) )
 
 /**
  * Filter one host document for a colleague. Pure: callers cache the result.
- * @param {string} name - fleet, asks, results, artifacts, system, prefs
+ * @param {string} name - fleet, asks, results, artifacts, system, prefs, usage_stats, recent_threads
  * @param {Object} document - Published document
  * @param {Object} identity - A colleague, or an admin who may not see invites (results only)
  * @returns {Object} A filtered copy
@@ -114,6 +137,10 @@ export const scope_host_document = ( name, document, identity ) => {
         const public_links = ( document.public || [] ).filter( link => link?.owner !== undefined ? mine( link ) : ids.has( link?.artifact_id ) )
         return { ...document, artifacts, public: public_links }
     }
+
+    if( name === `recent_threads` ) return { protocol: document.protocol, threads: ( document.threads || [] ).filter( mine ) }
+
+    if( name === `usage_stats` ) return own_usage( document, identity )
 
     // system: whole-host metrics, fine for everyone; prefs: already per user
     return document

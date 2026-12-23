@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { existsSync, readdirSync, rmSync, statSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
 import { basename, join, sep } from 'path'
 
 import pkg from '../../package.json' with { type: 'json' }
@@ -11,13 +11,13 @@ import { thread_id_of } from '../threads/identity.js'
 import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
 import { read_queue } from '../threads/queue.js'
-import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, USAGE_INDEX_PATH, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { prefs_path_for } from '../users/files.js'
-import { owner_of, read_users, users_path } from '../users/store.js'
+import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 
@@ -42,6 +42,8 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
 
 const MAX_HISTORY = 200
 const MAX_CLOSED_ASKS = 50
+// Per owner, so a colleague's list is as long as the admin's
+const MAX_RECENT = 30
 const MAX_THREAD_DOCS_PER_PASS = 25
 const RECOVER_REFRESH_MS = 60_000
 // Clone sizes for the archive drawer: measured in the background, one at a time
@@ -51,6 +53,8 @@ const DISK_TIMEOUT_MS = 60_000
 // figures republish at most once per minute so freshness stays alive without SSE churn
 const SYSTEM_REFRESH_MS = 10_000
 const SYSTEM_HEARTBEAT_MS = 60_000
+// The transcript archive itself is refreshed every 10 minutes
+const USAGE_REFRESH_MS = 10 * 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
@@ -132,7 +136,7 @@ export const archived_mark = ( meta, latest ) => {
  * @param {Set<string>} live - Live tmux session names
  * @param {string} threads_root - Thread store root
  * @param {Function} [disk_bytes] - ( clone_path ) => bytes | null (cached sizes)
- * @returns {Object[]} Newest closed first, ≤ 200
+ * @returns {Object[]} Newest closed first, ≤ 200 plus the newest 30 of each owner
  */
 export const build_history = ( threads, live, threads_root, disk_bytes = () => null, cache = null ) => {
     const get_meta = thread_id => {
@@ -150,6 +154,7 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
 
     // Sort closed threads by closed_at first and check archived status before
     // reading queue.json, skipping queue I/O for non-archived rows past MAX_HISTORY.
+    const per_owner = new Map()
     const candidates = [ ...threads ]
         .filter( ( [ , launches ] ) => !live.has( launches[0].tmux_session ) )
         .map( ( [ thread_id, launches ] ) => {
@@ -162,7 +167,12 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
         } )
         .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
         // The cap is for History; archived threads always publish, or their wake controls vanish
-        .filter( ( item, index ) => item.archived || index < MAX_HISTORY )
+        // The newest of each owner stay too: a busy admin must not push out a colleague's
+        .filter( ( item, index ) => {
+            const owner = owner_of( item.latest )
+            per_owner.set( owner, ( per_owner.get( owner ) || 0 ) + 1 )
+            return item.archived || index < MAX_HISTORY || per_owner.get( owner ) <= MAX_RECENT
+        } )
 
     return candidates.map( ( { thread_id, launches, latest, known, meta, archived, closed_at } ) => {
         const queue = known ? get_queue( thread_id ) : { items: [] }
@@ -195,6 +205,51 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             disk_bytes: archived && typeof latest.clone_path === `string` ? disk_bytes( latest.clone_path ) : null,
         }
     } )
+}
+
+// The numbers a previous dispatcher left, so an error after a restart keeps them
+const published_usage = bridge_dir => {
+    try {
+        const { published_at: _at, ...document } = JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).host, `usage_stats.json` ), `utf8` ) )
+        return document
+    } catch {
+        return { models: [], repos: [], people: [], rows: [] }
+    }
+}
+
+/**
+ * The newest threads by first launch, live or closed, with whose they are.
+ * @param {Map<string, Object[]>} threads - From group_threads
+ * @param {Object} cache - `{ meta }` of this pass
+ * @param {string} threads_root - Thread store root
+ * @param {Function} opens - `( thread_id, latest )` → whether the web has a page for it
+ * @returns {Object[]} ≤ 30 per owner, newest first
+ */
+export const recent_threads = ( threads, cache, threads_root, opens = () => true ) => {
+
+    const listed = new Map()
+    return [ ...threads ]
+        .filter( ( [ thread_id, launches ] ) => IDENTIFIER.test( thread_id ) && typeof launches.at( -1 ).started_at === `string` && opens( thread_id, launches[0] ) )
+        .sort( ( [ , a ], [ , b ] ) => b.at( -1 ).started_at.localeCompare( a.at( -1 ).started_at ) )
+        .filter( ( [ , [ latest ] ] ) => {
+            const owner = owner_of( latest )
+            listed.set( owner, ( listed.get( owner ) || 0 ) + 1 )
+            return listed.get( owner ) <= MAX_RECENT
+        } )
+        .map( ( [ thread_id, launches ] ) => {
+            const [ latest ] = launches
+            if( !cache.meta.has( thread_id ) ) cache.meta.set( thread_id, read_thread_meta( thread_id, { root: threads_root } ) )
+            const workspace = session_original_workspace( latest )
+            return {
+                thread_id,
+                name: cache.meta.get( thread_id ).name || latest.name || null,
+                repo: workspace ? basename( workspace ) : null,
+                agent: latest.agent || null,
+                started_at: launches.at( -1 ).started_at,
+                owner: owner_of( latest ),
+            }
+        } )
+
 }
 
 /**
@@ -367,6 +422,9 @@ export const create_publisher = ( {
     // Babysit settings: names and whether each is set, never a value (src/settings/store.js)
     settings = () => [],
     models = () => ( {} ),
+    usage_index = USAGE_INDEX_PATH,
+    // Off unless given (serve.js): tests must never count the real archive
+    collect_usage = null,
     // Skills per repo and from the user's home (src/web_host/skills.js)
     skills = () => ( { user: [], shared: false, repos: {} } ),
     defaults = () => ( {} ),
@@ -393,6 +451,10 @@ export const create_publisher = ( {
     let system_published_at = -Infinity
     const disk_cache = new Map()
     let measuring = null
+    let counting = null
+    let counted_at = -Infinity
+    let last_usage = null
+    const stopping = new AbortController()
 
     // Write only when the body changed (published_at alone is no change)
     const publish_if_changed = ( name, body ) => {
@@ -497,6 +559,38 @@ export const create_publisher = ( {
         return publish_if_changed( `locked_links`, { links: locked } ) || changed
     }
 
+    // Counting reads the whole archive: one pass at a time, never awaited by the publish loop
+    const refresh_usage = ( records, colleagues ) => {
+        if( !collect_usage || counting || now() - counted_at < USAGE_REFRESH_MS ) return
+        counted_at = now()
+        counting = Promise.resolve()
+            .then( () => collect_usage( {
+                archive: archive_root(),
+                index: usage_index,
+                sessions: records,
+                people: [ { id: ADMIN_ID, name: `Admin` }, ...colleagues ],
+                signal: stopping.signal,
+                now,
+            } ) )
+            .then( ( { document, errors } ) => {
+                errors.forEach( error => log.warn( `Usage statistics, not counted: ${ error }` ) )
+                last_usage = document
+                publish_if_changed( `usage_stats`, document )
+                // A cut-short first pass goes on right away
+                if( document.status === `building` ) counted_at = -Infinity
+            } )
+            .catch( error => {
+                if( stopping.signal.aborted ) return
+                log.warn( `Usage statistics unavailable: ${ error.message }` )
+                // The page keeps the last numbers and says they stopped
+                last_usage ||= published_usage( bridge_dir )
+                publish_if_changed( `usage_stats`, { ...last_usage, status: `error` } )
+            } )
+            // A full disk fails the notice too; the next pass tries again
+            .catch( error => log.warn( `Usage statistics not published: ${ error.message }` ) )
+            .finally( () => counting = null )
+    }
+
     return {
 
         /**
@@ -568,16 +662,19 @@ export const create_publisher = ( {
                 models: safely( models ),
                 defaults: launch_defaults_of( safely( defaults ) ),
             } )
+            // Not in fleet: a web server from before 2.66 would hand colleagues the whole list
+            const closed = new Set( history.map( ( { thread_id } ) => thread_id ) )
+            offer( `recent_threads`, { threads: recent_threads( threads, pass_cache, threads_root, ( thread_id, latest ) => closed.has( thread_id ) || live.has( latest.tmux_session ) ) } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
             // A broken users.json publishes no colleague prefs this pass, never someone else's
-            let colleagues = []
+            let colleagues = null
             try {
                 colleagues = users()
             } catch ( error ) {
                 log.warn( `Colleague prefs not published: ${ error.message }` )
             }
-            for( const user of colleagues ) offer( `prefs-${ user.id }`, read_prefs( { path: prefs_path_for( user.id, { root: users_root } ) } ) )
+            for( const user of colleagues || [] ) offer( `prefs-${ user.id }`, read_prefs( { path: prefs_path_for( user.id, { root: users_root } ) } ) )
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
 
@@ -606,8 +703,15 @@ export const create_publisher = ( {
             if( system_sample ) offer( `system`, system_sample )
 
             publish_closed_threads( history, threads, pass_cache )
+            // Without the names everyone would read as a former user: the next pass counts
+            if( colleagues ) refresh_usage( records, colleagues )
             return written
 
+        },
+
+        /** Stop the usage reader: the service's children outlive it otherwise */
+        close() {
+            stopping.abort()
         },
 
         /**
