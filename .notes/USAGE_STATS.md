@@ -25,3 +25,5 @@
 - OpenCode `--fork` (checked live 2026-12-23) copies messages under new ids with the same created/completed times: dedupe on the times
 - Reply ids are deduplicated per person, never across people (council round 3): one person's file must not change another's count
 - SQLite sources: a reply can sit in `-wal` while the `.db` keeps its size and mtime, so change detection covers the sidecars
+- Known limits: days are cut on whole UTC hours, so half-hour time zones are up to 30 min off; one single file slower than the 5 min kill would never finish
+- Council on the build: 6.3 → 7.2 → 6.9 → 7.3 (4 rounds, the maximum); no leak found from round 2 on

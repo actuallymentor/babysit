@@ -200,6 +200,21 @@ describe( `usage statistics`, () => {
 
     } )
 
+    it( `skips an odd record, counts the rest of its file and says so`, async () => {
+
+        launch( `b1`, uuid( 1 ) )
+        const file = `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`
+        const odd = reply( `m2`, 1 )
+        odd.message.usage = [ 1 ]
+        put( file, [ reply( `m1`, 10 ), odd, reply( `m3`, 2 ** 70 ), reply( `m4`, 5, `2026-12-23T10:00:00.123456789Z` ) ] )
+        const { document, errors } = await collect_usage_stats( { archive, index: join( dir, `state`, `index.db` ), sessions: [], people: PEOPLE, now: () => NOW } )
+        expect( named( document )[0][3] ).toBe( 15 )
+        expect( errors ).toEqual( [ `${ file }: records skipped: 1` ] )
+        put( file, [ reply( `m5`, 7 ) ] )
+        expect( named( await collect() )[0][3] ).toBe( 22 )
+
+    } )
+
     it( `starts a new index for another archive`, async () => {
 
         launch( `b1`, uuid( 1 ) )

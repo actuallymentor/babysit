@@ -14,6 +14,8 @@ A Usage page with who, what and where, plus the newest threads and who started t
 - `claude -p` runs started inside a session count for that session's repo from this version on; earlier ones show as **Unlinked** under Repo. Another agent's CLI run inside a session is not archived, so it is not counted
 - With `transcript_archive` off there is nothing to count; the page says so
 - A colleague's `--sandbox` work from before this version counts for the admin when its session record is gone: the archive did not note the owner yet
+- With a remote archive, sandbox work that had already moved there (after 7 days) is not in the first count; work counted once stays counted
+- `--host` sessions archive only their own conversation and its subagents, so `claude -p` runs inside them are not counted
 
 ## 2.65.1 — 2026-12-23
 

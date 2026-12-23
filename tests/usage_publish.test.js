@@ -41,6 +41,20 @@ it( `lists the newest threads with who started them; a resume does not move one 
 
 } )
 
+it( `keeps a quiet colleague's threads listed and openable behind a busy admin`, async () => {
+
+    const files = {}
+    const at = minute => new Date( Date.parse( `2026-12-20T00:00:00Z` ) + minute * 60_000 ).toISOString()
+    const busy = Array.from( { length: 260 }, ( _, index ) => ( { babysit_id: `a-${ index }`, thread_id: `a-${ index }`, agent: `claude`, pwd: `/dev/app`, started_at: at( 100 + index ), closed_at: at( 100 + index ) } ) )
+    const hers = { babysit_id: `hers`, thread_id: `hers`, owner: `u_aaaaaaaaaaaa`, agent: `codex`, pwd: `/dev/other`, started_at: at( 0 ), closed_at: at( 1 ) }
+    await publisher_with( files, { sessions: () => [ ...busy, hers ].reverse() } ).publish_all()
+    expect( files.recent_threads.threads.map( ( { thread_id } ) => thread_id ) ).toContain( `hers` )
+    expect( files.recent_threads.threads ).toHaveLength( 31 )
+    expect( files.fleet.history.map( ( { thread_id } ) => thread_id ) ).toContain( `hers` )
+    expect( files.fleet.history ).toHaveLength( 201 )
+
+} )
+
 it( `keeps an earlier dispatcher's numbers when the first count after a restart fails`, async () => {
 
     const files = {}

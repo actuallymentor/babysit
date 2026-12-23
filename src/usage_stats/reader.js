@@ -27,7 +27,7 @@ import { STATE_READERS } from '../sessions/state_readers.js'
  * stdout: { rows: [[ hour, thread_id|null, dir, model, output ]], complete, errors }
  */
 export const USAGE_READER = `${ STATE_READERS }
-import os, sys, time
+import os, re, sys, time
 from datetime import datetime
 
 job = json.load(sys.stdin)
@@ -80,7 +80,11 @@ db.executescript('''
 
 def second_exact(at):
     # ISO text or epoch milliseconds
-    try: return at / 1000 if isinstance(at, (int, float)) else datetime.fromisoformat(str(at).replace('Z', '+00:00')).timestamp()
+    try:
+        if isinstance(at, (int, float)): return at / 1000
+        # Python before 3.11 only reads fractions of 3 or 6 digits
+        text = re.sub(r'\\.(\\d+)', lambda found: '.' + found[1][:6].ljust(6, '0'), str(at))
+        return datetime.fromisoformat(text.replace('Z', '+00:00')).timestamp()
     except (ValueError, OverflowError, OSError): return None
 
 
@@ -118,8 +122,27 @@ def lines(file, offset, wanted):
             record = None
             if any(mark in raw for mark in wanted):
                 try: record = json.loads(raw)
-                except ValueError: pass
+                except (ValueError, RecursionError): pass
             yield offset, record if isinstance(record, dict) else None
+
+
+# What a record of an unexpected shape raises
+ODD = (ValueError, TypeError, AttributeError, LookupError, OverflowError, RecursionError)
+
+
+def each(file, offset, wanted, take):
+    # One odd record costs only itself, never the rest of its file
+    odd = 0
+    for offset, record in lines(file, offset, wanted):
+        try:
+            if record: take(record, offset)
+        except ODD: odd += 1
+    if odd: note(file, 'records skipped: %d' % odd)
+    return offset
+
+
+def note(file, text):
+    if len(errors) < 5: errors.append('%s: %s' % (file.relative_to(archive), str(text)[:200]))
 
 
 def spawned_by(source):
@@ -132,20 +155,20 @@ def claude(file, base, source_of, offset, carry):
     # projects/<slug>/<session>.jsonl, subagents in projects/<slug>/<session>/subagents/
     parts = file.relative_to(base).parts
     session = parts[parts.index('subagents') - 1] if 'subagents' in parts else file.stem
-    for offset, record in lines(file, offset, (b'"usage"',)):
-        message = (record or {}).get('message')
-        if not isinstance(message, dict) or record.get('type') != 'assistant' or not message.get('id'): continue
-        if message.get('model') == '<synthetic>': continue
+    def take(record, _):
+        message = record.get('message')
+        if not isinstance(message, dict) or record.get('type') != 'assistant' or not message.get('id'): return
+        if message.get('model') == '<synthetic>': return
         add('claude:' + message['id'], source_of(session), record.get('timestamp'), message.get('model'), (message.get('usage') or {}).get('output_tokens'))
-    return offset, carry
+    return each(file, offset, (b'"usage"',), take), carry
 
 
 def codex(file, base, source_of, offset, carry):
     # Totals are cumulative: a reply is the step up from the previous total. A fork goes
     # on from its parent's total, so its first step is only what Codex says the reply took
-    for offset, record in lines(file, offset, (b'"session_meta"', b'"turn_context"', b'"token_count"')):
-        payload = (record or {}).get('payload')
-        if not isinstance(payload, dict): continue
+    def take(record, _):
+        payload = record.get('payload')
+        if not isinstance(payload, dict): return
         # A fork's rollout repeats its parent's session_meta: the first one names this file
         if record.get('type') == 'session_meta' and 'session' not in carry:
             carry['session'] = str(payload.get('id'))
@@ -153,29 +176,32 @@ def codex(file, base, source_of, offset, carry):
             if parent: db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(carry['session']), source_of(parent)))
             # Copies in a fork are stamped as it is made, give or take; no reply is that quick
             born = second_exact(record.get('timestamp'))
-            if born is not None: carry['born'] = born + (1 if parent or payload.get('forked_from_id') else 0)
+            carry['fork'] = bool(parent or payload.get('forked_from_id'))
+            if born is not None: carry['born'] = born + (1 if carry['fork'] else 0)
         elif record.get('type') == 'turn_context' and payload.get('model'): carry['model'] = payload['model']
         elif payload.get('type') == 'token_count':
             info = payload.get('info') or {}
             total = (info.get('total_token_usage') or {}).get('output_tokens')
-            if not isinstance(total, int): continue
+            if not isinstance(total, int): return
             before, carry['total'] = carry.get('total'), total
             # Copied into a fork: stamped when the fork was made, or still as in its parent
-            if (second_exact(record.get('timestamp')) or 0) <= carry.get('born', -1): continue
+            if (second_exact(record.get('timestamp')) or 0) <= carry.get('born', -1): return
             last = (info.get('last_token_usage') or {}).get('output_tokens')
             if before is not None and total >= before: step = total - before
-            else: step = min(last, total) if isinstance(last, int) else total
+            elif isinstance(last, int): step = min(last, total)
+            # A fork that does not say: its total is mostly the parent's
+            else: step = 0 if carry.get('fork') else total
             add('codex:%s:%s:%d' % (carry.get('session', file.stem), record.get('timestamp'), total), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), step)
-    return offset, carry
+    return each(file, offset, (b'"session_meta"', b'"turn_context"', b'"token_count"'), take), carry
 
 
 def antigravity(file, base, source_of, offset, carry):
     # brain/<conversation>/.system_generated/logs/transcript_full.jsonl
     session = file.parts[-4]
-    for offset, record in lines(file, offset, (b'"PLANNER_RESPONSE"',)):
-        if not record or record.get('source') != 'MODEL': continue
-        add('antigravity:%s:%s' % (session, record.get('step_index', offset)), source_of(session), record.get('created_at'), record.get('model') or 'gemini', record.get('output_tokens'))
-    return offset, carry
+    def take(record, at):
+        if record.get('source') != 'MODEL': return
+        add('antigravity:%s:%s' % (session, record.get('step_index', at)), source_of(session), record.get('created_at'), record.get('model') or 'gemini', record.get('output_tokens'))
+    return each(file, offset, (b'"PLANNER_RESPONSE"',), take), carry
 
 
 def opencode(file, base, source_of, offset, carry):
@@ -185,16 +211,18 @@ def opencode(file, base, source_of, offset, carry):
             if parent: db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(child), source_of(parent)))
         after, waiting = carry.get('time', 0), None
         for ident, session, created, data in store.execute('SELECT id, session_id, time_created, data FROM message WHERE time_created >= ? ORDER BY time_created', (after,)):
-            message = json.loads(data)
-            if message.get('role') != 'assistant': continue
-            # An unfinished reply is read again later, for a day: a crashed one never finishes
-            if not (message.get('time') or {}).get('completed'):
-                if waiting is None and created > (time.time() - 86400) * 1000: waiting = created
-                continue
-            tokens = message.get('tokens') or {}
-            # A fork copies replies under new ids, their times stay
-            add('opencode:%s:%s:%s' % (created, message['time']['completed'], message.get('modelID')), source_of(session), created, message.get('modelID'), (tokens.get('output') or 0) + (tokens.get('reasoning') or 0))
-            carry['time'] = created
+            try:
+                message = json.loads(data)
+                if message.get('role') != 'assistant': continue
+                # An unfinished reply is read again later, for a day: a crashed one never finishes
+                if not (message.get('time') or {}).get('completed'):
+                    if waiting is None and created > (time.time() - 86400) * 1000: waiting = created
+                    continue
+                tokens = message.get('tokens') or {}
+                # A fork copies replies under new ids, their times stay
+                add('opencode:%s:%s:%s' % (created, message['time']['completed'], message.get('modelID')), source_of(session), created, message.get('modelID'), (tokens.get('output') or 0) + (tokens.get('reasoning') or 0))
+                carry['time'] = created
+            except ODD: note(file, 'a reply skipped')
         if waiting is not None: carry['time'] = min(waiting, carry.get('time', waiting))
     return offset, carry
 
@@ -207,7 +235,7 @@ READERS = {
 }
 
 complete = True
-pending = 0
+saved = time.monotonic()
 LAUNCHES = '${ LAUNCHES_FILE }'
 known = {row[0]: row[1:] for row in db.execute('SELECT path, size, mtime, offset, carry FROM files')}
 for agent, place, owner, person in job['places']:
@@ -243,23 +271,25 @@ for agent, place, owner, person in job['places']:
                 complete = False
                 break
             # A shorter file was rewritten: start over, reply ids keep it from counting twice
-            if now_size < size: offset, carry = 0, '{}'
-            # One bad file undoes only itself; whole batches share a commit
+            # (a database reads on by time, and shrinks with every checkpoint)
+            if now_size < size and file.suffix != '.db': offset, carry = 0, '{}'
+            # One bad file undoes only itself; a killed pass loses seconds, not the batch
             db.execute('SAVEPOINT file')
             offset, carry = read(file, base, source_of, offset, json.loads(carry))
             db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, now_size, now_mtime, offset, json.dumps(carry)))
             db.execute('RELEASE file')
-            pending += 1
-            if pending % 500 == 0: db.commit()
-        except (OSError, ValueError, TypeError, AttributeError, sqlite3.Error) as error:
+            if time.monotonic() - saved > 5:
+                db.commit()
+                saved = time.monotonic()
+        except Exception as error:
             if db.in_transaction:
                 try:
                     db.execute('ROLLBACK TO file')
                     db.execute('RELEASE file')
                 except sqlite3.OperationalError: pass
-            # A file that cannot be read is tried again when it changes, not every pass
-            if not isinstance(error, OSError): db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, now_size, now_mtime, offset, carry if isinstance(carry, str) else json.dumps(carry)))
-            if len(errors) < 5: errors.append('%s: %s' % (path, str(error)[:200]))
+            # Broken content is tried again when it changes; busy or unreadable, next pass
+            if not isinstance(error, (OSError, sqlite3.OperationalError)): db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, now_size, now_mtime, offset, carry if isinstance(carry, str) else json.dumps(carry)))
+            note(file, error)
 
 # Older than anything reported
 db.execute('DELETE FROM turns WHERE at < ?', (job['since'] * 3600,))

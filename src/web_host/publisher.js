@@ -136,7 +136,7 @@ export const archived_mark = ( meta, latest ) => {
  * @param {Set<string>} live - Live tmux session names
  * @param {string} threads_root - Thread store root
  * @param {Function} [disk_bytes] - ( clone_path ) => bytes | null (cached sizes)
- * @returns {Object[]} Newest closed first, ≤ 200
+ * @returns {Object[]} Newest closed first, ≤ 200 plus the newest 30 of each owner
  */
 export const build_history = ( threads, live, threads_root, disk_bytes = () => null, cache = null ) => {
     const get_meta = thread_id => {
@@ -154,6 +154,7 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
 
     // Sort closed threads by closed_at first and check archived status before
     // reading queue.json, skipping queue I/O for non-archived rows past MAX_HISTORY.
+    const per_owner = new Map()
     const candidates = [ ...threads ]
         .filter( ( [ , launches ] ) => !live.has( launches[0].tmux_session ) )
         .map( ( [ thread_id, launches ] ) => {
@@ -166,7 +167,12 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
         } )
         .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
         // The cap is for History; archived threads always publish, or their wake controls vanish
-        .filter( ( item, index ) => item.archived || index < MAX_HISTORY )
+        // The newest of each owner stay too: a busy admin must not push out a colleague's
+        .filter( ( item, index ) => {
+            const owner = owner_of( item.latest )
+            per_owner.set( owner, ( per_owner.get( owner ) || 0 ) + 1 )
+            return item.archived || index < MAX_HISTORY || per_owner.get( owner ) <= MAX_RECENT
+        } )
 
     return candidates.map( ( { thread_id, launches, latest, known, meta, archived, closed_at } ) => {
         const queue = known ? get_queue( thread_id ) : { items: [] }
@@ -567,7 +573,7 @@ export const create_publisher = ( {
                 now,
             } ) )
             .then( ( { document, errors } ) => {
-                errors.forEach( error => log.debug( `Usage statistics skipped a file: ${ error }` ) )
+                errors.forEach( error => log.warn( `Usage statistics, not counted: ${ error }` ) )
                 last_usage = document
                 publish_if_changed( `usage_stats`, document )
                 // A cut-short first pass goes on right away
