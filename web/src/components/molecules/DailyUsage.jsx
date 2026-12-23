@@ -2,14 +2,17 @@ import { useMemo } from 'react'
 import { ChartSvg, ChartTable, Legend, series_color } from '../atoms/Chart.jsx'
 import { ChartTip, use_chart_tip } from '../atoms/ChartTip.jsx'
 import { use_width } from '../../hooks/use_width.js'
-import { axis_ticks, token_count } from '../../modules/usage_stats.js'
+import { axis_ticks } from '../../modules/usage_stats.js'
 
 const HEIGHT = 280
-const LEFT = 40
+const LEFT = 48
 const BASE = HEIGHT - 24
 const TOP = 12
 
 const DAY = new Intl.DateTimeFormat( undefined, { day: `numeric`, month: `short` } )
+
+// A day with only unpriced work has no known sum
+const sum_of = ( { total, unknown } ) => total || !unknown ? total : null
 
 // One column: parts stacked with a hairline gap, only the top one rounded
 const column_paths = ( values, y, x, width ) => {
@@ -31,8 +34,8 @@ const column_paths = ( values, y, x, width ) => {
     } )
 }
 
-/** Written tokens per day, stacked by the chosen dimension. */
-export function DailyUsage( { days, series } ) {
+/** Tokens or cost per day, stacked by the chosen dimension. `text` from MEASURE_TEXT. */
+export function DailyUsage( { days, series, text } ) {
 
     const [ ref, width ] = use_width()
     const { tip, mark } = use_chart_tip( days, days.length )
@@ -48,15 +51,15 @@ export function DailyUsage( { days, series } ) {
     return <div>
         <Legend series={ series } />
         <div ref={ ref } style={ { height: HEIGHT } }>
-            { width > 0 && <ChartSvg aria-label="Written tokens per day" height={ HEIGHT } role="group" width={ width }>
+            { width > 0 && <ChartSvg aria-label={ `${ text.title } per day` } height={ HEIGHT } role="group" width={ width }>
                 { ticks.map( tick => <g key={ tick }>
                     <line x1={ LEFT } x2={ width } y1={ y( tick ) } y2={ y( tick ) } />
-                    <text textAnchor="end" x={ LEFT - 8 } y={ y( tick ) + 4 }>{ token_count( tick ) }</text>
+                    <text textAnchor="end" x={ LEFT - 8 } y={ y( tick ) + 4 }>{ text.format( tick ) }</text>
                 </g> ) }
                 { days.map( ( day, index ) => {
                     const left = LEFT + index * step
                     const label = DAY.format( day.at )
-                    const rows = [ [ null, `Total`, token_count( day.total ) ], ...day.values.map( ( value, slot ) => [ series_color( series[ slot ].id ), series[ slot ].name, token_count( value ) ] ).filter( ( _, slot ) => day.values[ slot ] ) ]
+                    const rows = [ [ null, `Total`, text.format( sum_of( day ) ) ], ...day.values.map( ( value, slot ) => [ series_color( series[ slot ].id ), series[ slot ].name, text.format( value ) ] ).filter( ( _, slot ) => day.values[ slot ] ) ]
                     return <g key={ day.key }>
                         { column_paths( day.values, y, left + ( step - bar ) / 2, bar ).map( path => <path d={ path.d } fill={ series_color( series[ path.index ].id ) } key={ path.index } /> ) }
                         { index % every === 0 && left + 40 < width && <text x={ left + ( step - bar ) / 2 } y={ HEIGHT - 6 }>{ label }</text> }
@@ -65,7 +68,7 @@ export function DailyUsage( { days, series } ) {
                 } ) }
             </ChartSvg> }
         </div>
-        <ChartTable head={ [ `Day`, `Total`, ...series.map( ( { name } ) => name ) ] } rows={ days.map( day => [ DAY.format( day.at ), ...[ day.total, ...day.values ].map( token_count ) ] ) } />
+        <ChartTable head={ [ `Day`, `Total`, ...series.map( ( { name } ) => name ) ] } rows={ days.map( day => [ DAY.format( day.at ), ...[ sum_of( day ), ...day.values ].map( text.format ) ] ) } />
         <ChartTip tip={ tip } />
     </div>
 

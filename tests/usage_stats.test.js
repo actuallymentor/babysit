@@ -151,7 +151,7 @@ describe( `usage statistics`, () => {
         // Copies restamped a moment after the fork was made
         const late = meta( `late`, `2026-12-23T10:09:00.100Z` )
         late.payload.forked_from_id = `root`
-        put( `volumes/codex-app/rollout-d-late.jsonl`, [ late, count( `2026-12-23T10:09:00.103Z`, 100, 100 ), count( `2026-12-23T10:09:00.104Z`, 252, 152 ), count( `2026-12-23T10:09:03Z`, 255, 3 ) ] )
+        put( `volumes/codex-app/rollout-d-late.jsonl`, [ late, count( `2026-12-23T10:09:00.103Z`, 100, 100 ), count( `2026-12-23T10:09:00.104Z`, 252, 152 ), count( `2026-12-23T10:09:02Z`, 252, 152 ), count( `2026-12-23T10:09:03Z`, 255, 3 ) ] )
         expect( named( await collect() )[0][3] ).toBe( 252 + 5 + 10 + 3 )
 
     } )
@@ -212,6 +212,100 @@ describe( `usage statistics`, () => {
         expect( errors ).toEqual( [ `${ file }: records skipped: 1` ] )
         put( file, [ reply( `m5`, 7 ) ] )
         expect( named( await collect() )[0][3] ).toBe( 22 )
+
+    } )
+
+    it( `prices every agent's tokens its own way, long prompts, effort names and unknown models included`, async () => {
+
+        const at = `2026-12-23T10:00:00Z`
+        const M = 1_000_000
+        const use = ( id, model, usage ) => ( { type: `assistant`, timestamp: at, message: { id, model, usage } } )
+        launch( `b1`, uuid( 1 ) )
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [
+            // 4 + 0.2 + 5 (5 minutes) + 8 (1 hour) + 20; twice in fast mode
+            use( `m1`, `claude-opus-5-6`, { input_tokens: M, cache_read_input_tokens: M, cache_creation_input_tokens: 2 * M, cache_creation: { ephemeral_1h_input_tokens: M }, output_tokens: M } ),
+            use( `m1`, `claude-opus-5-6`, { input_tokens: M, cache_read_input_tokens: M, cache_creation_input_tokens: 2 * M, cache_creation: { ephemeral_1h_input_tokens: M }, output_tokens: M } ),
+            use( `m2`, `claude-opus-5-5`, { input_tokens: M, output_tokens: M, speed: `fast` } ),
+            // Up to 100K short, above it everything at the long price
+            use( `m3`, `claude-haiku-5-5`, { input_tokens: 100_000, output_tokens: 1_000 } ),
+            use( `m4`, `claude-haiku-4-5-20251001`, { cache_read_input_tokens: M, output_tokens: 1_000 } ),
+            use( `m7`, `gemini-3.1-pro-high`, { input_tokens: 100_000, output_tokens: 1_000 } ),
+            use( `m5`, `claude-mystery-9`, { input_tokens: M, output_tokens: 7 } ),
+        ] )
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ use( `m6`, `claude-haiku-5-5`, { input_tokens: 1_000, cache_read_input_tokens: 200_000, output_tokens: 1_000 } ) ] )
+
+        // Codex: input holds the cached part, totals add up
+        launch( `b2`, `root`, { agent: `codex`, transcripts: [ `volumes/codex-app` ] } )
+        const total = ( second, input, cached, output ) => ( { type: `event_msg`, timestamp: `2026-12-23T10:00:0${ second }Z`, payload: { type: `token_count`, info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } } } )
+        put( `volumes/codex-app/rollout-a-root.jsonl`, [ { type: `session_meta`, timestamp: `2026-12-23T09:59:00Z`, payload: { id: `root` } }, { type: `turn_context`, payload: { model: `gpt-6.2-sol` } }, total( 1, 200_000, 100_000, 1_000 ), total( 2, 500_000, 390_000, 3_000 ) ] )
+
+        // Antigravity: input is only the fresh part
+        launch( `b3`, `conv`, { agent: `antigravity`, transcripts: [ `volumes/agy-app` ] } )
+        put( `volumes/agy-app/brain/conv/.system_generated/logs/transcript_full.jsonl`, [ { type: `PLANNER_RESPONSE`, source: `MODEL`, step_index: 1, created_at: at, model: `gemini-4-hydrogen-tiered-xhigh`, input_tokens: 10_000, cache_read_tokens: 100_000, output_tokens: 1_000 } ] )
+
+        // OpenCode: input, reads and writes apart, thinking beside the output; a fork's copy is free
+        const place = `sandbox/b4/opencode`
+        launch( `b4`, `ses_1`, { agent: `opencode`, transcripts: [ place ] } )
+        mkdirSync( join( archive, place ), { recursive: true } )
+        const db = new Database( join( archive, place, `opencode.db` ) )
+        db.run( `CREATE TABLE session (id TEXT, parent_id TEXT)` )
+        db.run( `CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)` )
+        const data = JSON.stringify( { role: `assistant`, modelID: `gpt-6.1-terra`, time: { completed: 5 }, tokens: { input: 10_000, output: 1_000, reasoning: 1_000, cache: { read: 100_000, write: 10_000 } } } )
+        for( const id of [ `a`, `a-copy` ] ) db.run( `INSERT INTO message VALUES (?, ?, ?, ?)`, [ id, `ses_1`, Date.parse( at ), data ] )
+        db.close()
+
+        const { models, rows, prices_at } = await collect()
+        const cost = Object.fromEntries( rows.map( ( [ , model, , , , dollars ] ) => [ models[ model ], dollars ] ) )
+        expect( prices_at ).toMatch( /^\d{4}-\d\d-\d\d$/ )
+        expect( cost ).toEqual( {
+            'claude-opus-5-6': 37.2,
+            'claude-opus-5-5': 48,
+            'claude-haiku-5-5': 0.0105 + 0.013,
+            'claude-haiku-4-5-20251001': 0.105,
+            'gemini-3.1-pro-high': 0.212,
+            'claude-mystery-9': null,
+            // 100K fresh, 100K cached, 1K out; then a 300K prompt: 10K fresh, 290K cached, 2K out at the long price
+            'gpt-6.2-sol': 0.22 + 0.128,
+            'gemini-4-hydrogen-tiered-xhigh': 0.03,
+            // 0.01 + 0.005 + 0.0125 + 0.01
+            'gpt-6.1-terra': 0.0375,
+        } )
+
+    } )
+
+    it( `prices an index from before prices, keeping replies whose transcript is gone`, async () => {
+
+        launch( `b1`, uuid( 1 ) )
+        const file = put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ reply( `m1`, 1_000_000 ) ] )
+        const gone = put( `${ CLAUDE }/-workspace/${ uuid( 2 ) }.jsonl`, [ reply( `m2`, 1_000_000 ) ] )
+        await collect()
+        // Back to the shape 2.66 left on disk
+        const db = new Database( join( dir, `state`, `index.db` ) )
+        for( const column of [ `input`, `cached`, `stored`, `stored_long`, `fast` ] ) db.run( `ALTER TABLE turns DROP COLUMN ${ column }` )
+        db.run( `PRAGMA user_version = 1` )
+        db.close()
+        rmSync( gone )
+
+        const { rows } = await collect()
+        expect( file ).toBeTruthy()
+        expect( rows.reduce( ( sum, row ) => sum + row[4], 0 ) ).toBe( 2_000_000 )
+        // reply() reads 9,999 cached and 5 fresh tokens
+        expect( rows.reduce( ( sum, row ) => sum + row[5], 0 ) ).toBeCloseTo( 40 + ( 9_999 * 0.2 + 5 * 4 ) / 1e6, 3 )
+
+    } )
+
+    it( `prices streamed records that fill in later, and unanswered Codex requests each at their own size`, async () => {
+
+        const at = `2026-12-23T10:00:00Z`
+        const M = 1_000_000
+        const use = usage => ( { type: `assistant`, timestamp: at, message: { id: `m1`, model: `claude-opus-5-6`, usage } } )
+        launch( `b1`, uuid( 1 ) )
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ use( { cache_creation_input_tokens: M, output_tokens: 1 } ), use( { cache_creation_input_tokens: M, cache_creation: { ephemeral_1h_input_tokens: M }, output_tokens: M, speed: `fast` } ) ] )
+        launch( `b2`, `root`, { agent: `codex`, transcripts: [ `volumes/codex-app` ] } )
+        const total = ( second, input, output ) => ( { type: `event_msg`, timestamp: `2026-12-23T10:00:0${ second }Z`, payload: { type: `token_count`, info: { total_token_usage: { input_tokens: input, output_tokens: output } } } } )
+        put( `volumes/codex-app/rollout-a-root.jsonl`, [ { type: `session_meta`, timestamp: `2026-12-23T09:59:00Z`, payload: { id: `root` } }, { type: `turn_context`, payload: { model: `gpt-6.2-sol` } }, total( 1, 1_000, 0 ), total( 2, 201_000, 100 ), total( 3, 401_000, 100 ), total( 4, 601_000, 200 ) ] )
+        const { models, rows } = await collect()
+        expect( Object.fromEntries( rows.map( ( [ , model, , , , dollars ] ) => [ models[ model ], dollars ] ) ) ).toEqual( { 'claude-opus-5-6': 56, 'gpt-6.2-sol': 1.204 } )
 
     } )
 

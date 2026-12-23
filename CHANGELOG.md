@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.67.0 — 2026-12-23
+
+What your agents' work would cost at API prices, on the Usage page. Web 0.92.0.
+
+### Added
+- Web: **Estimated API cost** on the Usage page, beside the tokens. **API cost** in the header switches all three charts from tokens to dollars, by model, repo or user
+- The estimate counts everything sent and written: fresh input, cache reads, cache writes (5 minutes and 1 hour), long-prompt prices and Claude's fast mode, at the list prices of Anthropic, OpenAI and Google
+- A model without a known price is named on the page and left out, never counted as free
+
+### Notes
+- It is an estimate, not a bill: subscriptions cost what they cost. Today's prices apply to the whole range. Web search fees, regional surcharges and OpenAI's fast tiers are not in it
+- The host reads the archive once more after the update, which can take a few minutes; until then the page says it is still counting. Work counted before whose transcript is gone since is priced for its output only. Going back to 2.66 afterwards makes it count from scratch
+
 ## 2.66.0 — 2026-12-23
 
 A Usage page with who, what and where, plus the newest threads and who started them. Web 0.91.0.

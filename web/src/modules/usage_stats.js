@@ -2,8 +2,8 @@
  * Usage statistics: what `GET /api/usage-stats` carries, cut into the series
  * the /usage charts draw. Pure: the time zone is the browser's own (`Date`).
  *
- * Rows are `[ hour, model, repo, person, tokens ]`: UTC hours since 1970 and
- * indexes into the name tables; repo and person -1 = no session claims the work.
+ * Rows are `[ hour, model, repo, person, tokens, dollars ]`: UTC hours since 1970
+ * and indexes into the name tables; dollars null = no known price for the model; repo and person -1 = no session claims the work.
  */
 import { model_label } from './format.js'
 import { ADMIN_ID, owner_of } from './users.js'
@@ -14,15 +14,17 @@ const MAX_RECENT = 30
 
 export const RANGES = [ [ 7, `7 days` ], [ 30, `30 days` ], [ 90, `90 days` ] ]
 export const DIMENSIONS = [ [ `model`, `Model` ], [ `repo`, `Repo` ], [ `person`, `User` ] ]
+// Hosts before 2.67 send no prices, and the page then has tokens only
+export const MEASURES = [ [ `tokens`, `Tokens` ], [ `cost`, `API cost` ] ]
 export const WEEKDAYS = [ `Mon`, `Tue`, `Wed`, `Thu`, `Fri`, `Sat`, `Sun` ]
 
 export const OTHER = `other`
 export const UNLINKED = `unlinked`
 
-/** Range and split from the page address; anything unknown falls back to 30 days by model. */
+/** Range, split and measure from the page address; anything unknown falls back to 30 days by model. */
 export const usage_picks = params => {
     const known = ( options, value, fallback ) => options.find( ( [ option ] ) => String( option ) === value )?.[ 0 ] ?? fallback
-    return { days: known( RANGES, params.get( `days` ), 30 ), dimension: known( DIMENSIONS, params.get( `by` ), `model` ) }
+    return { days: known( RANGES, params.get( `days` ), 30 ), dimension: known( DIMENSIONS, params.get( `by` ), `model` ), measure: known( MEASURES, params.get( `show` ), `tokens` ) }
 }
 
 const COLUMN = { model: 1, repo: 2, person: 3 }
@@ -59,11 +61,13 @@ export const normalize_usage_stats = raw => {
         generated_at: Date.parse( raw.generated_at ) || null,
         names,
         people,
+        // Day the list prices were copied; null without estimates
+        prices_at: Date.parse( raw.prices_at ) || null,
         // Set when a very busy host could not fit all 90 days
         counted_from: Number.isInteger( raw.counted_from ) ? raw.counted_from * HOUR_MS : null,
         rows: list( raw.rows ).filter( row => Array.isArray( row )
             && Number.isInteger( row[ 0 ] ) && known( row[ 1 ], names.model ) && known( row[ 2 ], names.repo, true ) && known( row[ 3 ], names.person, true )
-            && Number.isFinite( row[ 4 ] ) && row[ 4 ] > 0 ),
+            && Number.isFinite( row[ 4 ] ) && row[ 4 ] >= 0 && ( row[ 4 ] > 0 || row[ 5 ] > 0 || row[ 5 ] === null ) ),
     }
 
 }
@@ -83,19 +87,20 @@ export const last_days = ( count, now = Date.now() ) => Array.from( { length: co
 } )
 
 /**
- * Series for one dimension: the five biggest names of the whole document, then
- * Other, then Unlinked. The document decides, not the range on screen, so a
+ * Series for one dimension: the five biggest names by the measure on screen,
+ * then Other, then Unlinked. The whole document decides, not the range, so a
  * name keeps its color when the range changes.
  * @returns {{ series: { id: string, name: string }[], slot_of: Function }} `slot_of( name | null )` → index
  */
-const build_series = ( stats, dimension ) => {
+const build_series = ( stats, dimension, measure ) => {
 
     const names = stats.names[ dimension ]
     const column = COLUMN[ dimension ]
     const totals = new Map()
     for( const row of stats.rows ) {
         const name = names[ row[ column ] ] ?? null
-        totals.set( name, ( totals.get( name ) || 0 ) + row[ 4 ] )
+        const value = measure === `cost` ? row[ 5 ] : row[ 4 ]
+        if( value ) totals.set( name, ( totals.get( name ) || 0 ) + value )
     }
 
     const unlinked = totals.delete( null )
@@ -120,55 +125,86 @@ const build_series = ( stats, dimension ) => {
  * @param {Object} options
  * @param {number} options.days - Range length, today included
  * @param {string} options.dimension - `model`, `repo` or `person`
+ * @param {string} [options.measure=tokens] - What the charts add up: `tokens` or `cost` (dollars)
  * @param {number} [options.now=Date.now()] - Clock
- * @returns {{ total: number, series: Object[], days: Object[], ranking: Object[], hours: number[][] }}
- *   days: `{ key, at, total, values }` with values in series order;
+ * @returns {{ tokens: number, cost: number|null, unpriced: string[], total: number, series: Object[], days: Object[], ranking: Object[], hours: number[][] }}
+ *   tokens, cost: both sums of the range; unpriced: models left out of cost;
+ *   days: `{ key, at, total, values, unknown }` with values in series order, unknown = has work without a price;
  *   ranking: every name of the range, biggest first, `{ name, id, total, share, trend }`;
- *   hours: 7 weekdays (Monday first) × 24 local hours
+ *   hours: 7 weekdays (Monday first) × 24 local hours, null = only work without a price
  */
-export const summarize_usage = ( stats, { days, dimension, now = Date.now() } ) => {
+export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, now = Date.now() } ) => {
 
-    const { series, slot_of } = build_series( stats, dimension )
+    const { series, slot_of } = build_series( stats, dimension, measure )
     const names = stats.names[ dimension ]
+    const names_of_model = stats.names.model
     const column = COLUMN[ dimension ]
 
-    const range = last_days( days, now ).map( day => ( { ...day, total: 0, values: series.map( () => 0 ) } ) )
+    const range = last_days( days, now ).map( day => ( { ...day, total: 0, unknown: false, values: series.map( () => 0 ) } ) )
     const by_day = new Map( range.map( day => [ day.key, day ] ) )
     // The trend line always covers 30 days, whatever the range
     const trend_index = new Map( last_days( 30, now ).map( ( day, index ) => [ day.key, index ] ) )
 
     const hours = WEEKDAYS.map( () => Array( 24 ).fill( 0 ) )
+    const unknown_hours = WEEKDAYS.map( () => [] )
     const totals = new Map()
     const trends = new Map()
+    const unpriced = new Set()
+    // cost stays null while nothing has a price: that is unknown, not $0
+    const both = { tokens: 0, cost: null }
 
     for( const row of stats.rows ) {
 
         const date = new Date( row[ 0 ] * HOUR_MS )
         const key = day_key( date )
         const name = names[ row[ column ] ] ?? null
-        const tokens = row[ 4 ]
+        const [ , model, , , tokens, dollars ] = row
+        const priced = Number.isFinite( dollars )
+        const value = measure === `cost` ? dollars : tokens
+
+        const day = by_day.get( key )
+        if( day ) {
+            both.tokens += tokens
+            if( priced ) both.cost = ( both.cost || 0 ) + dollars
+            else unpriced.add( names_of_model[ model ] )
+        }
+        // No price is not free: such work stays out of the cost charts
+        if( measure === `cost` && !priced ) {
+            if( day ) day.unknown = unknown_hours[ ( date.getDay() + 6 ) % 7 ][ date.getHours() ] = true
+            continue
+        }
+        // Asked but never answered: costs money, writes nothing
+        if( !value ) continue
 
         if( trend_index.has( key ) ) {
             if( !trends.has( name ) ) trends.set( name, Array( 30 ).fill( 0 ) )
-            trends.get( name )[ trend_index.get( key ) ] += tokens
+            trends.get( name )[ trend_index.get( key ) ] += value
         }
 
-        const day = by_day.get( key )
         if( !day ) continue
-        day.total += tokens
-        day.values[ slot_of( name ) ] += tokens
-        hours[ ( date.getDay() + 6 ) % 7 ][ date.getHours() ] += tokens
-        totals.set( name, ( totals.get( name ) || 0 ) + tokens )
+        day.total += value
+        day.values[ slot_of( name ) ] += value
+        hours[ ( date.getDay() + 6 ) % 7 ][ date.getHours() ] += value
+        totals.set( name, ( totals.get( name ) || 0 ) + value )
 
     }
+
+    // Models without a price have no place in a cost chart
+    const shown = series.map( ( _, slot ) => measure !== `cost` || range.some( day => day.values[ slot ] ) )
+    range.forEach( day => day.values = day.values.filter( ( _, slot ) => shown[ slot ] ) )
 
     const total = sum( range.map( day => day.total ) )
     const ranking = [ ...totals ]
         // Unlinked is not a contender: it closes the list
         .sort( ( a, b ) => ( a[ 0 ] === null ) - ( b[ 0 ] === null ) || b[ 1 ] - a[ 1 ] || a[ 0 ].localeCompare( b[ 0 ] ) )
-        .map( ( [ name, tokens ] ) => ( { name: name ?? `Unlinked`, id: series[ slot_of( name ) ].id, total: tokens, share: tokens / total, trend: trends.get( name ) || Array( 30 ).fill( 0 ) } ) )
+        .map( ( [ name, value ] ) => ( { name: name ?? `Unlinked`, id: series[ slot_of( name ) ].id, total: value, share: total ? value / total : 0, trend: trends.get( name ) || Array( 30 ).fill( 0 ) } ) )
 
-    return { total, series, days: range, ranking, hours }
+    return {
+        ...both, unpriced: [ ...unpriced ].sort(), total, ranking,
+        series: series.filter( ( _, slot ) => shown[ slot ] ),
+        days: range,
+        hours: hours.map( ( row, day ) => row.map( ( value, hour ) => !value && unknown_hours[ day ][ hour ] ? null : value ) ),
+    }
 
 }
 
@@ -190,6 +226,21 @@ export const token_count = value => {
     if( value >= 999.5e6 ) return short( 1e9, `B` )
     if( value >= 999.5e3 ) return short( 1e6, `M` )
     return value >= 1e3 ? short( 1e3, `K` ) : String( Math.round( value ) )
+}
+
+/** Dollars in few characters: `<$0.01`, `$4.20`, `$310`, `$12K`; null (no known price) is `–`. */
+export const dollar_count = value => {
+    if( value === null ) return `–`
+    if( value > 0 && value < 0.01 ) return `<$0.01`
+    if( value >= 9_999.5 ) return `$${ token_count( value ) }`
+    if( value >= 99.95 ) return `$${ Math.round( value ).toLocaleString( `en-US` ) }`
+    return `$${ value.toFixed( 2 ).replace( /\.00$/, `` ) }`
+}
+
+/** How the charts name and write each measure. */
+export const MEASURE_TEXT = {
+    tokens: { title: `Written tokens`, column: `Written`, format: token_count },
+    cost: { title: `Estimated API cost`, column: `Cost`, format: dollar_count },
 }
 
 /** `45%`; tiny but present shares read `<1%`. */

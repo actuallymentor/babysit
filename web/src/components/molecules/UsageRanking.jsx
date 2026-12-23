@@ -2,7 +2,7 @@ import { useState } from 'react'
 import styled from 'styled-components'
 import { series_color, Swatch } from '../atoms/Chart.jsx'
 import { Button } from '../atoms/Button.jsx'
-import { share_label, token_count } from '../../modules/usage_stats.js'
+import { share_label } from '../../modules/usage_stats.js'
 
 const FOLDED = 8
 
@@ -25,7 +25,7 @@ const Table = styled.table`
     @media (max-width: 40rem) {
         .trend { width: 4.5rem; }
         th:nth-child(3) { width: 3.25rem; }
-        td:last-child, th:last-child { width: 3.25rem; }
+        td:last-child, th:last-child { width: 4rem; }
         .name span { overflow-wrap: anywhere; white-space: normal; }
         .share i { display: none; }
     }
@@ -35,28 +35,28 @@ const TREND = { width: 128, height: 28 }
 
 // Each line fills its own height: it shows the shape, the last column shows the size
 function Trend( { values, color } ) {
-    const max = Math.max( ...values, 1 )
+    const max = Math.max( ...values ) || 1
     const points = values.map( ( value, index ) => `${ 1 + index / ( values.length - 1 ) * ( TREND.width - 2 ) },${ TREND.height - 2 - value / max * ( TREND.height - 4 ) }` )
     return <svg aria-hidden="true" preserveAspectRatio="none" style={ { display: `block`, height: TREND.height, maxWidth: TREND.width, width: `100%` } } viewBox={ `0 0 ${ TREND.width } ${ TREND.height }` }>
         <polyline fill="none" points={ points.join( ` ` ) } stroke={ color } strokeLinejoin="round" strokeWidth={ 2 } vectorEffect="non-scaling-stroke" />
     </svg>
 }
 
-/** Every name of the range, biggest first, with its last 30 days and its share. */
-export function UsageRanking( { ranking } ) {
+/** Every name of the range, biggest first, with its last 30 days and its share. `text` from MEASURE_TEXT. */
+export function UsageRanking( { ranking, text } ) {
 
     const [ open, set_open ] = useState( false )
     const rows = open ? ranking : ranking.slice( 0, FOLDED )
-    const top = Math.max( ...ranking.map( ( { share } ) => share ) )
+    const top = Math.max( ...ranking.map( ( { share } ) => share ) ) || 1
 
     return <>
         <Table>
-            <thead><tr><th>Name</th><th className="trend">Last 30 days</th><th>Share</th><th>Written</th></tr></thead>
+            <thead><tr><th>Name</th><th className="trend">Last 30 days</th><th>Share</th><th>{ text.column }</th></tr></thead>
             <tbody>{ rows.map( ( { name, id, total, share, trend } ) => <tr key={ `${ id }-${ name }` }>
                 <td><div className="name"><Swatch $color={ series_color( id ) } /><span title={ name }>{ name }</span></div></td>
                 <td className="trend"><Trend color={ series_color( id ) } values={ trend } /></td>
                 <td><div className="share"><i style={ { background: series_color( id ), width: `${ share / top * 60 }%` } } />{ share_label( share ) }</div></td>
-                <td>{ token_count( total ) }</td>
+                <td>{ text.format( total ) }</td>
             </tr> ) }</tbody>
         </Table>
         { ranking.length > FOLDED && <Button $quiet aria-expanded={ open } onClick={ () => set_open( !open ) } style={ { marginTop: `0.75rem` } } type="button">{ open ? `Show less` : `Show all ${ ranking.length }` }</Button> }

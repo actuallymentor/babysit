@@ -27,3 +27,10 @@
 - SQLite sources: a reply can sit in `-wal` while the `.db` keeps its size and mtime, so change detection covers the sidecars
 - Known limits: days are cut on whole UTC hours, so half-hour time zones are up to 30 min off; one single file slower than the 5 min kill would never finish
 - Council on the build: 6.3 → 7.2 → 6.9 → 7.3 (4 rounds, the maximum); no leak found from round 2 on
+
+## API cost estimate (2.67.0, 2026-12-23)
+- Prices live by hand in `src/usage_stats/prices.js`: update them and `PRICES_AT` when a model launches (models.dev/api.json is a quick cross-check). No index rebuild needed: prices apply on the way out
+- Input means different things: Codex `input_tokens` includes cached, Antigravity's excludes it (checked on 6,378 real replies), Claude lists input, reads and writes apart
+- Checked: Claude cost on real transcripts equals an independent calculation to the cent, per model
+- Index VERSION 1 → 2 migrates in place (columns added, files read again): dropping it would lose sandbox work already moved to a remote archive. Do the same next time
+- Council on the cost estimate: 7.3 → 7.4 → 7.4 → 7.3 (4 rounds, the maximum); no leak found. OpenCode multi-step undercount was claimed, unverified: no OpenCode data on chonki

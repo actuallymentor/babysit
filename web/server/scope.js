@@ -66,7 +66,7 @@ export const scope_usage = ( usage, grants ) => {
     return { ...usage, agents: ( usage.agents || [] ).filter( granted ) }
 }
 
-// Usage rows `[ hour, model, repo, person, tokens ]` index the name tables: a
+// Usage rows `[ hour, model, repo, person, tokens, dollars ]` index the name tables: a
 // colleague gets their own rows, and only the names those rows use
 const own_usage = ( document, identity ) => {
 
@@ -82,10 +82,10 @@ const own_usage = ( document, identity ) => {
     const rows = ( document.rows || [] )
         // An index without a person is nobody's here, unlike a record without an owner
         .filter( ( [ , , , person ] ) => people[ person ] && visible( identity, people[ person ].id ) )
-        .map( ( [ hour, model, repo, , tokens ] ) => [ hour, reindex( models, document.models, model ), reindex( repos, document.repos, repo ), 0, tokens ] )
+        .map( ( [ hour, model, repo, , tokens, dollars = null ] ) => [ hour, reindex( models, document.models, model ), reindex( repos, document.repos, repo ), 0, tokens, dollars ] )
     // Named fields only: a field added later stays the admin's until someone decides
-    const { protocol, generated_at, since, counted_from, status } = document
-    return { protocol, generated_at, since, counted_from, status, models, repos, people: people.filter( ( { id } ) => visible( identity, id ) ), rows }
+    const { protocol, generated_at, since, counted_from, prices_at, status } = document
+    return { protocol, generated_at, since, counted_from, prices_at, status, models, repos, people: people.filter( ( { id } ) => visible( identity, id ) ), rows }
 
 }
 

@@ -7,6 +7,7 @@ import { session_original_workspace } from '../sessions/store.js'
 import { thread_id_of } from '../threads/identity.js'
 import { ADMIN_ID, owner_of } from '../users/store.js'
 import { CLONES_DIR } from '../utils/paths.js'
+import { PRICES, PRICES_AT } from './prices.js'
 import { USAGE_READER } from './reader.js'
 
 /**
@@ -196,10 +197,10 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
     }
 
     const labels = repo_labels( [ ...new Set( launches.map( ( { workspace } ) => workspace ).filter( Boolean ) ) ] )
-    const named = rows.map( ( [ hour, claimed, place, model, tokens ] ) => {
+    const named = rows.map( ( [ hour, claimed, place, model, tokens, dollars = null ] ) => {
         const person = person_of( place, claimed )
         const thread_id = claimed && owners.get( claimed ) === person ? claimed : null
-        return { hour, model, tokens, person, repo: labels.get( thread_id && workspace_of.get( thread_id ) || only_workspace( place ) ) || null }
+        return { hour, model, tokens, dollars, person, repo: labels.get( thread_id && workspace_of.get( thread_id ) || only_workspace( place ) ) || null }
     } )
 
     const pack = kept => {
@@ -213,12 +214,14 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
         }
 
         const sums = new Map()
-        for( const { hour, model, repo, person, tokens } of named ) {
+        for( const { hour, model, repo, person, tokens, dollars } of named ) {
             const shown = repo && kept && !kept.has( repo ) ? OTHER : repo
             const key = [ hour, index( models, model ), index( repos, shown ), everyone.findIndex( ( { id } ) => id === person ) ].join( `,` )
-            sums.set( key, ( sums.get( key ) || 0 ) + tokens )
+            // One model per key, so its rows all have a price or none has
+            const [ written, cost ] = sums.get( key ) || [ 0, null ]
+            sums.set( key, [ written + tokens, dollars === null ? cost : cost + dollars ] )
         }
-        const packed = [ ...sums ].map( ( [ key, tokens ] ) => [ ...key.split( `,` ).map( Number ), tokens ] ).sort( ( a, b ) => a[0] - b[0] )
+        const packed = [ ...sums ].map( ( [ key, [ tokens, cost ] ] ) => [ ...key.split( `,` ).map( Number ), tokens, cost === null ? null : Number( cost.toFixed( 6 ) ) ] ).sort( ( a, b ) => a[0] - b[0] )
         return { models, repos, people: everyone, rows: packed }
 
     }
@@ -256,11 +259,11 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
 export const collect_usage_stats = async ( { archive, index, sessions, people, signal, now = Date.now, read = run_reader } ) => {
 
     const since = Math.floor( ( now() - KEEP_DAYS * 24 * HOUR_MS ) / HOUR_MS )
-    const base = { generated_at: new Date( now() ).toISOString(), since }
+    const base = { generated_at: new Date( now() ).toISOString(), since, prices_at: PRICES_AT }
     if( !archive || !existsSync( archive ) ) return { document: { ...base, status: `archive_off`, models: [], repos: [], people: [], rows: [] }, errors: [] }
 
     const launches = await known_launches( archive, sessions )
-    const { rows, complete, errors } = await read( { archive, index, since, seconds: PASS_SECONDS, ...reader_job( launches ) }, { signal } )
+    const { rows, complete, errors } = await read( { archive, index, since, seconds: PASS_SECONDS, prices: PRICES, ...reader_job( launches ) }, { signal } )
     return { document: { ...base, status: complete ? `ok` : `building`, ...pack_usage( { rows, launches, people } ) }, errors }
 
 }

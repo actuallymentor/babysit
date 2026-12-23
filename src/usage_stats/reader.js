@@ -1,5 +1,6 @@
 import { LAUNCHES_FILE } from '../agents/completion_capture.js'
 import { STATE_READERS } from '../sessions/state_readers.js'
+import { CACHE_WRITE, CACHE_WRITE_LONG, FAST } from './prices.js'
 
 /*
  * Usage index reader, run as one short python process by the dispatcher.
@@ -7,7 +8,8 @@ import { STATE_READERS } from '../sessions/state_readers.js'
  * It walks the transcript archive (files stay as each agent wrote them) and
  * keeps one row per model reply in a private SQLite file:
  *
- *   turns  ( id, source, at, model, output )     id = the agent's own reply id, at = seconds
+ *   turns  ( id, source, at, model, output,      id = the agent's own reply id, at = seconds
+ *            input, cached, stored, stored_long, fast )   what the reply cost to ask
  *   files  ( path, size, mtime, offset, carry )  where the next read resumes
  *   links  ( child, parent )                     subagent → the session that spawned it
  *
@@ -24,7 +26,8 @@ import { STATE_READERS } from '../sessions/state_readers.js'
  *   places           [[ agent, dir, babysit_id|null, person ]], dirs relative to the archive
  *   threads          { `<agent>:<native id>` | `launch:<control_id>` | `babysit:<babysit_id>`: thread_id }
  *   started          { same keys as threads: second } when that launch started
- * stdout: { rows: [[ hour, thread_id|null, dir, model, output ]], complete, errors }
+ *   prices           see prices.js; applied on the way out, so new prices need no new index
+ * stdout: { rows: [[ hour, thread_id|null, dir, model, output, dollars|null ]], complete, errors }
  */
 export const USAGE_READER = `${ STATE_READERS }
 import os, re, sys, time
@@ -36,13 +39,18 @@ deadline = time.monotonic() + job['seconds']
 errors = []
 
 os.umask(0o077)
-VERSION = 1
+VERSION = 2
 # Paths in the index are relative to the archive: another archive needs another index
 ARCHIVE = str(archive.resolve())
 
 
 def open_index():
     store = sqlite3.connect(index, timeout=10)
+    if store.execute('PRAGMA user_version').fetchone()[0] == 1:
+        # Counted before there were prices: read every file again, but keep the replies
+        # whose files are gone since (those count as output only)
+        columns = ''.join('ALTER TABLE turns ADD COLUMN %s INTEGER DEFAULT 0;' % name for name in ('input', 'cached', 'stored', 'stored_long', 'fast'))
+        store.executescript('BEGIN; %s DELETE FROM files; PRAGMA user_version = 2; COMMIT;' % columns)
     if store.execute('PRAGMA user_version').fetchone()[0] not in (0, VERSION): raise sqlite3.DatabaseError('older index')
     if store.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok': raise sqlite3.DatabaseError('damaged index')
     store.execute('CREATE TABLE IF NOT EXISTS origin (archive TEXT)')
@@ -72,7 +80,7 @@ db.executescript('''
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = OFF;
     CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, offset INTEGER, carry TEXT);
-    CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, source TEXT, at INTEGER, model TEXT, output INTEGER) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, source TEXT, at INTEGER, model TEXT, output INTEGER, input INTEGER, cached INTEGER, stored INTEGER, stored_long INTEGER, fast INTEGER) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS turns_at ON turns (at);
     CREATE TABLE IF NOT EXISTS links (child TEXT PRIMARY KEY, parent TEXT);
 ''')
@@ -102,13 +110,23 @@ def state_of(file):
     return sum(stat.st_size for stat in stats), max(stat.st_mtime_ns for stat in stats)
 
 
-def add(ident, source, at, model, output):
+def count(value):
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+def add(ident, source, at, model, output, input=0, cached=0, stored=0, stored_long=0, fast=0):
+    # input: fresh prompt tokens only; cached: read from the cache;
+    # stored: written to it, of which stored_long for an hour
     ident = person + ':' + ident
     second = second_of(at)
-    if second is None or not isinstance(output, int) or output <= 0: return
-    db.execute('''INSERT INTO turns VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET output = MAX(output, excluded.output),
-            source = CASE WHEN started(excluded.source) < started(source) THEN excluded.source ELSE source END''', (ident, source, second, str(model or 'unknown')[:80], output))
+    # A request that got no answer was still sent: it costs, and writes nothing
+    tokens = [*map(count, (output, input, cached, stored, stored_long))]
+    if second is None or not any(tokens): return
+    db.execute('''INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET output = MAX(output, excluded.output), input = MAX(input, excluded.input), cached = MAX(cached, excluded.cached),
+            stored = MAX(stored, excluded.stored), stored_long = MAX(stored_long, excluded.stored_long), fast = MAX(fast, excluded.fast),
+            model = CASE model WHEN 'unknown' THEN excluded.model ELSE model END,
+            source = CASE WHEN started(excluded.source) < started(source) THEN excluded.source ELSE source END''', (ident, source, second, str(model or 'unknown')[:80], *tokens, count(fast)))
 
 
 def lines(file, offset, wanted):
@@ -159,8 +177,14 @@ def claude(file, base, source_of, offset, carry):
         message = record.get('message')
         if not isinstance(message, dict) or record.get('type') != 'assistant' or not message.get('id'): return
         if message.get('model') == '<synthetic>': return
-        add('claude:' + message['id'], source_of(session), record.get('timestamp'), message.get('model'), (message.get('usage') or {}).get('output_tokens'))
+        usage = message.get('usage') or {}
+        stored, long = count(usage.get('cache_creation_input_tokens')), count((usage.get('cache_creation') or {}).get('ephemeral_1h_input_tokens'))
+        add('claude:' + message['id'], source_of(session), record.get('timestamp'), message.get('model'), usage.get('output_tokens'),
+            usage.get('input_tokens'), usage.get('cache_read_input_tokens'), stored, long, int(usage.get('speed') == 'fast'))
     return each(file, offset, (b'"usage"',), take), carry
+
+
+TOKENS = ('output_tokens', 'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens')
 
 
 def codex(file, base, source_of, offset, carry):
@@ -181,17 +205,27 @@ def codex(file, base, source_of, offset, carry):
         elif record.get('type') == 'turn_context' and payload.get('model'): carry['model'] = payload['model']
         elif payload.get('type') == 'token_count':
             info = payload.get('info') or {}
-            total = (info.get('total_token_usage') or {}).get('output_tokens')
-            if not isinstance(total, int): return
+            total, last = info.get('total_token_usage') or {}, info.get('last_token_usage') or {}
+            if not isinstance(total.get('output_tokens'), int): return
+            total = [count(total.get(kind)) for kind in TOKENS]
             before, carry['total'] = carry.get('total'), total
             # Copied into a fork: stamped when the fork was made, or still as in its parent
             if (second_exact(record.get('timestamp')) or 0) <= carry.get('born', -1): return
-            last = (info.get('last_token_usage') or {}).get('output_tokens')
-            if before is not None and total >= before: step = total - before
-            elif isinstance(last, int): step = min(last, total)
+            # The same totals again: nothing new was asked
+            if total == before: return
+            # A fork's first own step never trusts copied totals: they can stop short of the parent's
+            told = isinstance(last.get('output_tokens'), int)
+            first, carry['going'] = carry.get('fork') and told and not carry.get('going'), True
+            if before is not None and not first and total[0] >= before[0]: step = [max(0, now - then) for now, then in zip(total, before)]
+            elif told: step = [min(count(last.get(kind)), now) for kind, now in zip(TOKENS, total)]
             # A fork that does not say: its total is mostly the parent's
-            else: step = 0 if carry.get('fork') else total
-            add('codex:%s:%s:%d' % (carry.get('session', file.stem), record.get('timestamp'), total), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), step)
+            else: step = [0] * 4 if carry.get('fork') else total
+            # Codex counts cached and stored tokens as input too
+            output, input, cached, stored = step
+            # Unanswered requests share an output total: their input tells them apart
+            ident = 'codex:%s:%s:%d' % (carry.get('session', file.stem), record.get('timestamp'), total[0])
+            if not output: ident += ':%d' % total[1]
+            add(ident, source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), output, input - cached - stored, cached, stored)
     return each(file, offset, (b'"session_meta"', b'"turn_context"', b'"token_count"'), take), carry
 
 
@@ -199,8 +233,9 @@ def antigravity(file, base, source_of, offset, carry):
     # brain/<conversation>/.system_generated/logs/transcript_full.jsonl
     session = file.parts[-4]
     def take(record, at):
-        if record.get('source') != 'MODEL': return
-        add('antigravity:%s:%s' % (session, record.get('step_index', at)), source_of(session), record.get('created_at'), record.get('model') or 'gemini', record.get('output_tokens'))
+        if record.get('source') != 'MODEL' or record.get('type') != 'PLANNER_RESPONSE': return
+        add('antigravity:%s:%s' % (session, record.get('step_index', at)), source_of(session), record.get('created_at'), record.get('model') or 'gemini', record.get('output_tokens'),
+            record.get('input_tokens'), record.get('cache_read_tokens'))
     return each(file, offset, (b'"PLANNER_RESPONSE"',), take), carry
 
 
@@ -219,8 +254,10 @@ def opencode(file, base, source_of, offset, carry):
                     if waiting is None and created > (time.time() - 86400) * 1000: waiting = created
                     continue
                 tokens = message.get('tokens') or {}
+                cache = tokens.get('cache') or {}
                 # A fork copies replies under new ids, their times stay
-                add('opencode:%s:%s:%s' % (created, message['time']['completed'], message.get('modelID')), source_of(session), created, message.get('modelID'), (tokens.get('output') or 0) + (tokens.get('reasoning') or 0))
+                add('opencode:%s:%s:%s' % (created, message['time']['completed'], message.get('modelID')), source_of(session), created, message.get('modelID'), (tokens.get('output') or 0) + (tokens.get('reasoning') or 0),
+                    tokens.get('input'), cache.get('read'), cache.get('write'))
                 carry['time'] = created
             except ODD: note(file, 'a reply skipped')
         if waiting is not None: carry['time'] = min(waiting, carry.get('time', waiting))
@@ -311,11 +348,30 @@ def thread_of(source):
         if not parent: return thread
         source = parent
 
-totals, resolved = {}, {}
-for source, at, model, output in db.execute('SELECT source, at, model, output FROM turns WHERE at >= ?', (job['since'] * 3600,)):
+# Agents add effort and dates to a name: gemini-4-neon-high, claude-haiku-4-5-20251001
+DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max|-preview|-customtools|\\[1m\\])+$')
+def price_of(model):
+    name = model.rsplit('/', 1)[-1]
+    # OpenRouter writes claude-opus-4.6
+    if name.startswith('claude'): name = name.replace('.', '-')
+    return job['prices'].get(name) or job['prices'].get(DRESSED.sub('', name))
+
+
+def dollars(price, output, input, cached, stored, stored_long, fast):
+    fresh, reread, written, *long = price
+    if long and input + cached + stored > long[0][0]: _, fresh, reread, written = long[0]
+    cost = (input + max(0, stored - stored_long) * ${ CACHE_WRITE } + stored_long * ${ CACHE_WRITE_LONG }) * fresh + cached * reread + output * written
+    return cost / 1e6 * (${ FAST } if fast else 1)
+
+
+totals, resolved, prices = {}, {}, {}
+for source, at, model, *tokens in db.execute('SELECT source, at, model, output, input, cached, stored, stored_long, fast FROM turns WHERE at >= ?', (job['since'] * 3600,)):
     if source not in resolved:
         resolved[source] = (thread_of(source), json.loads(source)[0])
     key = (at // 3600, *resolved[source], model)
-    totals[key] = totals.get(key, 0) + output
-print(json.dumps({'rows': [[*key, output] for key, output in totals.items()], 'complete': complete, 'errors': errors}))
+    if model not in prices: prices[model] = price_of(model)
+    sums = totals.setdefault(key, [0, 0 if prices[model] else None])
+    sums[0] += tokens[0]
+    if prices[model]: sums[1] += dollars(prices[model], *tokens)
+print(json.dumps({'rows': [[*key, *sums] for key, sums in totals.items()], 'complete': complete, 'errors': errors}))
 `
