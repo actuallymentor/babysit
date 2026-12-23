@@ -108,7 +108,7 @@ export function PromptsSheet() {
 
     return <Sheet close={ close } title="Saved prompts" width="34rem">
         <List>
-            { prompts.length === 0 && <small>No saved prompts yet. Add one; the composer's prompt button sends the last one you used.</small> }
+            { prompts.length === 0 && <small>No saved prompts yet. Add one; the composer's prompt button sends the one you picked last.</small> }
             { prompts.map( ( prompt, index ) => <Card aria-label={ prompt.name || `Prompt ${ index + 1 }` } disabled={ saving } key={ prompt.id }>
                 <div>
                     <input aria-label="Prompt name" autoFocus={ prompt.id === added } maxLength={ MAX_NAME } onChange={ event => change( prompt.id, `name`, event.target.value ) } placeholder="Name" value={ prompt.name } />

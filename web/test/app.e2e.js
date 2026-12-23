@@ -500,7 +500,7 @@ try {
         await page.keyboard.press( `ArrowDown` )
     } )
 
-    await step( `saved prompts: create, quicksend, last used is the default`, async () => {
+    await step( `saved prompts: create, quicksend, a pick loads the pill without sending`, async () => {
         await go( page, `/t/th-run` )
         // No prompts yet: a labelled button opens the editor
         await page.waitForSelector( `[aria-label="Composer"] button[title="Saved prompts"]` )
@@ -516,7 +516,7 @@ try {
         assert.deepEqual( saved.body.patch.prompts.map( prompt => prompt.name ), [ `Continue`, `Review` ] )
         assert.equal( saved.body.patch.last_prompt, saved.body.patch.prompts[0].id )
 
-        // The pill sends the default; the ▾ sends another and makes it the default
+        // The pill sends the prompt it shows
         await page.waitForFunction( () => document.querySelector( `[aria-label="Composer"]` )?.textContent.includes( `Continue` ) )
         // A double click (both in one tick, before any re-render) sends once
         await page.evaluate( () => {
@@ -527,13 +527,30 @@ try {
         await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Keep going` )
         await wait( 500 )
         assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-run/messages` && request.body?.text === `Keep going` ).length, 1 )
+        await page.type( `textarea[aria-label="Message"]`, `My draft` )
         await page.click( `button[aria-label="Saved prompts"]` )
         await click_text( page, `[role="menuitem"]`, `Review` )
-        await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Review the diff` )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.last_prompt === saved.body.patch.prompts[1].id )
         await page.waitForFunction( () => [ ...document.querySelectorAll( `[aria-label="Composer"] button` ) ].some( button => button.textContent === `Review` ) )
+        // The ▾ only put it on the pill: nothing goes out until the pill is pressed
+        const reviews = () => fixture.requests.filter( request => request.path === `/api/sessions/bs-run/messages` && request.body?.text === `Review the diff` ).length
+        await wait( 500 )
+        assert.equal( reviews(), 0 )
+        // Another device moving the shared default doesn't swap a loaded pill. It renames
+        // the prompt too: the new name on the pill proves the change has arrived
+        const [ first, second ] = saved.body.patch.prompts
+        fixture.remote_prefs( { last_prompt: first.id, prompts: [ first, { ...second, name: `Review it` } ] } )
+        await page.waitForSelector( `[aria-label="Composer"] button[title="Send “Review it”"]` )
+        await page.click( `[aria-label="Composer"] button[title="Send “Review it”"]` )
+        await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Review the diff` )
+        assert.equal( reviews(), 1 )
         // The composer's own text is untouched
-        assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
+        assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `My draft` )
+        await page.click( `textarea[aria-label="Message"]`, { count: 3 } )
+        await page.keyboard.press( `Backspace` )
+        // Out of the box, so the next step's shortcuts aren't typed into it
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => document.activeElement?.tagName !== `TEXTAREA` )
     } )
 
     await step( `finished plan: the latest card folds it into a chip that opens the rail`, async () => {
