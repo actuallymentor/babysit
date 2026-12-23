@@ -148,7 +148,11 @@ describe( `usage statistics`, () => {
         put( `volumes/codex-app/rollout-a-root.jsonl`, [ meta( `root`, `2026-12-23T10:00:00Z` ), count( `2026-12-23T10:01:00Z`, 252, 252 ) ] )
         put( `volumes/codex-app/rollout-b-fork.jsonl`, [ meta( `fork`, `2026-12-23T10:05:00Z` ), count( `2026-12-23T10:06:00Z`, 257, 5 ) ] )
         put( `volumes/codex-app/rollout-c-copy.jsonl`, [ meta( `copy`, `2026-12-23T10:07:00Z` ), count( `2026-12-23T10:07:00Z`, 252, 252 ), count( `2026-12-23T10:08:00Z`, 262, 10 ) ] )
-        expect( named( await collect() )[0][3] ).toBe( 252 + 5 + 10 )
+        // Copies restamped a moment after the fork was made
+        const late = meta( `late`, `2026-12-23T10:09:00.100Z` )
+        late.payload.forked_from_id = `root`
+        put( `volumes/codex-app/rollout-d-late.jsonl`, [ late, count( `2026-12-23T10:09:00.103Z`, 100, 100 ), count( `2026-12-23T10:09:00.104Z`, 252, 152 ), count( `2026-12-23T10:09:03Z`, 255, 3 ) ] )
+        expect( named( await collect() )[0][3] ).toBe( 252 + 5 + 10 + 3 )
 
     } )
 
@@ -161,6 +165,38 @@ describe( `usage statistics`, () => {
         put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ reply( `m2`, 1 ) ] )
         launch( `mine`, uuid( 2 ) )
         expect( named( await collect() ).sort( ( a, b ) => a[3] - b[3] ).map( row => row.slice( 1 ) ) ).toEqual( [ [ null, `Admin`, 1 ], [ `other`, `Anna`, 20 ] ] )
+
+    } )
+
+    it( `counts a copy once per person, never across people`, async () => {
+
+        const theirs = `${ CLAUDE }-${ ANNA }`
+        launch( `b1`, uuid( 1 ) )
+        launch( `b2`, uuid( 2 ), { owner: ANNA, transcripts: [ theirs ] } )
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ reply( `m1`, 10 ) ] )
+        put( `${ theirs }/-workspace/${ uuid( 2 ) }.jsonl`, [ reply( `m1`, 500 ) ] )
+        expect( named( await collect() ).map( ( [ , , person, tokens ] ) => [ person, tokens ] ).sort() ).toEqual( [ [ `Admin`, 10 ], [ `Anna`, 500 ] ] )
+
+    } )
+
+    it( `sees OpenCode replies that are still in the write-ahead log`, async () => {
+
+        const place = `sandbox/b1/opencode`
+        launch( `b1`, `ses_1`, { agent: `opencode`, transcripts: [ place ] } )
+        const file = join( archive, place, `opencode.db` )
+        mkdirSync( dirname( file ), { recursive: true } )
+        const db = new Database( file )
+        db.run( `PRAGMA journal_mode = WAL` )
+        db.run( `CREATE TABLE session (id TEXT, parent_id TEXT)` )
+        db.run( `CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT)` )
+        db.run( `PRAGMA wal_checkpoint(TRUNCATE)` )
+        const at = Date.parse( `2026-12-23T10:00:00Z` )
+        const say = ( id, output, after ) => db.run( `INSERT INTO message VALUES (?, ?, ?, ?)`, [ id, `ses_1`, at + after, JSON.stringify( { role: `assistant`, modelID: `gpt-6.2-sol`, time: { completed: at + after + 1 }, tokens: { output } } ) ] )
+        say( `a`, 4, 0 )
+        expect( named( await collect() )[0][3] ).toBe( 4 )
+        say( `b`, 5, 1_000 )
+        expect( named( await collect() )[0][3] ).toBe( 9 )
+        db.close()
 
     } )
 
@@ -218,6 +254,17 @@ describe( `usage statistics`, () => {
         expect( packed.repos ).toContain( `Other` )
         expect( packed.repos ).toContain( `repo-39` )
         expect( packed.rows.reduce( ( sum, row ) => sum + row[4], 0 ) ).toBe( rows.reduce( ( sum, row ) => sum + row.at( -1 ), 0 ) )
+    } )
+
+    it( `drops whole old hours when even one repo is too much, and says from when it counts`, () => {
+
+        const rows = Array.from( { length: 400 }, ( _, index ) => [ 1000 + Math.floor( index / 4 ), null, CLAUDE, `m${ index % 4 }`, 7 ] )
+        const { rows: kept, counted_from } = pack_usage( { rows, launches: [], people: PEOPLE, max_bytes: 3_000 } )
+        expect( kept.length ).toBeGreaterThan( 0 )
+        expect( kept[0][0] ).toBe( counted_from )
+        expect( kept.filter( ( [ hour ] ) => hour === counted_from ) ).toHaveLength( 4 )
+        expect( pack_usage( { rows, launches: [], people: PEOPLE } ) ).not.toHaveProperty( `counted_from` )
+
     } )
 
     it( `notes every Claude session start in a container, never on the host`, () => {

@@ -216,13 +216,14 @@ const published_usage = bridge_dir => {
  * @param {Map<string, Object[]>} threads - From group_threads
  * @param {Object} cache - `{ meta }` of this pass
  * @param {string} threads_root - Thread store root
+ * @param {Function} opens - `( thread_id, latest )` → whether the web has a page for it
  * @returns {Object[]} ≤ 30 per owner, newest first
  */
-export const recent_threads = ( threads, cache, threads_root ) => {
+export const recent_threads = ( threads, cache, threads_root, opens = () => true ) => {
 
     const listed = new Map()
     return [ ...threads ]
-        .filter( ( [ thread_id, launches ] ) => IDENTIFIER.test( thread_id ) && typeof launches.at( -1 ).started_at === `string` )
+        .filter( ( [ thread_id, launches ] ) => IDENTIFIER.test( thread_id ) && typeof launches.at( -1 ).started_at === `string` && opens( thread_id, launches[0] ) )
         .sort( ( [ , a ], [ , b ] ) => b.at( -1 ).started_at.localeCompare( a.at( -1 ).started_at ) )
         .filter( ( [ , [ latest ] ] ) => {
             const owner = owner_of( latest )
@@ -656,17 +657,18 @@ export const create_publisher = ( {
                 defaults: launch_defaults_of( safely( defaults ) ),
             } )
             // Not in fleet: a web server from before 2.66 would hand colleagues the whole list
-            offer( `recent_threads`, { threads: recent_threads( threads, pass_cache, threads_root ) } )
+            const closed = new Set( history.map( ( { thread_id } ) => thread_id ) )
+            offer( `recent_threads`, { threads: recent_threads( threads, pass_cache, threads_root, ( thread_id, latest ) => closed.has( thread_id ) || live.has( latest.tmux_session ) ) } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
             // A broken users.json publishes no colleague prefs this pass, never someone else's
-            let colleagues = []
+            let colleagues = null
             try {
                 colleagues = users()
             } catch ( error ) {
                 log.warn( `Colleague prefs not published: ${ error.message }` )
             }
-            for( const user of colleagues ) offer( `prefs-${ user.id }`, read_prefs( { path: prefs_path_for( user.id, { root: users_root } ) } ) )
+            for( const user of colleagues || [] ) offer( `prefs-${ user.id }`, read_prefs( { path: prefs_path_for( user.id, { root: users_root } ) } ) )
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
 
@@ -695,7 +697,8 @@ export const create_publisher = ( {
             if( system_sample ) offer( `system`, system_sample )
 
             publish_closed_threads( history, threads, pass_cache )
-            refresh_usage( records, colleagues )
+            // Without the names everyone would read as a former user: the next pass counts
+            if( colleagues ) refresh_usage( records, colleagues )
             return written
 
         },

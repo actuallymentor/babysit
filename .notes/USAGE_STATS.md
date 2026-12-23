@@ -23,3 +23,5 @@
 - New host documents with other people's data get their OWN file, never a new field in `fleet`: an older web server spreads fleet and filters only fields it knows
 - Codex 0.17x forks (checked live 2026-12-23): no token counts copied, records restamped, cumulative total goes on from the parent: a fork's first count must use `last_token_usage`
 - OpenCode `--fork` (checked live 2026-12-23) copies messages under new ids with the same created/completed times: dedupe on the times
+- Reply ids are deduplicated per person, never across people (council round 3): one person's file must not change another's count
+- SQLite sources: a reply can sit in `-wal` while the `.db` keeps its size and mtime, so change detection covers the sidecars

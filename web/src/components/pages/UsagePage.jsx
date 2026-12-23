@@ -72,6 +72,7 @@ const status_text = ( stats, older_host ) => {
     if( stats.status === `building` ) return `The host is still counting older work, so these numbers will go up.`
     if( stats.status === `error` ) return `The host could not count usage, so these numbers may be old. It tries again every 10 minutes; the babysit web log says why.`
     if( stats.status === `archive_off` ) return `The transcript archive is off, so new work is not counted. Set transcript_archive in the babysit config to turn it on.`
+    if( stats.counted_from ) return `There is too much usage to show in full: these numbers start on ${ new Date( stats.counted_from ).toLocaleDateString() }.`
     return null
 }
 
@@ -122,7 +123,7 @@ export function UsagePage() {
 
     const me = use_store( state => state.me )
     const users = use_store( state => state.users )
-    const threads = useMemo( () => recent && with_starters( recent, [ ...stats?.people || [], ...users || [], ...me ? [ me ] : [] ] ), [ recent, stats, users, me ] )
+    const threads = useMemo( () => recent && with_starters( recent, [ ...me ? [ me ] : [], ...users || [], ...stats?.people || [] ] ), [ recent, stats, users, me ] )
     // Colleagues get only their own work: nobody to split by
     const dimensions = me?.admin === false ? DIMENSIONS.filter( ( [ id ] ) => id !== `person` ) : DIMENSIONS
     const dimension = dimensions.some( ( [ id ] ) => id === picked ) ? picked : `model`

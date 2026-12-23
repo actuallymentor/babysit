@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { existsSync, mkdirSync } from 'fs'
+import { existsSync, mkdirSync, rmSync } from 'fs'
 import { readdir, readFile } from 'fs/promises'
 import { dirname, join } from 'path'
 
@@ -96,13 +96,13 @@ export const reader_job = launches => {
     const threads = {}
     const started = {}
 
-    for( const { babysit_id, agent, thread_id, started_at, natives, control_id, transcripts } of launches ) {
+    for( const { babysit_id, agent, thread_id, started_at, natives, control_id, transcripts, owner } of launches ) {
         // sandbox/<id>/… and host/<id>/… belong to one launch, volumes/… are shared
-        for( const place of transcripts ) places.set( place, [ agent, place, place.startsWith( `volumes/` ) ? null : babysit_id ] )
+        for( const place of transcripts ) places.set( place, [ agent, place, place.startsWith( `volumes/` ) ? null : babysit_id, place.startsWith( `volumes/` ) ? volume_owner( place ) || ADMIN_ID : owner ] )
         const keys = [ `babysit:${ babysit_id }`, ...control_id ? [ `launch:${ control_id }` ] : [], ...natives.map( native => `${ agent }:${ native }` ) ]
         for( const key of keys ) {
-            threads[ key ] = thread_id
             // A resumed conversation has several launches: the first one counts
+            threads[ key ] ??= thread_id
             const second = seconds_of( started_at )
             if( second && !( started[ key ] <= second ) ) started[ key ] = second
         }
@@ -121,7 +121,11 @@ export const reader_job = launches => {
 export const run_reader = ( job, { signal, spawn_fn = spawn, timeout_ms = PASS_TIMEOUT_MS } = {} ) => new Promise( ( resolve, reject ) => {
 
     mkdirSync( dirname( job.index ), { recursive: true, mode: 0o700 } )
-    const child = spawn_fn( `nice`, [ `-n`, `15`, `python3`, `-I`, `-c`, USAGE_READER ], { stdio: [ `pipe`, `pipe`, `pipe` ], signal } )
+    // Conversation databases are copied before reading: a killed pass leaves its copy for the next to clear
+    const copies = `${ job.index }-copies`
+    rmSync( copies, { recursive: true, force: true } )
+    mkdirSync( copies, { mode: 0o700 } )
+    const child = spawn_fn( `nice`, [ `-n`, `15`, `python3`, `-I`, `-c`, USAGE_READER ], { stdio: [ `pipe`, `pipe`, `pipe` ], signal, env: { ...process.env, TMPDIR: copies } } )
     const timer = setTimeout( () => child.kill( `SIGKILL` ), timeout_ms )
     const output = []
     let problem = ``
@@ -148,14 +152,13 @@ export const run_reader = ( job, { signal, spawn_fn = spawn, timeout_ms = PASS_T
 } )
 
 // Folder names, longer where repos share one: `app` and `app` → `work/app`, `home/app`
-const repo_labels = paths => new Map( paths.map( path => {
-    const parts = path.split( `/` ).filter( Boolean )
-    const tail = ( size, of = parts ) => of.slice( -size ).join( `/` )
-    const shared = size => paths.filter( other => tail( size, other.split( `/` ).filter( Boolean ) ) === tail( size ) ).length > 1
-    let size = 1
-    while( size < parts.length && shared( size ) ) size++
-    return [ path, tail( size ) ]
-} ) )
+const repo_labels = paths => {
+    // Every ending of a path, shortest first, and how many paths share it
+    const endings = path => path.split( `/` ).filter( Boolean ).map( ( _, index, parts ) => parts.slice( -index - 1 ).join( `/` ) )
+    const uses = new Map()
+    for( const ending of paths.flatMap( endings ) ) uses.set( ending, ( uses.get( ending ) || 0 ) + 1 )
+    return new Map( paths.map( path => [ path, endings( path ).find( ending => uses.get( ending ) === 1 ) || path ] ) )
+}
 
 // The people file lists colleagues; one removed from it by hand still owns old threads
 const known_people = ( people, launches ) => {
@@ -171,7 +174,7 @@ const known_people = ( people, launches ) => {
  * @param {Object[]} options.launches - From known_launches
  * @param {Object[]} options.people - Everyone known: `{ id, name }`, the admin first
  * @param {number} [options.max_bytes] - Size limit; the smallest repos fold into Other above it
- * @returns {{ models: string[], repos: string[], people: Object[], rows: Array[] }}
+ * @returns {{ models: string[], repos: string[], people: Object[], rows: Array[], counted_from?: number }} `counted_from`: first full hour, only when older ones did not fit
  */
 export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_BYTES } ) => {
 
@@ -228,8 +231,12 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
         .sort( ( a, b ) => b[1] - a[1] )
         .map( ( [ repo ] ) => repo )
     for( let keep = Math.floor( by_size.length / 2 ); keep >= 1 && size_of( document ) > max_bytes; keep = Math.floor( keep / 2 ) ) document = pack( new Set( by_size.slice( 0, keep ) ) )
-    // Still too big: the oldest hours go, so the page always gets something
-    while( document.rows.length && size_of( document ) > max_bytes ) document = { ...document, rows: document.rows.slice( Math.ceil( document.rows.length / 10 ) ) }
+    // Still too big: the oldest hours go, and the page says from when it counts
+    while( document.rows.length && size_of( document ) > max_bytes ) {
+        // Whole hours only: half an hour's rows would read as a quiet one
+        const counted_from = document.rows[ Math.floor( document.rows.length / 10 ) ][0] + 1
+        document = { ...document, counted_from, rows: document.rows.filter( ( [ hour ] ) => hour >= counted_from ) }
+    }
     return document
 
 }

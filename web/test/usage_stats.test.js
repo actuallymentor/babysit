@@ -141,3 +141,13 @@ test( `a folded Other has its own slot, however few repos are named`, () => {
     assert.deepEqual( days.at( -1 ).values, [ 7, 50, 3 ] )
     assert.deepEqual( ranking.map( ( { id, total } ) => [ id, total ] ), [ [ `other`, 50 ], [ `1`, 7 ], [ `unlinked`, 3 ] ] )
 } )
+
+test( `two people with one name stay two, in the charts and in recent threads`, () => {
+    const now = Date.parse( `2026-12-23T12:00:00Z` )
+    const hour = Math.floor( now / 3_600_000 )
+    const people = [ { id: `admin`, name: `Alex` }, { id: `u_aaaaaaaa1111`, name: `Alex` }, { id: `u_aaaaaaaa2222`, name: `Alex` } ]
+    const stats = normalize_usage_stats( { status: `ok`, counted_from: hour - 5, models: [ `opus` ], repos: [], people, rows: [ [ hour, 0, -1, 0, 1 ], [ hour, 0, -1, 1, 2 ], [ hour, 0, -1, 2, 3 ] ] } )
+    assert.deepEqual( summarize_usage( stats, { days: 7, dimension: `person`, now } ).ranking.map( ( { name, total } ) => [ name, total ] ), [ [ `Alex (2222)`, 3 ], [ `Alex (1111)`, 2 ], [ `Alex`, 1 ] ] )
+    assert.equal( with_starters( [ { owner: `u_aaaaaaaa1111` } ], stats.people )[ 0 ].starter, `Alex (1111)` )
+    assert.equal( stats.counted_from, ( hour - 5 ) * 3_600_000 )
+} )

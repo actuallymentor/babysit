@@ -84,8 +84,8 @@ const own_usage = ( document, identity ) => {
         .filter( ( [ , , , person ] ) => people[ person ] && visible( identity, people[ person ].id ) )
         .map( ( [ hour, model, repo, , tokens ] ) => [ hour, reindex( models, document.models, model ), reindex( repos, document.repos, repo ), 0, tokens ] )
     // Named fields only: a field added later stays the admin's until someone decides
-    const { protocol, generated_at, since, status } = document
-    return { protocol, generated_at, since, status, models, repos, people: people.filter( ( { id } ) => visible( identity, id ) ), rows }
+    const { protocol, generated_at, since, counted_from, status } = document
+    return { protocol, generated_at, since, counted_from, status, models, repos, people: people.filter( ( { id } ) => visible( identity, id ) ), rows }
 
 }
 

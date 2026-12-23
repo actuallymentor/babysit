@@ -14,13 +14,14 @@ import { STATE_READERS } from '../sessions/state_readers.js'
  * Keying on the reply id is what keeps the counts right: Claude repeats a
  * reply over several records while its usage grows, and resumed or forked
  * conversations copy old replies into new files. The largest count wins and
- * the reply stays with the launch that started first.
+ * the reply stays with the launch that started first. Copies are only looked
+ * for within one person's work: nobody's file can change another's count.
  *
  * stdin, JSON:
  *   archive, index   paths
  *   since            first UTC hour (hours since 1970) to report
  *   seconds          time to spend; the next pass continues where this one stopped
- *   places           [[ agent, dir, babysit_id|null ]], dirs relative to the archive
+ *   places           [[ agent, dir, babysit_id|null, person ]], dirs relative to the archive
  *   threads          { `<agent>:<native id>` | `launch:<control_id>` | `babysit:<babysit_id>`: thread_id }
  *   started          { same keys as threads: second } when that launch started
  * stdout: { rows: [[ hour, thread_id|null, dir, model, output ]], complete, errors }
@@ -77,15 +78,28 @@ db.executescript('''
 ''')
 
 
-def second_of(at):
+def second_exact(at):
     # ISO text or epoch milliseconds
-    try:
-        seconds = at / 1000 if isinstance(at, (int, float)) else datetime.fromisoformat(str(at).replace('Z', '+00:00')).timestamp()
-        return int(seconds)
+    try: return at / 1000 if isinstance(at, (int, float)) else datetime.fromisoformat(str(at).replace('Z', '+00:00')).timestamp()
     except (ValueError, OverflowError, OSError): return None
 
 
+def second_of(at):
+    seconds = second_exact(at)
+    return None if seconds is None else int(seconds)
+
+
+def state_of(file):
+    # Size and time that change with every write: fresh SQLite rows sit in a sidecar first
+    stats = [file.stat()]
+    if file.suffix == '.db':
+        sidecars = [pathlib.Path(str(file) + suffix) for suffix in ('-wal', '-journal')]
+        stats += [side.stat() for side in sidecars if side.is_file() and not side.is_symlink()]
+    return sum(stat.st_size for stat in stats), max(stat.st_mtime_ns for stat in stats)
+
+
 def add(ident, source, at, model, output):
+    ident = person + ':' + ident
     second = second_of(at)
     if second is None or not isinstance(output, int) or output <= 0: return
     db.execute('''INSERT INTO turns VALUES (?, ?, ?, ?, ?)
@@ -135,9 +149,11 @@ def codex(file, base, source_of, offset, carry):
         # A fork's rollout repeats its parent's session_meta: the first one names this file
         if record.get('type') == 'session_meta' and 'session' not in carry:
             carry['session'] = str(payload.get('id'))
-            carry['born'] = record.get('timestamp')
             parent = spawned_by(payload.get('source'))
             if parent: db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(carry['session']), source_of(parent)))
+            # Copies in a fork are stamped as it is made, give or take; no reply is that quick
+            born = second_exact(record.get('timestamp'))
+            if born is not None: carry['born'] = born + (1 if parent or payload.get('forked_from_id') else 0)
         elif record.get('type') == 'turn_context' and payload.get('model'): carry['model'] = payload['model']
         elif payload.get('type') == 'token_count':
             info = payload.get('info') or {}
@@ -145,7 +161,7 @@ def codex(file, base, source_of, offset, carry):
             if not isinstance(total, int): continue
             before, carry['total'] = carry.get('total'), total
             # Copied into a fork: stamped when the fork was made, or still as in its parent
-            if str(record.get('timestamp')) <= str(carry.get('born') or ''): continue
+            if (second_exact(record.get('timestamp')) or 0) <= carry.get('born', -1): continue
             last = (info.get('last_token_usage') or {}).get('output_tokens')
             if before is not None and total >= before: step = total - before
             else: step = min(last, total) if isinstance(last, int) else total
@@ -168,7 +184,7 @@ def opencode(file, base, source_of, offset, carry):
         for child, parent in parents.items():
             if parent: db.execute('INSERT OR IGNORE INTO links VALUES (?, ?)', (source_of(child), source_of(parent)))
         after, waiting = carry.get('time', 0), None
-        for ident, session, created, data in store.execute('SELECT id, session_id, time_created, data FROM message WHERE time_created >= ? ORDER BY time_created', (after,)).fetchall():
+        for ident, session, created, data in store.execute('SELECT id, session_id, time_created, data FROM message WHERE time_created >= ? ORDER BY time_created', (after,)):
             message = json.loads(data)
             if message.get('role') != 'assistant': continue
             # An unfinished reply is read again later, for a day: a crashed one never finishes
@@ -194,7 +210,7 @@ complete = True
 pending = 0
 LAUNCHES = '${ LAUNCHES_FILE }'
 known = {row[0]: row[1:] for row in db.execute('SELECT path, size, mtime, offset, carry FROM files')}
-for agent, place, owner in job['places']:
+for agent, place, owner, person in job['places']:
     if not complete: break
     base = archive / place
     if agent not in READERS or not base.is_dir() or base.is_symlink(): continue
@@ -219,19 +235,19 @@ for agent, place, owner in job['places']:
         path = str(file.relative_to(archive))
         try:
             if file.is_symlink() or not file.is_file() or file.name == LAUNCHES: continue
-            stat = file.stat()
+            now_size, now_mtime = state_of(file)
             size, mtime, offset, carry = known.get(path, (0, 0, 0, '{}'))
-            if (size, mtime) == (stat.st_size, stat.st_mtime_ns): continue
+            if (size, mtime) == (now_size, now_mtime): continue
             # Only changed files cost time, so every pass gets further than the last
             if time.monotonic() > deadline:
                 complete = False
                 break
             # A shorter file was rewritten: start over, reply ids keep it from counting twice
-            if stat.st_size < size: offset, carry = 0, '{}'
+            if now_size < size: offset, carry = 0, '{}'
             # One bad file undoes only itself; whole batches share a commit
             db.execute('SAVEPOINT file')
             offset, carry = read(file, base, source_of, offset, json.loads(carry))
-            db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, stat.st_size, stat.st_mtime_ns, offset, json.dumps(carry)))
+            db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, now_size, now_mtime, offset, json.dumps(carry)))
             db.execute('RELEASE file')
             pending += 1
             if pending % 500 == 0: db.commit()
@@ -242,7 +258,7 @@ for agent, place, owner in job['places']:
                     db.execute('RELEASE file')
                 except sqlite3.OperationalError: pass
             # A file that cannot be read is tried again when it changes, not every pass
-            if not isinstance(error, OSError): db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, stat.st_size, stat.st_mtime_ns, offset, carry if isinstance(carry, str) else json.dumps(carry)))
+            if not isinstance(error, OSError): db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (path, now_size, now_mtime, offset, carry if isinstance(carry, str) else json.dumps(carry)))
             if len(errors) < 5: errors.append('%s: %s' % (path, str(error)[:200]))
 
 # Older than anything reported
@@ -250,14 +266,20 @@ db.execute('DELETE FROM turns WHERE at < ?', (job['since'] * 3600,))
 db.commit()
 
 # Work counts for the thread a person started, however deep it was spawned
-parents = dict(db.execute('SELECT child, parent FROM links'))
+def parent_of(source):
+    # One lookup each: links outlive the turns kept, so there are far more of them
+    row = db.execute('SELECT parent FROM links WHERE child = ?', (source,)).fetchone()
+    return row and row[0]
+
+
 def thread_of(source):
     seen = set()
     while source not in seen:
         seen.add(source)
         thread = job['threads'].get(json.loads(source)[1])
-        if thread or source not in parents: return thread
-        source = parents[source]
+        parent = None if thread else parent_of(source)
+        if not parent: return thread
+        source = parent
 
 totals, resolved = {}, {}
 for source, at, model, output in db.execute('SELECT source, at, model, output FROM turns WHERE at >= ?', (job['since'] * 3600,)):

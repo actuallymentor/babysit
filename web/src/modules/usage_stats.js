@@ -30,6 +30,12 @@ const COLUMN = { model: 1, repo: 2, person: 3 }
 const sum = values => values.reduce( ( total, value ) => total + value, 0 )
 const list = value => Array.isArray( value ) ? value : []
 
+// Charts group by name, so two people called Alex need two names: `Alex (3f2a)`
+const distinct_people = people => people.map( ( { id, name } ) => {
+    const shared = people.some( other => other.id !== id && other.name === name )
+    return { id, name: shared && id !== ADMIN_ID ? `${ name } (${ id.slice( -4 ) })` : name }
+} )
+
 /**
  * Check the document; malformed rows are dropped, not guessed.
  * @param {Object|null} raw - Body of `/api/usage-stats`
@@ -39,11 +45,12 @@ export const normalize_usage_stats = raw => {
 
     if( !raw || typeof raw !== `object` ) return null
 
+    const people = distinct_people( list( raw.people ).map( person => ( { id: String( person?.id ), name: String( person?.name || person?.id || `Unknown` ) } ) ) )
     const names = {
         // Dated ids of one model read as one name: `claude-haiku-4-5-20251001` → `Haiku 4.5`
         model: list( raw.models ).map( id => model_label( String( id ).replace( /-20\d{6}$/, `` ) ) ),
         repo: list( raw.repos ).map( String ),
-        person: list( raw.people ).map( person => String( person?.name || person?.id || `Unknown` ) ),
+        person: people.map( ( { name } ) => name ),
     }
     const known = ( index, table, optional ) => Number.isInteger( index ) && index < table.length && index >= ( optional ? -1 : 0 )
 
@@ -51,7 +58,9 @@ export const normalize_usage_stats = raw => {
         status: [ `ok`, `building`, `archive_off`, `error` ].includes( raw.status ) ? raw.status : `ok`,
         generated_at: Date.parse( raw.generated_at ) || null,
         names,
-        people: list( raw.people ).filter( person => person?.id && person.name ),
+        people,
+        // Set when a very busy host could not fit all 90 days
+        counted_from: Number.isInteger( raw.counted_from ) ? raw.counted_from * HOUR_MS : null,
         rows: list( raw.rows ).filter( row => Array.isArray( row )
             && Number.isInteger( row[ 0 ] ) && known( row[ 1 ], names.model ) && known( row[ 2 ], names.repo, true ) && known( row[ 3 ], names.person, true )
             && Number.isFinite( row[ 4 ] ) && row[ 4 ] > 0 ),
@@ -203,6 +212,7 @@ export const normalize_recent = raw => Array.isArray( raw?.threads ) ? raw.threa
  * @returns {Object[]}
  */
 export const with_starters = ( threads, people ) => {
+    // Usage names come last: they already tell namesakes apart
     const names = new Map( [ [ ADMIN_ID, `Admin` ], ...people.map( ( { id, name } ) => [ id, name ] ) ] )
     return threads.map( thread => ( { ...thread, starter: names.get( thread.owner ) || `Unknown` } ) )
 }
