@@ -380,6 +380,8 @@ const LinkBox = styled.div`
     padding: 0.25rem 0.25rem 0.25rem 0.75rem;
 
     code { flex: 1; font-size: 0.8125rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* A password is read aloud and retyped: all of it, spaces included */
+    code[data-shown-password] { overflow-wrap: anywhere; user-select: all; white-space: pre-wrap; }
 `
 
 const Actions = styled.div`
@@ -415,7 +417,7 @@ const ShareLink = ( { link, password } ) => <>
         <span>Password</span>
         <LinkBox>
             <code data-shown-password>{ password }</code>
-            <Button $quiet onClick={ () => copy_link( password, `Password copied` ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy</Button>
+            <Button $quiet onClick={ () => copy_link( password, `Password copied`, { secret: true } ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy</Button>
         </LinkBox>
         <small>Shown only now. You can set a new one later.</small>
     </Field> }
@@ -436,9 +438,10 @@ export function LinkPasswordDialog( { public_id } ) {
     // Not while it is on its way: closing would lose a password that still takes effect
     const close = () => step !== `sending` && set_ui( { protect: null } )
 
-    if( !link ) return <Sheet close={ close } title="Link password" width="32rem"><Empty>This public link is gone.</Empty></Sheet>
+    if( !link ) return <Sheet close={ () => set_ui( { protect: null } ) } title="Link password" width="32rem"><Empty>This public link is gone.</Empty></Sheet>
 
     const save = async () => {
+        if( step === `sending` || !good_password( password ) ) return
         set_step( `sending` )
         set_problem( null )
         try {
@@ -453,7 +456,7 @@ export function LinkPasswordDialog( { public_id } ) {
         set_step( `idle` )
     }
 
-    const copy_both = <Button data-copy-both onClick={ () => copy_link( link_with_password( public_id, password.trim() ), `Link and password copied` ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy link + password</Button>
+    const copy_both = <Button data-copy-both onClick={ () => copy_link( link_with_password( public_id, password.trim() ), `Link and password copied`, { secret: true } ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy link + password</Button>
 
     if( step === `done` ) return <Sheet close={ close } title="Password set" width="32rem">
         <p style={ { margin: 0 } }><b>{ link.title }</b> now needs this password. Earlier visitors do too.</p>
@@ -466,7 +469,7 @@ export function LinkPasswordDialog( { public_id } ) {
         <Notice>{ link.locked ? `The old password stops working at once, also for people who already opened the page.` : `The link stays the same. People who already opened the page need the password too.` }</Notice>
         <Field>
             <span>Password</span>
-            <PasswordInput change={ set_password } data-autofocus disabled={ step === `sending` } onKeyDown={ event => event.key === `Enter` && good_password( password ) && save() } value={ password } />
+            <PasswordInput change={ set_password } data-autofocus disabled={ step === `sending` } onKeyDown={ event => event.key === `Enter` && save() } value={ password } />
             { !good_password( password ) && <small>{ RULE }</small> }
         </Field>
         { problem && <Notice $warning role="alert">{ problem }</Notice> }
@@ -549,12 +552,13 @@ export function PublicDialog( { artifact_id } ) {
         <Actions data-unsaved>
             { can_lock && write && made !== link.public_id && <Button $quiet data-protect onClick={ () => set_ui( { publicize: null, protect: link.public_id } ) } type="button"><KeyRound aria-hidden="true" strokeWidth={ 1.5 } />{ link.locked ? `Set new password` : `Add password` }</Button> }
             <Button $quiet onClick={ close } type="button">Done</Button>
-            { made === link.public_id && <Button data-copy-both onClick={ () => copy_link( link_with_password( link.public_id, sent.password ), `Link and password copied` ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy link + password</Button> }
+            { made === link.public_id && <Button data-copy-both onClick={ () => copy_link( link_with_password( link.public_id, sent.password ), `Link and password copied`, { secret: true } ) } type="button"><Copy aria-hidden="true" strokeWidth={ 1.5 } />Copy link + password</Button> }
         </Actions>
     </Sheet>
 
     // As in LinkPasswordDialog: a password on its way stays on screen
-    return <Sheet close={ () => ( !waiting || late ) && close() } title={ outdated ? `Update public copy` : `Make public` } width="32rem">
+    const hold = sending && locking || waiting && !late
+    return <Sheet close={ () => !hold && close() } title={ outdated ? `Update public copy` : `Make public` } width="32rem">
         <p style={ { margin: 0 } }><b>{ artifact.title }</b></p>
         { outdated && <Notice>The public copy is older than this version. Updating replaces it with what you see now.</Notice> }
         <Notice $warning>Anyone with the link{ keeps_password ? ` and its current password` : locking && ` and the password` } can view and download this. It was made by an AI agent — review it first.</Notice>
@@ -583,7 +587,7 @@ export function PublicDialog( { artifact_id } ) {
             <Switch change={ on => {
                 set_with_password( on )
                 remember_wants_password( on )
-            } } checked={ with_password } hint="People logged in to Babysit don't need it" label="Password" />
+            } } checked={ with_password } disabled={ working || sending } hint="People logged in to Babysit don't need it" label="Password" />
             { with_password && <PasswordInput change={ set_password } disabled={ working || sending } value={ password } /> }
             { with_password && !ready && <small>{ RULE }</small> }
         </Field> }
@@ -592,7 +596,7 @@ export function PublicDialog( { artifact_id } ) {
 
         { /* data-unsaved: the expiry pick and a publish in flight live only here: an update waits (pwa.js can_swap) */ }
         <Actions data-unsaved>
-            <Button $quiet disabled={ waiting && !late } onClick={ close } type="button">Cancel</Button>
+            <Button $quiet disabled={ hold } onClick={ close } type="button">Cancel</Button>
             <Button data-autofocus data-make-public disabled={ working || sending || !ready } onClick={ send } type="button"><Globe aria-hidden="true" strokeWidth={ 1.5 } />{ working || sending ? `Publishing…` : outdated ? `Update public copy` : `Make public` }</Button>
         </Actions>
     </Sheet>

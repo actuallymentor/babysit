@@ -341,10 +341,17 @@ test( `https: the cookie is Secure; plain http without the flag says so instead 
         assert.equal( plain.status, 400 )
         // An https public origin doesn't make a visitor's http request safe
         const proxied = await start( { allow_insecure_http: false, public_origin: new URL( `https://babysit.example` ) } )
-        for( const [ proto, field ] of [ [ `http`, false ], [ `https`, true ] ] ) {
-            const { body } = await proxied.call( `/p/${ LOCKED }/`, { headers: { 'X-Forwarded-Proto': proto } } )
-            assert.equal( body.includes( `<input` ), field, proto )
+        // …but a browser that sends Sec-Fetch-* is on https, whatever an inner proxy says of its own hop
+        for( const [ headers, field ] of [
+            [ { 'X-Forwarded-Proto': `http` }, false ], [ { 'X-Forwarded-Proto': `https` }, true ],
+            [ { 'X-Forwarded-Proto': `http`, 'Sec-Fetch-Site': `none` }, true ],
+        ] ) {
+            const { body } = await proxied.call( `/p/${ LOCKED }/`, { headers } )
+            assert.equal( body.includes( `<input` ), field, JSON.stringify( headers ) )
         }
+        // Login goes by its Origin, as before
+        const login = await proxied.call( `/api/login`, { method: `POST`, body: JSON.stringify( { token: `key` } ), headers: { 'Content-Type': `application/json`, Origin: `https://babysit.example`, Host: `babysit.example`, 'X-Forwarded-Proto': `http` } } )
+        assert.equal( login.status, 200, login.body )
         proxied.stop()
 
         // No field to type a password into, before or after sending one

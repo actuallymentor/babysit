@@ -26,7 +26,7 @@ User picks (2026-12-23): password page on the existing `/p/<pid>/` link (not Bas
 Mirrors `/a/`: cookie for documents, path key for what the sandboxed page loads (opaque origin → sends no cookie; verified in Chrome).
 - Unlocked = valid Babysit session (any person) OR unlock cookie.
 - `GET /p/<pid>/`: unlocked → shell; else 401 password page (`default-src 'none'`, `form-action 'self'`, `frame-ancestors 'none'`, noindex).
-- `POST /p/<pid>/`, urlencoded ≤4 KiB, only on that exact path of a live locked link (else 405/404 as today). Order: `Sec-Fetch-Site` present and not same-origin → 403 (Origin is `null` on this form because of `no-referrer`, so it can't be the check) → limiter → scrypt → 303 + cookie. Wrong 401, throttled 429.
+- `POST /p/<pid>/`, urlencoded ≤4 KiB, only on that exact path of a live locked link (else 405/404 as today). Order: `Sec-Fetch-Site` present and neither same-origin nor none → 403 (Origin is `null` on this form because of `no-referrer`, so it can't be the check) → limiter → scrypt → 303 + cookie. Wrong 401, throttled 429.
 - `babysit_unlock=<exp>.<hmac>; Path=/p/<pid>/; HttpOnly; SameSite=Lax; Max-Age`; `Secure` by the app's own `secure_cookie` rule; plain HTTP without the insecure flag gets the login's "HTTPS is required" answer.
 - Cookie and path key are HMACs keyed on the verifier over `purpose|pid|exp`; purposes differ, so a path key is not a cookie. New password or revoke kills both; a companion restart doesn't. Path key expiry ≤ the cookie's/session's own.
 - `raw/<path>`: unlocked → downloads served, else 302 to absolute `/p/<pid>/raw/~<key>/<path>` (query kept). Locked → document 302 to `/p/<pid>/`, iframe a plain "Reload the page to unlock it again", rest 401.
@@ -48,7 +48,10 @@ Host: split/merge, malformed lock, old-reader view of both files, inherit on upd
 - A path key made from a login session outlives the logout by at most 12 h.
 - Anyone holding the link can keep it on "Too many tries" (30 wrong guesses/min across addresses). A cap that can't be used up is no cap.
 - The verifier is a credential, not just a hash: whoever reads `locked_links.json` or the spool can sign an unlock cookie. They can already read the files (0600, host only).
-- Logged in without the password, a `target=_blank` page link inside the sandboxed page shows the password form (the popup inherits the sandbox, so no login cookie).
+- Not unlocked in this browser, a `target=_blank` page link inside the sandboxed page shows a password form that can't work (the popup inherits the sandbox: no login cookie, POST is cross-site): it says to copy the address into a new tab.
+- An html page framed inside the sandboxed page doesn't show, as under `/a/` (`frame-ancestors` meets the opaque parent).
+- A proxy that passes on http without `X-Forwarded-Proto` can't be told from one that ends TLS: redirect http at the proxy. Http visitors behind an https origin get no form when the header says so.
+- Behind a proxy without `BABYSIT_WEB_TRUST_PROXY`, all visitors share one address, so one bucket of 8 tries/min.
 - 30 guesses/min per link: fine for the generated password, weak for a guessable own one.
 - An update of the same artifact makes a new link id, as for open links; the password moves along. A republished file is a new artifact: its own switch decides, and the old snapshot stays up until revoked, as for open links.
 - Hashing in `/api/host` has no cap of its own: only write logins reach it, and they can start agents.

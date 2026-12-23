@@ -797,8 +797,8 @@ export class BridgeStore {
      * handler only. Not a HOST_FILES name, so no route can return it.
      * @returns {Object[]} Links whose `lock` is valid; a broken one is no link at all
      */
-    locked_links() {
-        return this.locked_entries().filter( link => typeof link.lock === `string` && LINK_LOCK.test( link.lock ) )
+    locked_links( entries = this.locked_entries() ) {
+        return entries.filter( link => typeof link.lock === `string` && LINK_LOCK.test( link.lock ) )
     }
 
     /**
@@ -808,7 +808,7 @@ export class BridgeStore {
     with_locked_links( document ) {
         const entries = document ? this.locked_entries() : []
         if( !entries.length ) return document
-        const links = this.locked_links()
+        const links = this.locked_links( entries )
 
         // Same content, same object: app.js caches its JSON by identity
         const key = entries.map( link => `${ link.public_id }|${ link.lock }|${ link.expires_at }|${ link.owner }` ).join( `\n` )

@@ -575,9 +575,9 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
  * @param {string} kind - Host request kind
  * @param {Object} fields - Kind-specific fields
  * @param {string} label - Human name, e.g. `Close Mobile release`
- * @param {Object} [options] - `{ queue }`, as for submit
+ * @param {Object} [options] - `{ queue, follow }`, as for submit; `follow: false` when the caller shows the outcome itself
  */
-export const host = ( kind, fields, label, { queue = true } = {} ) => submit( host_op( kind, fields ), { label, follow: true, queue } )
+export const host = ( kind, fields, label, { queue = true, follow = true } = {} ) => submit( host_op( kind, fields ), { label, follow, queue } )
 
 // A launch nobody hears back about stops looking like it is starting
 const LAUNCH_PENDING_MS = 5 * 60_000

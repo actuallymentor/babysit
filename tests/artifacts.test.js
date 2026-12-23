@@ -815,6 +815,15 @@ describe( `dispatcher artifacts`, () => {
         expect( await cli.run( [ `1`, `--password` ] ) ).toBe( 1 )
         expect( cli.text() ).toContain( `babysit share password ${ artifact.id.slice( 0, 8 ) }` )
 
+        // An older copy: the update says it keeps the password, and does
+        const { lock } = stored()
+        mutate_artifact_index( document => {
+            document.public[0].version = `0`.repeat( 64 )
+        }, world.stores.artifacts )
+        expect( await cli.run( [ `1` ], { tty: true, answer: `y` } ) ).toBe( 0 )
+        expect( cli.text() ).toContain( `Anyone with the link and its current password` )
+        expect( stored().lock ).toBe( lock )
+
         // Declined, then no dispatcher around: said out loud, exit 1
         expect( await cli.run( [ `password`, `1` ], { tty: true, answer: `n` } ) ).toBe( 1 )
         expect( await opens_lock( first, stored().lock ) ).toBe( true )

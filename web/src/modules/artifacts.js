@@ -70,13 +70,13 @@ export const expires_at = expiry => Date.now() + ( EXPIRY.find( ( [ key ] ) => k
 
 const report = error => toast( error.message, { error: true } )
 
-/** Copy a link; insecure origins have no clipboard, so say the link instead. */
-export const copy_link = async ( url, said = `Link copied` ) => {
+/** Copy a link; insecure origins have no clipboard, so say the link instead (`secret`: never a password). */
+export const copy_link = async ( url, said = `Link copied`, { secret = false } = {} ) => {
     try {
         await navigator.clipboard.writeText( url )
         toast( said )
     } catch {
-        toast( `Copy this: ${ url }` )
+        toast( secret ? `Could not copy: select the text instead` : `Copy this: ${ url }` )
     }
 }
 
@@ -133,7 +133,7 @@ export const publicize = ( artifact, expiry, { password, keep_password = false }
 }, `Make ${ artifact.title } public`, { queue: !password } )
 
 /** Put a live link behind a (new) password; whoever opened it before needs this one. */
-export const protect_link = ( link, password ) => host( `public_link`, { public_id: link.public_id, op: `protect`, password }, `Set password`, { queue: false } )
+export const protect_link = ( link, password ) => host( `public_link`, { public_id: link.public_id, op: `protect`, password }, `Set password`, { queue: false, follow: false } )
 
 // ── Link passwords ──────────────────────────────────────────────────
 

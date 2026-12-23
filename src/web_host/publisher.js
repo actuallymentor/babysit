@@ -225,9 +225,9 @@ export const thread_states = ( threads, live, threads_root, cache = null ) => th
 
 /**
  * The web's artifacts document (contract: .notes/ARTIFACTS_CONTRACT.md).
+ * Links behind a password come apart: they go to `locked_links.json`, never into this one.
  * @param {Object} index - Host artifact index
  * @param {Function} state_of - From thread_states
- * Links behind a password come apart: they go to `locked_links.json`, never into this one.
  * @param {Object} options - `{ now, root }` (answers store root)
  * @returns {{ artifacts: Object[], public: Object[], locked: Object[] }} `artifacts` + `public` = the document
  */

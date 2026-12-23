@@ -144,13 +144,16 @@ const valid_unsafe_origin = ( request, config ) => {
 
 const secure_cookie = ( _, config ) => !config.allow_insecure_http
 
-// Secure cookies would never come back over plain HTTP. The proxy's word on this very
-// request counts too: with an https public origin it may still pass on http visitors
-const lacks_https = ( request, config ) => {
-    if( !secure_cookie( request, config ) ) return false
-    if( config.trust_proxy && forwarded_value( request, `x-forwarded-proto` ) === `http` ) return true
-    return new URL( request_origin( request, config ) ).protocol !== `https:`
-}
+// Secure cookies would never come back over plain HTTP
+const lacks_https = ( request, config ) => secure_cookie( request, config ) && new URL( request_origin( request, config ) ).protocol !== `https:`
+
+// Stricter, for the public password form only (login checks its Origin): with an https public
+// origin a proxy may still pass on http visitors. Browsers send Sec-Fetch-* over https alone,
+// which clears an inner proxy that says `http` about its own hop behind a tunnel
+const visitor_lacks_https = ( request, config ) => lacks_https( request, config ) || Boolean(
+    secure_cookie( request, config ) && config.trust_proxy && !request.headers[ `sec-fetch-site` ]
+    && forwarded_value( request, `x-forwarded-proto` )?.toLowerCase() === `http`
+)
 
 const client_address = ( request, config ) => {
     const forwarded_addresses = config.trust_proxy ? request.headers[ `x-forwarded-for` ]?.split( `,` ) : null
@@ -537,7 +540,7 @@ export const create_app = config => {
         bearer_of: bearer_token,
         bridge,
         client_of: request => client_address( request, config ),
-        lacks_https: request => lacks_https( request, config ),
+        lacks_https: request => visitor_lacks_https( request, config ),
         origin_of: request => request_origin( request, config ),
         session_of: request => authenticated_session( request, stores.sessions, stores.access ),
         secure_cookie: request => secure_cookie( request, config ),

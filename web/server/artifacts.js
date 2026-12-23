@@ -386,8 +386,8 @@ export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, 
 
     /**
      * EXCEPTION to the one rule: a server-generated page with the normal app
-     * headers. Only the 401 interstitial, the public shell and the password page
-     * use it, and none contains agent markup (titles are escaped text).
+     * headers. Only the 401 interstitial, the public shell, the password page and
+     * its refresh (`knock_again`) use it, and none contains agent markup (titles are escaped text).
      */
     const app_page = ( request, response, status_code, html, csp ) => {
         response.writeHead( status_code, {
@@ -649,6 +649,7 @@ ${ body }
     const password_page = ( request, response, { status_code = 401, problem = `` } = {} ) => {
         response.setHeader( `X-Robots-Tag`, `noindex, nofollow` )
         if( status_code === 429 ) response.setHeader( `Retry-After`, `60` )
+        if( status_code === 503 ) response.setHeader( `Retry-After`, `1` )
         // No form over http: checking after the POST would be after the password went out in the clear
         const secure = !lacks_https( request )
         return app_page( request, response, status_code, `<!doctype html>
@@ -666,7 +667,7 @@ button{border:0;padding:0 1.5rem;font-weight:600;color:#fff;background:#376675;c
 ${ secure ? `<form method="post" action="./"><label for="password">Password</label>
 <div><input id="password" name="password" type="password" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required autofocus${ problem ? ` aria-describedby="problem" aria-invalid="true"` : `` }><button>Open</button></div>
 ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : `` }</form>` : `<p role="alert">Passwords only work over https. Open this link with https:// in front.</p>` }
-<small>Logged in to Babysit? <a href="./?again">Continue</a>, or <a href="/">log in</a> first.</small></main></body></html>
+<small>Logged in to Babysit? <a href="./?again">Continue</a>, or <a href="/" target="_blank" rel="noopener">log in</a> first.</small></main></body></html>
 `, gate_csp )
     }
 
@@ -714,7 +715,7 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
         // Other sites, and sandboxed agent pages, may not guess or use up the limits.
         // Not `Origin`: this form's is `null`, since our pages send no referrer
         const site = request.headers[ `sec-fetch-site` ]
-        if( [ `cross-site`, `same-site` ].includes( site ) ) return send( request, response, 403, `Not allowed`, headers )
+        if( site && ![ `same-origin`, `none` ].includes( site ) ) return send( request, response, 403, `Copy this address into a new tab to enter the password.`, headers )
 
         // The cookie would be dropped and the form would just come back
         if( lacks_https( request ) ) return password_page( request, response, { status_code: 400 } )

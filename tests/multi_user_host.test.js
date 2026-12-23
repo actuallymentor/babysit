@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { add_ask, claim_deliveries, read_asks, repo_key_for, respond_ask } from '../src/asks/store.js'
-import { mutate_artifact_index } from '../src/artifacts/store.js'
+import { mutate_artifact_index, read_artifact_index } from '../src/artifacts/store.js'
 import { read_account_registry, save_account } from '../src/cli/claude_accounts.js'
 import { read_archived, archive_thread, schedule_wake } from '../src/threads/archive.js'
 import { read_thread_meta } from '../src/threads/journal.js'
@@ -249,6 +249,7 @@ describe( `dispatcher grant checks`, () => {
         world.send( { kind: `ask`, ask_id: ask.id, op: `respond`, text: `Yes`, user: ADA }, 3 )
         world.send( { kind: `artifact`, artifact_id: `a`.repeat( 32 ), op: `delete`, user: ADA }, 4 )
         world.send( { kind: `public_link`, public_id: `b`.repeat( 32 ), op: `revoke`, user: ADA }, 5 )
+        world.send( { kind: `public_link`, public_id: `b`.repeat( 32 ), op: `protect`, lock: `scrypt1:${ `0`.repeat( 32 ) }:${ `0`.repeat( 64 ) }`, user: ADA }, 6 )
         await world.settle()
 
         expect( world.receipt( 1 ).message ).toBe( `That belongs to someone else` )
@@ -256,6 +257,8 @@ describe( `dispatcher grant checks`, () => {
         expect( world.receipt( 3 ).state ).toBe( `done` )
         expect( world.receipt( 4 ).message ).toBe( `That belongs to someone else` )
         expect( world.receipt( 5 ).message ).toBe( `That belongs to someone else` )
+        expect( world.receipt( 6 ).message ).toBe( `That belongs to someone else` )
+        expect( read_artifact_index( { root: world.artifacts_root } ).public[0] ).not.toHaveProperty( `lock` )
         const stored = read_asks( repo_key_for( `/x` ), { root: world.asks_root } ).asks
         expect( stored.find( entry => entry.id === ask.id ).status ).toBe( `resolved` )
         expect( stored.find( entry => entry.id === legacy.id ).status ).toBe( `open` )
