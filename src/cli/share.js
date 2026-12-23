@@ -251,7 +251,7 @@ export const cmd_share = async ( cmd, {
 
         const password = cmd.password ? make_password() : null
         const lock = password ? await make_lock( password ) : undefined
-        const { link: made } = await sharing.publicize( { artifact_id: artifact.id, version: artifact.version, expiry: cmd.expiry, lock, via: `cli` } )
+        const { link: made } = await sharing.publicize( { artifact_id: artifact.id, version: artifact.version, expiry: cmd.expiry, lock, keep_lock: !lock && Boolean( link?.lock ), via: `cli` } )
         say( `Public until ${ date_text( made.expires_at ) }; live once the Babysit Web dispatcher's next pass runs (seconds):` )
         say( `  ${ url( made ) }` )
         if( password ) say_password( password )

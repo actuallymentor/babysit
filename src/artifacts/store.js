@@ -57,7 +57,8 @@ export const new_artifact_id = () => randomBytes( 16 ).toString( `hex` )
 // On disk → in memory: one list. A broken lock drops its link: never read it as an open one
 const join_links = ( { locked, ...document } ) => {
     const behind_lock = ( locked || [] ).filter( link => LINK_LOCK.test( link?.lock || `` ) )
-    const ids = new Set( behind_lock.map( link => link.public_id ) )
+    // Broken locks count too: a link in both lists must not fall back to its open entry
+    const ids = new Set( ( locked || [] ).map( link => link?.public_id ) )
     const open = ( document.public || [] ).filter( link => !ids.has( link.public_id ) && ( link.lock === undefined || LINK_LOCK.test( link.lock ) ) )
     return { ...document, artifacts: document.artifacts || [], public: [ ...open, ...behind_lock ] }
 }

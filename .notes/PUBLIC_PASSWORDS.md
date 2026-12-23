@@ -4,7 +4,7 @@ User picks (2026-12-23): password page on the existing `/p/<pid>/` link (not Bas
 
 ## UX
 - **Make public dialog**: `Password` switch under Expiry. On → text field holding a generated `maple-river-stone-42`. Once the host's receipt confirms it: link + password (this once), `Copy link`, `Copy link + password`.
-- **Update public copy** of a locked link: "the link and its current password", no switch. The host inherits the lock when none is sent, so no path silently turns a locked link open.
+- **Update public copy** of a locked link: "the link and its current password", no switch. The host inherits the lock when none is sent; the dialog and CLI also send `keep_lock`, refused when that link ended meanwhile. So no path silently turns a locked link open.
 - **Live link dialog + Settings → Public links**: "Set new password" (locked) / "Add password" (open), one shared dialog. Same URL; everyone unlocked before is locked out. No "remove password": revoke and share again.
 - **Visitor**: "This page is password protected", one field, Open, and "Logged in to Babysit? Continue". No title, file name or thread. Wrong → inline error. Too many → "Wait a minute". Unlocked for 12 h or until the link expires.
 - **CLI**: `babysit share <n|id> --password` (generated, printed once) and `babysit share password <n|id>` (new password on a live link). `--password` on an already public version points at the latter.
@@ -30,6 +30,7 @@ Mirrors `/a/`: cookie for documents, path key for what the sandboxed page loads 
 - `babysit_unlock=<exp>.<hmac>; Path=/p/<pid>/; HttpOnly; SameSite=Lax; Max-Age`; `Secure` by the app's own `secure_cookie` rule; plain HTTP without the insecure flag gets the login's "HTTPS is required" answer.
 - Cookie and path key are HMACs keyed on the verifier over `purpose|pid|exp`; purposes differ, so a path key is not a cookie. New password or revoke kills both; a companion restart doesn't. Path key expiry ≤ the cookie's/session's own.
 - `raw/<path>`: unlocked → downloads served, else 302 to absolute `/p/<pid>/raw/~<key>/<path>` (query kept). Locked → document 302 to `/p/<pid>/`, iframe a plain "Reload the page to unlock it again", rest 401.
+- A login missing on a click from a sandboxed raw page is fetched by the same one refresh, on that address.
 - `raw/~<key>/<path>`: valid key serves everything non-document; HTML/SVG *documents* also need cookie/session, or iframe dest + `frame-ancestors` self (as `/a/`). `fetch('partial.html')` works. A path key is a ≤12 h bearer credential for that snapshot, readable by the page itself: the document rule only stops accidental URL sharing in browsers (same accepted limit as `/a/`).
 - Strict login cookie isn't sent on a click from another site: with `Sec-Fetch-Site: cross-site` and no `?again`, the answer is a page that refreshes to `?again` once, now same-origin. Unlocked + `?again` → 303 to the clean URL. Verified in Chrome; elsewhere "Continue" does the same by hand.
 - Limits (own limiter instances, separate maps): 8/min per client per link, then 30/min per link; successes are refunded. Max 2 verifications at once.
@@ -45,5 +46,8 @@ Host: split/merge, malformed lock, old-reader view of both files, inherit on upd
 
 ## Known limits (accepted)
 - A path key made from a login session outlives the logout by at most 12 h.
+- Anyone holding the link can keep it on "Too many tries" (30 wrong guesses/min across addresses). A cap that can't be used up is no cap.
+- The verifier is a credential, not just a hash: whoever reads `locked_links.json` or the spool can sign an unlock cookie. They can already read the files (0600, host only).
+- Logged in without the password, a `target=_blank` page link inside the sandboxed page shows the password form (the popup inherits the sandbox, so no login cookie).
 - 30 guesses/min per link: fine for the generated password, weak for a guessable own one.
 - An update makes a new link id, as for open links; the password moves along.

@@ -546,7 +546,7 @@ const HOST_SHAPES = {
     notify: [ [ `thread_id`, `level` ], [] ],
     ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
     queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at` ] ],
-    artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry`, `lock` ] ],
+    artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry`, `lock`, `keep_lock` ] ],
     public_link: [ [ `public_id`, `op` ], [ `lock` ] ],
     // The browser makes the colleague's token; only hashes travel
     user_accept: [ [ `invite_sha256`, `token_sha256` ], [] ],
@@ -572,12 +572,13 @@ const is_lock = value => typeof value === `string` && LINK_LOCK.test( value )
  *   submit    — the page's saved answers, frozen by the viewer (JSON object)
  *   delete    — remove the artifact and its files
  *   publicize — snapshot exactly `version` into a public link for `expiry`,
- *               behind a password when `lock` (its verifier) is given
+ *               behind a password when `lock` (its verifier) is given;
+ *               `keep_lock`: only with the password of the link it replaces
  * @param {Object} request - Host request with kind `artifact`
  */
 const validate_artifact_op = request => {
 
-    const { artifact_id, op, payload, version, expiry, lock } = request
+    const { artifact_id, op, payload, version, expiry, lock, keep_lock } = request
     if( !ARTIFACT_ID.test( artifact_id ) ) fail( `Invalid artifact id` )
     if( !is_one_of( op, ARTIFACT_OPS ) ) fail( `Unsupported artifact operation` )
 
@@ -597,6 +598,7 @@ const validate_artifact_op = request => {
         if( !Object.hasOwn( PUBLIC_EXPIRY_MS, expiry ) ) fail( `Unsupported expiry` )
     }
     if( lock !== undefined && ( op !== `publicize` || !is_lock( lock ) ) ) fail( `Invalid link password` )
+    if( keep_lock !== undefined && ( op !== `publicize` || keep_lock !== true || lock !== undefined ) ) fail( `Invalid link password` )
 
 }
 

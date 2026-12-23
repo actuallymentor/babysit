@@ -79,10 +79,11 @@ export const create_sharing = ( {
      * reviewed), copied no-follow from the host-owned private tree into a
      * fresh public id. A previous link of the same artifact is replaced, and its
      * password carries over unless a new one is given: an update never opens up a locked link.
-     * @param {{ artifact_id: string, version: string, expiry: string, lock?: string, via?: string }} request - via: `web` | `cli` (journaled)
+     * `keep_lock`: the person was promised that password, so without one to keep, refuse.
+     * @param {{ artifact_id: string, version: string, expiry: string, lock?: string, keep_lock?: boolean, via?: string }} request - via: `web` | `cli` (journaled)
      * @returns {Promise<{ link: Object, replaced: Object[] }>}
      */
-    const publicize = async ( { artifact_id, version, expiry, lock, via = `web` } ) => {
+    const publicize = async ( { artifact_id, version, expiry, lock, keep_lock = false, via = `web` } ) => {
 
         if( !Object.hasOwn( PUBLIC_EXPIRY_MS, expiry ) ) refuse( `Unsupported expiry; choose ${ Object.keys( PUBLIC_EXPIRY_MS ).join( `, ` ) }` )
         check_lock( lock )
@@ -132,10 +133,11 @@ export const create_sharing = ( {
                 // Someone (web or another terminal) shared this same version meanwhile: keep their link
                 twin = document.public.find( item => item.artifact_id === artifact.id && item.version === version && Date.parse( item.expires_at ) > at ) || null
                 // …unless a password is involved: the one shown here would not be theirs
-                if( twin && twin.lock !== lock ) refuse( `Someone just shared this version. Close this and look at its public link.` )
+                if( twin && ( keep_lock || twin.lock !== lock ) ) refuse( `Someone just shared this version. Close this and look at its public link.` )
                 if( twin ) return
                 replaced = document.public.filter( item => item.artifact_id === artifact.id )
                 const kept = replaced.find( item => item.lock && Date.parse( item.expires_at ) > at )
+                if( keep_lock && !kept ) refuse( `The link with that password is gone. Share this again and choose a new password.` )
                 if( kept && !link.lock ) link.lock = kept.lock
                 const links = [ ...document.public.filter( item => !replaced.includes( item ) ), link ]
                 if( !index_fits( document.artifacts, links ) ) refuse( `Too many public links to add another; revoke some in Settings → Public links (or babysit share revoke)` )

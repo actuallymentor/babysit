@@ -717,7 +717,7 @@ describe( `dispatcher artifacts`, () => {
         const link = { public_id: id, artifact_id: `b`.repeat( 32 ), expires_at: `2099-01-01T00:00:00.000Z` }
         mkdirSync( world.stores.artifacts.root, { recursive: true } )
         const path = join( world.stores.artifacts.root, `index.json` )
-        for( const stored of [ { public: [], locked: [ link ] }, { public: [ { ...link, lock: `` } ] }, { public: [], locked: [ { ...link, lock: `scrypt1:x` } ] } ] ) {
+        for( const stored of [ { public: [], locked: [ link ] }, { public: [ { ...link, lock: `` } ] }, { public: [], locked: [ { ...link, lock: `scrypt1:x` } ] }, { public: [ link ], locked: [ { ...link, lock: `scrypt1:x` } ] } ] ) {
             writeFileSync( path, JSON.stringify( { artifacts: [], ...stored } ) )
             expect( read_artifact_index( world.stores.artifacts ).public ).toEqual( [] )
             expect( mutate_artifact_index( () => {}, world.stores.artifacts ).public ).toEqual( [] )
@@ -744,7 +744,8 @@ describe( `dispatcher artifacts`, () => {
         } )
         await publisher.publish_artifacts()
         const lock = await make_lock( `correct horse battery` )
-        await dispatcher.handle( { kind: `public_link`, public_id, op: `protect`, lock } )
+        // Nothing published it: saved, but not reported as done
+        await expect( dispatcher.handle( { kind: `public_link`, public_id, op: `protect`, lock } ) ).rejects.toThrow( /not in force/ )
         await publisher.publish_artifacts()
         expect( written ).toEqual( [ [ `artifacts`, [ public_id ] ], [ `locked_links`, [] ], [ `artifacts`, [] ], [ `locked_links`, [ public_id ] ] ] )
         expect( read_journal( `t1`, world.stores.threads ).at( -1 ).text ).toBe( `Set a password on the public link for "${ artifact.title }"` )
@@ -752,7 +753,9 @@ describe( `dispatcher artifacts`, () => {
         const failing = dispatcher_for( world, { publish_artifacts: async () => {
             throw new Error( `disk full` )
         } } ).dispatcher
-        await expect( failing.handle( { kind: `public_link`, public_id, op: `protect`, lock } ) ).rejects.toThrow( /not in force yet/ )
+        await expect( failing.handle( { kind: `public_link`, public_id, op: `protect`, lock } ) ).rejects.toThrow( /not in force/ )
+        const real = dispatcher_for( world, { publish_artifacts: () => publish_for( world ).publish_artifacts() } ).dispatcher
+        expect( await real.handle( { kind: `public_link`, public_id, op: `protect`, lock } ) ).toMatchObject( { message: `Password set` } )
         await expect( dispatcher.handle( { kind: `public_link`, public_id: `9`.repeat( 32 ), op: `protect`, lock } ) ).rejects.toThrow( /no longer exists/ )
     } )
 
@@ -773,9 +776,21 @@ describe( `dispatcher artifacts`, () => {
         mutate_artifact_index( document => {
             document.public[0].version = `0`.repeat( 64 )
         }, world.stores.artifacts )
-        const { ref } = await dispatcher.handle( request )
+        const { ref } = await dispatcher.handle( { ...request, keep_lock: true } )
         expect( ref.public_id ).not.toBe( link.public_id )
         expect( read_artifact_index( world.stores.artifacts ).public ).toMatchObject( [ { public_id: ref.public_id, lock: link.lock } ] )
+
+        // That link ended while the update waited: refused, never open
+        for( const gone of [ document => {
+            document.public[0].version = `0`.repeat( 64 )
+            document.public[0].expires_at = `2026-11-30T11:00:00.000Z`
+        }, document => {
+            document.public = []
+        } ] ) {
+            mutate_artifact_index( gone, world.stores.artifacts )
+            await expect( dispatcher.handle( { ...request, keep_lock: true } ) ).rejects.toThrow( /with that password is gone/ )
+            expect( read_artifact_index( world.stores.artifacts ).public.some( item => !item.lock ) ).toBe( false )
+        }
     } )
 
     it( `babysit share --password prints it once; share password replaces it and waits until it is in force`, async () => {

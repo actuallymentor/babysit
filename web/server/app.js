@@ -341,6 +341,8 @@ const without_user = body => {
 const with_lock = async ( { password, ...body } ) => {
     if( Object.hasOwn( body, `lock` ) ) throw Object.assign( new Error( `Send a password; the server hashes it` ), { status_code: 400 } )
     if( password === undefined ) return body
+    // Slow on purpose, so only for the two requests that take one
+    if( ![ `artifact publicize`, `public_link protect` ].includes( `${ body.kind } ${ body.op }` ) ) throw Object.assign( new Error( `This request takes no password` ), { status_code: 400 } )
     const lock = await make_lock( password )
     if( !lock ) throw Object.assign( new Error( `A password has ${ PASSWORD_LENGTH.min } to ${ PASSWORD_LENGTH.max } characters` ), { status_code: 400 } )
     return { ...body, lock }

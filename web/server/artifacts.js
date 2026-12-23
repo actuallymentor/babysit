@@ -8,10 +8,10 @@
  * response without it would let an agent page script the app (which types
  * into every agent terminal).
  *
- * Three server-generated pages are the deliberate exceptions, and contain no
- * agent-controlled markup: the 401 login interstitial, the public shell and the
- * password page.
- * Both go through `app_page` and nothing else does.
+ * Four server-generated pages are the deliberate exceptions, and contain no
+ * agent-controlled markup: the 401 login interstitial, the public shell, the
+ * password page and the refresh before it (`knock_again`).
+ * They go through `app_page` and nothing else does.
  *
  * Auth model (see .notes/ARTIFACTS_CONTRACT.md):
  * - An `--ask` page opened as its own tab 302s to the app (`/?artifact=<id>`): the
@@ -649,6 +649,8 @@ ${ body }
     const password_page = ( request, response, { status_code = 401, problem = `` } = {} ) => {
         response.setHeader( `X-Robots-Tag`, `noindex, nofollow` )
         if( status_code === 429 ) response.setHeader( `Retry-After`, `60` )
+        // No form over http: checking after the POST would be after the password went out in the clear
+        const secure = !lacks_https( request )
         return app_page( request, response, status_code, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="color-scheme" content="light dark">
 <title>Password protected</title>
@@ -661,9 +663,9 @@ input,button{font:inherit;min-height:2.75rem;border-radius:.5rem}input{flex:1 1 
 button{border:0;padding:0 1.5rem;font-weight:600;color:#fff;background:#376675;cursor:pointer}:focus-visible{outline:3px solid #7ec0d0;outline-offset:2px}
 [role=alert]{color:var(--bad);margin:.5rem 0 0}small{display:block;color:var(--muted);font-size:.875rem;margin-top:2rem}a{color:var(--link);font-weight:600}</style></head>
 <body><main><h1>This page is password protected</h1>
-<form method="post" action="./"><label for="password">Password</label>
-<div><input id="password" name="password" type="password" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required autofocus maxlength="${ PASSWORD_LENGTH.max }"${ problem ? ` aria-describedby="problem" aria-invalid="true"` : `` }><button>Open</button></div>
-${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : `` }</form>
+${ secure ? `<form method="post" action="./"><label for="password">Password</label>
+<div><input id="password" name="password" type="password" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required autofocus${ problem ? ` aria-describedby="problem" aria-invalid="true"` : `` }><button>Open</button></div>
+${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : `` }</form>` : `<p role="alert">Passwords only work over https. Open this link with https:// in front.</p>` }
 <small>Logged in to Babysit? <a href="./?again">Continue</a></small></main></body></html>
 `, gate_csp )
     }
@@ -671,24 +673,30 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
     /**
      * A click from another site never carries the Strict login cookie, so a
      * logged-in person would meet the password page. One refresh from our own
-     * page is a same-site request, which does carry it.
+     * page is a same-site request, which does carry it. Same address plus `again`.
      */
-    const knock_again = ( request, response ) => {
+    const knock_again = ( request, response, query ) => {
+        const again = escape_html( `${ query || `?` }${ query.length > 1 ? `&` : `` }again` )
         response.setHeader( `X-Robots-Tag`, `noindex, nofollow` )
         return app_page( request, response, 401, `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="refresh" content="0;url=./?again"><title>Opening…</title></head>
-<body><a href="./?again">Continue</a></body></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="refresh" content="0;url=${ again }"><title>Opening…</title></head>
+<body><a href="${ again }">Continue</a></body></html>
 `, gate_csp )
     }
+
+    // Once: a login that is still missing after the refresh isn't there
+    const may_knock = ( request, query ) => request.headers[ `sec-fetch-site` ] === `cross-site` && !new URLSearchParams( query ).has( `again` )
 
     /** The submitted form's password, capped; throws an http_error. */
     const read_password = async request => {
         if( !/^application\/x-www-form-urlencoded\b/i.test( request.headers[ `content-type` ] || `` ) ) throw http_error( 415, `Unsupported form` )
+        if( Number( request.headers[ `content-length` ] ) > MAX_FORM_BYTES ) throw http_error( 413, `Too large` )
         const chunks = []
         let bytes = 0
         for await ( const chunk of request ) {
-            // Read to the end, keep nothing past the cap: stopping early would cut the reply off too
+            // Read a little past the cap, or stopping would cut the reply off too. A flood is just dropped
             bytes += chunk.length
+            if( bytes > MAX_FORM_BYTES * 16 ) request.destroy()
             if( bytes <= MAX_FORM_BYTES ) chunks.push( chunk )
         }
         if( bytes > MAX_FORM_BYTES ) throw http_error( 413, `Too large` )
@@ -704,13 +712,19 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
         if( [ `cross-site`, `same-site` ].includes( site ) ) return send( request, response, 403, `Not allowed`, headers )
 
         // The cookie would be dropped and the form would just come back
-        if( lacks_https( request ) ) return password_page( request, response, { status_code: 400, problem: `This only works over https.` } )
+        if( lacks_https( request ) ) return password_page( request, response, { status_code: 400 } )
 
         const password = await read_password( request )
 
         const visitor = `${ client_of( request ) }|${ link.public_id }`
         const too_many = () => password_page( request, response, { status_code: 429, problem: `Too many tries. Wait a minute, then try again.` } )
-        if( checking >= MAX_CHECKS || !visitor_guesses.consume( visitor ) || !link_guesses.consume( link.public_id ) ) return too_many()
+        // Other people's checks are not this visitor's tries
+        if( checking >= MAX_CHECKS ) return password_page( request, response, { status_code: 503, problem: `Busy for a moment. Try again.` } )
+        if( !visitor_guesses.consume( visitor ) ) return too_many()
+        if( !link_guesses.consume( link.public_id ) ) {
+            visitor_guesses.refund( visitor )
+            return too_many()
+        }
 
         checking += 1
         const opened = await opens_lock( password, link.lock ).finally( () => checking -= 1 )
@@ -733,12 +747,15 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
     /** `/p/<public_id>/raw/…` of a locked link: the same split as `/a/`, cookie for documents, path key for the rest. */
     const locked_raw = ( request, response, link, segments, query, { headers, origin } ) => {
         const base = `/p/${ link.public_id }/`
-        const key = segments[ 0 ]?.startsWith( `~` ) ? segments[ 0 ].slice( 1 ) : null
+        // By shape, so expired keys count and a folder that starts with `~` doesn't
+        const key = segments[ 0 ]?.startsWith( `~` ) && UNLOCK_TOKEN.test( segments[ 0 ].slice( 1 ) ) ? segments[ 0 ].slice( 1 ) : null
         const target = decode_segments( key === null ? segments : segments.slice( 1 ) )
         const relative = target.path === `` ? link.entry : file_path( target )
         const download = new URLSearchParams( query ).has( `download` )
         const { page } = file_type( relative, download )
-        const until = unlocked_until( request, link )
+        // Whole seconds, as keys carry them: a key for the last split second would be born expired and loop
+        const ends = Math.floor( unlocked_until( request, link ) / 1_000 ) * 1_000
+        const until = ends > Date.now() ? ends : null
 
         const framed = [ `iframe`, `frame` ].includes( request.headers[ `sec-fetch-dest` ] )
         const serve = ( options = { cors: true } ) => serve_file( request, response, {
@@ -747,7 +764,8 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
         const refuse = () => {
             // In a frame the password page refuses to show: say what to do instead
             if( framed ) return send( request, response, 401, `Locked again. Reload the page to enter the password.`, headers )
-            if( is_document_request( request ) ) return redirect( request, response, 302, base, headers )
+            // A link from one page of the site to the next, opened raw: stay on that address
+            if( is_document_request( request ) ) return may_knock( request, query ) ? knock_again( request, response, query ) : redirect( request, response, 302, base, headers )
             return send( request, response, 401, `Password required`, headers )
         }
         const with_key = () => redirect( request, response, 302, `${ base }raw/~${ unlock_token( link, `path`, Math.floor( until / 1_000 ) ) }/${ encode_path( relative ) }${ query }`, headers )
@@ -784,9 +802,9 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
         if( request.method === `POST` ) return link.lock && at_shell ? unlock( request, response, link, headers ) : not_allowed( response, headers )
 
         if( at_shell && link.lock ) {
-            const again = new URLSearchParams( query ).has( `again` )
             const open = unlocked_until( request, link )
-            if( !open ) return !again && request.headers[ `sec-fetch-site` ] === `cross-site` ? knock_again( request, response ) : password_page( request, response )
+            if( !open ) return may_knock( request, query ) ? knock_again( request, response, query ) : password_page( request, response )
+            const again = new URLSearchParams( query ).has( `again` )
             // The clean address is the one people copy
             if( again ) return redirect( request, response, 303, `./`, headers )
         }

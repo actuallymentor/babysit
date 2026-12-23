@@ -208,7 +208,7 @@ test( `anyone logged in to Babysit skips the form, also from another site`, with
     // Cross-site: the browser held the login cookie back; one refresh brings it, never two
     const cross = { 'Sec-Fetch-Site': `cross-site` }
     const knock = await call( `/p/${ LOCKED }/`, { headers: cross } )
-    assert.match( knock.body, /http-equiv="refresh" content="0;url=\.\/\?again"/ )
+    assert.match( knock.body, /http-equiv="refresh" content="0;url=\?again"/ )
     assert.doesNotMatch( ( await call( `/p/${ LOCKED }/?again`, { headers: cross } ) ).body, /http-equiv="refresh"/ )
 } ) )
 
@@ -278,7 +278,7 @@ test( `guessing is limited per visitor and per link; right answers don't count`,
     // At most two checks at once
     const burst = await Promise.all( Array.from( { length: 6 }, ( _, index ) => form( SECOND, `another password`, from( `10.0.3.${ index }` ) ) ) )
     const statuses = burst.map( ( { status } ) => status )
-    assert.ok( statuses.includes( 303 ) && statuses.every( status => [ 303, 429 ].includes( status ) ), statuses.join() )
+    assert.ok( statuses.includes( 303 ) && statuses.every( status => [ 303, 503 ].includes( status ) ), statuses.join() )
 } ) )
 
 test( `no API answer holds a verifier; each reader sees only their own links`, with_server( async ( { call, login, link, lock, publish } ) => {
@@ -320,7 +320,11 @@ test( `https: the cookie is Secure; plain http without the flag says so instead 
         assert.match( ( await secure.form( LOCKED, PASSWORD, { 'X-Forwarded-Proto': `https` } ) ).headers[ `set-cookie` ][ 0 ], /; Secure$/ )
         const plain = await secure.form( LOCKED, PASSWORD )
         assert.equal( plain.status, 400 )
-        assert.match( plain.body, /only works over https/ )
+        // No field to type a password into, before or after sending one
+        for( const page of [ plain, await secure.call( `/p/${ LOCKED }/` ) ] ) {
+            assert.match( page.body, /only work over https/ )
+            assert.doesNotMatch( page.body, /<input/ )
+        }
     } finally {
         secure.stop()
     }
