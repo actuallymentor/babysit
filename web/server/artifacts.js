@@ -43,7 +43,7 @@ import { open, realpath } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { log } from 'mentie'
 import { cookie_value, LoginLimiter } from './auth.js'
-import { opens_lock, PASSWORD_LENGTH } from './link_lock.js'
+import { opens_lock } from './link_lock.js'
 import { ARTIFACT_ID } from './protocol.js'
 import { security_headers } from './headers.js'
 import { visible } from './scope.js'
@@ -666,7 +666,7 @@ button{border:0;padding:0 1.5rem;font-weight:600;color:#fff;background:#376675;c
 ${ secure ? `<form method="post" action="./"><label for="password">Password</label>
 <div><input id="password" name="password" type="password" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required autofocus${ problem ? ` aria-describedby="problem" aria-invalid="true"` : `` }><button>Open</button></div>
 ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : `` }</form>` : `<p role="alert">Passwords only work over https. Open this link with https:// in front.</p>` }
-<small>Logged in to Babysit? <a href="./?again">Continue</a></small></main></body></html>
+<small>Logged in to Babysit? <a href="./?again">Continue</a>, or <a href="/">log in</a> first.</small></main></body></html>
 `, gate_csp )
     }
 
@@ -693,11 +693,16 @@ ${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : ``
         if( Number( request.headers[ `content-length` ] ) > MAX_FORM_BYTES ) throw http_error( 413, `Too large` )
         const chunks = []
         let bytes = 0
-        for await ( const chunk of request ) {
-            // Read a little past the cap, or stopping would cut the reply off too. A flood is just dropped
-            bytes += chunk.length
-            if( bytes > MAX_FORM_BYTES * 16 ) request.destroy()
-            if( bytes <= MAX_FORM_BYTES ) chunks.push( chunk )
+        try {
+            for await ( const chunk of request ) {
+                // Read a little past the cap, or stopping would cut the reply off too. A flood is just dropped
+                bytes += chunk.length
+                if( bytes > MAX_FORM_BYTES * 16 ) request.destroy()
+                if( bytes <= MAX_FORM_BYTES ) chunks.push( chunk )
+            }
+        } catch {
+            // Hung up halfway, or dropped above: the visitor's doing, not an error of ours to log
+            throw http_error( 400, `Incomplete form` )
         }
         if( bytes > MAX_FORM_BYTES ) throw http_error( 413, `Too large` )
         return new URLSearchParams( Buffer.concat( chunks ).toString( `utf8` ) ).get( `password` ) || ``

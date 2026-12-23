@@ -169,7 +169,7 @@ export const cmd_share = async ( cmd, {
                 say( `\nPublic links (${ live.length }):` )
                 live.forEach( link => {
                     const gone = artifacts.some( artifact => artifact.id === link.artifact_id ) ? `` : ` (artifact since replaced or deleted)`
-                    say( `  ● ${ plain( link.title ) }${ gone }  ${ short( link.public_id ) } · ${ link.lock ? `password · ` : `` }until ${ date_text( link.expires_at ) }` )
+                    say( `  ● ${ plain( link.title ) }${ gone }  ${ short( link.public_id ) } · ${ link.lock ? `password${ sharing.in_force( link.public_id, link.lock ) ? `` : ` (not in force yet)` } · ` : `` }until ${ date_text( link.expires_at ) }` )
                     say( `    ${ url( link ) }` )
                 } )
                 if( !origin ) say( `\nLinks are relative: set BABYSIT_WEB_PUBLIC_ORIGIN, or keep Babysit Web running so it announces its address.` )

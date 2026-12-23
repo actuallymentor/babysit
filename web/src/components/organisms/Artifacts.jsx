@@ -398,7 +398,7 @@ const good_password = password => {
 // Plain text on purpose: you are about to share it, and see it only now
 const PasswordInput = ( { change, value, ...props } ) => <input aria-invalid={ !good_password( value ) } aria-label="Password for visitors" autoCapitalize="none" autoComplete="off" data-link-password maxLength={ PASSWORD_LENGTH.max } onChange={ event => change( event.target.value ) } spellCheck={ false } type="text" value={ value } { ...props } />
 
-const TOO_SHORT = `At least ${ PASSWORD_LENGTH.min } characters`
+const RULE = `${ PASSWORD_LENGTH.min } to ${ PASSWORD_LENGTH.max } characters`
 
 /**
  * A live link to hand out, with its password while we still know it.
@@ -433,7 +433,8 @@ export function LinkPasswordDialog( { public_id } ) {
     // idle → sending → done, or back to idle with a problem
     const [ step, set_step ] = useState( `idle` )
     const [ problem, set_problem ] = useState( null )
-    const close = () => set_ui( { protect: null } )
+    // Not while it is on its way: closing would lose a password that still takes effect
+    const close = () => step !== `sending` && set_ui( { protect: null } )
 
     if( !link ) return <Sheet close={ close } title="Link password" width="32rem"><Empty>This public link is gone.</Empty></Sheet>
 
@@ -465,12 +466,12 @@ export function LinkPasswordDialog( { public_id } ) {
         <Notice>{ link.locked ? `The old password stops working at once, also for people who already opened the page.` : `The link stays the same. People who already opened the page need the password too.` }</Notice>
         <Field>
             <span>Password</span>
-            <PasswordInput change={ set_password } data-autofocus disabled={ step === `sending` } value={ password } />
-            { !good_password( password ) && <small>{ TOO_SHORT }</small> }
+            <PasswordInput change={ set_password } data-autofocus disabled={ step === `sending` } onKeyDown={ event => event.key === `Enter` && good_password( password ) && save() } value={ password } />
+            { !good_password( password ) && <small>{ RULE }</small> }
         </Field>
         { problem && <Notice $warning role="alert">{ problem }</Notice> }
         <Actions data-unsaved>
-            <Button $quiet onClick={ close } type="button">Cancel</Button>
+            <Button $quiet disabled={ step === `sending` } onClick={ close } type="button">Cancel</Button>
             <Button data-set-password disabled={ step === `sending` || !good_password( password ) } onClick={ save } type="button"><KeyRound aria-hidden="true" strokeWidth={ 1.5 } />{ step === `sending` ? `Setting…` : `Set password` }</Button>
         </Actions>
     </Sheet>
@@ -495,13 +496,17 @@ export function PublicDialog( { artifact_id } ) {
     const [ password, set_password ] = useState( make_password )
     // The password this dialog sent, and with which request
     const [ sent, set_sent ] = useState( null )
+    // Its receipt, kept here: the snapshot only lists recent ones. `late` after a minute without one
+    const [ settled, set_settled ] = useState( null )
     const close = () => set_ui( { publicize: null } )
 
     if( !artifact ) return <Sheet close={ close } title="Make public" width="32rem"><Empty>This artifact was deleted.</Empty></Sheet>
 
     const { link, outdated } = public_of( artifact, model.public_links )
     // Sent and not refused: wait for the host's copy (the link appears by itself)
-    const receipt = request_id && model.results.find( result => result.request_id === request_id )
+    const listed = request_id && model.results.find( result => result.request_id === request_id )
+    const receipt = settled?.request_id === request_id && settled.state !== `late` ? settled : listed
+    const late = settled?.request_id === request_id && settled.state === `late`
     const failed = receipt?.state === `failed`
     // The receipt, however late, says which link got our password; a link someone else made has another one
     const waiting = Boolean( sent ) && sent.request_id === request_id && ![ `done`, `failed` ].includes( receipt?.state )
@@ -523,7 +528,11 @@ export function PublicDialog( { artifact_id } ) {
         try {
             const secret = locking ? password.trim() : undefined
             const reply = await publicize( artifact, expiry, { password: secret, keep_password: keeps_password } )
-            set_sent( secret ? { request_id: reply.request_id, password: secret } : null )
+            if( secret ) {
+                const { request_id: id } = reply
+                set_sent( { request_id: id, password: secret } )
+                wait_for_result( id ).then( result => set_settled( { ...result || { state: `late` }, request_id: id } ) )
+            }
             set_request_id( reply?.request_id || `queued` )
         } catch ( error ) {
             toast( error.message, { error: true } )
@@ -544,7 +553,8 @@ export function PublicDialog( { artifact_id } ) {
         </Actions>
     </Sheet>
 
-    return <Sheet close={ close } title={ outdated ? `Update public copy` : `Make public` } width="32rem">
+    // As in LinkPasswordDialog: a password on its way stays on screen
+    return <Sheet close={ () => ( !waiting || late ) && close() } title={ outdated ? `Update public copy` : `Make public` } width="32rem">
         <p style={ { margin: 0 } }><b>{ artifact.title }</b></p>
         { outdated && <Notice>The public copy is older than this version. Updating replaces it with what you see now.</Notice> }
         <Notice $warning>Anyone with the link{ keeps_password ? ` and its current password` : locking && ` and the password` } can view and download this. It was made by an AI agent — review it first.</Notice>
@@ -575,12 +585,14 @@ export function PublicDialog( { artifact_id } ) {
                 remember_wants_password( on )
             } } checked={ with_password } hint="People logged in to Babysit don't need it" label="Password" />
             { with_password && <PasswordInput change={ set_password } disabled={ working || sending } value={ password } /> }
-            { with_password && !ready && <small>{ TOO_SHORT }</small> }
+            { with_password && !ready && <small>{ RULE }</small> }
         </Field> }
+
+        { waiting && late && <Notice $warning role="alert">The host has not answered yet. This link and password may still go live: note the password before you close this.</Notice> }
 
         { /* data-unsaved: the expiry pick and a publish in flight live only here: an update waits (pwa.js can_swap) */ }
         <Actions data-unsaved>
-            <Button $quiet onClick={ close } type="button">Cancel</Button>
+            <Button $quiet disabled={ waiting && !late } onClick={ close } type="button">Cancel</Button>
             <Button data-autofocus data-make-public disabled={ working || sending || !ready } onClick={ send } type="button"><Globe aria-hidden="true" strokeWidth={ 1.5 } />{ working || sending ? `Publishing…` : outdated ? `Update public copy` : `Make public` }</Button>
         </Actions>
     </Sheet>

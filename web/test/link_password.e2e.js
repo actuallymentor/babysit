@@ -61,7 +61,7 @@ const chat_url = `http://localhost:${ await listen( chat ) }/`
 
 const browser = await puppeteer.launch( { executablePath: chrome_path, headless: true } )
 const heading = async ( page, text ) => page.waitForFunction( wanted => document.querySelector( `h1` )?.textContent === wanted, {}, text )
-const inner = async page => ( await ( await page.waitForSelector( `iframe` ) ).contentFrame() )
+const inner = async page =>  await ( await page.waitForSelector( `iframe` ) ).contentFrame() 
 
 try {
 

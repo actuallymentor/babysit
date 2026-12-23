@@ -809,7 +809,8 @@ describe( `dispatcher artifacts`, () => {
         expect( JSON.stringify( read_journal( `t1`, world.stores.threads ) ) ).not.toContain( first )
 
         expect( await cli.run( [] ) ).toBe( 0 )
-        expect( cli.text() ).toContain( `password · until` )
+        // Nothing has published yet
+        expect( cli.text() ).toContain( `password (not in force yet) · until` )
         expect( cli.text() ).not.toContain( first )
         expect( await cli.run( [ `1`, `--password` ] ) ).toBe( 1 )
         expect( cli.text() ).toContain( `babysit share password ${ artifact.id.slice( 0, 8 ) }` )

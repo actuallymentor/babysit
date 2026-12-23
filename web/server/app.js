@@ -144,8 +144,13 @@ const valid_unsafe_origin = ( request, config ) => {
 
 const secure_cookie = ( _, config ) => !config.allow_insecure_http
 
-// Secure cookies would never come back over plain HTTP
-const lacks_https = ( request, config ) => secure_cookie( request, config ) && new URL( request_origin( request, config ) ).protocol !== `https:`
+// Secure cookies would never come back over plain HTTP. The proxy's word on this very
+// request counts too: with an https public origin it may still pass on http visitors
+const lacks_https = ( request, config ) => {
+    if( !secure_cookie( request, config ) ) return false
+    if( config.trust_proxy && forwarded_value( request, `x-forwarded-proto` ) === `http` ) return true
+    return new URL( request_origin( request, config ) ).protocol !== `https:`
+}
 
 const client_address = ( request, config ) => {
     const forwarded_addresses = config.trust_proxy ? request.headers[ `x-forwarded-for` ]?.split( `,` ) : null

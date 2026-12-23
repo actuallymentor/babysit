@@ -19,7 +19,7 @@ User picks (2026-12-23): password page on the existing `/p/<pid>/` link (not Bas
   - `artifacts/store.js` merges on read and splits on write; other host code sees one `document.public` with a `lock` on locked links. A `locked` entry without a valid verifier is dropped, never treated as open.
 - Companion: `bridge.host_file( 'artifacts' )` itself merges in locked links as `{ …link, locked: true }`, verifier stripped, so every API/stream/scope reader is safe by default. One named raw accessor, `bridge.locked_links()`, for the `/p/` handler. An id in both files is locked. The `artifacts` marker covers both files.
 - Publisher writes `artifacts.json` first, then `locked_links.json`: stopped halfway, a newly locked link is a 404 for every companion version, never still open. `artifacts[].public_id` holds open links only; the companion fills in locked ones.
-- **"Protected" is only reported once in force**: a publish failure fails the receipt; the CLI waits for the published file to hold the new lock and otherwise says loudly it is not active yet.
+- **"Protected" is only reported once in force**: for a new password on a live link a publish failure fails the receipt (a new link that isn't published is just a 404 until the next pass); the CLI waits for the published file to hold the new lock and otherwise says loudly it is not active yet.
 - `publicize` with a lock on either side of a same-version race is refused (unless it is the same request's own lock).
 
 ## Serving locked links (`web/server/artifacts.js`)
@@ -50,4 +50,7 @@ Host: split/merge, malformed lock, old-reader view of both files, inherit on upd
 - The verifier is a credential, not just a hash: whoever reads `locked_links.json` or the spool can sign an unlock cookie. They can already read the files (0600, host only).
 - Logged in without the password, a `target=_blank` page link inside the sandboxed page shows the password form (the popup inherits the sandbox, so no login cookie).
 - 30 guesses/min per link: fine for the generated password, weak for a guessable own one.
-- An update makes a new link id, as for open links; the password moves along.
+- An update of the same artifact makes a new link id, as for open links; the password moves along. A republished file is a new artifact: its own switch decides, and the old snapshot stays up until revoked, as for open links.
+- Hashing in `/api/host` has no cap of its own: only write logins reach it, and they can start agents.
+- A new link's receipt can say "Public until…" up to one publish pass (~3 s) before the link opens; it is a 404 until then.
+- Two password checks at once over all links; a third visitor reads "Busy for a moment".

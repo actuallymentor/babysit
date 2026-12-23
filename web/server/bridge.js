@@ -786,17 +786,17 @@ export class BridgeStore {
         return this.read_published( path )
     }
 
-    /**
-     * Public links behind a password, WITH their verifiers: for the `/p/`
-     * handler only. Not a HOST_FILES name, so no route can return it.
-     * @returns {Object[]} Links whose `lock` is valid; a broken one is no link at all
-     */
+    /** Everything in locked_links.json, broken locks included: none of these may count as open. */
     locked_entries() {
         const document = this.read_published( join( this.state_dir, `host`, `locked_links.json` ), MAX_ARTIFACTS_INDEX_BYTES )
         return Array.isArray( document?.links ) ? document.links.filter( link => typeof link?.public_id === `string` ) : []
     }
 
-    /** Locked links with a verifier that can open. */
+    /**
+     * Public links behind a password, WITH their verifiers: for the `/p/`
+     * handler only. Not a HOST_FILES name, so no route can return it.
+     * @returns {Object[]} Links whose `lock` is valid; a broken one is no link at all
+     */
     locked_links() {
         return this.locked_entries().filter( link => typeof link.lock === `string` && LINK_LOCK.test( link.lock ) )
     }
@@ -845,11 +845,14 @@ export class BridgeStore {
 
     // ── Change markers (cheap polling for the SSE hub) ───────────────
 
-    /** `mtime:size` of one file, null when absent; atomic renames always move it. */
+    /**
+     * `mtime:size:inode` of one file, null when absent. The inode is what moves on a
+     * same-size rewrite within one clock tick, such as a new link password.
+     */
     file_marker( path ) {
         try {
             const details = lstatSync( path )
-            return `${ details.mtimeMs }:${ details.size }`
+            return `${ details.mtimeMs }:${ details.size }:${ details.ino }`
         } catch {
             return null
         }

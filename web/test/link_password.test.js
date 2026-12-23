@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { request as http_request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -314,12 +314,39 @@ test( `Make public with a password: only the verifier is spooled`, with_server( 
     assert.equal( ( await post( { kind: `public_link`, op: `revoke`, public_id: LOCKED, password: `sentinel-password-3` } ) ).status, 400 )
 } ) )
 
+test( `a new password counts at once, also when file time and size stay the same`, with_server( async ( { call, form, link, state_dir } ) => {
+    const path = join( state_dir, `host`, `locked_links.json` )
+    const frozen = new Date( `2026-12-01T00:00:00.000Z` )
+    const expires = new Date( Date.now() + 86_400_000 ).toISOString()
+    // The publisher renames a fresh file into place: same time and size, other inode
+    const rotate = async password => {
+        const links = [ link( LOCKED, { lock: await make_lock( password ), created_at: frozen.toISOString(), expires_at: expires } ) ]
+        writeFileSync( `${ path }.next`, JSON.stringify( { protocol: 1, kind: `locked_links`, links } ) )
+        utimesSync( `${ path }.next`, frozen, frozen )
+        renameSync( `${ path }.next`, path )
+    }
+    await rotate( `first password` )
+    assert.equal( ( await form( LOCKED, `first password` ) ).status, 303 )
+    await rotate( `other password` )
+    assert.equal( ( await form( LOCKED, `first password` ) ).status, 401 )
+    assert.equal( ( await form( LOCKED, `other password` ) ).status, 303 )
+    assert.equal( ( await call( `/p/${ LOCKED }/` ) ).status, 401 )
+} ) )
+
 test( `https: the cookie is Secure; plain http without the flag says so instead of looping`, async () => {
     const secure = await start( { allow_insecure_http: false } )
     try {
         assert.match( ( await secure.form( LOCKED, PASSWORD, { 'X-Forwarded-Proto': `https` } ) ).headers[ `set-cookie` ][ 0 ], /; Secure$/ )
         const plain = await secure.form( LOCKED, PASSWORD )
         assert.equal( plain.status, 400 )
+        // An https public origin doesn't make a visitor's http request safe
+        const proxied = await start( { allow_insecure_http: false, public_origin: new URL( `https://babysit.example` ) } )
+        for( const [ proto, field ] of [ [ `http`, false ], [ `https`, true ] ] ) {
+            const { body } = await proxied.call( `/p/${ LOCKED }/`, { headers: { 'X-Forwarded-Proto': proto } } )
+            assert.equal( body.includes( `<input` ), field, proto )
+        }
+        proxied.stop()
+
         // No field to type a password into, before or after sending one
         for( const page of [ plain, await secure.call( `/p/${ LOCKED }/` ) ] ) {
             assert.match( page.body, /only work over https/ )

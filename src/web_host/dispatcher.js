@@ -319,7 +319,7 @@ export const create_dispatcher = ( {
         } catch ( error ) {
             log.debug( `Artifacts doc not republished: ${ error.message }` )
         }
-        if( !must() ) refuse( `The new password is not in force: publishing failed, or someone just set another one. Try again` )
+        if( !must() ) refuse( `The new password is saved but not in force yet. Keep it: it takes over once the web catches up, unless someone set another one` )
         return outcome
     }
 
