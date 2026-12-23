@@ -67,7 +67,7 @@ export const normalize_usage_stats = raw => {
         counted_from: Number.isInteger( raw.counted_from ) ? raw.counted_from * HOUR_MS : null,
         rows: list( raw.rows ).filter( row => Array.isArray( row )
             && Number.isInteger( row[ 0 ] ) && known( row[ 1 ], names.model ) && known( row[ 2 ], names.repo, true ) && known( row[ 3 ], names.person, true )
-            && row[ 4 ] >= 0 && ( row[ 4 ] > 0 || row[ 5 ] > 0 ) ),
+            && row[ 4 ] >= 0 && ( row[ 4 ] > 0 || row[ 5 ] > 0 || row[ 5 ] === null ) ),
     }
 
 }
@@ -87,19 +87,19 @@ export const last_days = ( count, now = Date.now() ) => Array.from( { length: co
 } )
 
 /**
- * Series for one dimension: the five biggest names of the whole document, then
- * Other, then Unlinked. The document decides, not the range on screen, so a
+ * Series for one dimension: the five biggest names by the measure on screen,
+ * then Other, then Unlinked. The whole document decides, not the range, so a
  * name keeps its color when the range changes.
  * @returns {{ series: { id: string, name: string }[], slot_of: Function }} `slot_of( name | null )` → index
  */
-const build_series = ( stats, dimension ) => {
+const build_series = ( stats, dimension, measure ) => {
 
     const names = stats.names[ dimension ]
     const column = COLUMN[ dimension ]
     const totals = new Map()
     for( const row of stats.rows ) {
         const name = names[ row[ column ] ] ?? null
-        totals.set( name, ( totals.get( name ) || 0 ) + row[ 4 ] )
+        totals.set( name, ( totals.get( name ) || 0 ) + ( measure === `cost` ? row[ 5 ] || 0 : row[ 4 ] ) )
     }
 
     const unlinked = totals.delete( null )
@@ -134,7 +134,7 @@ const build_series = ( stats, dimension ) => {
  */
 export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, now = Date.now() } ) => {
 
-    const { series, slot_of } = build_series( stats, dimension )
+    const { series, slot_of } = build_series( stats, dimension, measure )
     const names = stats.names[ dimension ]
     const names_of_model = stats.names.model
     const column = COLUMN[ dimension ]
@@ -182,7 +182,7 @@ export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, n
 
     }
 
-    // Models without a price have no place in a cost chart; the others keep their color
+    // Models without a price have no place in a cost chart
     const shown = series.map( ( _, slot ) => measure !== `cost` || range.some( day => day.values[ slot ] ) )
     range.forEach( day => day.values = day.values.filter( ( _, slot ) => shown[ slot ] ) )
 

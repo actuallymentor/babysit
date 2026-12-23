@@ -210,10 +210,12 @@ def codex(file, base, source_of, offset, carry):
             before, carry['total'] = carry.get('total'), total
             # Copied into a fork: stamped when the fork was made, or still as in its parent
             if (second_exact(record.get('timestamp')) or 0) <= carry.get('born', -1): return
+            # The same totals again: nothing new was asked
+            if total == before: return
             # A fork's first own step never trusts copied totals: they can stop short of the parent's
             told = isinstance(last.get('output_tokens'), int)
             first, carry['going'] = carry.get('fork') and told and not carry.get('going'), True
-            if before is not None and not first and total[0] >= before[0]: step = [now - then for now, then in zip(total, before)]
+            if before is not None and not first and total[0] >= before[0]: step = [max(0, now - then) for now, then in zip(total, before)]
             elif told: step = [min(count(last.get(kind)), now) for kind, now in zip(TOKENS, total)]
             # A fork that does not say: its total is mostly the parent's
             else: step = [0] * 4 if carry.get('fork') else total

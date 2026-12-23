@@ -160,9 +160,11 @@ test( `cost adds up dollars, names models without a price and never counts them 
     const cost = summarize_usage( stats, { days: 7, dimension: `model`, measure: `cost`, now } )
     assert.deepEqual( [ cost.tokens, cost.cost, cost.total, cost.unpriced ], [ 1050, 3.5, 3.5, [ stats.names.model[ 1 ] ] ] )
     assert.deepEqual( cost.ranking.map( ( { name, total, share } ) => [ name, total, share ] ), [ [ stats.names.model[ 0 ], 3.5, 1 ] ] )
-    // The switch keeps every color
+    // The biggest spender leads the cost chart, whoever writes most
     const tokens = summarize_usage( stats, { days: 7, dimension: `model`, now } )
-    assert.deepEqual( cost.series, tokens.series.filter( ( { name } ) => name === stats.names.model[ 0 ] ) )
+    assert.deepEqual( [ cost, tokens ].map( ( { series } ) => series.map( ( { name } ) => name ) ), [ [ stats.names.model[ 0 ] ], [ stats.names.model[ 1 ], stats.names.model[ 0 ] ] ] )
+    // Asked, never answered, no price: still named
+    assert.deepEqual( summarize_usage( normalize_usage_stats( { prices_at: `2026-12-23`, models: [ `mystery-1` ], rows: [ [ hour, 0, -1, -1, 0, null ] ] } ), { days: 7, dimension: `model`, now } ).unpriced, [ stats.names.model[ 1 ] ] )
     assert.deepEqual( cost.days.at( -1 ).values, [ 2.5 ] )
     assert.equal( tokens.total, 1050 )
     // Only unpriced work: unknown, not $0

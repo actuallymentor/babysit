@@ -151,7 +151,7 @@ describe( `usage statistics`, () => {
         // Copies restamped a moment after the fork was made
         const late = meta( `late`, `2026-12-23T10:09:00.100Z` )
         late.payload.forked_from_id = `root`
-        put( `volumes/codex-app/rollout-d-late.jsonl`, [ late, count( `2026-12-23T10:09:00.103Z`, 100, 100 ), count( `2026-12-23T10:09:00.104Z`, 252, 152 ), count( `2026-12-23T10:09:03Z`, 255, 3 ) ] )
+        put( `volumes/codex-app/rollout-d-late.jsonl`, [ late, count( `2026-12-23T10:09:00.103Z`, 100, 100 ), count( `2026-12-23T10:09:00.104Z`, 252, 152 ), count( `2026-12-23T10:09:02Z`, 252, 152 ), count( `2026-12-23T10:09:03Z`, 255, 3 ) ] )
         expect( named( await collect() )[0][3] ).toBe( 252 + 5 + 10 + 3 )
 
     } )
