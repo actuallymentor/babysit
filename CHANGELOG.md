@@ -5,7 +5,7 @@
 Picking a saved prompt no longer sends it. Web 0.90.1.
 
 ### Changed
-- Web: in a thread, choosing a saved prompt from the ▾ puts it on the ⚡ button; pressing the button sends it. Before, choosing one sent it right away
+- Web: in a thread, choosing a saved prompt from the ▾ puts it on the ⚡ button; pressing the button sends it. The pick stays on the button until you send it, even if another device picks a different one. Before, choosing one sent it right away
 
 ## 2.65.0 — 2026-12-23
 

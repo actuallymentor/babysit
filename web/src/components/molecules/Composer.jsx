@@ -360,8 +360,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     }
 
     // Saved prompts: send the body as-is like Send would (archived wakes, closed queues
-    // for idle) and make it the default. The composer's own text is left alone
-    const current_prompt = prompts.find( prompt => prompt.id === last_prompt ) || prompts[0]
+    // for idle). The composer's own text is left alone.
+    // A pick from the ▾ is held here until it is sent: the shared default can move under
+    // it (another device, a late sync), and the pill must send what was picked
+    const [ picked, set_picked ] = useState( null )
+    const current_prompt = [ picked, last_prompt ].map( id => prompts.find( prompt => prompt.id === id ) ).find( Boolean ) || prompts[0]
     // Older dispatchers reject the prompts prefs keys: hide the feature there
     const can_quick = !answer && has_prompts_feature && ( live || wakes || can_queue )
     // One prompt in flight at a time: a double tap must not send it twice
@@ -383,6 +386,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         try {
             await submit( operation, { label: prompt.name } )
             remember_own( body, sent_at )
+            set_picked( null )
             unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
@@ -393,8 +397,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         }
     }
 
-    // A pick only loads the pill; pressing the pill sends. Always written, as in quick_send
-    const pick_prompt = prompt => patch_prefs( { last_prompt: prompt.id } )
+    // A pick only loads the pill, here and as the default elsewhere; pressing the pill sends
+    const pick_prompt = prompt => {
+        set_picked( prompt.id )
+        patch_prefs( { last_prompt: prompt.id } )
+    }
 
     // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it
     const prompt_options = [

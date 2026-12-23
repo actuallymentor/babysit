@@ -527,6 +527,7 @@ try {
         await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Keep going` )
         await wait( 500 )
         assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-run/messages` && request.body?.text === `Keep going` ).length, 1 )
+        await page.type( `textarea[aria-label="Message"]`, `My draft` )
         await page.click( `button[aria-label="Saved prompts"]` )
         await click_text( page, `[role="menuitem"]`, `Review` )
         await posted( request => request.body?.kind === `prefs` && request.body.patch.last_prompt === saved.body.patch.prompts[1].id )
@@ -535,11 +536,16 @@ try {
         const reviews = () => fixture.requests.filter( request => request.path === `/api/sessions/bs-run/messages` && request.body?.text === `Review the diff` ).length
         await wait( 500 )
         assert.equal( reviews(), 0 )
+        // Another device moving the shared default doesn't swap a loaded pill
+        fixture.remote_prefs( { last_prompt: saved.body.patch.prompts[0].id } )
+        await wait( 500 )
         await page.click( `[aria-label="Composer"] button[title="Send “Review”"]` )
         await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Review the diff` )
         assert.equal( reviews(), 1 )
         // The composer's own text is untouched
-        assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `` )
+        assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `My draft` )
+        await page.click( `textarea[aria-label="Message"]`, { count: 3 } )
+        await page.keyboard.press( `Backspace` )
     } )
 
     await step( `finished plan: the latest card folds it into a chip that opens the rail`, async () => {
