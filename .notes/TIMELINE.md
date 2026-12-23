@@ -507,3 +507,4 @@
 - 2026-12-23: 2.65.1 / web 0.90.1: thread composer ▾ pick only sets `last_prompt` (loads the ⚡ pill); the pill press sends (user request; it used to send on pick). "Send" group heading dropped from that menu. Council 7.8 → 8.3: the pick is also held in the Composer (`picked`) until sent, so a moved or late-synced `last_prompt` never swaps a loaded pill.
 - 2026-12-23: Usage page + recent threads (2.66.0): built on 2.59.1 with its own named people, then rebuilt on main's multi-user owners after finding 2.62.0 had shipped. Fetch origin/main before and during long builds
 - 2026-12-23: usage statistics (2.66.0) council finished at 7.3 after 4 rounds; last findings fixed, released without a fifth
+- 2026-12-23: 2.66.0 released and live on chonki (usage page, recent threads)
