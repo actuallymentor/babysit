@@ -762,10 +762,13 @@ export const seed_usage_stats = now => {
             const tokens = Math.round( awake * noise ** 3 * 160_000 * ( 1.4 - back / 3_000 ) )
             if( tokens < 500 ) continue
             const linked = noise < 0.85
-            rows.push( [ hour, pick( models.length, 1.3 ), linked ? pick( repos.length, 2.1 ) : -1, linked ? pick( PEOPLE.length, 0.7 ) : 0, tokens ] )
+            const model = pick( models.length, 1.3 )
+            // Dollars per million written, context included; the last model has no known price
+            const rate = [ 70, 160, 120, 35, 14, 50 ][ model ]
+            rows.push( [ hour, model, linked ? pick( repos.length, 2.1 ) : -1, linked ? pick( PEOPLE.length, 0.7 ) : 0, tokens, rate ? tokens * rate / 1e6 : null ] )
         }
     }
-    return { protocol: 1, generated_at: new Date( now - 4 * MINUTE ).toISOString(), since: last - 90 * 24, status: `ok`, models, repos, people: PEOPLE, rows }
+    return { protocol: 1, generated_at: new Date( now - 4 * MINUTE ).toISOString(), since: last - 90 * 24, prices_at: `2026-12-23`, status: `ok`, models, repos, people: PEOPLE, rows }
 }
 
 // ── Derived documents ───────────────────────────────────────────────

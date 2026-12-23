@@ -12,7 +12,7 @@ import { RecentThreads } from '../molecules/RecentThreads.jsx'
 import { UsageRanking } from '../molecules/UsageRanking.jsx'
 import { clock } from '../../modules/format.js'
 import { use_store } from '../../modules/store.js'
-import { DIMENSIONS, RANGES, summarize_usage, token_count, UNLINKED, usage_picks, with_starters } from '../../modules/usage_stats.js'
+import { dollar_count, DIMENSIONS, MEASURE_TEXT, MEASURES, RANGES, summarize_usage, token_count, UNLINKED, usage_picks, with_starters } from '../../modules/usage_stats.js'
 import { use_usage_stats } from '../../hooks/use_usage_stats.js'
 
 const Page = styled.div`
@@ -37,10 +37,14 @@ const Header = styled.header`
     .controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 `
 
-const Total = styled.p`
+const Totals = styled.div`
     color: var(--muted);
-    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 2.5rem;
 
+    p { margin: 0; }
+    small { flex-basis: 100%; font-size: 0.8125rem; }
     strong { color: var(--text); font-size: 2.75rem; font-weight: 600; line-height: 1.1; margin-right: 0.5rem; }
 `
 
@@ -78,31 +82,41 @@ const status_text = ( stats, older_host ) => {
 
 const PANELS = { model: `By model`, repo: `By repo`, person: `By user` }
 
-/** Written tokens for one range and dimension: total, days, ranking and hours. */
-function Charts( { stats, days, dimension } ) {
+const DATE = new Intl.DateTimeFormat( undefined, { day: `numeric`, month: `long`, year: `numeric`, timeZone: `UTC` } )
 
-    const usage = useMemo( () => summarize_usage( stats, { days, dimension } ), [ stats, days, dimension ] )
-    if( !usage.total ) return <Panel><p style={ { color: `var(--muted)`, margin: 0 } }>Nothing was written in the last { days } days.</p></Panel>
+/** Tokens or cost for one range and dimension: totals, days, ranking and hours. */
+function Charts( { stats, days, dimension, measure } ) {
 
+    const usage = useMemo( () => summarize_usage( stats, { days, dimension, measure } ), [ stats, days, dimension, measure ] )
+    if( !usage.tokens ) return <Panel><p style={ { color: `var(--muted)`, margin: 0 } }>Nothing was written in the last { days } days.</p></Panel>
+
+    const text = MEASURE_TEXT[ measure ]
     const unlinked = usage.ranking.some( ( { id } ) => id === UNLINKED )
 
     return <>
-        <Total><strong>{ token_count( usage.total ) }</strong>tokens written in the last { days } days</Total>
+        <Totals>
+            <p><strong>{ token_count( usage.tokens ) }</strong>tokens written in the last { days } days</p>
+            { stats.prices_at && <p><strong>{ dollar_count( usage.cost ) }</strong>estimated API cost</p> }
+            { stats.prices_at && <small>
+                What the same work would cost per token on each provider&apos;s API, input and cache included, at list prices of { DATE.format( stats.prices_at ) }. Not what your subscriptions cost.
+                { usage.unpriced.length > 0 && ` No known price, so left out: ${ usage.unpriced.join( `, ` ) }.` }
+            </small> }
+        </Totals>
 
         <Panel>
             <SectionHeading><h2>Per day</h2></SectionHeading>
-            <DailyUsage days={ usage.days } series={ usage.series } />
+            <DailyUsage days={ usage.days } series={ usage.series } text={ text } />
         </Panel>
 
         <Panel>
             <SectionHeading><h2>{ PANELS[ dimension ] }</h2></SectionHeading>
-            <UsageRanking key={ dimension } ranking={ usage.ranking } />
+            <UsageRanking key={ dimension } ranking={ usage.ranking } text={ text } />
             { unlinked && <p style={ { color: `var(--muted)`, fontSize: `0.8125rem`, margin: `0.75rem 0 0` } }>Unlinked: work that babysit cannot match to a thread, such as agents started by other agents before this was tracked.</p> }
         </Panel>
 
         <Panel>
             <SectionHeading><h2>Week by hour</h2></SectionHeading>
-            <HourlyUsage hours={ usage.hours } />
+            <HourlyUsage hours={ usage.hours } text={ text } />
         </Panel>
     </>
 
@@ -115,7 +129,7 @@ export function UsagePage() {
 
     // Picks live in the address: they survive rotation, reloads and app updates
     const [ params, set_params ] = useSearchParams()
-    const { days, dimension: picked } = usage_picks( params )
+    const { days, dimension: picked, measure: wanted } = usage_picks( params )
     const pick = ( name, value ) => set_params( before => {
         before.set( name, value )
         return before
@@ -128,6 +142,8 @@ export function UsagePage() {
     const dimensions = me?.admin === false ? DIMENSIONS.filter( ( [ id ] ) => id !== `person` ) : DIMENSIONS
     const dimension = dimensions.some( ( [ id ] ) => id === picked ) ? picked : `model`
 
+    const measure = stats?.prices_at ? wanted : `tokens`
+
     const first_load = loading && !stats && !error
     const notice = first_load || error ? null : status_text( stats, !threads )
 
@@ -139,6 +155,7 @@ export function UsagePage() {
                 <Button $bare $icon aria-label="Refresh usage" disabled={ loading } onClick={ reload } title="Refresh usage" type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </span>
             <div className="controls">
+                { stats?.prices_at && <Segmented change={ value => pick( `show`, value ) } label="Measure" options={ MEASURES } value={ measure } /> }
                 <Segmented change={ value => pick( `days`, value ) } label="Range" options={ RANGES } value={ days } />
                 <Segmented change={ value => pick( `by`, value ) } label="Split by" options={ dimensions } value={ dimension } />
             </div>
@@ -148,7 +165,7 @@ export function UsagePage() {
         { notice && <Notice role="status">{ notice }</Notice> }
 
         { first_load && <Skeleton /> }
-        { stats && ( stats.rows.length > 0 || stats.status === `ok` ) && <Charts days={ days } dimension={ dimension } stats={ stats } /> }
+        { stats && ( stats.rows.length > 0 || stats.status === `ok` ) && <Charts days={ days } dimension={ dimension } measure={ measure } stats={ stats } /> }
 
         { threads && <Panel>
             <SectionHeading><h2>Recent threads</h2></SectionHeading>

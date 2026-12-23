@@ -3,7 +3,7 @@ process.env.TZ = `Europe/Amsterdam`
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { axis_ticks, heat_level, last_days, normalize_usage_stats, normalize_recent, share_label, summarize_usage, token_count, usage_picks, with_starters } from '../src/modules/usage_stats.js'
+import { axis_ticks, dollar_count, heat_level, last_days, normalize_usage_stats, normalize_recent, share_label, summarize_usage, token_count, usage_picks, with_starters } from '../src/modules/usage_stats.js'
 import { scope_host_document } from '../server/scope.js'
 
 const hour_of = iso => Date.parse( iso ) / 3_600_000
@@ -111,8 +111,9 @@ test( `recent threads carry the starter's name; an older host has none`, () => {
 } )
 
 test( `range and split come from the address, unknown values fall back`, () => {
-    assert.deepEqual( usage_picks( new URLSearchParams( `days=7&by=person` ) ), { days: 7, dimension: `person` } )
-    assert.deepEqual( usage_picks( new URLSearchParams( `days=12&by=nope` ) ), { days: 30, dimension: `model` } )
+    assert.deepEqual( usage_picks( new URLSearchParams( `days=7&by=person` ) ), { days: 7, dimension: `person`, measure: `tokens` } )
+    assert.equal( usage_picks( new URLSearchParams( `show=cost` ) ).measure, `cost` )
+    assert.deepEqual( usage_picks( new URLSearchParams( `days=12&by=nope` ) ), { days: 30, dimension: `model`, measure: `tokens` } )
 } )
 
 test( `a colleague gets only their own usage and threads, names included`, () => {
@@ -120,11 +121,11 @@ test( `a colleague gets only their own usage and threads, names included`, () =>
     const ada = { user: `u_aaaaaaaaaaaa`, admin: false, grants: {} }
     const document = {
         status: `ok`, models: [ `opus`, `astra` ], repos: [ `secret`, `app` ], people: [ { id: `admin`, name: `Admin` }, { id: ada.user, name: `Ada` } ],
-        rows: [ [ 1, 0, 0, 0, 500 ], [ 1, 1, 1, 1, 20 ], [ 2, 1, -1, 1, 3 ], [ 2, 0, 0, -1, 9 ] ],
+        rows: [ [ 1, 0, 0, 0, 500, 9.5 ], [ 1, 1, 1, 1, 20, 0.25 ], [ 2, 1, -1, 1, 3 ], [ 2, 0, 0, -1, 9 ] ],
     }
     // `later` stands for any field added after this was written
     assert.deepEqual( JSON.parse( JSON.stringify( scope_host_document( `usage_stats`, { ...document, later: `secret` }, ada ) ) ), {
-        status: `ok`, models: [ `astra` ], repos: [ `app` ], people: [ { id: ada.user, name: `Ada` } ], rows: [ [ 1, 0, 0, 0, 20 ], [ 2, 0, -1, 0, 3 ] ],
+        status: `ok`, models: [ `astra` ], repos: [ `app` ], people: [ { id: ada.user, name: `Ada` } ], rows: [ [ 1, 0, 0, 0, 20, 0.25 ], [ 2, 0, -1, 0, 3, null ] ],
     } )
 
     const threads = [ { thread_id: `t1`, owner: `admin` }, { thread_id: `t2`, owner: ada.user }, { thread_id: `t3` } ]
@@ -150,4 +151,20 @@ test( `two people with one name stay two, in the charts and in recent threads`, 
     assert.deepEqual( summarize_usage( stats, { days: 7, dimension: `person`, now } ).ranking.map( ( { name, total } ) => [ name, total ] ), [ [ `Alex (2222)`, 3 ], [ `Alex (1111)`, 2 ], [ `Alex`, 1 ] ] )
     assert.equal( with_starters( [ { owner: `u_aaaaaaaa1111` } ], stats.people )[ 0 ].starter, `Alex (1111)` )
     assert.equal( stats.counted_from, ( hour - 5 ) * 3_600_000 )
+} )
+
+test( `cost adds up dollars, names models without a price and never counts them as free`, () => {
+    const now = Date.parse( `2026-12-23T12:00:00Z` )
+    const hour = Math.floor( now / 3_600_000 )
+    const stats = normalize_usage_stats( { status: `ok`, prices_at: `2026-12-23`, models: [ `claude-opus-5-6`, `mystery-1` ], repos: [ `app` ], people: [ { id: `admin`, name: `Admin` } ], rows: [ [ hour, 0, 0, 0, 100, 2.5 ], [ hour - 24, 0, 0, 0, 50, 1 ], [ hour, 1, 0, 0, 900, null ], [ hour - 24 * 20, 0, 0, 0, 1, 40 ] ] } )
+    const cost = summarize_usage( stats, { days: 7, dimension: `model`, measure: `cost`, now } )
+    assert.deepEqual( [ cost.tokens, cost.cost, cost.total, cost.unpriced ], [ 1050, 3.5, 3.5, [ stats.names.model[ 1 ] ] ] )
+    assert.deepEqual( cost.ranking.map( ( { name, total, share } ) => [ name, total, share ] ), [ [ stats.names.model[ 0 ], 3.5, 1 ] ] )
+    // The switch keeps every color
+    const tokens = summarize_usage( stats, { days: 7, dimension: `model`, now } )
+    assert.deepEqual( tokens.series, cost.series )
+    assert.equal( tokens.total, 1050 )
+    // An older host sends no prices
+    assert.equal( normalize_usage_stats( { rows: [] } ).prices_at, null )
+    assert.deepEqual( [ 0, 0.004, 4.2, 5, 310.4, 1234.5, 12_400 ].map( dollar_count ), [ `$0`, `<$0.01`, `$4.20`, `$5`, `$310`, `$1,235`, `$12K` ] )
 } )

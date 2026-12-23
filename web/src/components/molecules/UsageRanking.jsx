@@ -2,7 +2,7 @@ import { useState } from 'react'
 import styled from 'styled-components'
 import { series_color, Swatch } from '../atoms/Chart.jsx'
 import { Button } from '../atoms/Button.jsx'
-import { share_label, token_count } from '../../modules/usage_stats.js'
+import { share_label } from '../../modules/usage_stats.js'
 
 const FOLDED = 8
 
@@ -42,8 +42,8 @@ function Trend( { values, color } ) {
     </svg>
 }
 
-/** Every name of the range, biggest first, with its last 30 days and its share. */
-export function UsageRanking( { ranking } ) {
+/** Every name of the range, biggest first, with its last 30 days and its share. `text` from MEASURE_TEXT. */
+export function UsageRanking( { ranking, text } ) {
 
     const [ open, set_open ] = useState( false )
     const rows = open ? ranking : ranking.slice( 0, FOLDED )
@@ -51,12 +51,12 @@ export function UsageRanking( { ranking } ) {
 
     return <>
         <Table>
-            <thead><tr><th>Name</th><th className="trend">Last 30 days</th><th>Share</th><th>Written</th></tr></thead>
+            <thead><tr><th>Name</th><th className="trend">Last 30 days</th><th>Share</th><th>{ text.column }</th></tr></thead>
             <tbody>{ rows.map( ( { name, id, total, share, trend } ) => <tr key={ `${ id }-${ name }` }>
                 <td><div className="name"><Swatch $color={ series_color( id ) } /><span title={ name }>{ name }</span></div></td>
                 <td className="trend"><Trend color={ series_color( id ) } values={ trend } /></td>
                 <td><div className="share"><i style={ { background: series_color( id ), width: `${ share / top * 60 }%` } } />{ share_label( share ) }</div></td>
-                <td>{ token_count( total ) }</td>
+                <td>{ text.format( total ) }</td>
             </tr> ) }</tbody>
         </Table>
         { ranking.length > FOLDED && <Button $quiet aria-expanded={ open } onClick={ () => set_open( !open ) } style={ { marginTop: `0.75rem` } } type="button">{ open ? `Show less` : `Show all ${ ranking.length }` }</Button> }

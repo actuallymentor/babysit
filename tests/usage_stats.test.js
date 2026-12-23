@@ -215,6 +215,49 @@ describe( `usage statistics`, () => {
 
     } )
 
+    it( `prices every agent's tokens its own way, long prompts, effort names and unknown models included`, async () => {
+
+        const at = `2026-12-23T10:00:00Z`
+        const M = 1_000_000
+        const use = ( id, model, usage ) => ( { type: `assistant`, timestamp: at, message: { id, model, usage } } )
+        launch( `b1`, uuid( 1 ) )
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [
+            // 4 + 0.2 + 5 (5 minutes) + 8 (1 hour) + 20; twice in fast mode
+            use( `m1`, `claude-opus-5-6`, { input_tokens: M, cache_read_input_tokens: M, cache_creation_input_tokens: 2 * M, cache_creation: { ephemeral_1h_input_tokens: M }, output_tokens: M } ),
+            use( `m1`, `claude-opus-5-6`, { input_tokens: M, cache_read_input_tokens: M, cache_creation_input_tokens: 2 * M, cache_creation: { ephemeral_1h_input_tokens: M }, output_tokens: M } ),
+            use( `m2`, `claude-opus-5-5`, { input_tokens: M, output_tokens: M, speed: `fast` } ),
+            // Up to 100K short, above it everything at the long price
+            use( `m3`, `claude-haiku-5-5`, { input_tokens: 100_000, output_tokens: 1_000 } ),
+            use( `m4`, `claude-haiku-4-5-20251001`, { cache_read_input_tokens: M, output_tokens: 1_000 } ),
+            use( `m5`, `claude-mystery-9`, { input_tokens: M, output_tokens: 7 } ),
+        ] )
+        put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ use( `m6`, `claude-haiku-5-5`, { input_tokens: 1_000, cache_read_input_tokens: 200_000, output_tokens: 1_000 } ) ] )
+
+        // Codex: input holds the cached part, totals add up
+        launch( `b2`, `root`, { agent: `codex`, transcripts: [ `volumes/codex-app` ] } )
+        const total = ( second, input, cached, output ) => ( { type: `event_msg`, timestamp: `2026-12-23T10:00:0${ second }Z`, payload: { type: `token_count`, info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } } } )
+        put( `volumes/codex-app/rollout-a-root.jsonl`, [ { type: `session_meta`, timestamp: `2026-12-23T09:59:00Z`, payload: { id: `root` } }, { type: `turn_context`, payload: { model: `gpt-6.2-sol` } }, total( 1, 200_000, 100_000, 1_000 ), total( 2, 500_000, 390_000, 3_000 ) ] )
+
+        // Antigravity: input is only the fresh part
+        launch( `b3`, `conv`, { agent: `antigravity`, transcripts: [ `volumes/agy-app` ] } )
+        put( `volumes/agy-app/brain/conv/.system_generated/logs/transcript_full.jsonl`, [ { type: `PLANNER_RESPONSE`, source: `MODEL`, step_index: 1, created_at: at, model: `gemini-4-hydrogen-tiered-xhigh`, input_tokens: 10_000, cache_read_tokens: 100_000, output_tokens: 1_000 } ] )
+
+        const { models, rows, prices_at } = await collect()
+        const cost = Object.fromEntries( rows.map( ( [ , model, , , , dollars ] ) => [ models[ model ], dollars ] ) )
+        expect( prices_at ).toMatch( /^\d{4}-\d\d-\d\d$/ )
+        expect( cost ).toEqual( {
+            'claude-opus-5-6': 37.2,
+            'claude-opus-5-5': 48,
+            'claude-haiku-5-5': 0.0105 + 0.013,
+            'claude-haiku-4-5-20251001': 0.105,
+            'claude-mystery-9': null,
+            // 100K fresh, 100K cached, 1K out; then a 300K prompt: 10K fresh, 290K cached, 2K out at the long price
+            'gpt-6.2-sol': 0.22 + 0.128,
+            'gemini-4-hydrogen-tiered-xhigh': 0.03,
+        } )
+
+    } )
+
     it( `starts a new index for another archive`, async () => {
 
         launch( `b1`, uuid( 1 ) )

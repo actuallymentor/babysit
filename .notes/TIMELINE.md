@@ -508,3 +508,4 @@
 - 2026-12-23: Usage page + recent threads (2.66.0): built on 2.59.1 with its own named people, then rebuilt on main's multi-user owners after finding 2.62.0 had shipped. Fetch origin/main before and during long builds
 - 2026-12-23: usage statistics (2.66.0) council finished at 7.3 after 4 rounds; last findings fixed, released without a fifth
 - 2026-12-23: 2.66.0 released and live on chonki (usage page, recent threads)
+- 2026-12-23: Usage page gets an estimated API cost (2.67.0): own dated price table, tokens stay the default view
