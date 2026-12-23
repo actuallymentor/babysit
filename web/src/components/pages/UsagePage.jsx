@@ -88,7 +88,7 @@ const DATE = new Intl.DateTimeFormat( undefined, { day: `numeric`, month: `long`
 function Charts( { stats, days, dimension, measure } ) {
 
     const usage = useMemo( () => summarize_usage( stats, { days, dimension, measure } ), [ stats, days, dimension, measure ] )
-    if( !usage.tokens ) return <Panel><p style={ { color: `var(--muted)`, margin: 0 } }>Nothing was written in the last { days } days.</p></Panel>
+    if( !usage.tokens && !usage.cost ) return <Panel><p style={ { color: `var(--muted)`, margin: 0 } }>Nothing was written in the last { days } days.</p></Panel>
 
     const text = MEASURE_TEXT[ measure ]
     const unlinked = usage.ranking.some( ( { id } ) => id === UNLINKED )
@@ -103,7 +103,7 @@ function Charts( { stats, days, dimension, measure } ) {
             </small> }
         </Totals>
 
-        { !usage.total ? <Panel><p style={ { color: `var(--muted)`, margin: 0 } }>No known price for the models used in the last { days } days.</p></Panel> : <>
+        { measure === `cost` && usage.cost === null ? <Panel><p style={ { color: `var(--muted)`, margin: 0 } }>No known price for the models used in the last { days } days.</p></Panel> : <>
             <Panel>
                 <SectionHeading><h2>Per day</h2></SectionHeading>
                 <DailyUsage days={ usage.days } series={ usage.series } text={ text } />

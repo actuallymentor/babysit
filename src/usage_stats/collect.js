@@ -221,7 +221,7 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
             const [ written, cost ] = sums.get( key ) || [ 0, null ]
             sums.set( key, [ written + tokens, dollars === null ? cost : cost + dollars ] )
         }
-        const packed = [ ...sums ].map( ( [ key, [ tokens, cost ] ] ) => [ ...key.split( `,` ).map( Number ), tokens, cost === null ? null : Number( cost.toFixed( 4 ) ) ] ).sort( ( a, b ) => a[0] - b[0] )
+        const packed = [ ...sums ].map( ( [ key, [ tokens, cost ] ] ) => [ ...key.split( `,` ).map( Number ), tokens, cost === null ? null : Number( cost.toFixed( 6 ) ) ] ).sort( ( a, b ) => a[0] - b[0] )
         return { models, repos, people: everyone, rows: packed }
 
     }

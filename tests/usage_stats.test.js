@@ -281,7 +281,7 @@ describe( `usage statistics`, () => {
 
     } )
 
-    it( `prices streamed records that fill in later, and Codex input that got no answer`, async () => {
+    it( `prices streamed records that fill in later, and unanswered Codex requests each at their own size`, async () => {
 
         const at = `2026-12-23T10:00:00Z`
         const M = 1_000_000
@@ -290,9 +290,9 @@ describe( `usage statistics`, () => {
         put( `${ CLAUDE }/-workspace/${ uuid( 1 ) }.jsonl`, [ use( { cache_creation_input_tokens: M, output_tokens: 1 } ), use( { cache_creation_input_tokens: M, cache_creation: { ephemeral_1h_input_tokens: M }, output_tokens: M, speed: `fast` } ) ] )
         launch( `b2`, `root`, { agent: `codex`, transcripts: [ `volumes/codex-app` ] } )
         const total = ( second, input, output ) => ( { type: `event_msg`, timestamp: `2026-12-23T10:00:0${ second }Z`, payload: { type: `token_count`, info: { total_token_usage: { input_tokens: input, output_tokens: output } } } } )
-        put( `volumes/codex-app/rollout-a-root.jsonl`, [ { type: `session_meta`, timestamp: `2026-12-23T09:59:00Z`, payload: { id: `root` } }, { type: `turn_context`, payload: { model: `gpt-6.2-sol` } }, total( 1, 1_000, 100 ), total( 2, 51_000, 100 ), total( 3, 101_000, 200 ) ] )
+        put( `volumes/codex-app/rollout-a-root.jsonl`, [ { type: `session_meta`, timestamp: `2026-12-23T09:59:00Z`, payload: { id: `root` } }, { type: `turn_context`, payload: { model: `gpt-6.2-sol` } }, total( 1, 1_000, 0 ), total( 2, 201_000, 100 ), total( 3, 401_000, 100 ), total( 4, 601_000, 200 ) ] )
         const { models, rows } = await collect()
-        expect( Object.fromEntries( rows.map( ( [ , model, , , , dollars ] ) => [ models[ model ], dollars ] ) ) ).toEqual( { 'claude-opus-5-6': 56, 'gpt-6.2-sol': 0.204 } )
+        expect( Object.fromEntries( rows.map( ( [ , model, , , , dollars ] ) => [ models[ model ], dollars ] ) ) ).toEqual( { 'claude-opus-5-6': 56, 'gpt-6.2-sol': 1.204 } )
 
     } )
 

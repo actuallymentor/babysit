@@ -5,7 +5,7 @@ import { use_width } from '../../hooks/use_width.js'
 import { axis_ticks } from '../../modules/usage_stats.js'
 
 const HEIGHT = 280
-const LEFT = 40
+const LEFT = 48
 const BASE = HEIGHT - 24
 const TOP = 12
 

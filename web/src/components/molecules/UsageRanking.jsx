@@ -25,7 +25,7 @@ const Table = styled.table`
     @media (max-width: 40rem) {
         .trend { width: 4.5rem; }
         th:nth-child(3) { width: 3.25rem; }
-        td:last-child, th:last-child { width: 3.25rem; }
+        td:last-child, th:last-child { width: 4rem; }
         .name span { overflow-wrap: anywhere; white-space: normal; }
         .share i { display: none; }
     }
@@ -47,7 +47,7 @@ export function UsageRanking( { ranking, text } ) {
 
     const [ open, set_open ] = useState( false )
     const rows = open ? ranking : ranking.slice( 0, FOLDED )
-    const top = Math.max( ...ranking.map( ( { share } ) => share ) )
+    const top = Math.max( ...ranking.map( ( { share } ) => share ) ) || 1
 
     return <>
         <Table>

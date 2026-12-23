@@ -162,7 +162,8 @@ test( `cost adds up dollars, names models without a price and never counts them 
     assert.deepEqual( cost.ranking.map( ( { name, total, share } ) => [ name, total, share ] ), [ [ stats.names.model[ 0 ], 3.5, 1 ] ] )
     // The switch keeps every color
     const tokens = summarize_usage( stats, { days: 7, dimension: `model`, now } )
-    assert.deepEqual( tokens.series, cost.series )
+    assert.deepEqual( cost.series, tokens.series.filter( ( { name } ) => name === stats.names.model[ 0 ] ) )
+    assert.deepEqual( cost.days.at( -1 ).values, [ 2.5 ] )
     assert.equal( tokens.total, 1050 )
     // Only unpriced work: unknown, not $0
     const unknown = summarize_usage( { ...stats, rows: stats.rows.filter( row => row[ 5 ] === null ) }, { days: 7, dimension: `model`, measure: `cost`, now } )

@@ -67,7 +67,7 @@ export const normalize_usage_stats = raw => {
         counted_from: Number.isInteger( raw.counted_from ) ? raw.counted_from * HOUR_MS : null,
         rows: list( raw.rows ).filter( row => Array.isArray( row )
             && Number.isInteger( row[ 0 ] ) && known( row[ 1 ], names.model ) && known( row[ 2 ], names.repo, true ) && known( row[ 3 ], names.person, true )
-            && Number.isFinite( row[ 4 ] ) && row[ 4 ] > 0 ),
+            && row[ 4 ] >= 0 && ( row[ 4 ] > 0 || row[ 5 ] > 0 ) ),
     }
 
 }
@@ -182,13 +182,17 @@ export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, n
 
     }
 
+    // Models without a price have no place in a cost chart; the others keep their color
+    const shown = series.map( ( _, slot ) => measure !== `cost` || range.some( day => day.values[ slot ] ) )
+    range.forEach( day => day.values = day.values.filter( ( _, slot ) => shown[ slot ] ) )
+
     const total = sum( range.map( day => day.total ) )
     const ranking = [ ...totals ]
         // Unlinked is not a contender: it closes the list
         .sort( ( a, b ) => ( a[ 0 ] === null ) - ( b[ 0 ] === null ) || b[ 1 ] - a[ 1 ] || a[ 0 ].localeCompare( b[ 0 ] ) )
         .map( ( [ name, value ] ) => ( { name: name ?? `Unlinked`, id: series[ slot_of( name ) ].id, total: value, share: total ? value / total : 0, trend: trends.get( name ) || Array( 30 ).fill( 0 ) } ) )
 
-    return { ...both, unpriced: [ ...unpriced ].sort(), total, series, days: range, ranking, hours }
+    return { ...both, unpriced: [ ...unpriced ].sort(), total, series: series.filter( ( _, slot ) => shown[ slot ] ), days: range, ranking, hours }
 
 }
 

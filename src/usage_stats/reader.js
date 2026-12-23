@@ -119,11 +119,13 @@ def add(ident, source, at, model, output, input=0, cached=0, stored=0, stored_lo
     # stored: written to it, of which stored_long for an hour
     ident = person + ':' + ident
     second = second_of(at)
-    if second is None or not isinstance(output, int) or output <= 0: return
+    # A request that got no answer was still sent: it costs, and writes nothing
+    tokens = [*map(count, (output, input, cached, stored, stored_long))]
+    if second is None or not any(tokens): return
     db.execute('''INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET output = MAX(output, excluded.output), input = MAX(input, excluded.input), cached = MAX(cached, excluded.cached),
             stored = MAX(stored, excluded.stored), stored_long = MAX(stored_long, excluded.stored_long), fast = MAX(fast, excluded.fast),
-            source = CASE WHEN started(excluded.source) < started(source) THEN excluded.source ELSE source END''', (ident, source, second, str(model or 'unknown')[:80], output, *map(count, (input, cached, stored, stored_long, fast))))
+            source = CASE WHEN started(excluded.source) < started(source) THEN excluded.source ELSE source END''', (ident, source, second, str(model or 'unknown')[:80], *tokens, count(fast)))
 
 
 def lines(file, offset, wanted):
@@ -208,14 +210,15 @@ def codex(file, base, source_of, offset, carry):
             before, carry['total'] = carry.get('total'), total
             # Copied into a fork: stamped when the fork was made, or still as in its parent
             if (second_exact(record.get('timestamp')) or 0) <= carry.get('born', -1): return
-            if before is not None and total[0] >= before[0]: step = [now - then for now, then in zip(total, before)]
-            elif isinstance(last.get('output_tokens'), int): step = [min(count(last.get(kind)), now) for kind, now in zip(TOKENS, total)]
+            # A fork's first own step never trusts copied totals: they can stop short of the parent's
+            told = isinstance(last.get('output_tokens'), int)
+            first, carry['going'] = carry.get('fork') and told and not carry.get('going'), True
+            if before is not None and not first and total[0] >= before[0]: step = [now - then for now, then in zip(total, before)]
+            elif told: step = [min(count(last.get(kind)), now) for kind, now in zip(TOKENS, total)]
             # A fork that does not say: its total is mostly the parent's
             else: step = [0] * 4 if carry.get('fork') else total
             # Codex counts cached and stored tokens as input too
             output, input, cached, stored = step
-            # Asked but nothing written yet, or cut off: the next step carries it
-            if not output and before: carry['total'] = before
             add('codex:%s:%s:%d' % (carry.get('session', file.stem), record.get('timestamp'), total[0]), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), output, input - cached - stored, cached, stored)
     return each(file, offset, (b'"session_meta"', b'"turn_context"', b'"token_count"'), take), carry
 
@@ -340,16 +343,18 @@ def thread_of(source):
         source = parent
 
 # Agents add effort and dates to a name: gemini-4-neon-high, claude-haiku-4-5-20251001
-DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max|-preview)+$')
+DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max|-preview|\\[1m\\])+$')
 def price_of(model):
     name = model.rsplit('/', 1)[-1]
+    # OpenRouter writes claude-opus-4.6
+    if name.startswith('claude'): name = name.replace('.', '-')
     return job['prices'].get(name) or job['prices'].get(DRESSED.sub('', name))
 
 
 def dollars(price, output, input, cached, stored, stored_long, fast):
     fresh, reread, written, *long = price
     if long and input + cached + stored > long[0][0]: _, fresh, reread, written = long[0]
-    cost = (input + (stored - stored_long) * ${ CACHE_WRITE } + stored_long * ${ CACHE_WRITE_LONG }) * fresh + cached * reread + output * written
+    cost = (input + max(0, stored - stored_long) * ${ CACHE_WRITE } + stored_long * ${ CACHE_WRITE_LONG }) * fresh + cached * reread + output * written
     return cost / 1e6 * (${ FAST } if fast else 1)
 
 
