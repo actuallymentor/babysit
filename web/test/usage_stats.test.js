@@ -164,6 +164,9 @@ test( `cost adds up dollars, names models without a price and never counts them 
     const tokens = summarize_usage( stats, { days: 7, dimension: `model`, now } )
     assert.deepEqual( tokens.series, cost.series )
     assert.equal( tokens.total, 1050 )
+    // Only unpriced work: unknown, not $0
+    const unknown = summarize_usage( { ...stats, rows: stats.rows.filter( row => row[ 5 ] === null ) }, { days: 7, dimension: `model`, measure: `cost`, now } )
+    assert.deepEqual( [ unknown.tokens, unknown.cost, unknown.total ], [ 900, null, 0 ] )
     // An older host sends no prices
     assert.equal( normalize_usage_stats( { rows: [] } ).prices_at, null )
     assert.deepEqual( [ 0, 0.004, 4.2, 5, 310.4, 1234.5, 12_400 ].map( dollar_count ), [ `$0`, `<$0.01`, `$4.20`, `$5`, `$310`, `$1,235`, `$12K` ] )

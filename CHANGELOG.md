@@ -11,7 +11,7 @@ What your agents' work would cost at API prices, on the Usage page. Web 0.92.0.
 
 ### Notes
 - It is an estimate, not a bill: subscriptions cost what they cost. Today's prices apply to the whole range. Web search fees, regional surcharges and OpenAI's fast tiers are not in it
-- The host counts the archive once more after the update, which can take a few minutes; until then the page says it is still counting
+- The host reads the archive once more after the update, which can take a few minutes; until then the page says it is still counting. Work counted before whose transcript is gone since is priced for its output only
 
 ## 2.66.0 — 2026-12-23
 

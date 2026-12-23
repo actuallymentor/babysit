@@ -46,6 +46,11 @@ ARCHIVE = str(archive.resolve())
 
 def open_index():
     store = sqlite3.connect(index, timeout=10)
+    if store.execute('PRAGMA user_version').fetchone()[0] == 1:
+        # Counted before there were prices: read every file again, but keep the replies
+        # whose files are gone since (those count as output only)
+        columns = ''.join('ALTER TABLE turns ADD COLUMN %s INTEGER DEFAULT 0;' % name for name in ('input', 'cached', 'stored', 'stored_long', 'fast'))
+        store.executescript('BEGIN; %s DELETE FROM files; PRAGMA user_version = 2; COMMIT;' % columns)
     if store.execute('PRAGMA user_version').fetchone()[0] not in (0, VERSION): raise sqlite3.DatabaseError('older index')
     if store.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok': raise sqlite3.DatabaseError('damaged index')
     store.execute('CREATE TABLE IF NOT EXISTS origin (archive TEXT)')
@@ -110,13 +115,14 @@ def count(value):
 
 
 def add(ident, source, at, model, output, input=0, cached=0, stored=0, stored_long=0, fast=0):
-    # input: fresh prompt tokens only; cached: read from the cache; stored: written to it
+    # input: fresh prompt tokens only; cached: read from the cache;
+    # stored: written to it, of which stored_long for an hour
     ident = person + ':' + ident
     second = second_of(at)
     if second is None or not isinstance(output, int) or output <= 0: return
     db.execute('''INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET output = MAX(output, excluded.output), input = MAX(input, excluded.input), cached = MAX(cached, excluded.cached),
-            stored = MAX(stored, excluded.stored), stored_long = MAX(stored_long, excluded.stored_long),
+            stored = MAX(stored, excluded.stored), stored_long = MAX(stored_long, excluded.stored_long), fast = MAX(fast, excluded.fast),
             source = CASE WHEN started(excluded.source) < started(source) THEN excluded.source ELSE source END''', (ident, source, second, str(model or 'unknown')[:80], output, *map(count, (input, cached, stored, stored_long, fast))))
 
 
@@ -171,7 +177,7 @@ def claude(file, base, source_of, offset, carry):
         usage = message.get('usage') or {}
         stored, long = count(usage.get('cache_creation_input_tokens')), count((usage.get('cache_creation') or {}).get('ephemeral_1h_input_tokens'))
         add('claude:' + message['id'], source_of(session), record.get('timestamp'), message.get('model'), usage.get('output_tokens'),
-            usage.get('input_tokens'), usage.get('cache_read_input_tokens'), stored - long, long, int(usage.get('speed') == 'fast'))
+            usage.get('input_tokens'), usage.get('cache_read_input_tokens'), stored, long, int(usage.get('speed') == 'fast'))
     return each(file, offset, (b'"usage"',), take), carry
 
 
@@ -208,6 +214,8 @@ def codex(file, base, source_of, offset, carry):
             else: step = [0] * 4 if carry.get('fork') else total
             # Codex counts cached and stored tokens as input too
             output, input, cached, stored = step
+            # Asked but nothing written yet, or cut off: the next step carries it
+            if not output and before: carry['total'] = before
             add('codex:%s:%s:%d' % (carry.get('session', file.stem), record.get('timestamp'), total[0]), source_of(carry.get('session', file.stem)), record.get('timestamp'), carry.get('model'), output, input - cached - stored, cached, stored)
     return each(file, offset, (b'"session_meta"', b'"turn_context"', b'"token_count"'), take), carry
 
@@ -332,7 +340,7 @@ def thread_of(source):
         source = parent
 
 # Agents add effort and dates to a name: gemini-4-neon-high, claude-haiku-4-5-20251001
-DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max)+$')
+DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max|-preview)+$')
 def price_of(model):
     name = model.rsplit('/', 1)[-1]
     return job['prices'].get(name) or job['prices'].get(DRESSED.sub('', name))
@@ -340,8 +348,8 @@ def price_of(model):
 
 def dollars(price, output, input, cached, stored, stored_long, fast):
     fresh, reread, written, *long = price
-    if long and input + cached + stored + stored_long > long[0][0]: _, fresh, reread, written = long[0]
-    cost = (input + stored * ${ CACHE_WRITE } + stored_long * ${ CACHE_WRITE_LONG }) * fresh + cached * reread + output * written
+    if long and input + cached + stored > long[0][0]: _, fresh, reread, written = long[0]
+    cost = (input + (stored - stored_long) * ${ CACHE_WRITE } + stored_long * ${ CACHE_WRITE_LONG }) * fresh + cached * reread + output * written
     return cost / 1e6 * (${ FAST } if fast else 1)
 
 

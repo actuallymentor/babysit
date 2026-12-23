@@ -32,4 +32,4 @@
 - Prices live by hand in `src/usage_stats/prices.js`: update them and `PRICES_AT` when a model launches (models.dev/api.json is a quick cross-check). No index rebuild needed: prices apply on the way out
 - Input means different things: Codex `input_tokens` includes cached, Antigravity's excludes it (checked on 6,378 real replies), Claude lists input, reads and writes apart
 - Checked: Claude cost on real transcripts equals an independent calculation to the cent, per model
-- Index VERSION 2 rebuilt from the archive. A later bump loses sandbox work already moved to a remote archive: migrate the index instead
+- Index VERSION 1 → 2 migrates in place (columns added, files read again): dropping it would lose sandbox work already moved to a remote archive. Do the same next time

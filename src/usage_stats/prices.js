@@ -13,7 +13,8 @@
  */
 export const PRICES_AT = `2026-12-23`
 
-// Same at Anthropic and OpenAI: storing a prompt costs this many times its input price
+// Storing a prompt costs this many times its input price: Claude for 5 minutes and
+// GPT-5.6+ for 30, then Claude for an hour (only Claude's transcripts say how long)
 export const CACHE_WRITE = 1.25
 export const CACHE_WRITE_LONG = 2
 
@@ -63,6 +64,6 @@ export const PRICES = {
     'gemini-4-hydrogen': [ 1.5, 0.075, 7.5 ],
     'gemini-helium': [ 1.5, 0.075, 7.5 ],
     'gemini-3.8-flash': [ 1.5, 0.15, 7.5 ],
-    'gemini-3.1-pro-preview': [ 2, 0.2, 12, [ 200_000, 4, 0.4, 18 ] ],
+    'gemini-3.1-pro': [ 2, 0.2, 12, [ 200_000, 4, 0.4, 18 ] ],
 
 }

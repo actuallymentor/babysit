@@ -126,7 +126,7 @@ const build_series = ( stats, dimension ) => {
  * @param {string} options.dimension - `model`, `repo` or `person`
  * @param {string} [options.measure=tokens] - What the charts add up: `tokens` or `cost` (dollars)
  * @param {number} [options.now=Date.now()] - Clock
- * @returns {{ tokens: number, cost: number, unpriced: string[], total: number, series: Object[], days: Object[], ranking: Object[], hours: number[][] }}
+ * @returns {{ tokens: number, cost: number|null, unpriced: string[], total: number, series: Object[], days: Object[], ranking: Object[], hours: number[][] }}
  *   tokens, cost: both sums of the range; unpriced: models left out of cost;
  *   days: `{ key, at, total, values }` with values in series order;
  *   ranking: every name of the range, biggest first, `{ name, id, total, share, trend }`;
@@ -148,7 +148,8 @@ export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, n
     const totals = new Map()
     const trends = new Map()
     const unpriced = new Set()
-    const both = { tokens: 0, cost: 0 }
+    // cost stays null while nothing has a price: that is unknown, not $0
+    const both = { tokens: 0, cost: null }
 
     for( const row of stats.rows ) {
 
@@ -162,7 +163,7 @@ export const summarize_usage = ( stats, { days, dimension, measure = `tokens`, n
         const day = by_day.get( key )
         if( day ) {
             both.tokens += tokens
-            if( priced ) both.cost += dollars
+            if( priced ) both.cost = ( both.cost || 0 ) + dollars
             else unpriced.add( names_of_model[ model ] )
         }
         // No price is not free: such work stays out of the cost charts

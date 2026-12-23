@@ -96,28 +96,30 @@ function Charts( { stats, days, dimension, measure } ) {
     return <>
         <Totals>
             <p><strong>{ token_count( usage.tokens ) }</strong>tokens written in the last { days } days</p>
-            { stats.prices_at && <p><strong>{ dollar_count( usage.cost ) }</strong>estimated API cost</p> }
+            { stats.prices_at && <p><strong>{ usage.cost === null ? `–` : dollar_count( usage.cost ) }</strong>estimated API cost</p> }
             { stats.prices_at && <small>
                 What the same work would cost per token on each provider&apos;s API, input and cache included, at list prices of { DATE.format( stats.prices_at ) }. Not what your subscriptions cost.
                 { usage.unpriced.length > 0 && ` No known price, so left out: ${ usage.unpriced.join( `, ` ) }.` }
             </small> }
         </Totals>
 
-        <Panel>
-            <SectionHeading><h2>Per day</h2></SectionHeading>
-            <DailyUsage days={ usage.days } series={ usage.series } text={ text } />
-        </Panel>
+        { !usage.total ? <Panel><p style={ { color: `var(--muted)`, margin: 0 } }>No known price for the models used in the last { days } days.</p></Panel> : <>
+            <Panel>
+                <SectionHeading><h2>Per day</h2></SectionHeading>
+                <DailyUsage days={ usage.days } series={ usage.series } text={ text } />
+            </Panel>
 
-        <Panel>
-            <SectionHeading><h2>{ PANELS[ dimension ] }</h2></SectionHeading>
-            <UsageRanking key={ dimension } ranking={ usage.ranking } text={ text } />
-            { unlinked && <p style={ { color: `var(--muted)`, fontSize: `0.8125rem`, margin: `0.75rem 0 0` } }>Unlinked: work that babysit cannot match to a thread, such as agents started by other agents before this was tracked.</p> }
-        </Panel>
+            <Panel>
+                <SectionHeading><h2>{ PANELS[ dimension ] }</h2></SectionHeading>
+                <UsageRanking key={ dimension } ranking={ usage.ranking } text={ text } />
+                { unlinked && <p style={ { color: `var(--muted)`, fontSize: `0.8125rem`, margin: `0.75rem 0 0` } }>Unlinked: work that babysit cannot match to a thread, such as agents started by other agents before this was tracked.</p> }
+            </Panel>
 
-        <Panel>
-            <SectionHeading><h2>Week by hour</h2></SectionHeading>
-            <HourlyUsage hours={ usage.hours } text={ text } />
-        </Panel>
+            <Panel>
+                <SectionHeading><h2>Week by hour</h2></SectionHeading>
+                <HourlyUsage hours={ usage.hours } text={ text } />
+            </Panel>
+        </> }
     </>
 
 }

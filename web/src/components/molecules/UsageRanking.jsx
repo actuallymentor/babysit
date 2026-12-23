@@ -35,7 +35,7 @@ const TREND = { width: 128, height: 28 }
 
 // Each line fills its own height: it shows the shape, the last column shows the size
 function Trend( { values, color } ) {
-    const max = Math.max( ...values, 1 )
+    const max = Math.max( ...values ) || 1
     const points = values.map( ( value, index ) => `${ 1 + index / ( values.length - 1 ) * ( TREND.width - 2 ) },${ TREND.height - 2 - value / max * ( TREND.height - 4 ) }` )
     return <svg aria-hidden="true" preserveAspectRatio="none" style={ { display: `block`, height: TREND.height, maxWidth: TREND.width, width: `100%` } } viewBox={ `0 0 ${ TREND.width } ${ TREND.height }` }>
         <polyline fill="none" points={ points.join( ` ` ) } stroke={ color } strokeLinejoin="round" strokeWidth={ 2 } vectorEffect="non-scaling-stroke" />
