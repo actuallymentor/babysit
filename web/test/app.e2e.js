@@ -1210,6 +1210,8 @@ try {
         } )
         await page.click( `[data-make-public]` )
         await page.waitForFunction( wanted => document.querySelector( `[data-shown-password]` )?.textContent === wanted, {}, lost )
+        // Error toasts stay until dismissed: none may claim it failed
+        assert.doesNotMatch( await text_of( page, `[role="status"][aria-live]` ), /Failed to fetch/ )
         await close_dialog( `Public link` )
         await no_dialog( `Public link` )
 
@@ -1327,7 +1329,8 @@ try {
         assert.equal( launch.body.dns, undefined )
 
         // The launch toast sits top-center, clear of the composer
-        await page.waitForFunction( () => document.querySelector( `[role="status"][aria-live] > div` )?.textContent.includes( `Launching in couchcaster` ) )
+        // (error toasts of earlier steps stay above it until dismissed)
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `[role="status"][aria-live] > div` ) ].some( node => node.textContent.includes( `Launching in couchcaster` ) ) )
         const toast_box = await page.$eval( `[role="status"][aria-live] > div`, node => {
             const { top, left, right } = node.getBoundingClientRect()
             return { top, center: ( left + right ) / 2 }
@@ -2981,6 +2984,7 @@ try {
         // Change wake date: only wake_at, nothing launches
         await click_text( page, `[aria-label="Archived thread"] button`, `Change wake date` )
         // datetime-local typing is locale-bound: set it the way React hears it
+        await page.waitForSelector( `#wake-at` )
         await page.$eval( `#wake-at`, input => {
             Object.getOwnPropertyDescriptor( HTMLInputElement.prototype, `value` ).set.call( input, `2030-01-01T09:00` )
             input.dispatchEvent( new Event( `input`, { bubbles: true } ) )
@@ -3001,6 +3005,7 @@ try {
         // Wake and send… wakes with a first message
         await go( page, `/t/th-arch-2` )
         await click_text( page, `[aria-label="Archived thread"] button`, `Wake and send` )
+        await page.waitForSelector( `#wake-text` )
         await page.type( `#wake-text`, `Pick it back up` )
         await page.click( `[aria-label="Archived thread"] form button[type="submit"]` )
         const woken = await posted( request => request.body?.kind === `wake` && request.body.thread_id === `th-arch-2` )

@@ -543,12 +543,14 @@ export function PublicDialog( { artifact_id } ) {
             if( secret ) watch()
             set_request_id( reply?.request_id || `queued` )
         } catch ( error ) {
-            toast( error.message, { error: true } )
-            // No answer is not a no: the link may still come, with this password
+            // No answer is not a no: the link may still come, with this password. The dialog says so
             if( secret && retryable( error ) ) {
                 set_settled( { state: `late`, request_id: id } )
                 watch()
-            } else set_request_id( null )
+            } else {
+                set_request_id( null )
+                toast( error.message, { error: true } )
+            }
         } finally {
             set_sending( false )
         }
