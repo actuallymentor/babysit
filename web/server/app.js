@@ -356,7 +356,7 @@ const with_lock = async ( { password, ...body } ) => {
  * `request_id` is the client's operation id, validated here and reused on retry.
  * `view` stamps `user` on every request and only finds sessions this person can see.
  */
-const write_route = async ( request, response, pathname, view ) => {
+const write_route = async ( request, response, pathname, view, identity ) => {
 
     const client_request_id = body => {
         if( body.request_id === undefined ) return undefined
@@ -374,7 +374,9 @@ const write_route = async ( request, response, pathname, view ) => {
     if( pathname === `/api/host` ) {
         const full_body = without_user( await request_body( request ) )
         const request_id = client_request_id( full_body )
-        const { request_id: _, ...body } = full_body
+        const { request_id: _, signed_in_as, ...body } = full_body
+        // Another tab changed the login: a recording made before that is not this person's
+        if( signed_in_as !== undefined && signed_in_as !== identity.user ) return json( response, 409, { error: `Signed in as someone else` } )
         return json( response, 202, view.host_request( await with_lock( body ), { request_id } ) )
     }
 
@@ -517,7 +519,7 @@ const api_route = async ( request, response, pathname, stores, config ) => {
 
     if( request.method === `POST` ) {
         if( identity.role !== `write` ) return json( response, 403, { error: `This access key is read-only` } )
-        return write_route( request, response, pathname, view )
+        return write_route( request, response, pathname, view, identity )
     }
 
     return json( response, 404, { error: `Not found` } )

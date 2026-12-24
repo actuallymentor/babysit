@@ -339,6 +339,36 @@ describe( `voice messages through the dispatcher`, () => {
         expect( readdirSync( world.paths.uploads ) ).toEqual( [] )
     } )
 
+    it( `queues a second message to an archived thread that the first one woke`, async () => {
+        const world = await make_world()
+        await world.speak( [ { kind: `wake`, thread_id: THREAD, text: MARK } ] )
+        expect( world.clip().state ).toBe( `sent` )
+        expect( world.queued().map( item => item.text ) ).toEqual( [ HEARD ] )
+    } )
+
+    it( `refuses more once twenty of one person's are stuck`, async () => {
+        const world = await make_world()
+        world.engine.answer = new VoiceError( `x` )
+        const speak = number => {
+            const clip = `v${ String( number ).padStart( 16, `0` ) }`
+            return world.speak( [ queue_send( MARK.replace( CLIP, clip ) ) ], { clip } )
+        }
+        for( let number = 0; number < 20; number++ ) expect( ( await speak( number ) ).state ).toBe( `done` )
+        expect( ( await speak( 20 ) ).message ).toContain( `Send or delete some first` )
+    } )
+
+    it( `goes on with the model download after a restart`, async () => {
+        const world = await make_world( { ready: false } )
+        const { setup } = world.engine
+        world.engine.setup = () => new Promise( () => {} )
+        world.dispatcher.voice.setup()
+        world.engine.setup = setup
+        world.boot()
+        await world.dispatcher.tick()
+        await new Promise( done => setTimeout( done, 5 ) )
+        expect( world.dispatcher.voice.document().ready ).toBe( true )
+    } )
+
     it( `links a launch only to that person's own recording`, async () => {
         const world = await make_world()
         await world.speak( [ queue_send() ] )
@@ -376,6 +406,11 @@ describe( `voice messages through the dispatcher`, () => {
         writeFileSync( index, readFileSync( index, `utf8` ).replace( world.clip().created_at, new Date( Date.now() - day ).toISOString() ) )
         world.dispatcher.voice.sweep()
         expect( world.playable() ).toBe( false )
+        // Its id stays known for a month
+        expect( world.clip().state ).toBe( `deleted` )
+        writeFileSync( index, readFileSync( index, `utf8` ).replace( world.clip().created_at, new Date( Date.now() - 31 * day ).toISOString() ) )
+        world.dispatcher.voice.sweep()
+        expect( world.clip() ).toBeUndefined()
     } )
 
     it( `never lets a colleague speak into, retry or delete someone else's`, async () => {

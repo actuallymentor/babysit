@@ -5,7 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { confirm } from '../../modules/actions.js'
 import { disk_size } from '../../modules/format.js'
 import { host, toast, use_store } from '../../modules/store.js'
-import { MAX_SECONDS, can_record, clip_url, clock_of, discard_clip, read_spoken, remove_held, retry_clip, start_recording, stop_recording, use_voice } from '../../modules/voice.js'
+import { MAX_SECONDS, can_record, clip_url, clock_of, read_spoken, remove_clip, retry_clip, start_recording, stop_recording, use_voice } from '../../modules/voice.js'
 
 const breathe = keyframes`
     50% { opacity: 0.35; }
@@ -140,7 +140,7 @@ export function SentRecording( { spoken } ) {
 export function HeldClip( { clip, disabled = false } ) {
     return <Line data-voice-held>
         <Player clip={ clip } length={ clip.seconds } />
-        <Button $bare $icon aria-label="Remove voice message" disabled={ disabled } onClick={ () => remove_held( clip.id ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        <Button $bare $icon aria-label="Remove voice message" disabled={ disabled } onClick={ () => remove_clip( clip ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         { clip.recovered && <small>Recovered</small> }
     </Line>
 }
@@ -283,7 +283,7 @@ export function OutgoingVoice( { place, thread_id } ) {
                     : voice.ready ? `Transcribing…` : `Waiting for the speech model. ${ voice.error || `` }`
 
     const retry = clip => clip.sends ? retry_clip( clip ) : host( `voice_clip`, { id: clip.id, op: `retry` }, `Retry` ).catch( error => toast( error.message, { error: true } ) )
-    const remove = clip => clip.sends ? discard_clip( clip.id ) : host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
+    const remove = clip => clip.sends ? remove_clip( clip ) : host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
 
     return [ ...local, ...on_host ].map( clip => {
         const spoken = read_spoken( clip.text )
@@ -298,7 +298,7 @@ export function OutgoingVoice( { place, thread_id } ) {
                 { failed && <CircleAlert aria-hidden="true" strokeWidth={ 1.5 } /> }
                 { status_of( clip ) }
                 { failed && <Button $quiet onClick={ () => retry( clip ) } type="button"><RotateCw aria-hidden="true" strokeWidth={ 1.5 } />Retry</Button> }
-                { ( failed || clip.state === `waiting` ) && <Button $bare onClick={ () => remove( clip ) } type="button">{ failed ? `Delete` : `Cancel` }</Button> }
+                { ( failed || clip.state === `waiting` || clip.sends && !clip.attempt ) && <Button $bare onClick={ () => remove( clip ) } type="button">{ failed ? `Delete` : `Cancel` }</Button> }
             </small>
         </Pending>
     } )

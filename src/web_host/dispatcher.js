@@ -249,6 +249,8 @@ export const create_dispatcher = ( {
         return queue
     }, { root: threads_root } )
 
+    const is_archived = thread_id => read_archived( thread_id, { root: threads_root } ) || thread_launches( thread_id, sessions() ).some( launch => launch.archived_at )
+
     /**
      * Wake a thread now: un-archive, un-pause, optional first message, resume.
      * Authorization comes first, so a refused wake leaves the thread archived.
@@ -258,8 +260,7 @@ export const create_dispatcher = ( {
      */
     const wake_now = async ( thread_id, text, request_id ) => {
         // A late or repeated wake must not un-pause a live thread's queue the person paused
-        const marked = read_archived( thread_id, { root: threads_root } ) || thread_launches( thread_id, sessions() ).some( launch => launch.archived_at )
-        if( !marked ) refuse( `That thread is not archived` )
+        if( !is_archived( thread_id ) ) refuse( `That thread is not archived` )
         const latest = latest_launch( thread_id )
         const running_now = latest.tmux_session && ( await live_tmux() ).has( latest.tmux_session )
         if( !running_now ) authorized( session_original_workspace( latest ) )
@@ -1364,14 +1365,20 @@ export const create_dispatcher = ( {
     const voice = create_voice( {
         root: voice_root, bridge_dir, threads_root, now,
         ...voice_engine && { engine: voice_engine },
-        submit: async request => {
-            const { request_id } = request
+        submit: async asked => {
+            const { request_id, thread_id, text, user } = asked
+            // Two in a row to an archived thread: the first one woke it, the second is just a message
+            const awake = asked.kind === `wake` && known_thread( thread_id ) && !is_archived( thread_id )
+            const request = awake ? { protocol: asked.protocol, request_id, kind: `queue`, ...user && { user }, thread_id, op: `add`, item: { id: `wake-${ request_id }`, text, trigger: `idle` } } : asked
             const { fresh } = begin_receipt( request_id, request, receipt_options )
             if( fresh ) await run_request( request_id, request )
             results_dirty = true
             const receipt = () => read_receipt( request_id, { root: host_root } )
-            // A wake already put the message in the thread's queue: it is safe there, whatever its child does
-            if( request.kind !== `launch` ) return { settled: receipt().state === `claimed` && !fresh ? { state: `failed`, message: INTERRUPTED_MESSAGE } : receipt() }
+            // Everything else is in the thread's queue by now, also when a restart lost the answer: safe there
+            if( request.kind !== `launch` ) {
+                const queued = existsSync( op_paths( request_id ).log_path ) || thread_id && ( read_queue( thread_id, { root: threads_root } ).items || [] ).some( ( { id } ) => [ `wake-${ request_id }`, request.item?.id ].includes( id ) )
+                return { settled: receipt().state === `claimed` && !fresh ? { state: queued ? `done` : `failed`, message: INTERRUPTED_MESSAGE } : receipt() }
+            }
             // Started before a dispatcher restart: that child goes on, and adopt_results hears it finish
             const outcome = async () => {
                 await running.get( request_id )

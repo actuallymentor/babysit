@@ -117,12 +117,32 @@ const save_clip = async clip => {
     return clip
 }
 
+/**
+ * Change a clip, but only from the state this page believes it is in: another
+ * tab may have sent or deleted it meanwhile.
+ * @returns {Promise<Object|null>} The changed clip; null when it was in another state
+ */
+const change_clip = async ( id, from, fields ) => {
+    let changed = null
+    await transact( `readwrite`, clips => clips.get( id ).onsuccess = ( { target: { result: stored } } ) => {
+        if( stored?.state !== from ) return
+        changed = { ...stored, ...fields }
+        clips.put( changed )
+    } )
+    if( changed ) set_voice( { clips: [ ...state.clips.filter( clip => clip.id !== id ), changed ] } )
+    else await show_stored()
+    return changed
+}
+
+const show_stored = async () => {
+    const stored = await transact( `readonly`, clips => clips.getAll() )
+    set_voice( { clips: stored.filter( clip => clip.state !== `recording` ) } )
+}
+
+/** Take a clip out of the message box, or out of the thread before it is offered to the server. */
+export const remove_clip = clip => delete_clip( clip.id, stored => stored.state === clip.state && !stored.attempt )
+
 /** Forget a clip and its sound. */
-export const discard_clip = id => delete_clip( id )
-
-/** Take a held clip out of the box; not one that another tab sent meanwhile. */
-export const remove_held = id => delete_clip( id, ( { state: at } ) => at === `held` )
-
 const delete_clip = async ( id, may = () => true ) => {
     await transact( `readwrite`, ( clips, chunks ) => clips.get( id ).onsuccess = ( { target: { result: stored } } ) => {
         if( stored && !may( stored ) ) return
@@ -133,7 +153,7 @@ const delete_clip = async ( id, may = () => true ) => {
             cursor.continue()
         }
     } )
-    set_voice( { clips: state.clips.filter( clip => clip.id !== id ) } )
+    await show_stored()
 }
 
 /**
@@ -200,15 +220,16 @@ export const start_recording = async place => {
         const type = TYPES.find( candidate => MediaRecorder.isTypeSupported( candidate ) )
         const recorder = new MediaRecorder( stream, { ...type && { mimeType: type }, audioBitsPerSecond: BITS_PER_SECOND } )
         const clip = { id: new_clip_id(), place, user: person(), type: recorder.mimeType || type || `audio/mp4`, created_at: Date.now(), seconds: 0, state: `recording` }
-        await transact( `readwrite`, clips => clips.put( clip ) )
+        // Lock first: a tab that opens now must not take it for one that was cut off
         release = await hold_lock( clip.id )
+        await transact( `readwrite`, clips => clips.put( clip ) )
         // Keeps the screen on; a locked phone records on anyway
         wake_lock = await navigator.wakeLock?.request( `screen` ).catch( () => null )
 
         // Left while the phone asked for the microphone
         if( state.recording.abandoned ) {
             free()
-            return await discard_clip( clip.id )
+            return await delete_clip( clip.id )
         }
 
         const started_at = Date.now()
@@ -248,14 +269,14 @@ export const start_recording = async place => {
             const held = { ...clip, seconds: Math.max( 1, Math.round( seconds ) ), state: `held` }
             try {
                 if( kept ) await save_clip( held )
-                else await discard_clip( clip.id )
+                else await delete_clip( clip.id )
             } catch ( error ) {
                 // No room for even this: what is saved comes back as a recovered clip on the next load
                 write_error ||= error
             } finally {
                 free()
             }
-            if( write_error ) toast( `This device is full: the recording stopped, the first ${ clock_of( seconds ) } is kept`, { error: true } )
+            if( write_error ) toast( `This device is full: the recording stopped${ kept ? `, the first ${ clock_of( seconds ) } is kept` : `` }`, { error: true } )
             else if( kept && !asked ) toast( `Recording stopped at ${ clock_of( seconds ) } and kept in the message box` )
             // Cut short by a full disk: for the person to judge, never sent as it is
             resolve( kept && !write_error ? held : null )
@@ -309,11 +330,11 @@ export const send_clip = async ( clip, sends ) => {
     if( new Blob( [ JSON.stringify( sends ) ] ).size > MAX_SENDS_BYTES ) throw new Error( `too much text to go with a voice message. Shorten it, or send it separately` )
     const [ send ] = sends
     const text = send.item?.text ?? send.launch?.message ?? send.message ?? send.text
-    await save_clip( { ...clip, state: `sending`, sends, text } )
+    if( !await change_clip( clip.id, `held`, { state: `sending`, sends, text } ) ) throw new Error( `this recording was already sent or removed in another tab` )
     flush_clips()
 }
 
-export const retry_clip = clip => save_clip( { ...clip, state: `sending`, error: null } ).then( flush_clips )
+export const retry_clip = clip => change_clip( clip.id, `failed`, { state: `sending`, error: null } ).then( flush_clips )
 
 const upload_clip = async clip => {
 
@@ -325,47 +346,49 @@ const upload_clip = async clip => {
         const blob = await read_blob( clip )
         const upload = await upload_file( new File( [ blob ], clip.id, { type: clip.type } ), AbortSignal.timeout( UPLOAD_MS ) )
         attempt = { request_id: new_request_id(), upload, at: Date.now() }
-        await save_clip( { ...clip, attempt } )
+        // Cancelled during the upload
+        if( !await change_clip( clip.id, `sending`, { attempt } ) ) return
     }
     const { request_id, upload } = attempt
-    if( !await wait_for_result( request_id, 0 ) ) await send_op( host_op( `voice`, { request_id, clip: { id: clip.id, upload, seconds: clip.seconds }, sends: clip.sends } ) )
+    if( !await wait_for_result( request_id, 0 ) ) await send_op( host_op( `voice`, { request_id, signed_in_as: clip.user, clip: { id: clip.id, upload, seconds: clip.seconds }, sends: clip.sends } ) )
 
     const result = await wait_for_result( request_id )
-    if( result?.state === `done` ) return discard_clip( clip.id )
-    // The server keeps an upload for an hour: a longer outage needs a new one, next round
-    if( result && /not found or expired/.test( result.message ) ) return save_clip( { ...clip, attempt: null } )
+    if( result?.state === `done` ) return delete_clip( clip.id )
+    // The upload expired in a long outage, or the server was restarting: offer it anew, next round
+    if( result && /expired|Interrupted by a dispatcher restart/.test( result.message ) ) return change_clip( clip.id, `sending`, { attempt: null } )
     if( result ) await fail_clip( clip, result.message )
 
 }
 
 const fail_clip = async ( clip, message ) => {
-    await save_clip( { ...clip, state: `failed`, error: message || `The server refused it`, attempt: null } )
+    await change_clip( clip.id, `sending`, { state: `failed`, error: message || `The server refused it`, attempt: null } )
     toast( `Voice message not sent: ${ message }`, { error: true } )
 }
 
 let flushing = false
 let flush_again = false
-async function flush_clips() {
+/** Send what waits, once somebody is signed in. */
+export async function flush_clips() {
     if( !get_state().me ) return
     // Sent while an earlier one is still going out: straight after it
     if( flushing ) return flush_again = true
     flushing = true
     const work = async () => {
-        // Signed in as somebody else in another tab: nobody's voice goes out under the wrong name
-        if( normalize_me( await api( `/api/me` ) ).id !== person() ) return
         // Read again: another tab may have sent some while this one waited
         const stored = await transact( `readonly`, clips => clips.getAll() )
-        for( const clip of stored.filter( ( { state: at, user } ) => at === `sending` && user === person() ) ) {
+        const sending = stored.filter( ( { state: at, user } ) => at === `sending` && user === person() )
+        // Signed in as somebody else in another tab: nobody's voice goes out under the wrong name
+        if( sending.length && normalize_me( await api( `/api/me` ) ).id !== person() ) return
+        for( const clip of sending ) {
             try {
                 await upload_clip( clip )
             } catch ( error ) {
                 // Offline or a server hiccup: the clip stays, the next round tries again
-                if( retryable( error ) || error.status_code === 401 ) break
+                if( retryable( error ) || [ 401, 409 ].includes( error.status_code ) ) break
                 await fail_clip( clip, error.message )
             }
         }
-        const left = await transact( `readonly`, clips => clips.getAll() )
-        set_voice( { clips: left.filter( clip => clip.state !== `recording` ) } )
+        await show_stored()
     }
     try {
         // One tab at a time, or each would upload its own copy
@@ -389,12 +412,11 @@ export const start_voice = async () => {
         set_voice( { clips: stored.filter( clip => clip.state !== `recording` ) } )
         for( const clip of cut_off ) {
             // Nothing was recorded yet, or the seconds up to the cut
-            if( clip.seconds < 1 ) await discard_clip( clip.id )
-            else await save_clip( { ...clip, seconds: Math.round( clip.seconds ), state: `held`, recovered: true } )
+            if( clip.seconds < 1 ) await delete_clip( clip.id, ( { state: at } ) => at === `recording` )
+            else await change_clip( clip.id, `recording`, { seconds: Math.round( clip.seconds ), state: `held`, recovered: true } )
         }
     } catch { /* No storage: start_recording says so when it matters */ }
     setInterval( flush_clips, RETRY_MS )
     addEventListener( `online`, flush_clips )
     document.addEventListener( `visibilitychange`, () => document.visibilityState === `visible` && flush_clips() )
-    flush_clips()
 }

@@ -123,7 +123,7 @@ export const create_engine = ( { name = `babysit-voice`, run_command = run, gpu 
         await docker( [
             `run`, `--detach`, `--rm`, `--init`, `--name`, name,
             // It parses whatever a browser uploaded: no network, no privileges
-            `--network`, `none`, `--cap-drop`, `ALL`, `--security-opt`, `no-new-privileges`, `--pids-limit`, `256`, `--memory`, `8g`,
+            `--network`, `none`, `--cap-drop`, `ALL`, `--security-opt`, `no-new-privileges`, `--pids-limit`, `256`, `--memory`, `8g`, `--memory-swap`, `8g`,
             ...gpu ? [ `--device`, gpu.device, `--group-add`, String( gpu.group ) ] : [],
             `--volume`, `${ name }:/models:ro`, `--entrypoint`, `sh`, IMAGE, `-c`, until_idle,
         ], 3 * 60_000 )

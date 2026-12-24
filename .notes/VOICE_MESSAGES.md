@@ -21,5 +21,6 @@
 ## Known limits, accepted
 - x86-64 Linux host; NVIDIA counts as no GPU. `--host` sessions and answers delivered in another thread: text only. One recording at a time. A crash between claiming and running a send shows as failed, Retry sends it.
 
-## Council on the plan
-5.5, 6.3, 6.3, 6.3 (4 rounds).
+## Council
+- Plan, 4 rounds: 5.5, 6.3, 6.3, 6.3.
+- Code: 6.7, 7.4, 7.3, then see TIMELINE. Most real finds were about launches: the clip must stay until the launch child has an outcome.

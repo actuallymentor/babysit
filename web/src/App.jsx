@@ -3,7 +3,7 @@ import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
 import { adopt_identity, forget_identity_data, reset_ui, set_state } from './modules/store.js'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
-import { start_voice } from './modules/voice.js'
+import { flush_clips, start_voice } from './modules/voice.js'
 import { discard_resume, restore_caret } from './modules/resume.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
@@ -54,6 +54,8 @@ export function App() {
     useEffect( () => {
         const me = identity ? normalize_me( identity ) : null
         set_state( { role: identity?.role || null, me, users: [] } )
+        // Voice messages an earlier page could not send
+        if( me ) flush_clips()
         // The admin's owner pills and console name colleagues
         if( me?.admin && me.multi ) load_users().then( users => set_state( { users } ) )
     }, [ identity ] )

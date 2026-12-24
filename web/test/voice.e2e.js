@@ -127,6 +127,28 @@ const scenarios = {
         await forgotten( page )
     },
 
+    'never lets a stale tab touch a clip that another one sent': async ( { open, sent, fixture } ) => {
+        const page = await open()
+        await record( page )
+        await press( page, `Stop`, `[data-recording]` )
+        await page.waitForSelector( `[data-voice-held]` )
+        const stale = await open()
+        await stale.waitForSelector( `[data-voice-held]` )
+
+        await page.bringToFront()
+        await page.setOfflineMode( true )
+        await press( page, `Send` )
+        await page.waitForSelector( `[data-voice="sending"]` )
+        await stale.evaluate( () => document.querySelector( `[data-voice-held] button[aria-label="Remove voice message"]` ).click() )
+        await stale.waitForSelector( `[data-voice-held]`, { hidden: true } )
+        assert.equal( ( await stored( page ) ).clips[ 0 ].state, `sending` )
+
+        await page.setOfflineMode( false )
+        await wait_until( () => sent().length === 1, `sent`, 20_000 )
+        await forgotten( page )
+        assert.equal( fixture.requests.find( ( { body } ) => body?.kind === `voice` ).body.signed_in_as, `admin` )
+    },
+
     'survives a page that dies mid-recording, then sends once back online': async ( { open, sent } ) => {
         const page = await open()
         await record( page, 3_300 )
@@ -149,9 +171,18 @@ const scenarios = {
         await shot( after, `offline` )
         await wait( 500 )
         assert.equal( sent().length, 0 )
+
+        // A second one, regretted while still offline
+        await record( after )
+        await press( after, `Send`, `[data-recording]` )
+        await after.waitForFunction( () => document.querySelectorAll( `[data-voice="sending"]` ).length === 2 )
+        await after.evaluate( () => [ ...[ ...document.querySelectorAll( `[data-voice="sending"]` ) ].at( -1 ).querySelectorAll( `button` ) ].find( button => button.textContent === `Cancel` ).click() )
+        await after.waitForFunction( () => document.querySelectorAll( `[data-voice="sending"]` ).length === 1 )
+
         await after.setOfflineMode( false )
         await wait_until( () => sent().length === 1, `sent once back online`, 20_000 )
         await forgotten( after )
+        assert.equal( sent().length, 1 )
     },
 
     'offers Retry when the server could not transcribe it': async ( { open, fixture } ) => {

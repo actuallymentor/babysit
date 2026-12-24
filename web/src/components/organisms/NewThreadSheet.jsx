@@ -1384,6 +1384,8 @@ export function NewThreadSheet( { prefill } ) {
     const submit_spoken = async () => {
         // The host takes at most this many requests per recording
         if( agents.length > MAX_QUEUED_AGENTS ) return toast( `A voice message starts at most ${ MAX_QUEUED_AGENTS } agents`, { error: true } )
+        // A queued launch that was spoken: its message has room for one recording
+        if( read_spoken( message ) ) return toast( `This message already has a recording. Send the new one as its own thread`, { error: true } )
         set_busy( true )
         try {
             const clip = recording ? await stop_recording() : held

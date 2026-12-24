@@ -25,6 +25,10 @@ import { mutate_voice, publish_recording, published_path, read_voice, recording_
 // Ten minutes of the best quality a browser records is about 20 MB
 const MAX_BYTES = 32 * 1_024 ** 2
 const ORPHAN_MS = 24 * 60 * 60_000
+// A phone can stay offline for weeks and then offer a clip that was cancelled elsewhere
+const FORGET_MS = 30 * ORPHAN_MS
+// Per person, waiting or failed. Past this the browser keeps its copy
+const MAX_UNSENT = 20
 
 /**
  * @param {Object} options
@@ -43,7 +47,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
     // A deleted clip stays deleted: work that finishes later changes nothing
     const update_clip = ( id, fields ) => {
         mutate_voice( index => {
-            if( clip_of( id ) ) index.clips[ id ] = { ...index.clips[ id ], ...fields }
+            if( index.clips[ id ] && index.clips[ id ].state !== `deleted` ) index.clips[ id ] = { ...index.clips[ id ], ...fields }
         }, store )
     }
 
@@ -54,11 +58,17 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
     let installing = null
     let install_error = null
 
+    const want_model = wanted => mutate_voice( index => {
+        index.wanted = wanted
+    }, store )
+
     const setup = () => {
         if( !engine.supported ) throw new VoiceError( `Voice messages need a Linux host with an x86-64 processor` )
         if( installed() || installing ) return
         install_error = null
         installing = { bytes: 0 }
+        // Noted, so a restart goes on with it
+        want_model( true )
         engine.setup( bytes => {
             installing = { bytes }
         } )
@@ -69,7 +79,10 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
                 log.warn( `Speech model not installed: ${ error.message }` )
                 install_error = `The download failed. Try again; it goes on where it stopped`
             } )
-            .finally( () => installing = null )
+            .finally( () => {
+                installing = null
+                want_model( false )
+            } )
     }
 
     // ── Recordings ──────────────────────────────────────────────────
@@ -85,6 +98,9 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
         // The browser asked again after a lost answer (or another device cancelled it meanwhile)
         if( read_voice( store ).clips[ clip.id ] ) return discard_uploads( web_bridge_paths( bridge_dir ).uploads, [ clip.upload ] )
         if( !installed() && !installing ) throw new VoiceError( `Voice messages are not set up on this server` )
+
+        const unsent = clips().filter( ( [ , { owner, state } ] ) => owner === user && state !== `sent` )
+        if( unsent.length >= MAX_UNSENT ) throw new VoiceError( `${ MAX_UNSENT } voice messages are still waiting or failed. Send or delete some first` )
 
         const path = recording_path( clip.id, store )
         mkdirSync( join( path, `..` ), { recursive: true, mode: 0o700 } )
@@ -201,7 +217,8 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
 
         /** Start on the oldest recording that has not gone out, in the background. Cheap when there is none. */
         tick() {
-            if( working || !installed() ) return
+            if( working ) return
+            if( !installed() ) return !installing && read_voice( store ).wanted && engine.supported && setup()
             // `sending`: a restart cut it off; its receipts keep each request to once
             const [ next ] = clips()
                 .filter( ( [ id, { state } ] ) => [ `waiting`, `sending` ].includes( state ) && !in_hand.has( id ) )
@@ -232,15 +249,18 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
         },
 
         /**
-         * Delete recordings whose threads are all gone, and forget deleted ones.
+         * Delete recordings whose threads are all gone, and in time forget they existed.
+         * A failed launch has no thread yet: it waits for its person.
          * @param {Function} [still_named] - ( id ) => a queued launch still holds it
          */
         sweep( still_named = () => false ) {
-            const gone = Object.entries( read_voice( store ).clips ).filter( ( [ id, { state, thread_ids, created_at } ] ) => [ `sent`, `deleted` ].includes( state )
-                && now() - Date.parse( created_at ) > ORPHAN_MS
+            const all = Object.entries( read_voice( store ).clips ).map( ( [ id, clip ] ) => ( { id, ...clip, age: now() - Date.parse( clip.created_at ) } ) )
+            const orphaned = ( { id, state, thread_ids, age } ) => ( state === `sent` || state === `failed` && thread_ids.length )
+                && age > ORPHAN_MS
                 && !thread_ids.some( thread_id => existsSync( thread_dir( thread_id, threads_root ) ) )
-                && !still_named( id ) )
-            gone.forEach( ( [ id ] ) => remove_clip( id, { ...store, forget: true } ) )
+                && !still_named( id )
+            all.filter( orphaned ).forEach( ( { id } ) => remove_clip( id, store ) )
+            all.filter( ( { state, age } ) => state === `deleted` && age > FORGET_MS ).forEach( ( { id } ) => remove_clip( id, { ...store, forget: true } ) )
         },
 
         /** What the web shows: the model, and every message that has not gone out yet. */

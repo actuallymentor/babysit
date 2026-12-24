@@ -1603,10 +1603,12 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 }
             }
 
+            // Only for the web server, which checks it against the login
+            const { signed_in_as: _, ...host_body } = body
             // Queue requests too: a wrong shape here is a wrong shape on the host
             if( [ `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip` ].includes( body.kind ) ) {
                 try {
-                    validate_host_request( { ...body, request_id } )
+                    validate_host_request( { ...host_body, request_id } )
                 } catch ( error ) {
                     throw failure( 400, error.message )
                 }

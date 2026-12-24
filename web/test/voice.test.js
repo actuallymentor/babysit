@@ -36,6 +36,7 @@ const start_server = async ( { role = `write` } = {} ) => {
     const origin = `http://127.0.0.1:${ server.address().port }`
     const login = async token => ( await fetch( `${ origin }/api/login`, { body: JSON.stringify( { token } ), headers: { 'Content-Type': `application/json`, Origin: origin }, method: `POST` } ) ).headers.get( `set-cookie` )?.split( `;` )[ 0 ]
     const get = ( path, Cookie, options = {} ) => fetch( `${ origin }${ path }`, { ...options, headers: { ...Cookie && { Cookie }, ...options.headers } } )
+    get.origin = origin
     return { login, get, stop: () => {
         server.closeAllConnections()
         server.close()
@@ -86,6 +87,15 @@ test( `a read-only login hears nothing`, async t => {
     const { get, login, stop } = await start_server( { role: `read` } )
     t.after( stop )
     assert.notEqual( ( await get( `/api/voice/${ ADMINS }`, await login( `admin-key` ) ) ).status, 200 )
+} )
+
+test( `a recording is refused when another tab changed the login`, async t => {
+    const { get, login, stop } = await start_server()
+    t.after( stop )
+    const ada = await login( `ada-key` )
+    const post = body => get( `/api/host`, ada, { method: `POST`, body: JSON.stringify( { protocol: 1, kind: `voice_clip`, id: ADAS, op: `retry`, ...body } ), headers: { 'Content-Type': `application/json`, Origin: get.origin } } )
+    assert.equal( ( await post( { signed_in_as: `admin` } ) ).status, 409 )
+    assert.equal( ( await post( { signed_in_as: ADA } ) ).status, 202 )
 } )
 
 test( `a message with a recording reads as its words`, () => {

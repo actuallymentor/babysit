@@ -29,7 +29,12 @@ export const serve_recording = async ( request, response, { id, state_dir, plays
         const handle = await open( join( root, owner, `${ id }.m4a` ), constants.O_RDONLY | constants.O_NOFOLLOW ).catch( () => null )
         if( !handle ) continue
 
-        const { size } = await handle.stat()
+        const stat = await handle.stat()
+        if( !stat.isFile() || !stat.size ) {
+            await handle.close()
+            continue
+        }
+        const { size } = stat
         const range = parse_range( request.headers.range, size )
         const headers = { 'Accept-Ranges': `bytes`, 'Content-Type': `audio/mp4`, 'Cache-Control': `no-store` }
         if( range === `unsatisfiable` ) {

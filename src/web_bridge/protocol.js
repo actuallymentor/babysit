@@ -796,6 +796,8 @@ const validate_voice = ( { clip, sends } ) => {
         if( !Object.hasOwn( VOICE_TEXT, send?.kind ) || send.user !== undefined ) fail( `A recording cannot go with that` )
         validate_host_request( send )
         if( voice_text( send )?.match( VOICE_MARK )?.[ 1 ] !== clip.id ) fail( `The message does not name its recording` )
+        // The mark grows once transcribed
+        checked_text( voice_text( send ), { max_bytes: MAX_TEXT_BYTES - 64 } )
     }
 }
 
