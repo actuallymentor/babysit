@@ -2,7 +2,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { Monogram } from '../atoms/Monogram.jsx'
-import { OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
+import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -169,6 +169,7 @@ export function ThreadCard( { row, member = false, ...props } ) {
                 { /* The admin's view of a colleague's thread: whose, and whether its branch waits to merge */ }
                 <OwnerPill name={ row.owner_name } />
                 { row.session?.ready_to_merge && <ReadyBadge /> }
+                { row.session?.close_when_safe && <ClosingBadge /> }
                 <time>{ ago( row.recent_at ) }</time>
             </div>
             <div>

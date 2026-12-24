@@ -2711,6 +2711,74 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
     } )
 
+    await step( `close when safe: Cancel · When safe · Close now, a badge while it waits, Keep open takes it back; older hosts just close`, async () => {
+        const buttons = () => page.$$eval( `dialog[open] button:not([aria-label])`, found => found.map( button => button.textContent ) )
+        const open_close = async () => {
+            await page.click( `main header button[aria-label="Close"]` )
+            await page.waitForSelector( `dialog[open] [data-confirm]` )
+            await animations_done( page )
+        }
+        const closed = () => page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        const marks = () => host_posts( `close_when_safe` ).map( ( { body: { babysit_id, on } } ) => ( { babysit_id, on } ) )
+        const closes = host_posts( `close` ).length
+
+        // A busy thread: now stays the focused default, waiting is one click away
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await open_close()
+        assert.deepEqual( await buttons(), [ `Cancel`, `When safe`, `Close now` ] )
+        await page.waitForFunction( () => document.activeElement?.hasAttribute( `data-confirm` ) )
+        await page.click( `dialog[open] [data-confirm-other]` )
+        await closed()
+        await page.waitForSelector( `main header [data-close-when-safe]` )
+        await posted( request => request.body?.kind === `close_when_safe` )
+        assert.deepEqual( marks(), [ { babysit_id: `bs-run`, on: true } ] )
+
+        // The host's own word, not only the click: it survives a reload, on the board card too
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `main header [data-close-when-safe]` )
+        await go( page, `/board` )
+        await page.waitForSelector( `main [data-thread="th-run"] [data-close-when-safe]` )
+
+        // Again: take it back
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `main header [data-close-when-safe]` )
+        await open_close()
+        assert.deepEqual( await buttons(), [ `Cancel`, `Keep open`, `Close now` ] )
+        await page.click( `dialog[open] [data-confirm-other]` )
+        await closed()
+        await page.waitForFunction( () => !document.querySelector( `main header [data-close-when-safe]` ) )
+        await posted( request => request.body?.kind === `close_when_safe` && request.body.on === false )
+        assert.equal( host_posts( `close` ).length, closes )
+
+        // Three buttons still fit a phone, on one line
+        await page.setViewport( { width: 360, height: 740 } )
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        // The "Stays open" toast covers the phone header until dismissed
+        await page.waitForSelector( `[aria-label="Dismiss"]` )
+        await page.$$eval( `[aria-label="Dismiss"]`, toasts => toasts.forEach( button => button.click() ) )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Dismiss"]` ) )
+        await click_menu( page, `main header [aria-label="Thread actions"]` )
+        await click_menu( page, `[role="menu"] [data-item="close"]` )
+        await page.waitForSelector( `dialog[open] [data-confirm-other]` )
+        await animations_done( page )
+        const tops = await page.$$eval( `dialog[open] button:not([aria-label])`, found => found.map( button => Math.round( button.getBoundingClientRect().top ) ) )
+        assert.equal( new Set( tops ).size, 1, `buttons wrapped: ${ tops }` )
+        if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-phone.png` } )
+        await page.keyboard.press( `Escape` )
+        await closed()
+        await page.setViewport( { width: 1280, height: 820 } )
+
+        // A monitor that predates it: the plain yes/no
+        await go( page, `/t/th-parked` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await open_close()
+        assert.deepEqual( await buttons(), [ `Cancel`, `Close` ] )
+        await page.keyboard.press( `Escape` )
+        await closed()
+    } )
+
     await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette, ⌘B board`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading + ul [data-thread]` )

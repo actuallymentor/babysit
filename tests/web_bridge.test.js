@@ -192,6 +192,24 @@ describe( `per-session web bridge`, () => {
         } )
     } )
 
+    it( `refuses input while the session is being closed, and takes it again if it is still there two minutes later`, async () => {
+        const now = Date.now()
+        const record = { ...make_session(), expected_open: false, close_reason: `user`, closed_at: new Date( now ).toISOString() }
+        const { bridge, directory, sent } = setup( { now_fn: () => now, load_session_fn: () => record } )
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+
+        write_request( directory, make_request() )
+        await bridge.process_requests()
+        expect( sent ).toEqual( [] )
+        expect( read_state( directory, bridge ).results.at( -1 ) ).toMatchObject( { status: `rejected`, message: `This thread is closing; resume it to go on` } )
+
+        // The close failed and left it running
+        record.closed_at = new Date( now - 121_000 ).toISOString()
+        write_request( directory, make_request( { request_id: `123e4567-e89b-12d3-a456-426614174009` } ) )
+        await bridge.process_requests()
+        expect( sent ).toHaveLength( 1 )
+    } )
+
     it( `refuses a colleague's request on a launch they do not own; the owner and admin pass`, async () => {
         const ada = `u_00000000000a`
         const ben = `u_00000000000b`
@@ -638,7 +656,7 @@ describe( `per-session web bridge`, () => {
             `modifiers`, `name`, `protocol`, `raw_screen`, `results`, `revision`, `session_id`, `updated_at`,
             `last_opened`, `unread`, `parked`, `status`, `title`, `capabilities`, `thread_id`, `babysit_id`,
             `repo_key`, `model`, `effort`, `account`, `started_at`, `forked_from`, `preview`, `last_activity_at`, `launch`,
-            `owner`, `ready_to_merge`,
+            `owner`, `ready_to_merge`, `close_when_safe`,
         ].sort() )
         // Multi-user: a record without an owner is the admin's
         expect( state ).toMatchObject( { owner: `admin`, ready_to_merge: false } )

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
-import { OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
+import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { edge_to_edge } from '../atoms/Layout.jsx'
 import { AGENT_ACCENTS } from '../atoms/Monogram.jsx'
@@ -1034,6 +1034,7 @@ export function ThreadView( { thread_id } ) {
                     <span><StatusGlyph labelled state={ state } /></span>
                     { row?.owner_name && <span><OwnerPill name={ row.owner_name } style={ { maxWidth: `9rem` } } /></span> }
                     { session?.ready_to_merge && <span><ReadyBadge /></span> }
+                    { session?.close_when_safe && <span><ClosingBadge /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />

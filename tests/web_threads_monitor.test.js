@@ -947,11 +947,15 @@ describe( `keys and attachments`, () => {
             expect( copies.length ).toBe( count )
         }
 
+        // Claims stay until the message is typed or refused: a close when safe waits for them
+        const claims = () => readdirSync( join( directory, `inflight` ) ).length
+
         await send( { kind: `text`, text: `first`, attachments: attach( `a.txt` ) } )
         await copying( 1 )
         expect( ( await send( { kind: `text`, text: `second` } ) ).message ).toBe( `Attaching…` )
         await send( { kind: `text`, text: `third`, attachments: attach( `b.txt` ) } )
         await send( { kind: `text`, text: `fourth` } )
+        expect( claims() ).toBe( 4 )
         expect( ( await send( { kind: `keys`, keys: [ `esc` ] } ) ).message ).toBe( `Keys sent` )
         expect( calls.keys ).toEqual( [ [ `Escape` ] ] )
         expect( ( await send( { kind: `queue`, op: `pause` } ) ).message ).toBe( `Queued` )
@@ -967,6 +971,7 @@ describe( `keys and attachments`, () => {
             await bridge.process_requests()
         }
         expect( calls.text.map( text => text.split( `\n` )[ 0 ] ) ).toEqual( [ `first`, `second`, `third`, `fourth` ] )
+        expect( claims() ).toBe( 0 )
         const last = new Map( results().map( result => [ result.request_id, result.message ] ) )
         expect( [ ...last.values() ] ).not.toContain( `Attaching…` )
 
@@ -978,6 +983,7 @@ describe( `keys and attachments`, () => {
         await Bun.sleep( 10 )
         await bridge.process_requests( { frozen: true } )
         expect( results().findLast( result => result.request_id === held.request_id ).status ).toBe( `rejected` )
+        expect( claims() ).toBe( 0 )
         await bridge.process_requests()
         expect( calls.text.length ).toBe( 4 )
 
@@ -1007,6 +1013,7 @@ describe( `keys and attachments`, () => {
         await send( { kind: `text`, text: `ninth`, attachments: [ { id: randomUUID(), name: `gone.txt` }, ...attach( `f.txt` ) ] } )
         for( let round = 0; round < 100 && spool().length; round++ ) await Bun.sleep( 5 )
         expect( spool() ).toEqual( [] )
+        expect( claims() ).toBe( 0 )
     } )
 
     it( `a message delayed by a copy never answers a question that opened meanwhile`, async () => {

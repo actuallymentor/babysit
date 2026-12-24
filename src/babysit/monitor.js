@@ -219,6 +219,7 @@ export const should_fire_rule = ( rule, context, now ) => {
  * @param {Function} [options.on_user_input] - Callback when the web companion delivered user input
  * @param {Object|null} [options.watchdog] - Stall watchdog from create_watchdog
  * @param {Function} [options.input_allowed] - () => false while recovery owns the pane
+ * @param {Function} [options.closing] - () => true while a close is under way: what is typed now would be cut off
  * @param {Object|null} [options.initial_prompt] - Deferred launch prompt: { state(), ready( screen ), deliver( target ) }
  * @param {Function} [options.is_frozen] - Async: the current `babysit freeze` mark, falsy when not frozen
  * @param {Function} [options.on_frozen] - Called with each mark once the monitor stood down for it (freeze waits for that), null on thaw
@@ -248,6 +249,7 @@ export const start_monitor = async ( {
     on_user_input = null,
     watchdog = null,
     input_allowed = () => true,
+    closing = () => false,
     initial_prompt = null,
     is_frozen = async () => false,
     on_frozen = null,
@@ -305,6 +307,10 @@ export const start_monitor = async ( {
 
     const begin_action = ( rule, now ) => {
 
+        // A close may have claimed the session, even since this tick began
+        if( closing() ) return
+        // The agent is about to work again: a close when safe must not read the old verdict
+        thread?.on_rule_input?.()
         log.info( `Rule matched: on=${ rule.on.type }${ rule.on.value ? ` (${ rule.on.value })` : `` }` )
         rule.last_fired_at = now
         if( rule.on.type !== `watchdog` ) thread?.event( `rule`, `Rule on ${ rule.on.type }${ rule.on.value ? ` ${ rule.on.value }` : `` } fired`, { on: rule.on.type } )
@@ -317,6 +323,8 @@ export const start_monitor = async ( {
     // A queued message owns tmux input like a rule action
     const begin_delivery = ( { item, interrupt } ) => {
 
+        // The item stays queued and goes out on resume
+        if( closing() ) return
         log.info( `Queue: delivering ${ item.trigger } item ${ item.id }${ interrupt ? ` (interrupt)` : `` }` )
         own_input( () => thread.deliver( item, agent_target ), `Queue delivery failed` )
 
@@ -620,7 +628,7 @@ export const start_monitor = async ( {
                 // Look once more right before the key: an Enter after the dialog closed would
                 // submit whatever sits in the composer. Input may have a new owner by then too
                 const latest = await capture_pane_fn( agent_target, 5_000 ).catch( () => `` )
-                const taken = action_busy || control_bridge?.busy || !input_allowed() || control_bridge && control_bridge.revision !== control_revision
+                const taken = action_busy || control_bridge?.busy || !input_allowed() || closing() || control_bridge && control_bridge.revision !== control_revision
                 if( taken || agent.yolo_dialog( screen_view( agent, strip_ansi( latest ) ) )?.key !== dialog.key ) {
                     await wait_fn( POLL_INTERVAL_MS )
                     continue
@@ -639,7 +647,7 @@ export const start_monitor = async ( {
             // message may interrupt the agent or a rule; only a blocked
             // submission (startup dialog, owed launch prompt) refuses it.
             let bridge_sent = false
-            control_bridge?.tick( { blocked: action_busy || !can_type, busy: agent_status === `running` } )
+            control_bridge?.tick( { blocked: action_busy || !can_type || closing(), busy: agent_status === `running` } )
             if( web_bridge ) {
                 try {
                     await web_bridge.publish( {

@@ -521,3 +521,4 @@
 - 2026-12-24: 2.69.0 roomier phone threads: owner picked shrink / line / both / edge from the options page; built, checked on the test iPhone.
 - 2026-12-24: 2.69.0 council, 4 rounds (Claude, OpenAI, Gemini): 6.7 → 7.3 → 7.5 → 7.7. Stopped at the round cap; round 4's solid findings fixed, not re-scored. Left as is: Tab order in the resting row (⚡ is drawn first, focused third), the one-row box doesn't hint at more lines.
 - 2026-12-24: monstermerge of #94 + #95 + #96 as one 2.69.0 / web 0.94.0 (2.68.1 never released on its own). Clashes fixed: #95's reserved conversation lines vs #96's phone message box (Send went under the keyboard), Search missing from the narrow-header ⋯, two meanings of `full` in Composer.
+- 2026-12-24: 2.69.0 / web 0.94.0: "Close when safe" (Cancel · When safe · Close now) on top of the safe-to-close check; see CLOSE_SAFETY.md

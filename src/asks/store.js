@@ -45,9 +45,10 @@ const empty = () => ( { asks: [] } )
  * @param {string} repo_key - Repository key
  * @param {Object} [options]
  * @param {string} [options.root=ASKS_DIR] - Store root
+ * @param {boolean} [options.strict=false] - Throw on an unreadable store instead of reading it as empty
  * @returns {Object} Ask document
  */
-export const read_asks = ( repo_key, { root = ASKS_DIR } = {} ) => read_json_store( asks_path( repo_key, root ), empty )
+export const read_asks = ( repo_key, { root = ASKS_DIR, strict = false } = {} ) => read_json_store( asks_path( repo_key, root ), empty, { strict } )
 
 const mutate_asks = ( repo_key, mutate, root ) => mutate_json_store( asks_path( repo_key, root ), document => {
     document.asks ||= []

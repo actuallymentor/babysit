@@ -40,7 +40,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -54,6 +54,7 @@ const HOST_REQUIRED = {
     launch: [ `agent` ],
     fork: [ `babysit_id`, `epoch`, `agent` ],
     close: [ `babysit_id`, `epoch` ],
+    close_when_safe: [ `babysit_id`, `on` ],
     archive: [ `babysit_id`, `epoch` ],
     restart: [ `babysit_id`, `epoch` ],
     freeze: [ `babysit_id`, `epoch` ],
@@ -664,7 +665,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         public: seed_public( now, artifacts ),
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting` ],
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files` ],
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
@@ -783,7 +784,7 @@ export const seed_usage_stats = now => {
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
-    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`, `owner`, `ready_to_merge`,
+    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`, `owner`, `ready_to_merge`, `close_when_safe`,
     `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `group`, `preview`, `started_at`, `last_activity_at`, `close_check`,
 ]
 
@@ -1065,6 +1066,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 { id: randomUUID(), at: new Date().toISOString(), kind: `event`, text: `Forked from ${ parent.name }`, meta: { type: `launch` } },
             ] }
             return { message: `Forked into ${ name }`, ref: { babysit_id: id, thread_id }, sessions: true, host: [ `fleet` ] }
+        }
+
+        // Like the host: marked now, closed later (a test closes it itself)
+        if( body.kind === `close_when_safe` ) {
+            live_session( body.babysit_id ).close_when_safe = body.on
+            return { message: body.on ? `Closes when safe` : `Stays open`, sessions: true }
         }
 
         if( body.kind === `close` || body.kind === `archive` ) {
