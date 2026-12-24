@@ -52,7 +52,7 @@ const Page = styled.div`
     min-height: 0;
 `
 
-// A phone header's first line: with its borders (4px) a whole 44px touch target
+// A phone header's first line: with its borders (4px) a whole touch target
 const LINE = `2.5625rem`
 
 // The conversation keeps a few lines; where header and composer leave less
@@ -95,7 +95,7 @@ const Header = styled.header`
         padding: env(safe-area-inset-top) 1rem 0.625rem;
         position: absolute;
 
-        &[data-away] { visibility: hidden; }
+        &[data-away] { display: none; }
     }
 `
 
@@ -152,11 +152,13 @@ const TitleRow = styled.div`
 
         h1, form { flex: 1 0 100%; order: 1; }
         h1 { overflow: visible; white-space: normal; }
+        /* A taller target than its one line, without taking the room */
+        h1 button { margin: -0.375rem 0; padding: 0.375rem 0; }
         h1 span { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; }
         /* Back left, every icon in one group on the right, wrapping inside it with large text.
            Back and ⋯ sit exactly where the small header has them */
         > a:first-child { align-self: flex-start; height: ${ LINE }; }
-        > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
+        > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
         /* The muted mark takes an icon's place in it */
         > div:last-child > svg { color: var(--muted); height: 1rem; margin: 0 0.5rem; width: 1rem; }
         ${ OUTDATED_DOT }
@@ -817,7 +819,7 @@ export function ThreadView( { thread_id } ) {
     // The message box: `open`, `full` (covers the thread), or null at rest
     const [ typing, set_typing ] = useState( () => !desktop && kept( `writing:${ thread_id }` ) ? `full` : null )
     const writing = typing === `full`
-    // Editing the name or the note happens in the full header, which then goes back to how it was
+    // Editing the name or the note happens in the full header
     const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
     const slim_header = !desktop && !opened && !header_field
     // The name that was tapped is gone: keyboard and screen readers go on from what replaced it
@@ -834,6 +836,10 @@ export function ThreadView( { thread_id } ) {
         set_typing( now )
         if( now ) set_opened( false )
     }, [] )
+    // It stays open after that: closing with the edit would take away the button whose tap ended it
+    useEffect( () => {
+        if( header_field ) set_opened( true )
+    }, [ header_field ] )
     // What arrived behind the full screen counts as read only once it shows (use_unseen)
     useEffect( () => {
         if( !writing ) window.dispatchEvent( new Event( `resize` ) )

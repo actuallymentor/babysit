@@ -3668,7 +3668,7 @@ try {
             await tab.waitForSelector( `[aria-label="Thread actions"]` )
             await tab.waitForSelector( `[data-transcript] li button h3` )
             assert.deepEqual( await spills( tab ), [], `thread, ${ at }` )
-            const title_width = await tab.$eval( `h1`, node => node.getBoundingClientRect().width )
+            const title_width = await tab.$$eval( `h1`, nodes => nodes.find( node => node.checkVisibility() ).getBoundingClientRect().width )
             assert.ok( title_width >= 72, `title is ${ title_width }px, ${ at }` )
 
             // Reply titles too: beside a sidebar the length and time drop under them
@@ -3676,7 +3676,7 @@ try {
             assert.ok( heading >= 5 * 0.16 * text_size, `reply title is ${ heading }px, ${ at }` )
 
             // Send shows, or a real wheel brings it (scrollIntoView would also move boxes a finger cannot)
-            const header = await ( await tab.$( `main header` ) ).boundingBox()
+            const header = await ( await tab.$( `main header:not( [data-away] )` ) ).boundingBox()
             await tab.mouse.move( header.x + 5, header.y + 5 )
             await tab.mouse.wheel( { deltaY: 600 } )
             await wait( 150 )
@@ -4069,7 +4069,12 @@ try {
         await click_menu( phone, `[role="menu"] [data-group="Organise"]` )
         await click_menu( phone, `[role="menu"] [data-item="rename"]` )
         await phone.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Thread name` )
-        await phone.keyboard.press( `Escape` )
+        // The tap that ends the edit still reaches its button, and the header stays open
+        await phone.tap( `header:not( [data-slim] ) [aria-label="Terminal"]` )
+        await phone.waitForSelector( `dialog[open][aria-label^="Terminal"]` )
+        await phone.click( `dialog[open][aria-label^="Terminal"] [aria-label="Close"]` )
+        await phone.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await phone.tap( `header h1 button[aria-expanded="true"]` )
         await folded()
 
         // Large text: the icons wrap inside their group, ending at the right edge
