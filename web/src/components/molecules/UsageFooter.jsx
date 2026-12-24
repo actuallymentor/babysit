@@ -9,9 +9,11 @@ const Line = styled.button`
     border: 0;
     border-radius: 0.5rem;
     color: var(--muted);
+    container: usage-line / inline-size;
     cursor: pointer;
     display: flex;
-    flex: 1;
+    /* Room for the name, or it takes its own row (Shell's SideFoot) */
+    flex: 1 1 7rem;
     font: inherit;
     font-size: 0.75rem;
     gap: 0.5rem;
@@ -36,6 +38,9 @@ const Bar = styled.span`
     min-width: 2rem;
     overflow: hidden;
 
+    /* An 18rem sidebar: the name beats the drawing, the percent still says it */
+    @container usage-line (max-width: 8rem) { display: none; }
+
     &::after {
         background: ${ ( { $tone } ) => $tone };
         border-radius: inherit;
@@ -58,7 +63,7 @@ export function UsageFooter() {
 
     const percent = format_percent( tightest.percent )
     const width_pct = `${ Math.min( 100, Math.max( 0, tightest.percent ) ) }%`
-    return <Line aria-label={ `${ tightest.name } ${ percent } used; open usage and host details` } onClick={ () => set_ui( { settings: `system` } ) } title="Usage and host" type="button">
+    return <Line aria-label={ `${ tightest.name } ${ percent } used; open usage and host details` } onClick={ () => set_ui( { settings: `system` } ) } title={ `${ tightest.name } ${ percent } · usage and host` } type="button">
         <span>{ tightest.name }</span>
         <Bar $tone={ usage_tone( tightest.percent ) } aria-hidden="true" style={ { '--pct': width_pct } } />
         <span>{ percent }</span>

@@ -4,6 +4,7 @@ import { ArrowDown, Check, CheckCheck, ChevronDown, CircleAlert, Clock3, Dot, Ey
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ArtifactCard } from './ArtifactCard.jsx'
+import { edge_to_edge } from '../atoms/Layout.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { ThreadSearch } from './ThreadSearch.jsx'
 import { PlanRail } from './WhereSteps.jsx'
@@ -12,7 +13,7 @@ import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modu
 import { card_weight, line_count, lines_label, plan_view, shows_length, window_size } from '../../modules/cards.js'
 import { duration, thread_message_text, thread_sender } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
-import { use_unseen } from '../../hooks/use_unseen.js'
+import { scroll_within, use_unseen } from '../../hooks/use_unseen.js'
 import { match_ranges, squash } from '../../modules/search.js'
 
 // Moved to modules/flow.js; importers of the timeline keep working
@@ -24,7 +25,14 @@ const found_flash = keyframes`
     to { box-shadow: 0 0 0 3px transparent; }
 `
 
+// The same on phones, where cards touch the screen's edges: inside the card
+const found_flash_inset = keyframes`
+    from { box-shadow: inset 0 0 0 3px var(--accent); }
+    to { box-shadow: inset 0 0 0 3px transparent; }
+`
+
 const List = styled.ol`
+    container: timeline / inline-size;
     display: grid;
     gap: 0.75rem;
     grid-template-columns: minmax(0, 1fr);
@@ -38,6 +46,7 @@ const List = styled.ol`
     /* A search hit: clamped text lets go so the match shows, the node flashes once */
     li[data-found] p:not([data-clamped]), p[data-found] { -webkit-line-clamp: unset !important; display: block !important; }
     li[data-found] { animation: ${ found_flash } 2.4s ease-out; border-radius: 0.75rem; }
+    @media (max-width: 47.99rem) { li[data-found] { animation-name: ${ found_flash_inset }; border-radius: 0; } }
 `
 
 // One agent turn: TL;DR title, the prompt that started it, a one-line preview
@@ -55,6 +64,10 @@ const Card = styled.li`
         border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
         box-shadow: 0 0 0 3px var(--halo);
     }
+
+    ${ edge_to_edge }
+    /* No room for a halo at the screen's edge: the running card gets a stripe */
+    @media (max-width: 47.99rem) { &[data-live='true'] { box-shadow: inset 3px 0 0 var(--accent); } }
 `
 
 // Card header row: the toggle, and on the running card the terminal button beside it
@@ -89,8 +102,8 @@ const Head = styled.div`
     &[aria-expanded='true'] > svg { transform: rotate(180deg); }
     @media (prefers-reduced-motion: reduce) { > svg { transition: none; } }
 
-    /* Phones: the title keeps the width, length and time drop under it */
-    @media (max-width: 40rem) {
+    /* Phones, or beside a tablet's sidebar: the title keeps the width, length and time drop under it */
+    @container timeline (max-width: 36rem) {
         align-items: flex-start;
         flex-wrap: wrap;
         row-gap: 0.25rem;
@@ -104,7 +117,7 @@ const Head = styled.div`
 const Meta = styled.span`
     display: contents;
 
-    @media (max-width: 40rem) {
+    @container timeline (max-width: 36rem) {
         align-items: center;
         display: flex;
         flex-basis: 100%;
@@ -153,7 +166,7 @@ const Slim = styled.li`
     padding: 0 0.5rem;
 
     > button { margin: 0 -0.5rem; padding-block: 0.125rem; }
-    @media (max-width: 40rem) { > button > span[title] { display: none; } }
+    @container timeline (max-width: 36rem) { > button > span[title] { display: none; } }
     > button h3 { color: var(--muted); font-size: 0.875rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > button[aria-expanded='true'] h3 { color: var(--text); white-space: normal; }
     > button > svg:first-child { height: 1.5rem; margin: -0.25rem; order: 0; width: 1.5rem; }
@@ -271,6 +284,7 @@ const Fallback = styled.li`
     border: 1px solid var(--line);
     border-radius: 0.25rem 0.875rem 0.875rem 0.875rem;
     padding: 0.75rem 1rem;
+    ${ edge_to_edge }
 `
 
 // Your messages: tinted bubbles on the right
@@ -366,6 +380,7 @@ const Unseen = styled( Divider )`
     color: var(--primary);
     font-weight: 700;
     scroll-margin-top: 5rem;
+    @media (max-width: 47.99rem) { scroll-margin-top: 1rem; }
 
     &::before, &::after { background: color-mix(in srgb, var(--accent) 70%, transparent); }
 `
@@ -700,7 +715,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
             hold?.( { seek: true } )
             // The match itself to the middle (a tall code block's middle may be far from it); no match: the card's top
             const pane = nodes[ 0 ]?.closest( `[data-transcript]` )
-            if( !target || !pane ) return nodes[ 0 ]?.scrollIntoView( { behavior: `instant`, block: `start` } )
+            if( !target || !pane ) return scroll_within( nodes[ 0 ], `start`, `instant` )
             const { top, bottom } = target.getBoundingClientRect()
             const view = pane.getBoundingClientRect()
             pane.scrollTop += ( top + bottom ) / 2 - ( view.top + view.bottom ) / 2
@@ -741,7 +756,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
         if( plan_open ) return
         // Opened at the very bottom: let go of the pin and bring the rail into view
         hold?.()
-        requestAnimationFrame( () => document.getElementById( rail_id )?.scrollIntoView( { behavior: `smooth`, block: `nearest` } ) )
+        requestAnimationFrame( () => scroll_within( document.getElementById( rail_id ), `nearest`, `smooth` ) )
     }
     const plan_chip = <>
         <PlanDone aria-controls={ rail_id } aria-expanded={ plan_open } onClick={ open_plan } type="button">

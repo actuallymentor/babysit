@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roomier threads on your phone</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Babysit Web tokens (web/src/index.jsx) */
+:root {
+  color-scheme: light; --background:#fafbfc; --surface:#fff; --text:#1a1a2e; --muted:#5f6672; --line:#e6e9ed; --border:#8a949e;
+  --hover:#f2f7f9; --accent:#7ec0d0; --primary:#376675; --on-primary:#fff; --soft:#eaf4f7; --halo:rgb(126 192 208 / 27%);
+  --note:#fbf0c4; --note-text:#5a4a0c; --code-bg:#0b2530; --code-text:#e6ecf0; --good:#2f7a55; --bad:#a4431f; --stage:#e9eff2; --keys:#d3d7dc; --key:#fff;
+}
+@media (prefers-color-scheme: dark) { :root {
+  color-scheme: dark; --background:#002b36; --surface:#073642; --text:#e6ecf0; --muted:#aab6c1; --line:#134b58; --border:#5b8591;
+  --hover:#0b3f4c; --primary:#7ec0d0; --on-primary:#002b36; --soft:#0e4553; --halo:rgb(126 192 208 / 25%);
+  --note:#4a3f14; --note-text:#f5e3a0; --code-bg:#00212a; --good:#8fcf9f; --bad:#f2a487; --stage:#002029; --keys:#0a2a33; --key:#1a4752;
+} }
+
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+body { background: var(--background); color: var(--text); font: 400 1rem/1.5 Nunito, system-ui, sans-serif; margin: 0; }
+h1, h2 { font-family: Montserrat, system-ui, sans-serif; font-weight: 400; line-height: 1.25; margin: 0; }
+h1 { font-size: 1.75rem; } h2 { font-size: 1.5rem; }
+button, textarea { color: inherit; font: inherit; }
+button { background: none; border: 0; cursor: pointer; }
+:focus-visible { box-shadow: 0 0 0 5px var(--halo); outline: 2px solid transparent; }
+svg { flex-shrink: 0; height: 1rem; width: 1rem; }
+
+/* ── Page ── */
+.wrap { margin: 0 auto; max-width: 60rem; padding: 2rem 1rem 4rem; }
+.intro p { color: var(--muted); margin: .5rem 0 0; max-width: 65ch; }
+.decision { border-top: 1px solid var(--line); display: grid; gap: 1.25rem; margin-top: 3rem; padding-top: 3rem; }
+.decision > div > p { margin: .5rem 0 0; max-width: 65ch; }
+.tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.tabs button { border: 1px solid var(--line); border-radius: 99px; min-height: 2.5rem; padding: 0 1rem; }
+.tabs button[aria-pressed=true] { background: var(--soft); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.tabs .today { display: none; }
+
+.stage { background: var(--stage); border-radius: 1rem; display: flex; gap: 2rem; justify-content: center; padding: 1.5rem; }
+.slot { width: 392px; }
+.slot > header { align-items: baseline; display: flex; gap: .5rem; justify-content: space-between; margin-bottom: .75rem; }
+.slot > header b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot > header span { color: var(--muted); flex-shrink: 0; font-size: .875rem; }
+
+.options { display: grid; gap: .75rem; }
+.option { background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; display: grid; grid-template-columns: minmax(0,1fr) auto; }
+.option[data-on=true] { border-color: var(--primary); box-shadow: 0 0 0 3px var(--halo); }
+.pick { display: grid; gap: .25rem .75rem; grid-template-columns: 1.25rem minmax(0,1fr); padding: .875rem 0 .875rem 1rem; text-align: left; border-radius: .75rem; }
+.pick i { border: 1.5px solid var(--border); border-radius: 50%; height: 1.25rem; margin-top: .125rem; width: 1.25rem; }
+.option[data-on=true] .pick i { background: var(--primary); border-color: var(--primary); box-shadow: inset 0 0 0 3px var(--surface); }
+.pick strong { font-weight: 600; } .pick em { background: var(--note); border-radius: 99px; color: var(--note-text); font-size: .8125rem; font-style: normal; font-weight: 600; margin-left: .375rem; padding: .125rem .5rem; white-space: nowrap; }
+.pick span { grid-column: 2; font-size: .9375rem; }
+.plus::before { color: var(--good); content: '+ '; font-weight: 700; } .minus::before { color: var(--bad); content: '− '; font-weight: 700; }
+.info { align-self: start; color: var(--primary); display: grid; height: 2.75rem; margin: .25rem; place-items: center; width: 2.75rem; border-radius: 50%; }
+.more { border-top: 1px solid var(--line); color: var(--muted); font-size: .9375rem; grid-column: 1 / -1; margin: 0; padding: .75rem 1rem; }
+.why { margin: 0; max-width: 65ch; }
+details summary { color: var(--primary); cursor: pointer; min-height: 2rem; } details p { color: var(--muted); margin: .25rem 0 0; max-width: 65ch; }
+label { display: grid; font-weight: 500; gap: .375rem; }
+label textarea { background: var(--surface); border: 1px solid var(--line); border-radius: .5rem; font-size: 1rem; min-height: 4rem; padding: .5rem .75rem; resize: vertical; }
+.done { color: var(--muted); }
+
+/* ── Phone: real app sizes, 390 × 844 ── */
+.fit { height: 846px; }
+.phone { background: var(--background); border: 1px solid var(--border); border-radius: 1.25rem; font-size: 16.2px; height: 846px; overflow: hidden; position: relative; transform-origin: 0 0; width: 392px; }
+.phone button { cursor: default; padding: 0; }
+.view { height: 844px; inset: 0 0 auto; overflow: hidden; position: absolute; }
+.phone[data-state=typing] .view { height: 508px; }
+.head { background: var(--background); border-bottom: 1px solid var(--line); border-top: 3px solid #e07c5a; inset: 0 0 auto; padding: 8px 16px 0; position: absolute; transition: transform 200ms ease; z-index: 2; }
+.head.full { height: 92px; }
+.row { align-items: center; display: flex; gap: 8px; }
+.head.full .row { height: 44px; }
+.back { display: grid; height: 44px; margin-left: -12px; place-items: center; width: 44px; color: var(--primary); } .back svg { height: 24px; width: 24px; }
+.title { flex: 1; font: 400 22px/1.25 Montserrat; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ico { display: grid; height: 32px; place-items: center; width: 32px; }
+.head.full .ico { margin-left: 0; }
+.meta { align-items: center; color: var(--muted); display: flex; font-size: 13px; gap: 8px; height: 26px; white-space: nowrap; }
+.meta code { background: var(--soft); border-radius: 4px; font-size: 11px; padding: 0 5px; }
+.run { align-items: center; background: var(--soft); border-radius: 99px; color: var(--primary); display: inline-flex; font-size: 13px; font-weight: 600; gap: 4px; padding: 1px 8px; }
+.head.slim { cursor: pointer; height: 44px; padding: 0 8px; }
+.head.slim .row { height: 40px; } .head.slim .title { font: 600 15px Nunito; } .head.slim .back { height: 40px; margin: 0; width: 36px; }
+.head.slim .run { padding: 4px; }
+.scroll { height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 108px 16px 0; scrollbar-width: none; } .scroll::-webkit-scrollbar { display: none; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px; padding: 12px 16px; }
+.card h3 { font: 600 15px/1.35 Nunito; margin: 0 0 4px; } .card time { color: var(--muted); font-size: 12px; }
+.card p { line-height: 1.65; margin: 12px 0 0; } .card ul { line-height: 1.65; margin: 12px 0 0; padding-left: 20px; } .card li + li { margin-top: 4px; }
+.card pre { background: var(--code-bg); border-radius: 8px; color: var(--code-text); font: 14px/1.6 ui-monospace, monospace; margin: 12px 0 0; overflow-x: auto; padding: 12px 16px; }
+.card.live { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); }
+.phone[data-space=tight] .scroll { padding-left: 8px; padding-right: 8px; } .phone[data-space=tight] .card { margin-bottom: 8px; padding: 10px 12px; }
+.phone[data-space=edge] .scroll { padding-left: 0; padding-right: 0; } .phone[data-space=edge] .card { border-radius: 0; border-width: 1px 0; margin-bottom: 8px; padding: 12px 16px; }
+.phone[data-space=edge] .card.live { box-shadow: inset 3px 0 0 var(--accent); }
+
+.dock { background: linear-gradient(transparent, var(--background) 12px); inset: auto 0 0; padding: 8px 16px 12px; position: absolute; z-index: 2; }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 -4px 18px rgb(0 0 0 / 6%); display: grid; gap: 8px; padding: 8px; }
+.phone[data-state=typing] .box { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
+.field { color: var(--muted); line-height: 24px; min-height: 44px; padding: 6px 8px; } .field.on { color: var(--text); } .field.on::after { border-right: 1.5px solid var(--primary); content: ''; }
+.field.one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-height: 0; }
+.box small { color: var(--muted); font-size: 12px; line-height: 18px; }
+.queued { align-items: center; background: var(--note); border: 1px solid #c7951a; border-radius: 99px; color: var(--note-text); display: inline-flex; font-size: 14px; gap: 6px; height: 32px; justify-self: start; padding: 0 12px; }
+.bar { align-items: center; display: flex; gap: 8px; justify-content: flex-end; }
+.pill { align-items: center; border: 1px solid var(--border); border-radius: 99px; display: inline-flex; font-size: 15px; gap: 6px; height: 32px; padding: 0 13px; }
+.send { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.round { background: var(--primary); border-radius: 50%; color: var(--on-primary); display: grid; height: 36px; place-items: center; width: 36px; }
+.dock.line { padding: 6px 8px 8px; } .dock.line .box { align-items: center; border-radius: 26px; display: flex; gap: 4px; height: 50px; padding: 6px; } .dock.line .queued { height: 28px; padding: 0 8px; }
+.dock.compact { padding: 6px 8px 8px; } .dock.compact .box { gap: 4px; padding: 6px 8px; } .dock.compact .queued { margin-right: auto; }
+.dock.bubble { background: none; inset: auto 12px 16px auto; padding: 0; } .dock.bubble .round { box-shadow: 0 6px 18px rgb(0 0 0 / 25%); height: 52px; width: 52px; } .dock.bubble .round svg { height: 22px; width: 22px; }
+.writer { background: var(--surface); display: grid; grid-template-rows: 52px 1fr 48px; inset: 0; position: absolute; z-index: 3; }
+.writer > .row { padding: 0 12px; } .writer .row b { flex: 1; font-weight: 600; text-align: center; } .writer .field { border-top: 1px solid var(--line); padding: 14px 16px; }
+.keys { background: var(--keys); display: none; height: 336px; inset: auto 0 0; padding: 48px 4px 0; position: absolute; } .phone[data-state=typing] .keys { display: grid; align-content: start; gap: 11px; }
+.keys div { display: flex; gap: 6px; justify-content: center; } .keys span { background: var(--key); border-radius: 5px; display: grid; height: 42px; place-items: center; width: 32px; } .keys span.wide { width: 190px; }
+
+@media (max-width: 56rem) {
+  .stage { gap: 0; padding: 1rem 0; border-radius: .75rem; }
+  .slot { width: min(392px, 100%); } .slot > header { padding: 0 .5rem; }
+  .pair .slot:first-child { display: none; } .tabs .today { display: block; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="intro">
+    <h1>Roomier threads on your phone</h1>
+    <p id="facts"></p>
+    <p>The phones below are drawn at real size (390 × 844) and scroll. The sample thread is running with 3 messages queued, which is when it is tightest. ★ marks what I would pick.</p>
+  </div>
+  <div id="decisions"></div>
+  <section class="decision" id="combo"></section>
+</main>
+
+<script>
+const ICONS = /*ICONS*/{}
+const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ ICONS[ name ] }</svg>`
+
+// ── What you decide ─────────────────────────────────────────────────
+
+const DECISIONS = [
+  {
+    key: `header`, state: `reading`, title: `What should the header do while you read?`,
+    text: `Today it always takes 92px (about 3 lines of text), and its icons squeeze the thread name down to a few letters.`,
+    why: `Shrinking keeps the name and status in view, and the full header with its shortcuts is still there when you open a thread.`,
+    detail: `Many apps bring the header back when you scroll up. In a thread, scrolling up is how you read older replies, so that would keep popping the header over the text. The shrinking version therefore stays small in both directions until you tap it. Opening the full header covers the top of the thread for a moment instead of pushing the text down, so you keep your place. If the thread has a yellow note to self, it hides and returns together with the full header.`,
+    options: [
+      { id: `shrink`, star: true, name: `Shrink to one line when you scroll`, plus: `Gives back about 2 lines of text and shows the full name`, minus: `Terminal, side chat and mark read take one extra tap while scrolled`, info: `You open a thread and see today's header. After the first bit of scrolling it becomes a 44px line: back, name, status, menu. Tap the name to get the full header back.` },
+      { id: `hide`, name: `Hide it completely when you scroll down`, plus: `Gives back about 3 lines of text`, minus: `Comes back every time you scroll up to reread`, info: `The header slides away as you scroll down and returns as soon as you scroll up. While it is gone you can't see which thread you are in, or whether it is running.` },
+      { id: `line`, name: `Always one line`, plus: `Nothing moves, and the full name always shows`, minus: `Terminal, side chat and mark read always need an extra tap`, info: `The 44px line is all you get, also when you open the thread. Tapping the name unfolds the model, folder and shortcuts.` },
+    ],
+  },
+  {
+    key: `composer`, state: `reading`, title: `How big is the message box when you are not typing?`,
+    text: `Today an empty box takes 168px on a running thread, a fifth of the screen: an empty field, a line of explanation, the queue and the buttons, each on their own row.`,
+    why: `One row is enough until you tap it, and you can still see that something is queued.`,
+    detail: `While the box is one row, the queue button is just its icon and a number, and still opens the queue. Tap the field and all buttons come back. An unsent draft shows as one cut-off line until you tap it.`,
+    options: [
+      { id: `line`, star: true, name: `One row, opens when you tap it`, plus: `Gives back about 4 lines of text and stays where your thumb expects it`, minus: `Adding an image takes one extra tap`, info: `While you are not typing, the row holds saved prompts (the lightning icon), the message field, the queue count and send.` },
+      { id: `bubble`, name: `A round button while you scroll`, plus: `The most room for reading`, minus: `Covers a corner of the text and hides the queue count`, info: `The box folds into one round button in the bottom right corner once you scroll. Tap it to write. At the end of the thread the one-row box returns.` },
+      { id: `trim`, name: `Same box, fewer rows`, plus: `Everything stays one tap away`, minus: `Gives back the least room`, info: `The explanation line goes, and the queue moves onto the same row as the buttons. Prompts becomes an icon to make that fit.` },
+    ],
+  },
+  {
+    key: `typing`, state: `typing`, title: `What do you see while typing?`,
+    text: `With the keyboard open, header and message box take more room than the conversation. Only 211px of the thread is left, about 7 lines.`,
+    why: `You can keep reading the reply you are answering, which a full writing screen would cover.`,
+    detail: `The line "Claude is working. Your message goes into this turn." becomes the gray text inside the empty field, so it no longer costs a row. Long messages grow the box up to about half of the space above the keyboard, then scroll inside it.`,
+    options: [
+      { id: `compact`, star: true, name: `Small header, buttons on one row`, plus: `Much more of the reply stays visible`, minus: `Prompts loses its label and becomes an icon`, info: `As soon as the keyboard opens, the header becomes the 44px line and the message box uses nearly the full width with one row of buttons.` },
+      { id: `writer`, name: `Full writing screen`, plus: `Best for long messages`, minus: `You can't see the reply you are answering`, info: `Tapping the field opens a writing screen that fills everything above the keyboard. Close returns to the thread and keeps your draft.` },
+      { id: `both`, name: `Small by default, with a button to go full screen`, plus: `Handles both short and long messages`, minus: `One more button in the row`, info: `The first option, plus an expand icon that opens the full writing screen when a message gets long.` },
+    ],
+  },
+  {
+    key: `space`, state: `reading`, title: `How much empty space around the text?`,
+    text: `Today each line of a reply gets 324 of the 390px. The rest is empty space, partly outside the white card around the reply and partly inside it.`,
+    why: `It gives the text the most width, while the space between text and screen edge stays comfortable.`,
+    detail: `Text size and line spacing stay the same in every option. Only the empty space around and between the cards changes, and only on phones.`,
+    options: [
+      { id: `edge`, star: true, name: `Cards run edge to edge`, plus: `About 10% wider lines, and calmer to look at`, minus: `Loses the rounded card look inside threads`, info: `Cards touch both sides of the screen, with thin lines between them. The text keeps 16px of space on each side.` },
+      { id: `tight`, name: `Same cards, less space around them`, plus: `Looks like today, with about 7% wider lines`, minus: `Text sits closer to the card border`, info: `The space outside the card is halved, from 16 to 8px. The space inside it goes from 16 to 12px.` },
+      { id: `today`, name: `Keep the current spacing`, plus: `Nothing to get used to`, minus: `Lines stay short`, info: `Only the header and message box change.` },
+    ],
+  },
+]
+
+const TODAY = { header: `today`, composer: `today`, typing: `today`, space: `today` }
+
+// ── The phone ───────────────────────────────────────────────────────
+
+const full_header = `<div class="head full"><div class="row"><span class="back">${ icon( `chevron-left` ) }</span><span class="title">Phone layout for thread view</span>${ [ `pencil`, `sticky-note`, `square-terminal`, `bot-message-square`, `ellipsis` ].map( name => `<span class="ico">${ icon( name ) }</span>` ).join( `` ) }</div><div class="meta">Claude Opus <code>medium</code> · ${ icon( `folder` ) }me/babysit · <span class="run">${ icon( `activity` ) }Running</span></div></div>`
+const slim_header = `<div class="head slim"><div class="row"><span class="back">${ icon( `chevron-left` ) }</span><span class="title">Phone layout for thread view</span><span class="run">${ icon( `activity` ) }</span><span class="ico">${ icon( `ellipsis` ) }</span></div></div>`
+
+const thread = `
+  <div class="card"><h3>Queue executor landed with tests</h3><time>9 lines · 04:09 PM</time>
+    <p>The monitor now drains the queue on its own. When an agent goes idle, the oldest message is sent first, and anything with a time waits for that time.</p>
+    <ul><li>Messages survive a restart of the container</li><li>A failed send stays in the queue and shows why</li><li>Repeating messages pause while you are typing</li></ul>
+    <pre>const next = pick_item( queue )
+if( next ) await deliver( next )</pre>
+    <p>I also looked at the slow wifi case. If the connection drops halfway, the message is kept on your phone and sent again with the same id, so it can never arrive twice.</p>
+    <p>All 128 tests pass. The only thing I did not test is a phone that switches from wifi to mobile data in the middle of an image upload.</p></div>
+  <div class="card live"><h3>Bottom tabs in; working on the swipe deck</h3><time>04:14 PM</time>
+    <p>The bottom tab bar is done. I started on the swipe deck: swiping right marks a thread as read, swiping left archives it.</p>
+    <p>Archiving asks for confirmation the first time, because it stops the agent. After that it only shows an undo button.</p>
+    <p style="color:var(--muted);font-size:14px">Working · 3m</p></div>`
+
+const DRAFT = `Can you also check the retry path on slow wifi, and add a test for it before you merge?`
+const queued = short => `<span class="queued">${ icon( `triangle-alert` ) }${ short ? `3` : `3 queued` }</span>`
+const send = `<span class="pill send">${ icon( `send` ) }Send ${ icon( `chevron-down` ) }</span>`
+const tools = expand => `<div class="bar">${ queued( expand ) }${ expand ? `<span class="ico">${ icon( `maximize-2` ) }</span>` : `` }<span class="ico">${ icon( `zap` ) }</span><span class="ico">${ icon( `image-plus` ) }</span>${ send }</div>`
+
+const line_dock = `<div class="dock line"><div class="box"><span class="ico">${ icon( `zap` ) }</span><span class="field one">Message…</span>${ queued( true ) }<span class="round">${ icon( `send` ) }</span></div></div>`
+const today_dock = typing => `<div class="dock"><div class="box"><div class="field ${ typing ? `on` : `` }">${ typing ? DRAFT : `Message Phone layout for thread…` }</div><small>Claude is working. Your message goes into this turn.</small>${ queued() }<div class="bar"><span class="pill">${ icon( `zap` ) }Prompts</span><span class="ico">${ icon( `image-plus` ) }</span>${ send }</div></div></div>`
+
+function dock_html( set, state, moved ) {
+  if( state === `typing` ) return set.typing === `today` ? today_dock( true )
+    : set.typing === `writer` ? `<div class="writer"><div class="row"><span class="ico">${ icon( `x` ) }</span><b>Message</b>${ send }</div><div class="field on">${ DRAFT }</div><div class="row">${ queued() }<span style="flex:1"></span><span class="ico">${ icon( `zap` ) }</span><span class="ico">${ icon( `image-plus` ) }</span></div></div>`
+    : `<div class="dock compact"><div class="box"><div class="field on">${ DRAFT }</div>${ tools( set.typing === `both` ) }</div></div>`
+  if( set.composer === `line` ) return line_dock
+  if( set.composer === `bubble` ) return moved ? `<div class="dock bubble"><span class="round">${ icon( `pencil` ) }</span></div>` : line_dock
+  if( set.composer === `trim` ) return `<div class="dock"><div class="box"><div class="field">Message…</div>${ tools() }</div></div>`
+  return today_dock( false )
+}
+
+const KEYS = [ `qwertyuiop`, `asdfghjkl`, `zxcvbnm` ].map( row => `<div>${ [ ...row ].map( key => `<span>${ key }</span>` ).join( `` ) }</div>` ).join( `` ) + `<div><span class="wide"></span></div>`
+
+/** Draw one phone into a slot: `set` is one option per decision. */
+function mount( slot, name, set, state ) {
+  slot.innerHTML = `<header><b>${ name }</b><span></span></header><div class="fit"><div class="phone" data-state="${ state }" data-space="${ set.space }"><div class="view"><div data-head></div><div class="scroll" tabindex="0" aria-label="${ name }: sample thread">${ thread }</div><div data-dock></div></div><div class="keys" aria-hidden="true">${ KEYS }</div></div></div>`
+  const find = selector => slot.querySelector( selector )
+  const [ scroll, head, dock, view, phone ] = [ `.scroll`, `[data-head]`, `[data-dock]`, `.view`, `.phone` ].map( find )
+
+  // Phones narrower than the drawing get it scaled down
+  const scale = Math.min( 1, slot.clientWidth / 392 )
+  phone.style.transform = `scale(${ scale })`
+  find( `.fit` ).style.height = `${ 846 * scale }px`
+
+  let mode = null
+  let moved = null
+  const show = ( next_mode, next_moved ) => {
+    if( next_mode !== mode ) head.innerHTML = next_mode === `slim` ? slim_header : next_mode === `full` ? full_header : ``
+    if( next_moved !== moved ) dock.innerHTML = dock_html( set, state, next_moved )
+    mode = next_mode
+    moved = next_moved
+    // Room left for the conversation, measured on the drawing itself
+    const writer = dock.querySelector( `.writer` )
+    const bubble = dock.querySelector( `.bubble` )
+    const top = head.firstElementChild?.offsetHeight || 0
+    const bottom = bubble ? 0 : dock.querySelector( `.dock` )?.offsetHeight || 0
+    const room = writer ? 0 : view.clientHeight - top - bottom
+    slot.dataset.room = room
+    find( `header span` ).textContent = writer ? `Thread is covered` : `${ room }px for the thread`
+    if( dock.firstElementChild && !writer ) scroll.style.paddingBottom = `${ Math.max( bottom, 64 ) + 24 }px`
+  }
+
+  const typing = state === `typing`
+  const small = typing && [ `compact`, `both` ].includes( set.typing )
+  const resting = set.header === `line` || small ? `slim` : `full`
+  const scrolled = { shrink: `slim`, hide: `none`, line: `slim`, today: `full` }[ set.header ]
+
+  show( resting, false )
+  // Land mid-reply, as if you had already scrolled a little
+  scroll.scrollTop = typing ? 640 : 150
+  let last = scroll.scrollTop
+  show( small ? `slim` : scrolled, true )
+
+  let anchor = last
+  scroll.addEventListener( `scroll`, () => {
+    // A redraw replaced this phone: its last scroll event must not touch the new one
+    if( !scroll.isConnected ) return
+    const top = scroll.scrollTop
+    const at_end = scroll.scrollHeight - top - scroll.clientHeight < 40
+    if( set.header === `hide` && !small ) {
+      if( top < last - 2 ) show( `full`, !at_end )
+      else if( top > last + 2 ) show( `none`, !at_end )
+    } else if( Math.abs( top - anchor ) > 24 ) {
+      show( top < 8 ? resting : small ? `slim` : scrolled, !at_end )
+      anchor = top
+    }
+    last = top
+  } )
+  // Tapping the small line unfolds the full header until the next scroll
+  head.addEventListener( `click`, () => {
+    if( mode !== `slim` ) return
+    show( `full`, moved )
+    anchor = scroll.scrollTop
+  } )
+}
+
+// ── The page ────────────────────────────────────────────────────────
+
+const answers = Object.fromEntries( DECISIONS.map( ( { key } ) => [ key, { pick: null, comment: `` } ] ) )
+const save = () => parent.postMessage( { type: `babysit:save`, state: answers }, `*` )
+const star_of = decision => decision.options.find( option => option.star )
+const redraws = []
+
+for( const decision of DECISIONS ) {
+  const section = document.createElement( `section` )
+  section.className = `decision`
+  section.dataset.key = decision.key
+  section.innerHTML = `
+    <div><h2>${ decision.title }</h2><p>${ decision.text }</p></div>
+    <div class="tabs" role="group" aria-label="Preview"><button class="today" data-tab="today" type="button">Today</button>${ decision.options.filter( option => option.id !== `today` ).map( option => `<button data-tab="${ option.id }" type="button">${ option.name }</button>` ).join( `` ) }</div>
+    <div class="stage pair"><div class="slot"></div><div class="slot"></div></div>
+    <p class="why"><b>★ Why:</b> ${ decision.why }</p>
+    <div class="options" role="radiogroup" aria-label="${ decision.title }">${ decision.options.map( option => `
+      <div class="option" data-option="${ option.id }">
+        <button class="pick" role="radio" aria-checked="false" type="button"><i></i><div><strong>${ option.name }</strong>${ option.star ? `<em>★ My pick</em>` : `` }</div><span class="plus">${ option.plus }</span><span class="minus">${ option.minus }</span></button>
+        <button class="info" aria-expanded="false" aria-label="More about: ${ option.name }" type="button">${ icon( `info` ) }</button>
+        <p class="more" hidden>${ option.info }</p>
+      </div>` ).join( `` ) }</div>
+    <details><summary>How it would work</summary><p>${ decision.detail }</p></details>
+    <label>Comment<textarea placeholder="Optional"></textarea></label>`
+  document.querySelector( `#decisions` ).append( section )
+
+  const [ before, after ] = section.querySelectorAll( `.slot` )
+  let shown = star_of( decision ).id
+  const draw = () => {
+    if( before.clientWidth ) mount( before, `Today`, TODAY, decision.state )
+    const option = decision.options.find( ( { id } ) => id === shown )
+    mount( after, option && shown !== `today` ? option.name : `Today`, { ...TODAY, [ decision.key ]: shown }, decision.state )
+    section.querySelectorAll( `[data-tab]` ).forEach( tab => tab.setAttribute( `aria-pressed`, tab.dataset.tab === shown ) )
+  }
+  redraws.push( draw )
+
+  section.addEventListener( `click`, event => {
+    const tab = event.target.closest( `[data-tab]` )
+    if( tab ) { shown = tab.dataset.tab; return draw() }
+
+    const info = event.target.closest( `.info` )
+    if( info ) {
+      const more = info.nextElementSibling
+      more.hidden = !more.hidden
+      return info.setAttribute( `aria-expanded`, !more.hidden )
+    }
+
+    const pick = event.target.closest( `.pick` )
+    if( !pick ) return
+    const { option } = pick.parentElement.dataset
+    answers[ decision.key ].pick = option
+    section.querySelectorAll( `.option` ).forEach( card => {
+      const on = card.dataset.option === option
+      card.dataset.on = on
+      card.firstElementChild.setAttribute( `aria-checked`, on )
+    } )
+    shown = option
+    draw()
+    draw_combo()
+    save()
+  } )
+  section.querySelector( `label textarea` ).addEventListener( `input`, event => {
+    answers[ decision.key ].comment = event.target.value
+    save()
+  } )
+}
+
+// Everything together: your picks, ★ where you have not picked yet
+const combo = document.querySelector( `#combo` )
+combo.innerHTML = `<div><h2>Everything together</h2><p>Your picks combined. Where you have not picked yet, it shows ★.</p></div><div class="tabs" role="group" aria-label="Moment"><button data-moment="reading" type="button">Reading</button><button data-moment="typing" type="button">Typing</button></div><div class="stage pair"><div class="slot"></div><div class="slot"></div></div><p class="done" role="status"></p>`
+let moment = `reading`
+function draw_combo() {
+  const [ before, after ] = combo.querySelectorAll( `.slot` )
+  const set = Object.fromEntries( DECISIONS.map( decision => [ decision.key, answers[ decision.key ].pick || star_of( decision ).id ] ) )
+  if( before.clientWidth ) mount( before, `Today`, TODAY, moment )
+  mount( after, `Together`, set, moment )
+  combo.querySelectorAll( `[data-moment]` ).forEach( tab => tab.setAttribute( `aria-pressed`, tab.dataset.moment === moment ) )
+  const count = DECISIONS.filter( ( { key } ) => answers[ key ].pick ).length
+  combo.querySelector( `.done` ).textContent = `${ count } of ${ DECISIONS.length } picked. ${ count === DECISIONS.length ? `Press Submit in Babysit to send them to me.` : `Unpicked questions are sent as "no answer".` }`
+}
+combo.addEventListener( `click`, event => {
+  const tab = event.target.closest( `[data-moment]` )
+  if( !tab ) return
+  moment = tab.dataset.moment
+  draw_combo()
+} )
+redraws.push( draw_combo )
+
+document.querySelector( `#facts` ).textContent = `Measured in the current app on a phone-sized screen: the header and message box take a third of the screen while you read (280 of 844px). With the keyboard open they take 297 of the remaining 508px, which leaves 211px for the thread.`
+
+const redraw = () => redraws.forEach( draw => draw() )
+redraw()
+// Text wraps differently once the web fonts are in: measure again
+document.fonts.ready.then( redraw )
+// Width changes only: phones fire resize when their address bar moves
+let width = innerWidth
+addEventListener( `resize`, () => { if( innerWidth !== width ) { width = innerWidth; redraw() } } )
+</script>
+</body>
+</html>

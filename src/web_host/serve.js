@@ -15,6 +15,7 @@ import { published_settings } from '../settings/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { collect_usage_stats } from '../usage_stats/collect.js'
 import { prune_receipts } from './receipts.js'
+import { sweep_orphans } from '../threads/files.js'
 import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
 import { create_skill_reader } from './skills.js'
 import { AUTO_UPDATE_LOG, maybe_auto_update } from '../cli/update.js'
@@ -157,6 +158,8 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                     pruned_at = Date.now()
                     prune_receipts()
                     dispatcher.prune()
+                    // Last: a store that can't be written must not hold up the others
+                    sweep_orphans()
                 }
                 // Hourly `babysit update` on an idle host too: asked every few minutes (the shared
                 // record keeps it hourly, whoever starts it). Its own scope: the update restarts

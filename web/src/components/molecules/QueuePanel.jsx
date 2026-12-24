@@ -25,17 +25,18 @@ const Card = styled.section`
     box-shadow: 0 -4px 18px rgb(0 0 0 / 6%);
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     margin-bottom: 0.5rem;
-    max-height: min(45vh, 28rem);
+    max-height: min(calc(var(--screen, 100vh) * 0.45), 28rem);
     overflow-y: auto;
     /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */
     overscroll-behavior-y: contain;
     padding: 0.5rem 0.75rem 0.75rem;
 
-    > header { align-items: center; display: flex; gap: 0.5rem; justify-content: space-between; min-height: 2.25rem; }
+    > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: space-between; min-height: 2.25rem; }
     > header h2 { align-items: center; display: flex; font-size: 1rem; gap: 0.5rem; margin: 0; }
     > header > div { display: flex; gap: 0.5rem; }
-    ol { display: grid; gap: 0.25rem; list-style: none; margin: 0; padding: 0; }
+    ol { display: grid; gap: 0.25rem; grid-template-columns: minmax(0, 1fr); list-style: none; margin: 0; padding: 0; }
 `
 
 // Composer-row chip: how many, and when the next one fires
@@ -64,11 +65,16 @@ const Chip = styled.button`
     &[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
 
     > span small { font-size: inherit; }
-    /* Phones: just the count, so the chip and Send share a row */
-    @media (max-width: 30rem) { > span small { display: none; } }
+    /* Narrow: just the count, so the chip and Send share a row */
+    @container composer-bar (max-width: 26rem) { > span small { display: none; } }
+    /* Phones: just the number, so the chip, the tools and Send share a row */
+    @media (max-width: 47.99rem) {
+        > span span, > span small, > svg:last-child { display: none; }
+    }
 `
 
 const Item = styled.li`
+    container: queue-item / inline-size;
     align-items: flex-start;
     background: ${ ( { $over } ) => $over ? `var(--soft)` : `transparent` };
     border: 1px solid ${ ( { $uncertain } ) => $uncertain ? `var(--warning)` : `var(--line)` };
@@ -93,7 +99,10 @@ const Meta = styled.div`
 
 const Tools = styled.div`
     display: flex;
+    flex-wrap: wrap;
     gap: 0.125rem;
+    /* Narrow: the message gets the row, the tools the next one */
+    @container queue-item (max-width: 22rem) { grid-column: 2 / -1; justify-content: flex-end; }
 
     button { color: var(--muted); }
 `
@@ -208,9 +217,9 @@ export function QueueChip( { queue, session, open, toggle } ) {
     const next = TRIGGER[ items[ 0 ].trigger ]
     const held = !queue.paused && has_due_items( items ) && hold_reason( session )
     const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : held ? `on hold: ${ held.short }` : `next ${ next.label( items[ 0 ] ) }`
-    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } title={ held?.long } type="button">
+    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } aria-label={ `${ items.length } queued · ${ when }` } onClick={ toggle } title={ held?.long || `${ items.length } queued · ${ when }` } type="button">
         { uncertain ? <TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } /> : <ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /> }
-        <span>{ items.length } queued<small> · { when }</small></span>
+        <span>{ items.length }<span> queued</span><small> · { when }</small></span>
         <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
     </Chip>
 }

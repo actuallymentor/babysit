@@ -48,8 +48,10 @@ const Flyout = styled.div`
     box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
     display: grid;
     gap: 0.25rem;
+    grid-template-columns: minmax(0, 1fr);
     left: 4.5rem;
     max-height: min(32rem, calc(100dvh - 1rem));
+    max-width: calc(100vw - 5rem);
     overflow-y: auto;
     padding: 0.5rem;
     position: fixed;

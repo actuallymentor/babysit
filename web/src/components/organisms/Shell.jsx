@@ -16,13 +16,15 @@ import { is_system_stale, server_load_summary } from '../../modules/usage.js'
 import { get_state, patch_prefs, select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
+import { use_keyboard_fit } from '../../hooks/use_keyboard_fit.js'
 import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
 
 // ── Desktop ─────────────────────────────────────────────────────────
 
+// Enlarged text grows the sidebar too: 40vw keeps the page the bigger half on a tablet
 const Desktop = styled.div`
     display: grid;
-    grid-template-columns: ${ ( { $rail } ) => $rail ? `4rem` : `clamp(18rem, 26vw, 23rem)` } minmax(0, 1fr);
+    grid-template-columns: ${ ( { $rail } ) => $rail ? `4rem` : `clamp(min(18rem, 40vw), 26vw, 23rem)` } minmax(0, 1fr);
     height: 100dvh;
     transition: grid-template-columns 280ms ease;
 `
@@ -34,6 +36,8 @@ const Sidebar = styled.aside`
     z-index: 3;
     border-right: 1px solid var(--line);
     display: grid;
+    /* Never auto: the longest thread title would set the width and spill over the page */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
     min-height: 0;
     --surface-sidebar: var(--sidebar);
@@ -79,10 +83,20 @@ const SideFoot = styled.div`
     border-top: 1px solid var(--line);
     display: flex;
     flex-direction: ${ ( { $rail } ) => $rail ? `column` : `row` };
+    /* Busy server or enlarged text: the usage line takes the bottom row, so the pill stays next to its popover */
+    flex-wrap: ${ ( { $rail } ) => $rail ? `nowrap` : `wrap-reverse` };
     gap: 0.5rem;
     justify-content: ${ ( { $rail } ) => $rail ? `center` : `flex-end` };
     padding: 0.375rem 0.5rem;
     position: relative;
+`
+
+// Pill and icons wrap as one
+const FootTools = styled.div`
+    align-items: center;
+    display: flex;
+    gap: 0.5rem;
+    margin-left: auto;
 `
 
 // Phone header: quiet dot on the gear only when server load is warm or hot
@@ -119,15 +133,19 @@ const Brand = styled( Link )`
     gap: 0.5rem;
     margin-right: auto;
     min-height: 2.5rem;
+    min-width: 0;
     text-decoration: none;
 
-    img { height: 1.5rem; width: 1.5rem; }
-    ${ Count } { margin-left: -0.125rem; }
+    img { flex-shrink: 0; height: 1.5rem; width: 1.5rem; }
+    > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    ${ Count } { flex-shrink: 0; margin-left: -0.125rem; overflow: visible; }
 `
 
 // Who is signed in, muted beside the brand (once there is more than one person)
 const Who = styled.span`
     color: var(--muted);
+    /* Yields before the brand does */
+    flex-shrink: 9999;
     font-family: 'Nunito Variable', system-ui, sans-serif;
     font-size: 0.8125rem;
     font-weight: 600;
@@ -140,10 +158,12 @@ const Who = styled.span`
 /** The signed-in person's name: always for a colleague, for the admin once colleagues exist. */
 const use_who = () => use_store( state => state.me?.multi && ( !state.me.admin || state.users.length ) ? state.me.name || `Admin` : null )
 
+// Positioned, so the rows' visually hidden labels scroll in here instead of stretching the document
 const SideScroll = styled.div`
     min-height: 0;
     overflow-y: auto;
     padding: 0 0.5rem;
+    position: relative;
 `
 
 const Main = styled.main`
@@ -171,8 +191,12 @@ const Stale = styled.div`
 
 const Phone = styled.div`
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto;
-    height: 100dvh;
+    /* In a thread with the iOS keyboard up: the visible part only (use_keyboard_fit) */
+    height: var(--screen, 100dvh);
+    position: relative;
+    top: var(--pan, 0px);
     --tab-height: ${ ( { $tabs } ) => $tabs ? `3.5rem` : `0px` };
 `
 
@@ -223,6 +247,7 @@ const Solo = styled.main`
 const PhoneMain = styled.main`
     min-height: 0;
     overflow-y: ${ ( { $thread } ) => $thread ? `hidden` : `auto` };
+    position: relative;
 `
 
 /** Offline / reconnecting marker over a stale snapshot. */
@@ -281,6 +306,7 @@ export function Shell( { menu, children } ) {
     const who = use_who()
     const who_label = who && <Who data-who title={ `Signed in as ${ who }` }>{ who }</Who>
     const thread_match = useMatch( `/t/:thread_id` )
+    use_keyboard_fit( !desktop && Boolean( thread_match ) )
     const threads_tab = Boolean( useMatch( `/threads` ) )
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
@@ -288,7 +314,7 @@ export function Shell( { menu, children } ) {
     const usage_link = <UsageButton $bare $icon aria-label="Usage statistics" as={ NavLink } title="Usage statistics" to="/usage"><ChartColumn aria-hidden="true" strokeWidth={ 1.5 } /></UsageButton>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
-    // Phone pages share one scroller: each opens at its top (the Board on Needs you)
+    // Phone pages share one scroller: each opens at its top (the Board has its own, new on every visit)
     const phone_main = useRef( null )
     const { pathname } = useLocation()
     useLayoutEffect( () => {
@@ -327,23 +353,23 @@ export function Shell( { menu, children } ) {
                     : search_open
                         ? <SearchField />
                         : <>
-                            <Brand aria-label={ needs ? `Babysit board, ${ needs } need you` : `Babysit board` } title="Board" to="/"><img alt="" src="/icon.svg" />Babysit{ needs > 0 && <Count>{ needs }</Count> }{ who_label }</Brand>
+                            <Brand aria-label={ [ `Babysit board`, needs && `${ needs } need you`, who && `signed in as ${ who }` ].filter( Boolean ).join( `, ` ) } title="Board" to="/"><img alt="" src="/icon.svg" /><span>Babysit</span>{ needs > 0 && <Count>{ needs }</Count> }{ who_label }</Brand>
                             <SearchButton />
                         </> }
                 { new_button }
             </SideTop>
-            <SideScroll>
+            <SideScroll data-list-scroll="">
                 { rail ? <SectionRail /> : <ThreadList new_thread={ new_thread } /> }
             </SideScroll>
             <SideFoot $rail={ rail }>
-                { rail ? <ServerLoadRail /> : <><UsageFooter /><ServerLoadFooter /></> }
-                { usage_link }
-                { gear }
+                { rail
+                    ? <><ServerLoadRail />{ usage_link }{ gear }</>
+                    : <><UsageFooter /><FootTools><ServerLoadFooter />{ usage_link }{ gear }</FootTools></> }
             </SideFoot>
         </Sidebar>
         <Main $thread={ Boolean( thread_match ) }>
             { /* Definite height on every route: the board fills it, the thread view scrolls inside it */ }
-            <div style={ { display: `grid`, gridTemplateRows: `auto minmax(0, 1fr)`, height: `100%`, minHeight: 0 } }>
+            <div style={ { display: `grid`, gridTemplateColumns: `minmax(0, 1fr)`, gridTemplateRows: `auto minmax(0, 1fr)`, height: `100%`, minHeight: 0 } }>
                 <StaleBar />
                 { children }
             </div>
@@ -358,7 +384,7 @@ export function Shell( { menu, children } ) {
     return <Phone $tabs={ !in_thread }>
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
-            { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit{ who_label }</Brand> }
+            { threads_tab && search_open ? <SearchField /> : <Brand aria-label={ who ? `Babysit, signed in as ${ who }` : `Babysit` } to="/"><img alt="" src="/icon.svg" /><span>Babysit</span>{ who_label }</Brand> }
             <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ usage_link }<PhoneGear open_settings={ open_settings } /></span>
         </TopBar> }
         <StaleBar />

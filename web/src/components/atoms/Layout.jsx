@@ -1,4 +1,4 @@
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 
 /** Raised content surface: white on the light page, deep blue on dark. */
 export const Surface = styled.div`
@@ -33,4 +33,18 @@ export const SectionHeading = styled.div`
 /** Page sections: generous space between groups. */
 export const Section = styled.section`
     margin-top: 2rem;
+`
+
+/**
+ * Phones: a card in a 1rem gutter runs to both screen edges, so its text gets
+ * the width its margin used to take. The words keep their 1rem to the edge.
+ */
+export const edge_to_edge = css`
+    @media (max-width: 47.99rem) {
+        border-left-width: 0;
+        border-radius: 0;
+        border-right-width: 0;
+        margin-left: -1rem;
+        margin-right: -1rem;
+    }
 `

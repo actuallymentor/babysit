@@ -1,5 +1,44 @@
 # Changelog
 
+## 2.69.0 — 2026-12-24
+
+Attach any file to a thread, phone threads have room to read and type, and the app fits tablets and larger text. Web 0.94.0.
+
+### Added
+- Web: the composer attaches any file type, not only images (up to 4 per message, 100 MB each by default). The agent gets `[Attached file: /tmp/babysit-attachments/<hash>/report.pdf (2.1 MB)]` with the original name, reduced to safe characters. Sessions running an older monitor take images up to 5 MB until restarted; `--host` sessions still take none
+- Web: uploaded files are stored once on the host (`~/.babysit/files`, named by sha256). The paperclip lists recent ones, and picking a file any thread already got skips the upload. No session can see the store: a thread gets copies of only the files sent to it
+- Web: with colleagues, each person sees and reuses only files they sent themselves; the bytes are still stored once
+- Web: Settings › Files (admin only): largest file (1–1024 MB), days to keep unused files (default 30) and total storage (default 5 GB, least recently used go first)
+- `GET /api/files`: stored files (name, size, sha256)
+- `POST /api/uploads/:id/discard`: free an upload that won't be sent (the composer calls it when you remove a file)
+
+### Changed
+- `POST /api/uploads` takes any file as a raw body and streams it to disk; type is detected from the bytes, so `Content-Type` no longer matters. A reverse proxy with a lower body limit still applies
+- Web: while files are copied into a session, later messages wait behind them in order; keys, freeze and queue edits go through at once
+- Web: restarting or moving account is refused while files are being attached unless forced, and freezing refuses messages still waiting behind a copy
+- Web: a message delayed by a copy waits while the agent has a question open, so its Enter never answers it
+- Web, phones: a thread's header shrinks to one line (back, name, state, ⋯) once you scroll or type. Tap the name for the full header; it also returns at the top of the thread. The text you are reading doesn't move when it shrinks
+- Web, phones: the message box rests as one row: saved prompts, message, queue, Send. Tap it to type; the tools then sit on one row under the text
+- Web, phones: a button in the open box fills the screen for long messages, and the same button or Esc shrinks it again
+- Web, phones: cards in a thread run to both screen edges, so lines are about 10% longer
+- Web, phones: picking a saved prompt puts it in the message box, below anything typed, and opens the box to show it. Nothing goes out until you press Send
+
+### Fixed
+- Web: queueing, waking or answering with files attached sent the text without them. The composer now says files only go with Send. Resending a failed message asks for its files again
+- Web: sidebar rows, headings and tools no longer run past the sidebar and over the page. 2.63.1 fixed the list, but the sidebar around it could still grow with a long account or thread name
+- Web: the app no longer scrolls past its own end into empty space
+- Web, tablet: Recent threads and the ranking on the Usage page fit beside the sidebar; the API page fits too
+- Web, tablet: a thread's title keeps its room. Search, Artifacts and Close are in ⋯ when the header is narrow, and Resume and Recover in the sidebar show as icons
+- Web: a section's view options open fully inside the sidebar
+- Web, tablet: reply titles keep their width, with length and time below them. A colleague's long name is cut before a thread's title is
+- Web: the open queue, the Settings menu in landscape and the ⋯ menus fit small screens with larger text
+- Web: jumping to new replies moves only the conversation, not the header around it
+- Web: the Board stacks its columns when it is itself too narrow, so larger text or an open sidebar no longer squeezes three columns
+- Web, larger text (up to 150%): Send can always be reached, the sidebar stays under 40% of the window with its tools on their own line, and names keep their space before bars and icons do
+- Web: on an iPhone the thread's header no longer slides off the screen while the keyboard is up
+- Web: a menu opened from a button near the left edge stays on the screen
+- Web: on an iPhone, error messages and menus show above the keyboard instead of off the screen
+
 ## 2.68.0 — 2026-12-24
 
 Phones open on the full board; swiping is gone. Web 0.93.0.

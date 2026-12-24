@@ -178,6 +178,7 @@ describe( `publisher system.json publication`, () => {
                 asks_root: join( root, `asks` ),
                 threads_root: join( root, `threads` ),
                 artifacts_root: join( root, `artifacts` ),
+                files_root: join( root, `files` ),
                 prefs_path: join( root, `prefs.json` ),
                 sessions: () => [],
                 live_tmux: async () => new Set(),
