@@ -3670,11 +3670,21 @@ try {
         const full = await phone.$eval( `form[aria-label="Composer"]`, form => ( { ...form.getBoundingClientRect().toJSON(), focused: document.activeElement === form.querySelector( `textarea` ), same: form.querySelector( `textarea` ).dataset.same } ) )
         assert.deepEqual( [ full.top, full.height, full.width, full.focused, full.same ], [ 0, 844, 390, true, `yes` ] )
         await phone.keyboard.type( ` on wifi` )
+        for( let line = 0; line < 5; line++ ) {
+            await phone.keyboard.down( `Shift` )
+            await phone.keyboard.press( `Enter` )
+            await phone.keyboard.up( `Shift` )
+            await phone.keyboard.type( `line` )
+        }
         await wait( 400 )
         await shot( phone, `phone-full` )
         // Nothing behind the full screen can be reached
         assert.deepEqual( await phone.$$eval( `[data-slim], [data-transcript]`, parts => parts.map( part => part.inert ) ), [ true, true ] )
         await phone.keyboard.press( `Escape` )
+        // Back exactly at the latest reply, though the stream was taller meanwhile
+        await wait( 150 )
+        const below = await phone.$eval( `[data-transcript]`, pane => pane.scrollHeight - pane.scrollTop - pane.clientHeight )
+        assert.ok( below <= 2, `${ below }px short of the latest reply` )
         await wait( 500 ) // past the box's settle time: it must stay open, caret included
         assert.equal( await box_mode( phone ), `open` )
         assert.equal( await phone.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Message` )
@@ -3687,13 +3697,14 @@ try {
         await phone.tap( `[aria-label="Close queue"]` )
 
         // Leaving it: one row again, the draft still there and still sendable
+        const draft = `Check the retry path on wifi${ `\nline`.repeat( 5 ) }`
         await phone.touchscreen.tap( 200, 300 )
         await phone.evaluate( () => document.activeElement?.blur() )
         await in_mode( phone, `rest` )
-        assert.equal( await phone.$eval( MESSAGE, field => field.value ), `Check the retry path on wifi` )
+        assert.equal( await phone.$eval( MESSAGE, field => field.value ), draft )
         assert.ok( await height() <= 52 )
         await phone.tap( `form[aria-label="Composer"] [data-send] button` )
-        await posted( request => request.path.endsWith( `/messages` ) && request.body?.text === `Check the retry path on wifi` )
+        await posted( request => request.path.endsWith( `/messages` ) && request.body?.text === draft )
         await phone.waitForFunction( css => document.querySelector( css ).value === ``, {}, MESSAGE )
         await phone.close()
     } )
@@ -3833,6 +3844,20 @@ try {
         const [ top, bottom ] = await place()
         // Visible is 200…708: header at its top, box right at its bottom
         assert.ok( top === 200 && bottom <= 708 && bottom >= 690, JSON.stringify( [ top, bottom ] ) )
+        // Little room, an open queue and a long message: the queue gives way, Send stays in view
+        await phone.evaluate( () => window.__viewport( { height: 360, offsetTop: 200 } ) )
+        await phone.tap( `form[aria-label="Composer"] [aria-controls="queue-panel"]` )
+        await phone.waitForSelector( `#queue-panel` )
+        await phone.focus( MESSAGE )
+        for( let line = 0; line < 8; line++ ) {
+            await phone.keyboard.type( `line` )
+            await phone.keyboard.down( `Shift` )
+            await phone.keyboard.press( `Enter` )
+            await phone.keyboard.up( `Shift` )
+        }
+        await wait( 100 )
+        const [ , send_bottom ] = await place()
+        assert.ok( send_bottom <= 560, `box ends at ${ send_bottom }, the keyboard starts at 560` )
         await phone.evaluate( () => window.__viewport( { height: 422, offsetTop: 0, scale: 2 } ) )
         assert.equal( await phone.evaluate( () => document.documentElement.style.getPropertyValue( `--screen` ) ), `` )
         await phone.close()

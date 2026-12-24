@@ -14,6 +14,7 @@ Threads on a phone have room to read and type. Web 0.94.0.
 ### Fixed
 - Web: on an iPhone the thread's header no longer slides off the screen while the keyboard is up
 - Web: a menu opened from a button near the left edge stays on the screen
+- Web: on an iPhone, error messages and menus show above the keyboard instead of off the screen
 
 ## 2.68.0 — 2026-12-24
 

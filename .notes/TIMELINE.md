@@ -512,3 +512,4 @@
 - 2026-12-23: 2.67.0 released and live on chonki (estimated API cost on the Usage page)
 - 2026-12-24: 2.68.0 / web 0.93.0 (#93): phone home is the full stacked Board; swipe deck and Threads row swipes removed at the user's request ("not actually helpful"). Council 4 rounds: 7.5, 7.3, 7.3, 8.0. It caught the shared phone scroller (Board opened part-way down) and release clicks after a long-press. Left as is: Back from a thread opens the list at its top; iOS link preview on held board cards (⋯ is always there)
 - 2026-12-24: 2.69.0 roomier phone threads: owner picked shrink / line / both / edge from the options page; built, checked on the test iPhone.
+- 2026-12-24: 2.69.0 council, 4 rounds (Claude, OpenAI, Gemini): 6.7 → 7.3 → 7.5 → 7.7. Stopped at the round cap; round 4's solid findings fixed, not re-scored. Left as is: Tab order in the resting row (⚡ is drawn first, focused third), the one-row box doesn't hint at more lines.

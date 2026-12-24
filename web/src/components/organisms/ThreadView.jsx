@@ -396,6 +396,17 @@ const Dock = styled.div`
     padding: 0.5rem 1rem max(0.75rem, env(safe-area-inset-bottom));
     width: 100%;
     @media (max-width: 47.99rem) { padding: 0.375rem 0.5rem max(0.5rem, var(--below, env(safe-area-inset-bottom))); }
+
+    /* Phones: with the keyboard up an open queue gives way and scrolls, Send stays in view */
+    @media (max-width: 47.99rem) {
+        display: flex;
+        flex-direction: column;
+        max-height: calc(var(--screen, 100dvh) - 2.75rem);
+
+        > form { flex-shrink: 0; }
+        > [data-queue]:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }
+        > [data-queue] > * { min-height: 0; }
+    }
 `
 
 const Skeleton = styled.div`
@@ -740,15 +751,15 @@ export function ThreadView( { thread_id } ) {
     const swipe_ref = useRef( { swiped: false, from: 0 } )
     const touch = () => swipe_ref.current = { swiped: false, from: scroll_element?.scrollTop || 0 }
     const swipe = () => swipe_ref.current.swiped = true
-    // Its open ⋯ menu would go with the small header
-    const menu_open = () => Boolean( header?.parentElement.querySelector( `[data-slim] [aria-haspopup][aria-expanded='true']` ) )
+    // An open ⋯ menu would go with the header it hangs from
+    const menu_open = () => Boolean( header?.parentElement.querySelector( `:scope > :is( header, [data-slim] ) [aria-haspopup][aria-expanded='true']` ) )
     const fold_header = top => {
         if( desktop || typing || header_field ) return
         if( top < 8 ) {
             touch()
             return menu_open() || set_slim( false )
         }
-        if( swipe_ref.current.swiped && Math.abs( top - swipe_ref.current.from ) > HEADER_SCROLL ) set_slim( true )
+        if( swipe_ref.current.swiped && Math.abs( top - swipe_ref.current.from ) > HEADER_SCROLL && !menu_open() ) set_slim( true )
     }
     const open_header = () => {
         touch()
@@ -771,11 +782,17 @@ export function ThreadView( { thread_id } ) {
     const slim_header = !desktop && slim && !header_field
     // What arrived behind the full screen counts as read only once it shows (use_unseen)
     useEffect( () => {
-        if( !writing ) scroll_element?.dispatchEvent( new Event( `scroll` ) )
+        if( !writing ) window.dispatchEvent( new Event( `resize` ) )
     }, [ writing ] )
 
     // The stream starts below the full header, also while only the small one shows
     const [ header, set_header ] = useState( null )
+    // Before the timeline lands on what's new, which measures from it
+    const mount_header = useCallback( node => {
+        node?.parentElement.style.setProperty( `--header`, `${ node.offsetHeight }px` )
+        set_header( node )
+    }, [] )
+    const last_top_ref = useRef( 0 )
     const pin = () => {
         if( !scroll_element ) return
         // Back where they were reading, refined as the timeline loads until it fits
@@ -788,6 +805,15 @@ export function ThreadView( { thread_id } ) {
             touch()
         }
     }
+    // The full screen takes the box out of the dock, so the stream grew and may have moved:
+    // back to the latest reply, or to the spot being read (`follow` left that alone)
+    useLayoutEffect( () => {
+        if( !writing || !scroll_element ) return
+        return () => {
+            if( stick_ref.current ) pin()
+            else scroll_element.scrollTop = last_top_ref.current
+        }
+    }, [ writing, scroll_element ] )
     // The person's own scroll or tap ends that hold
     const let_go = () => resuming_ref.current = false
     // Your own send always brings you back to the bottom, as in a messenger
@@ -828,7 +854,6 @@ export function ThreadView( { thread_id } ) {
     }, [ scroll_element ] )
     // Scroll events land a frame late, after content may have grown: only a
     // move up lets go, reaching the bottom again picks it back up
-    const last_top_ref = useRef( 0 )
     const follow = () => {
         // Behind the full screen only the layout moves it
         if( writing ) return
@@ -942,7 +967,7 @@ export function ThreadView( { thread_id } ) {
         <Column style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
-            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing || slim_header } ref={ set_header } tabIndex={ -1 }>
+            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing || slim_header } ref={ mount_header } tabIndex={ -1 }>
                 <TitleRow>
                     { back }
                     <Name heading={ heading } thread_id={ thread_id } />
@@ -1071,7 +1096,7 @@ export function ThreadView( { thread_id } ) {
             <Dock>
                 <div inert={ writing } ref={ set_jump_slot } />
                 { /* Hidden, not closed, behind the full screen: an unsaved edit in it stays */ }
-                { queue_open && queued && <div hidden={ writing }><QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /></div> }
+                { queue_open && queued && <div data-queue hidden={ writing }><QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /></div> }
                 <Composer
                     answer={ answer }
                     chip={ queue_chip }

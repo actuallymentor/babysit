@@ -113,7 +113,8 @@ const Form = styled.form`
         textarea { border-top: 1px solid var(--line); flex: 1; max-height: none; min-height: 4rem; padding-top: 0.75rem; }
         overflow-y: auto;
         /* The / menu has no room above a full-height box: it sits on the tools instead */
-        > #slash-menu { bottom: 3.75rem; max-height: 45%; }
+        > #slash-menu { bottom: auto; flex-shrink: 0; max-height: 45%; order: 1; position: static; }
+        > ${ Bar } { order: 2; }
     }
 `
 
@@ -318,9 +319,12 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     // Back to one row once focus is really gone: not into one of the box's own
     // buttons or menus. iOS buttons take no focus, so the wait also lets their click land
     const settle_ref = useRef( null )
+    const pressed_ref = useRef( false )
     const settle = () => {
         clearTimeout( settle_ref.current )
         settle_ref.current = setTimeout( () => {
+            // Mid-press the row must not move, or the tap lands on something else
+            if( pressed_ref.current ) return settle()
             const focused = document.activeElement
             const inside = form_ref.current?.contains( focused ) || form_ref.current?.querySelector( `[aria-haspopup][aria-expanded='true']` )
             if( !inside ) set_typing( false )
@@ -328,7 +332,9 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     }
     useEffect( () => {
         if( !phone || !typing ) return
+        const released = () => pressed_ref.current = false
         const outside = event => {
+            pressed_ref.current = true
             if( form_ref.current?.contains( event.target ) || event.target.closest?.( `[role="menu"]` ) ) return
             // Touch leaves focus on a tapped button (⚡ after a pick), which would hold the box open
             const focused = document.activeElement
@@ -336,7 +342,14 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             settle()
         }
         document.addEventListener( `pointerdown`, outside )
-        return () => document.removeEventListener( `pointerdown`, outside )
+        document.addEventListener( `pointerup`, released )
+        document.addEventListener( `pointercancel`, released )
+        return () => {
+            released()
+            document.removeEventListener( `pointerdown`, outside )
+            document.removeEventListener( `pointerup`, released )
+            document.removeEventListener( `pointercancel`, released )
+        }
     }, [ phone, typing ] )
     useEffect( () => () => clearTimeout( settle_ref.current ), [] )
     useEffect( () => on_typing?.( !phone ? null : full ? `full` : typing ? `open` : null ), [ phone, typing, full ] )
@@ -364,6 +377,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             set_text( draft )
             // Not while the next message is already being written there
             set_full( false )
+            // Sent from a menu, focus is gone without a blur
+            if( phone ) settle()
             // Now, not in the effect a render later: an update reload in between would bring the sent text back
             write_draft( thread_id, draft )
         }
@@ -532,6 +547,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         patch_prefs( { last_prompt: prompt.id } )
     }
 
+    // Was the keyboard up when ⚡ was tapped? The menu takes the focus after that
+    const keyboard_ref = useRef( false )
     // Phones have no pill to load: the prompt lands in the box, below what is typed
     const fill_prompt = prompt => {
         patch_prefs( { last_prompt: prompt.id } )
@@ -543,10 +560,13 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         set_slash_open( false )
         // Open, so all of it shows before Send; the keyboard only when it was up already
         clearTimeout( settle_ref.current )
-        if( typing ) editor.current?.focus()
+        if( keyboard_ref.current ) editor.current?.focus()
         set_typing( true )
         filled_ref.current = true
-        set_text( draft.trim() ? `${ draft }\n\n${ prompt.body.trim() }` : prompt.body.trim() )
+        const next = draft.trim() ? `${ draft }\n\n${ prompt.body.trim() }` : prompt.body.trim()
+        set_text( next )
+        // The effect skips a text that didn't change (↑ showing this very prompt)
+        write_draft( thread_id, history_draft( browse_ref.current, next ) )
     }
 
     // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it
@@ -656,7 +676,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </small>
             <div>
                 { mode === `open` && <Button $bare $icon aria-label="Write on the full screen" onClick={ () => resize_box( true ) } onMouseDown={ event => event.preventDefault() } type="button"><Maximize2 aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-                { can_quick && phone && <Popover items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover> }
+                { can_quick && phone && <Popover button={ { onPointerDown: () => keyboard_ref.current = document.activeElement === editor.current } } items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover> }
                 { can_quick && !phone && ( current_prompt
                     ? <Quick>
                         <Button $quiet disabled={ quick_busy } onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy ? `Sending…` : current_prompt.name }</span></Button>
