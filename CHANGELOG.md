@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.72.0 — 2026-12-24
+
+Phone threads open with a one-line header. Web 0.97.0.
+
+### Changed
+- Web, phones: a thread's header is one line (back, name, state, ⋯) from the start, also at the top of the thread. Tap the name for the full header; tap the name again, the conversation or the message box to close it. A chevron beside the name shows it opens. Your note to self is in the full header
+
+### Fixed
+- Web, phones: the full header's icons sit in one evenly spaced group; Rename floated alone in the middle. Back and ⋯ stay in place when the header opens, and a wrapped status no longer starts its line with a loose dot
+
 ## 2.71.0 — 2026-12-24
 
 Talk to your threads: record a voice message in the web app, your own server turns it into text. Web 0.96.0.
