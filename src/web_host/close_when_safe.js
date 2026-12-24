@@ -31,7 +31,9 @@ const STATE_FRESH_MS = 30_000
 export const safe_epoch = ( babysit_id, { bridge_dir, now = Date.now } = {} ) => {
     const state = read_live_state( babysit_id, { bridge_dir } )
     const fresh = Math.abs( now() - Date.parse( state?.updated_at ) ) <= STATE_FRESH_MS
-    return fresh && state.close_check?.verdict === `safe` ? state.epoch : null
+    // An older monitor has the verdict but keeps typing while the thread closes
+    const able = state?.capabilities?.includes( `close_when_safe` )
+    return fresh && able && state.close_check?.verdict === `safe` ? state.epoch : null
 }
 
 /**
@@ -69,10 +71,13 @@ export const arrival_doubt = ( session, { epoch, bridge_dir, threads_root, asks_
 
     if( session.frozen_at ) return `Frozen`
 
-    const queued = ( read_queue( thread_id, { root: threads_root, strict: true } ).items || [] ).some( item => [ `pending`, `sending`, `uncertain` ].includes( item.state ) )
+    const { items } = read_queue( thread_id, { root: threads_root, strict: true } )
+    const { asks } = read_asks( repo_key_for( session_original_workspace( session ) ), { root: asks_root, strict: true } )
+    if( !Array.isArray( items ) || !Array.isArray( asks ) ) throw new Error( `Could not read the queue or the notes of ${ thread_id }` )
+
+    const queued = items.some( item => [ `pending`, `sending`, `uncertain` ].includes( item.state ) )
     if( queued ) return `A message is queued`
 
-    const { asks = [] } = read_asks( repo_key_for( session_original_workspace( session ) ), { root: asks_root, strict: true } )
     if( asks.some( ask => ask.thread_id === thread_id && ask.status === `open` ) ) return `Waiting on your answer`
 
     // Not claimed yet, or claimed by this thread and not in its queue file yet

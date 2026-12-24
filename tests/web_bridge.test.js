@@ -192,9 +192,9 @@ describe( `per-session web bridge`, () => {
         } )
     } )
 
-    it( `refuses input while the session is being closed, and takes it again if it is still there a minute later`, async () => {
+    it( `refuses input while the session is being closed, and takes it again if it is still there two minutes later`, async () => {
         const now = Date.now()
-        const record = { ...make_session(), expected_open: false, closed_at: new Date( now ).toISOString() }
+        const record = { ...make_session(), expected_open: false, close_reason: `user`, closed_at: new Date( now ).toISOString() }
         const { bridge, directory, sent } = setup( { now_fn: () => now, load_session_fn: () => record } )
         await bridge.publish( { output: `ready`, activity: `idle` } )
 
@@ -204,7 +204,7 @@ describe( `per-session web bridge`, () => {
         expect( read_state( directory, bridge ).results.at( -1 ) ).toMatchObject( { status: `rejected`, message: `This thread is closing; resume it to go on` } )
 
         // The close failed and left it running
-        record.closed_at = new Date( now - 61_000 ).toISOString()
+        record.closed_at = new Date( now - 121_000 ).toISOString()
         write_request( directory, make_request( { request_id: `123e4567-e89b-12d3-a456-426614174009` } ) )
         await bridge.process_requests()
         expect( sent ).toHaveLength( 1 )

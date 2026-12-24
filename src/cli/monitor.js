@@ -6,7 +6,7 @@ import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 
 import { log } from '../utils/log.js'
-import { is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
+import { is_closing, is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
 import { approves_prompts } from '../agents/approval_bypass.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
@@ -97,8 +97,9 @@ export const create_session_logout_handler = ( session, {
 // While frozen, how often the monitor asks Docker whether the container is still paused
 const FROZEN_RECHECK_MS = 30_000
 
-// Recovery owns the pane until its continuation settles
-const input_allowed = session => ![ `pending`, `sending`, `blocked` ].includes( session?.continuation )
+// Recovery owns the pane until its continuation settles, and a close in progress until it is done:
+// a queued message typed now would be cut off and still count as delivered
+export const input_allowed = session => ![ `pending`, `sending`, `blocked` ].includes( session?.continuation ) && !is_closing( session )
 
 const log_shutdown_timing = message => process.env.BABYSIT_DEBUG === `1`
     ? log.info( message )

@@ -31,7 +31,7 @@ import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
 import { LAUNCH_SETTING, MAX_MOUNTS, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
-import { load_session, session_original_workspace } from '../sessions/store.js'
+import { is_closing, load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
 import { begin_receipt, finish_receipt } from '../web_host/receipts.js'
 import { WEB_HOST_DIR } from '../utils/paths.js'
@@ -59,8 +59,6 @@ const LISTING_REFRESH_MS = 2_000
 // Idle state-file heartbeat cap: skips redundant 64 KB atomic rewrites while
 // staying safely below even the 3s heartbeat TTL used in web-bridge E2E tests.
 const STATE_HEARTBEAT_MS = 2_000
-// How long a close may take; a session still there after it failed to close and takes input again
-const CLOSING_MS = 60_000
 
 // The `babysit watch` shortcuts a web request may trigger: space, e, f, r and rr
 const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ] )
@@ -503,6 +501,8 @@ export const create_web_bridge = ( {
     // Text with attachments waits for its docker cp; later requests wait behind it
     let staging = null
     const staged_sends = []
+    // Handled requests whose outcome is not in the published state yet
+    const handled_claims = new Set()
     const capabilities = thread
         ? MONITOR_CAPABILITIES.filter( kind => ( kind !== `attachments` || stage_fn ) && ( ![ `report`, `report_prompt` ].includes( kind ) || thread.can_report ) )
         : BASIC_CAPABILITIES
@@ -691,6 +691,9 @@ export const create_web_bridge = ( {
             return true
         }
         const wrote = write_atomic_json( state_path, doc )
+        // Published: what these requests changed is visible, so their claims may go
+        for( const path of handled_claims ) rmSync( path, { recursive: true, force: true } )
+        handled_claims.clear()
         // Record last-written markers only after the atomic write succeeds
         last_written_body = semantic
         last_written_at = now_ms
@@ -837,15 +840,16 @@ export const create_web_bridge = ( {
 
     // A close under way would swallow it: say so instead of "sent"
     const refuse_while_closing = () => {
-        const { expected_open, closed_at } = load_session_fn( session_id ) || {}
-        if( expected_open === false && now_fn() - Date.parse( closed_at ) < CLOSING_MS ) throw new RejectedRequest( `This thread is closing; resume it to go on` )
+        if( is_closing( load_session_fn( session_id ), now_fn() ) ) throw new RejectedRequest( `This thread is closing; resume it to go on` )
     }
 
     const deliver_staged = async () => {
         const { request_id, text } = staged_sends.shift()
         try {
-            refuse_while_closing()
+            // Publish the cleared verdict, then look: a close either sees it or is seen here
             thread?.on_user_input?.()
+            write_state()
+            refuse_while_closing()
             await send_text_fn( tmux_target, text, { redact: true } )
             add_result( request_id, `accepted`, `Message sent` )
             if( session.tmux_session ) await mark_read_fn( session.tmux_session )
@@ -1077,8 +1081,8 @@ export const create_web_bridge = ( {
                     // State first: a close when safe sees either the claim or the cleared verdict, never neither.
                     // An unpublished state keeps the claim, which keeps the thread open
                     try {
+                        handled_claims.add( claimed_path )
                         write_state()
-                        rmSync( claimed_path, { recursive: true, force: true } )
                     } catch {
                         // Delivery already happened. A state write failure must
                         // not hide `sent: true` and let a rule submit again.

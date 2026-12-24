@@ -20,6 +20,7 @@ import { thread_id_of } from '../threads/identity.js'
 import { append_journal, update_thread_meta } from '../threads/journal.js'
 import { ASKS_DIR, THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
+import { log } from '../utils/log.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 import {
     AGENTS,
@@ -292,19 +293,26 @@ export const run_web_op = async ( op, {
                 ? { close_when_safe: false, expected_open: false, close_reason: `user`, closed_at: new Date( now() ).toISOString() }
                 : null )
             if( !claimed ) return wait( `no longer asked to close` )
-            const reopen = close_when_safe => update( babysit_id, { close_when_safe, expected_open: true, close_reason: null, closed_at: null } )
+            // Only our own claim: an agent that exited meanwhile stays exited
+            const reopen = close_when_safe => update( babysit_id, record => record.close_reason === `user` ? { close_when_safe, expected_open: true, close_reason: null, closed_at: null } : null )
 
             // Claimed first, looked second: from here the monitor refuses input, so nothing slips in between
             let arrived = `could not look for new work`
             try {
-                arrived = arrival_doubt( session, { epoch: op.epoch, bridge_dir, threads_root, asks_root, now } )
+                arrived = arrival_doubt( claimed, { epoch: op.epoch, bridge_dir, threads_root, asks_root, now } )
             } finally {
                 if( arrived ) reopen( true )
             }
             if( arrived ) return wait( arrived )
 
             // Nobody watches this receipt-less op: the thread's own history says what happened
-            const note = text => append_journal( thread_id_of( session ), [ { kind: `event`, text, meta: { type: `close`, babysit_id: session.babysit_id } } ], { root: threads_root } )
+            const note = text => {
+                try {
+                    append_journal( thread_id_of( session ), [ { kind: `event`, text, meta: { type: `close`, babysit_id } } ], { root: threads_root } )
+                } catch ( error ) {
+                    log.debug( `Could not note the close of ${ babysit_id }: ${ error.message }` )
+                }
+            }
             let stopped = false
             const stop_and_tell = async container => {
                 await stop( container )

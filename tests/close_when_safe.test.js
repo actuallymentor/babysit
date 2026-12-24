@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { add_ask, claim_deliveries, repo_key_for, respond_ask } from '../src/asks/store.js'
+import { input_allowed } from '../src/cli/monitor.js'
 import { update_session } from '../src/sessions/store.js'
 import { session_probe } from '../src/threads/close_check.js'
 import { read_journal } from '../src/threads/journal.js'
@@ -61,9 +62,9 @@ const make_world = ( { record = {}, run_op = null } = {} ) => {
     // Real time: requests expire by their file's own mtime
     const clock = { now: Date.now() }
     const now = () => clock.now
-    const publish = ( { verdict = `safe`, age_ms = 0, epoch = `e1` } = {} ) => writeFileSync( join( paths.state, `${ ID }.json` ), JSON.stringify( {
+    const publish = ( { verdict = `safe`, age_ms = 0, epoch = `e1`, capabilities = [ `close_when_safe` ] } = {} ) => writeFileSync( join( paths.state, `${ ID }.json` ), JSON.stringify( {
         protocol: 1, session_id: ID, babysit_id: ID, epoch, updated_at: new Date( now() - age_ms ).toISOString(),
-        close_check: verdict && { verdict, reasons: [], at: new Date( now() ).toISOString() },
+        capabilities, close_check: verdict && { verdict, reasons: [], at: new Date( now() ).toISOString() },
     } ) )
     publish()
 
@@ -275,12 +276,37 @@ describe( `close when safe: the last look`, () => {
     it( `never reads an unreadable queue as an empty one`, async () => {
         const world = make_world( { record: marked } )
         mkdirSync( join( world.threads_root, `t1` ), { recursive: true } )
-        for( const broken of [ `{ broken`, `[]`, `null` ] ) {
+        for( const broken of [ `{ broken`, `[]`, `null`, `{}` ] ) {
             writeFileSync( join( world.threads_root, `t1`, `queue.json` ), broken )
             await expect( world.op() ).rejects.toThrow()
             expect( world.closed ).toEqual( [] )
             expect( world.load( ID ) ).toMatchObject( { close_when_safe: true, expected_open: true, closed_at: null } )
         }
+    } )
+
+    it( `an older monitor, which would keep typing, is never closed`, async () => {
+        const world = make_world( { record: marked } )
+        world.publish( { capabilities: [ `text`, `close_check` ] } )
+        expect( ( await world.op() ).message ).toMatch( /^Still open/ )
+        expect( world.closed ).toEqual( [] )
+    } )
+
+    it( `a rollback leaves an agent that exited meanwhile exited`, async () => {
+        const world = make_world( { record: marked } )
+        const close = async () => {
+            world.update( ID, { close_reason: `agent` } )
+            throw new Error( `Docker is away` )
+        }
+        await expect( world.op( { close } ) ).rejects.toThrow()
+        expect( world.load( ID ) ).toMatchObject( { expected_open: false, close_reason: `agent` } )
+    } )
+
+    it( `nothing babysit types itself (queue, answers, rules) lands in a closing session`, () => {
+        const closing = { expected_open: false, close_reason: `user`, closed_at: new Date().toISOString() }
+        expect( input_allowed( {} ) ).toBe( true )
+        expect( input_allowed( closing ) ).toBe( false )
+        // The close failed and left it running
+        expect( input_allowed( { ...closing, closed_at: new Date( Date.now() - 121_000 ).toISOString() } ) ).toBe( true )
     } )
 
     it( `a message that lands with the claim still holds it open: claimed first, looked second`, async () => {
