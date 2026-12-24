@@ -353,7 +353,7 @@ export function Shell( { menu, children } ) {
                         </> }
                 { new_button }
             </SideTop>
-            <SideScroll>
+            <SideScroll data-list-scroll="">
                 { rail ? <SectionRail /> : <ThreadList new_thread={ new_thread } /> }
             </SideScroll>
             <SideFoot $rail={ rail }>

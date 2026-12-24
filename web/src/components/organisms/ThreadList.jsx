@@ -50,8 +50,7 @@ const ViewPanel = styled.div`
     /* Out to the section's edge (past Corner's inset), so an 18rem sidebar fits it whole */
     right: -1.75rem;
     top: calc(100% + 0.375rem);
-    /* Never wider than the list, nor taller than the half it opens into */
-    max-height: calc(50dvh - 3rem);
+    /* Never wider than the list, nor taller than its room there (ViewMenu measures) */
     max-width: 100cqi;
     overflow-y: auto;
     width: 16.5rem;
@@ -258,11 +257,16 @@ const SECTION_LABELS = { needs: `Needs you`, threads: `Threads`, loops: `Loops`,
  */
 function ViewMenu( { id, prefs, can_view, selecting, toggle_selecting } ) {
     const [ open, set_open ] = useState( false )
-    const [ up, set_up ] = useState( false )
+    // Opens toward the larger side of the scroller around it, which clips it
+    const [ { up, room }, set_side ] = useState( { up: false, room: null } )
     const anchor = useRef( null )
     const view = section_view( prefs, id )
     const toggle = () => {
-        set_up( anchor.current?.getBoundingClientRect().top > window.innerHeight / 2 )
+        const button = anchor.current.getBoundingClientRect()
+        const pane = ( anchor.current.closest( `[data-list-scroll], main` ) || document.documentElement ).getBoundingClientRect()
+        const above = button.top - pane.top
+        const below = pane.bottom - button.bottom
+        set_side( { up: above > below, room: Math.max( above, below ) - 14 } )
         set_open( !open )
     }
     const set = patch => patch_prefs( patch_section( prefs, id, patch ) )
@@ -287,7 +291,7 @@ function ViewMenu( { id, prefs, can_view, selecting, toggle_selecting } ) {
         <ViewButton $changed={ view.sort !== sort_keys( id )[ 0 ] } aria-expanded={ open } aria-haspopup="dialog" aria-label={ `${ SECTION_LABELS[ id ] } view options` } onClick={ toggle } title="View options">
             <SlidersHorizontal aria-hidden="true" strokeWidth={ 1.5 } />
         </ViewButton>
-        { open && <ViewPanel aria-label={ `${ SECTION_LABELS[ id ] } view options` } data-up={ up || undefined } role="dialog">
+        { open && <ViewPanel aria-label={ `${ SECTION_LABELS[ id ] } view options` } data-up={ up || undefined } role="dialog" style={ { maxHeight: room } }>
             { can_view && <>
                 <div>
                     <span>Sort</span>

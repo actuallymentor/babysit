@@ -34,20 +34,22 @@ const scroller_of = element => {
 }
 
 /**
- * Scroll `element` to its scroller's top or bottom edge, moving only that
+ * Scroll `element` to its scroller's top or bottom edge (nearest: whichever it hangs over), moving only that
  * scroller: scrollIntoView also drags the column around it, header and all.
  * @param {HTMLElement|null} element
- * @param {"start"|"end"} edge
+ * @param {"start"|"end"|"nearest"} edge
  * @param {ScrollBehavior} [behavior]
  */
-const scroll_within = ( element, edge, behavior = `auto` ) => {
+export const scroll_within = ( element, edge, behavior = `auto` ) => {
     const scroller = scroller_of( element )
     if( !scroller ) return element?.scrollIntoView( { block: edge, behavior } )
     const box = element.getBoundingClientRect()
     const view = scroller.getBoundingClientRect()
     const margin = parseFloat( getComputedStyle( element )[ edge === `start` ? `scrollMarginTop` : `scrollMarginBottom` ] ) || 0
-    const by = edge === `start` ? box.top - margin - view.top : box.bottom + margin - view.bottom
-    scroller.scrollBy( { top: by, behavior } )
+    const to_start = box.top - margin - view.top
+    const to_end = box.bottom + margin - view.bottom
+    const nearest = to_start < 0 ? to_start : Math.max( 0, Math.min( to_end, to_start ) )
+    scroller.scrollBy( { top: { start: to_start, end: to_end, nearest }[ edge ], behavior } )
 }
 
 /**

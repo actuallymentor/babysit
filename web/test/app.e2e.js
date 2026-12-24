@@ -169,6 +169,8 @@ try {
 
     await step( `thread page: slim header, latest card open and live, slim updates, where-we're-at modal, queue chip`, async () => {
         await go( page, `/t/th-run` )
+        // The previous thread's timeline can still be up: wait for this one's title
+        await page.waitForFunction( () => document.querySelector( `main` )?.textContent.includes( `Phone layout for thread view` ) )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         const body = await text_of( page, `main` )
         for( const expected of [ `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
@@ -3445,9 +3447,15 @@ try {
             assert.equal( panel, true, `view panel, ${ at }` )
             await tab.keyboard.press( `Escape` )
 
-            // Three sort orders, the widest panel
+            // Three sort orders, the widest panel: whole, between the list's header and footer
             await tab.click( `[aria-label="Archive view options"]` )
             await tab.waitForSelector( `[role="dialog"][aria-label="Archive view options"]` )
+            const clipped = await tab.$eval( `[role="dialog"][aria-label="Archive view options"]`, node => {
+                const { top, bottom } = node.getBoundingClientRect()
+                const pane = node.closest( `[data-list-scroll], main` ).getBoundingClientRect()
+                return top < pane.top - 1 || bottom > pane.bottom + 1
+            } )
+            assert.equal( clipped, false, `archive panel clipped, ${ at }` )
             assert.deepEqual( await spills( tab ), [], `archive panel, ${ at }` )
             await tab.keyboard.press( `Escape` )
 
@@ -3462,6 +3470,7 @@ try {
             // The thread's title keeps a readable width beside its actions
             await go( tab, `/t/th-ask` )
             await tab.waitForSelector( `[aria-label="Thread actions"]` )
+            await tab.waitForSelector( `[data-transcript] li button h3` )
             assert.deepEqual( await spills( tab ), [], `thread, ${ at }` )
             const title_width = await tab.$eval( `h1`, node => node.getBoundingClientRect().width )
             assert.ok( title_width >= 72, `title is ${ title_width }px, ${ at }` )
@@ -3486,6 +3495,7 @@ try {
             // Whatever the narrow header drops, ⋯ has
             const pills = await tab.$$eval( `main header [data-roomy]`, nodes => nodes.map( node => ( { name: node.ariaLabel, shown: node.checkVisibility() } ) ) )
             if( wide ) assert.equal( pills.length, 3, `Search, Artifacts, Close, ${ at }` )
+            if( width === 1280 && text_size === 100 ) assert.ok( pills.every( ( { shown } ) => shown ), `wide header, ${ at }` )
             if( width === 768 ) assert.ok( pills.every( ( { shown } ) => !shown ), `narrow header, ${ at }` )
             await tab.click( `[aria-label="Thread actions"]` )
             await tab.waitForSelector( `[role="menu"]`, { visible: true, timeout: 10_000 } ).catch( error => assert.fail( `⋯, ${ at }: ${ error.message }` ) )
@@ -3498,6 +3508,15 @@ try {
             await tab.click( `[role="menu"] [data-item="search"]` )
             await tab.waitForSelector( `dialog[open] input`, { visible: true } )
             await tab.keyboard.press( `Escape` )
+
+            // An open queue: the message keeps its width beside its tools
+            await go( tab, `/t/th-run` )
+            await tab.waitForSelector( `[aria-controls="queue-panel"]` )
+            await tab.click( `[aria-controls="queue-panel"]` )
+            await tab.waitForSelector( `#queue-panel li p` )
+            assert.deepEqual( await spills( tab ), [], `queue, ${ at }` )
+            const message = await tab.$$eval( `#queue-panel li p`, nodes => Math.min( ...nodes.map( node => node.getBoundingClientRect().width ) ) )
+            assert.ok( message >= 5 * 0.16 * text_size, `queued message is ${ message }px, ${ at }` )
 
             // The Usage tables fit the page beside the sidebar, not the window, and names stay readable
             await go( tab, `/usage` )
@@ -3513,7 +3532,7 @@ try {
             assert.equal( await tab.evaluate( () => parseFloat( getComputedStyle( document.documentElement ).fontSize ) ), 16 * text_size / 100, `text size, ${ at }` )
             assert.deepEqual( await spills( tab ), [], `board, ${ at }` )
             const main_box = await ( await tab.$( `main` ) ).boundingBox()
-            await tab.mouse.move( main_box.x + main_box.width / 2, main_box.y + 20 )
+            await tab.mouse.move( main_box.x + main_box.width / 2, main_box.y + main_box.height / 2 )
             await tab.mouse.wheel( { deltaY: 20_000 } )
             await wait( 150 )
             const last_reached = await tab.$$eval( `main section`, sections => {

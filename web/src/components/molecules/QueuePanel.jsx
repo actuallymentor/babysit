@@ -25,6 +25,7 @@ const Card = styled.section`
     box-shadow: 0 -4px 18px rgb(0 0 0 / 6%);
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     margin-bottom: 0.5rem;
     max-height: min(45vh, 28rem);
     overflow-y: auto;
@@ -32,10 +33,10 @@ const Card = styled.section`
     overscroll-behavior-y: contain;
     padding: 0.5rem 0.75rem 0.75rem;
 
-    > header { align-items: center; display: flex; gap: 0.5rem; justify-content: space-between; min-height: 2.25rem; }
+    > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: space-between; min-height: 2.25rem; }
     > header h2 { align-items: center; display: flex; font-size: 1rem; gap: 0.5rem; margin: 0; }
     > header > div { display: flex; gap: 0.5rem; }
-    ol { display: grid; gap: 0.25rem; list-style: none; margin: 0; padding: 0; }
+    ol { display: grid; gap: 0.25rem; grid-template-columns: minmax(0, 1fr); list-style: none; margin: 0; padding: 0; }
 `
 
 // Composer-row chip: how many, and when the next one fires
@@ -64,11 +65,12 @@ const Chip = styled.button`
     &[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
 
     > span small { font-size: inherit; }
-    /* Phones: just the count, so the chip and Send share a row */
-    @media (max-width: 30rem) { > span small { display: none; } }
+    /* Narrow: just the count, so the chip and Send share a row */
+    @container composer-bar (max-width: 26rem) { > span small { display: none; } }
 `
 
 const Item = styled.li`
+    container: queue-item / inline-size;
     align-items: flex-start;
     background: ${ ( { $over } ) => $over ? `var(--soft)` : `transparent` };
     border: 1px solid ${ ( { $uncertain } ) => $uncertain ? `var(--warning)` : `var(--line)` };
@@ -93,7 +95,10 @@ const Meta = styled.div`
 
 const Tools = styled.div`
     display: flex;
+    flex-wrap: wrap;
     gap: 0.125rem;
+    /* Narrow: the message gets the row, the tools the next one */
+    @container queue-item (max-width: 22rem) { grid-column: 2 / -1; justify-content: flex-end; }
 
     button { color: var(--muted); }
 `

@@ -27,7 +27,10 @@ const Chip = styled.button`
 
     /* Invisible hit area to ~44px, like Button */
     &::before { content: ''; inset: -0.75rem -0.25rem; position: absolute; }
-    svg { height: 0.75rem; width: 0.75rem; }
+    svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
+    /* Enlarged text in a tablet's sidebar: the thread's title keeps half the row, the menu says the rest */
+    > span { overflow: hidden; text-overflow: ellipsis; }
+    @container thread-list (max-width: 14rem) { max-width: 5rem; }
     &:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }
     &:focus-visible { box-shadow: 0 0 0 3px var(--halo); outline: none; }
 `
@@ -41,6 +44,6 @@ const Chip = styled.button`
 export function SnoozeChip( { row } ) {
     return <Popover button={ { title: `Snoozed until ${ day_time( row.snoozed ) }` } } items={ () => snooze_choices( row ) } label={ `Snoozed until ${ day_time( row.snoozed ) }: change` } trigger={ Chip }>
         <AlarmClock aria-hidden="true" strokeWidth={ 2 } />
-        { until_label( row.snoozed ) }
+        <span>{ until_label( row.snoozed ) }</span>
     </Popover>
 }

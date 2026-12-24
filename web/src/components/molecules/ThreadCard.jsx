@@ -34,12 +34,15 @@ const Wrap = styled.div`
     /* Snoozed: the wake chip sits in the bottom corner beside the repo, clear of the state words and the ⋯ */
     > [data-snooze] { bottom: 0.625rem; position: absolute; right: 0.875rem; }
 
+    /* An owner or Ready to merge can wrap the time off the top line: keep the ⋯ corner free */
+    && > a > div:first-child:has([data-owner], [data-merge-ready]) { padding-right: 2rem; }
+
     /* Touch has no hover: ⋯ always shows, and the top line ends left of it instead of hiding */
     @media (pointer: coarse) {
         > div:last-child { opacity: 1; }
         && time { opacity: 1; }
         /* The top line keeps clear of it, whichever part wrapped */
-        && > a > div:first-child { padding-right: 2rem; }
+        &&:has(> [data-thread-menu]) > a > div:first-child { padding-right: 2rem; }
         && [data-member] > div > :last-child { opacity: 1; }
     }
 `

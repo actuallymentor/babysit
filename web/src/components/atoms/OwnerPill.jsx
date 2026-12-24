@@ -19,6 +19,15 @@ const Owner = styled( Badge )`
     }
 `
 
+const Ready = styled( Badge )`
+    flex-shrink: 1;
+    max-width: 100%;
+    min-width: 0;
+
+    > svg { flex-shrink: 0; }
+    > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+`
+
 /**
  * Whose thread it is, for the admin looking at a colleague's (their own
  * threads carry none). Icon plus name, never color alone.
@@ -32,5 +41,5 @@ export function OwnerPill( { name, ...props } ) {
 
 /** A colleague's clone flagged ready to merge. */
 export function ReadyBadge( props ) {
-    return <Badge $color="var(--success)" data-merge-ready="" { ...props }><GitMerge aria-hidden="true" strokeWidth={ 1.5 } />Ready to merge</Badge>
+    return <Ready $color="var(--success)" data-merge-ready="" { ...props }><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /><span>Ready to merge</span></Ready>
 }

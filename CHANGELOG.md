@@ -11,6 +11,7 @@ The sidebar fits on tablets, and so does the rest of the app on tablets, phones 
 - Web, tablet: a thread's title keeps its room. Search, Artifacts and Close are in ⋯ when the header is narrow, and Resume and Recover in the sidebar show as icons
 - Web: a section's view options open fully inside the sidebar
 - Web, tablet: reply titles keep their width, with length and time below them. A colleague's long name is cut before a thread's title is
+- Web: the open queue, the Settings menu in landscape and the ⋯ menus fit small screens with larger text
 - Web: jumping to new replies moves only the conversation, not the header around it
 - Web: the Board stacks its columns when it is itself too narrow, so larger text or an open sidebar no longer squeezes three columns
 - Web, larger text (up to 150%): Send can always be reached, the sidebar stays under 40% of the window with its tools on their own line, and names keep their space before bars and icons do

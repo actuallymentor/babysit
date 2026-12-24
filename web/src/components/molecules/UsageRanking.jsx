@@ -35,7 +35,7 @@ const Table = styled.table`
     /* Narrower still: the trend goes, then the name gets a line above share and total */
     @container usage-ranking (max-width: 18rem) { .trend { display: none; } }
     @container usage-ranking (max-width: 14rem) {
-        tr { border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 0.5rem 0; }
+        tr { border-bottom: 1px solid var(--line); column-gap: 0.75rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 0.5rem 0; }
         th, td { border: 0; padding: 0; }
         th:first-child, td:first-child { grid-column: 1 / -1; }
         th:nth-child(3), td:last-child, th:last-child { width: auto; }

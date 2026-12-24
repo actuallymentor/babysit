@@ -12,7 +12,7 @@ import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modu
 import { card_weight, line_count, lines_label, plan_view, shows_length, window_size } from '../../modules/cards.js'
 import { duration, thread_message_text, thread_sender } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
-import { use_unseen } from '../../hooks/use_unseen.js'
+import { scroll_within, use_unseen } from '../../hooks/use_unseen.js'
 import { match_ranges, squash } from '../../modules/search.js'
 
 // Moved to modules/flow.js; importers of the timeline keep working
@@ -701,7 +701,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
             hold?.( { seek: true } )
             // The match itself to the middle (a tall code block's middle may be far from it); no match: the card's top
             const pane = nodes[ 0 ]?.closest( `[data-transcript]` )
-            if( !target || !pane ) return nodes[ 0 ]?.scrollIntoView( { behavior: `instant`, block: `start` } )
+            if( !target || !pane ) return scroll_within( nodes[ 0 ], `start`, `instant` )
             const { top, bottom } = target.getBoundingClientRect()
             const view = pane.getBoundingClientRect()
             pane.scrollTop += ( top + bottom ) / 2 - ( view.top + view.bottom ) / 2
@@ -742,7 +742,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
         if( plan_open ) return
         // Opened at the very bottom: let go of the pin and bring the rail into view
         hold?.()
-        requestAnimationFrame( () => document.getElementById( rail_id )?.scrollIntoView( { behavior: `smooth`, block: `nearest` } ) )
+        requestAnimationFrame( () => scroll_within( document.getElementById( rail_id ), `nearest`, `smooth` ) )
     }
     const plan_chip = <>
         <PlanDone aria-controls={ rail_id } aria-expanded={ plan_open } onClick={ open_plan } type="button">
