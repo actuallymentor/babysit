@@ -336,6 +336,24 @@ describe( `dispatcher`, () => {
         expect( op ).toEqual( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, continue: true, options: { mode: `regular`, docker: true, mac: true, ports: [ `3000` ] } } )
     } )
 
+    it( `refuses a restart or account move while files are being attached, unless forced`, async () => {
+        const world = make_world()
+        world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1` } )
+        world.live_state( `b1`, `e1` )
+        const path = join( world.paths.state, `b1.json` )
+        writeFileSync( path, JSON.stringify( { ...JSON.parse( readFileSync( path, `utf8` ) ), attaching: true } ) )
+        const restart = async ( id, fields ) => {
+            world.store.host_request( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, ...fields }, { request_id: ID( id ) } )
+            await world.settle()
+        }
+        await restart( 60, {} )
+        await restart( 61, { kind: `account`, account: `work` } )
+        expect( world.ops ).toEqual( [] )
+        expect( read_receipt( ID( 60 ), { root: world.host_root } ).message ).toContain( `still being attached` )
+        await restart( 62, { force: true } )
+        expect( world.ops.length ).toBe( 1 )
+    } )
+
     it( `turns each lifecycle kind into its operation`, async () => {
         const base_records = workspace => [
             { babysit_id: `b1`, agent: `claude`, original_pwd: workspace, tmux_session: `babysit-b1` },

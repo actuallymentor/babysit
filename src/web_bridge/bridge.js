@@ -38,7 +38,7 @@ import { WEB_HOST_DIR } from '../utils/paths.js'
 import { thread_id_of } from '../threads/identity.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
-import { claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
+import { claim_attachment, copy_attachments, discard_uploads, sweep_expired, with_attachments } from '../threads/attachments.js'
 import { FileError } from '../threads/files.js'
 import { read_prefs } from '../web_host/prefs.js'
 import { FILES_DIR } from '../utils/paths.js'
@@ -293,7 +293,8 @@ export const press_keys = async ( send, target, keys, { settle_ms = 150 } = {} )
 
 const UPLOAD_SWEEP_MS = 60_000
 // Messages waiting behind one whose files are still being copied
-const MAX_HELD_SENDS = 20
+// Two under MAX_RESULTS: a freeze refuses them all, the running copy and itself in one go
+const MAX_HELD_SENDS = 18
 const UNCERTAIN_MESSAGE = `This request may or may not have reached the agent; check the thread`
 const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000
 
@@ -596,6 +597,8 @@ export const create_web_bridge = ( {
         protocol: WEB_BRIDGE_PROTOCOL,
         session_id,
         epoch,
+        // Messages waiting for a file copy live in this process: a restart would lose them
+        attaching: sending_files(),
         name: typeof session.name === `string` && session.name ? sanitize_display_text( session.name ) : null,
         agent: sanitize_display_text( session.agent || `unknown` ),
         activity: current_activity,
@@ -808,9 +811,13 @@ export const create_web_bridge = ( {
             const container_paths = await stage_fn( files )
             return files.map( ( file, index ) => ( { ...file, path: container_paths[ index ] } ) )
         }
-        staging = claim_all()
-            .then( files => staged_sends.push( { request_id, text: with_attachments( request.text, files ) } ) )
+        const current = { request_id, cancelled: false }
+        staging = current
+        claim_all()
+            .then( files => current.cancelled || staged_sends.push( { request_id, text: with_attachments( request.text, files ) } ) )
             .catch( error => {
+                discard_uploads( paths.uploads, request.attachments )
+                if( current.cancelled ) return
                 const refused = error instanceof FileError
                 add_result( request_id, refused ? `rejected` : `failed`, refused ? error.message : `Could not attach files` )
                 // The page stopped polling long ago: a new revision brings it the outcome
@@ -918,10 +925,22 @@ export const create_web_bridge = ( {
         async process_requests( { frozen = false, submit_blocked = false } = {} ) {
 
             // Freezing stops what has not been typed yet, like a message sent while frozen
-            if( frozen && ( staged_sends.length || held_sends.length ) ) {
-                for( const { request_id } of [ ...staged_sends.splice( 0 ), ...held_sends.splice( 0 ) ] ) add_result( request_id, `rejected`, `Session was frozen before this could be sent` )
+            const copying = staging && !staging.cancelled ? [ staging ] : []
+            if( frozen && ( copying.length || staged_sends.length || held_sends.length ) ) {
+                // The copy itself runs on; its message is just never typed
+                copying.forEach( send => {
+                    send.cancelled = true
+                } )
+                for( const { request_id, attachments } of [ ...copying, ...staged_sends.splice( 0 ), ...held_sends.splice( 0 ) ] ) {
+                    discard_uploads( paths.uploads, attachments )
+                    add_result( request_id, `rejected`, `Session was frozen before this could be sent` )
+                }
                 revision += 1
-                write_state()
+                try {
+                    write_state()
+                } catch {
+                    log.debug( `Could not publish the refused messages for ${ session_id }` )
+                }
             }
 
             // Preserve the cursor across bounded scans. Restarting at entry one

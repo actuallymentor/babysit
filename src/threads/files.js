@@ -5,7 +5,7 @@ import { Transform } from 'stream'
 import { pipeline } from 'stream/promises'
 
 import { FILES_DIR } from '../utils/paths.js'
-import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
+import { mutate_json_store, read_json_store, with_store_lock } from '../web_host/json_store.js'
 import { FILE_SHA256 } from '../web_bridge/protocol.js'
 
 /**
@@ -213,13 +213,7 @@ export const sweep_orphans = ( { root = FILES_DIR, now = Date.now() } = {} ) => 
         paths.forEach( path => rmSync( path, { force: true } ) )
         return paths.length
     }
-    // No index to change then, and writing an empty one would list every file as a leftover next time
-    if( !listed() ) return remove( orphans() )
     if( !orphans().length ) return 0
-    let removed = 0
-    // Again under the lock: a send may have listed one meanwhile
-    mutate_index( root, () => {
-        removed = remove( orphans() )
-    } )
-    return removed
+    // Again under the lock: a send may have listed one meanwhile. The index itself is never written here
+    return with_store_lock( index_path( root ), () => remove( orphans() ) )
 }

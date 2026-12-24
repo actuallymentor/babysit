@@ -390,6 +390,7 @@ try {
 
         // The cap holds when more is picked at once than fits
         await input.uploadFile( write_temp( `four.txt`, `4` ), write_temp( `five.txt`, `5` ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `Up to 4 files per message: 1 not added` ) )
         await ready( `four.txt` )
         assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 4 )
         await page.click( `[aria-label="Remove four.txt"]` )

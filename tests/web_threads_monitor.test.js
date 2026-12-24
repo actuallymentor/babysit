@@ -979,6 +979,26 @@ describe( `keys and attachments`, () => {
         expect( results().findLast( result => result.request_id === held.request_id ).status ).toBe( `rejected` )
         await bridge.process_requests()
         expect( calls.text.length ).toBe( 4 )
+
+        // Frozen and unfrozen again before the copy ends: still never typed, uploads of the waiting ones freed
+        const spool = () => readdirSync( join( directory, `requests`, `uploads` ) )
+        const running = await send( { kind: `text`, text: `seventh`, attachments: attach( `d.txt` ) } )
+        await copying( 4 )
+        await send( { kind: `text`, text: `eighth`, attachments: attach( `e.txt` ) } )
+        expect( spool().length ).toBe( 1 )
+        await bridge.process_requests( { frozen: true } )
+        expect( spool() ).toEqual( [] )
+        copies[ 3 ]()
+        await Bun.sleep( 10 )
+        await bridge.process_requests()
+        await bridge.process_requests()
+        expect( calls.text.length ).toBe( 4 )
+        expect( results().findLast( result => result.request_id === running.request_id ).status ).toBe( `rejected` )
+
+        // One bad file: the rest of that message's uploads go too
+        await send( { kind: `text`, text: `ninth`, attachments: [ { id: randomUUID(), name: `gone.txt` }, ...attach( `f.txt` ) ] } )
+        for( let round = 0; round < 100 && spool().length; round++ ) await Bun.sleep( 5 )
+        expect( spool() ).toEqual( [] )
     } )
 
     it( `validates magic bytes per type`, () => {

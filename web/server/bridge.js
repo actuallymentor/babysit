@@ -71,6 +71,11 @@ const IMAGE_SIGNATURES = [
 
 // A request is dropped two minutes after it settled, however long that took; one still copying files is kept until they must be in
 const ATTACHING_MS = 30 * 60_000
+// How long an oversized upload may keep sending before it is cut off
+const OVERFLOW_DRAIN_MS = 30_000
+
+const settle = ( request, status ) => Object.assign( request, { attaching: false, settled_at: Date.now(), status } )
+
 const forgettable = ( { status, attaching, created_at, settled_at = created_at }, now ) => status !== `pending` && now - settled_at > ( attaching ? ATTACHING_MS : 120_000 )
 
 const http_error = ( message, status_code ) => Object.assign( new Error( message ), { status_code } )
@@ -558,7 +563,8 @@ export class BridgeStore {
 
         // A retry after a lost answer: the monitor may have taken its uploads already
         const known = this.pending.get( request_id )
-        if( known?.session_id === session.session_id ) return { request_id, status: known.status }
+        // A timed-out one never reached the monitor, so that one is sent again
+        if( known?.session_id === session.session_id && known.status !== `timed_out` ) return { request_id, status: known.status }
 
         if( attachments !== undefined ) {
             if( !Array.isArray( attachments ) || !attachments.every( is_attachment ) ) throw http_error( `Invalid attachments`, 400 )
@@ -727,7 +733,10 @@ export class BridgeStore {
         this.write_request( filename, payload )
 
         this.pending.set( request_id, {
-            attaching: Boolean( body.attachments?.length ),
+            // A message behind a file copy waits as long as the copy does
+            attaching: Boolean( body.attachments?.length ) || body.kind === `text` && [ ...this.pending.values() ].some( other => other.session_id === session.session_id && other.attaching ),
+            epoch: session.epoch,
+            uploads: ( body.attachments || [] ).map( attachment => attachment.id || attachment ).filter( id => typeof id === `string` ),
             created_at: Date.now(),
             filename,
             request_path: join( this.request_dir, filename ),
@@ -919,23 +928,23 @@ export class BridgeStore {
         if( pending.reduce( ( total, size ) => total + size, reserved ) > maximum_bytes * MAX_ATTACHMENTS ) throw http_error( `Pending uploads are too large. Send or wait a moment.`, 413 )
 
         const id = randomUUID()
-        const { receiving } = this
+        let cut_off = null
         const temporary_path = join( this.uploads_dir, `.tmp-${ id }` )
         let bytes = 0
         let head = Buffer.alloc( 0 )
         const measure = new Transform( { transform( chunk, _, done ) {
             bytes += chunk.length
-            // Read to the end but keep nothing: failing here would cut the connection before the answer.
-            // Its place goes back at once, so a stalled one can't block other uploads
+            // Read on but keep nothing: failing here would cut the connection before the answer.
+            // Not for long, though: the bytes on disk hold a place other uploads need
             if( bytes > maximum_bytes ) {
-                receiving.delete( id )
+                cut_off ||= setTimeout( () => request.destroy(), OVERFLOW_DRAIN_MS )
                 return done()
             }
             if( head.length < 12 ) head = Buffer.concat( [ head, chunk.subarray( 0, 12 ) ] )
             done( null, chunk )
         } } )
 
-        receiving.set( id, reserved )
+        this.receiving.set( id, reserved )
         try {
             mkdirSync( this.uploads_dir, { recursive: true, mode: 0o700 } )
             await pipeline( request, measure, createWriteStream( temporary_path, { flags: `wx`, mode: 0o600 } ) )
@@ -949,7 +958,8 @@ export class BridgeStore {
             if( error.code === `ERR_STREAM_PREMATURE_CLOSE` || error.code === `ECONNRESET` ) throw http_error( `Upload interrupted`, 400 )
             throw error
         } finally {
-            receiving.delete( id )
+            clearTimeout( cut_off )
+            this.receiving.delete( id )
             rmSync( temporary_path, { force: true } )
         }
     }
@@ -1006,6 +1016,22 @@ export class BridgeStore {
         }
     }
 
+    /** Withdraw a request no monitor took, and free its uploads. */
+    time_out( request ) {
+        try {
+            if( basename( request.request_path ) === request.filename ) unlinkSync( request.request_path )
+        } catch ( error ) {
+            // Taken this very moment: its uploads are the monitor's now
+            if( error.code === `ENOENT` ) {
+                request.status = `claimed`
+                return
+            }
+            log.warn( `Could not remove timed-out bridge request:`, error.message )
+        }
+        request.uploads.forEach( id => this.discard_upload( id ) )
+        settle( request, `timed_out` )
+    }
+
     pending_for( state ) {
         // Update only this session's tracked requests here; full request_dir
         // orphan sweeps run on cleanup_timer and ensure_capacity.
@@ -1023,15 +1049,12 @@ export class BridgeStore {
                 request.attaching = attaching
             }
 
+            // The monitor that took it is gone (restarted), and it never said how it went
+            const unfinished = request.status === `claimed` || request.attaching && request.status === `accepted`
+            if( unfinished && !result && request.epoch !== state.epoch ) settle( request, `uncertain` )
+
             if( request.status === `pending` && !existsSync( request.request_path ) ) request.status = `claimed`
-            if( request.status === `pending` && now - request.created_at > this.request_ttl_ms ) {
-                try {
-                    if( basename( request.request_path ) === request.filename ) unlinkSync( request.request_path )
-                } catch ( error ) {
-                    if( error.code !== `ENOENT` ) log.warn( `Could not remove timed-out bridge request:`, error.message )
-                }
-                request.status = `timed_out`
-            }
+            if( request.status === `pending` && now - request.created_at > this.request_ttl_ms ) this.time_out( request )
             if( forgettable( request, now ) ) {
                 this.pending.delete( request_id )
                 return
@@ -1054,14 +1077,7 @@ export class BridgeStore {
         this.pending.forEach( ( request, request_id ) => {
             if( request.status === `pending` && !existsSync( request.request_path ) ) request.status = `claimed`
 
-            if( request.status === `pending` && now - request.created_at > this.request_ttl_ms ) {
-                try {
-                    if( basename( request.request_path ) === request.filename ) unlinkSync( request.request_path )
-                } catch ( error ) {
-                    if( error.code !== `ENOENT` ) log.warn( `Could not remove timed-out bridge request:`, error.message )
-                }
-                request.status = `timed_out`
-            }
+            if( request.status === `pending` && now - request.created_at > this.request_ttl_ms ) this.time_out( request )
 
             if( forgettable( request, now ) ) this.pending.delete( request_id )
         } )

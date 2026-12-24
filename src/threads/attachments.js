@@ -1,4 +1,4 @@
-import { closeSync, constants, lstatSync, openSync, readSync, readdirSync, unlinkSync } from 'fs'
+import { closeSync, constants, lstatSync, openSync, readSync, readdirSync, rmSync, unlinkSync } from 'fs'
 import { open } from 'fs/promises'
 import { dirname, join } from 'path'
 import { Readable } from 'stream'
@@ -148,6 +148,26 @@ export const claim_attachment = async ( uploads, attachment, { limits, root } ) 
         } catch { /* swept meanwhile, or the spool was swapped: the bytes are ours either way */ }
     }
 
+}
+
+/**
+ * Free the uploads of a message that will never be sent, or they fill the
+ * spool until they expire.
+ * @param {string} uploads - Bridge uploads directory
+ * @param {Array<string|Object>} [attachments] - As in claim_attachment
+ */
+export const discard_uploads = ( uploads, attachments = [] ) => {
+    const ids = attachments.map( attachment => attachment.id || attachment )
+    try {
+        const spool = pin_directory( uploads )
+        const names = readdirSync( uploads, { withFileTypes: true } )
+            .filter( entry => entry.isFile() && ids.includes( UPLOAD_FILE.exec( entry.name )?.[ 1 ] ) )
+            .map( entry => entry.name )
+        for( const name of names ) {
+            spool.check()
+            rmSync( join( uploads, name ), { force: true } )
+        }
+    } catch { /* No spool, or not one we trust: the expiry sweep is the fallback */ }
 }
 
 /**

@@ -21,7 +21,7 @@ import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
 import { build_catalog, resolve_preset_path } from './catalog.js'
-import { assert_live_launch, load_exact } from './fence.js'
+import { assert_live_launch, is_attaching, load_exact } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
@@ -413,6 +413,8 @@ export const create_dispatcher = ( {
             const session = load_exact( request.babysit_id, load )
             authorized( session_original_workspace( session ) )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
+            // The monitor's own guard never sees this path. Forcing it is an explicit choice
+            if( !request.force && is_attaching( request.babysit_id, { bridge_dir } ) ) refuse( `Files are still being attached; try again when they are in` )
             // Options picked in the restart sheet; absent keys keep the session's own
             const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `dns` ] ) : {}
             return {

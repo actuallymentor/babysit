@@ -68,6 +68,21 @@ describe( `web threads protocol`, () => {
         expect( shown( [] )[ 0 ].message ).toBe( `Attaching…` )
         expect( shown( [ { request_id, status: `failed`, message: `Could not attach files` } ] )[ 0 ] ).toMatchObject( { status: `failed`, message: `Could not attach files` } )
 
+        // Restarted meanwhile and never heard of again: not delivered, not sending
+        tracked.attaching = true
+        tracked.status = `accepted`
+        expect( store.pending_for( { ...state( [] ), epoch: `next` } )[ 0 ].status ).toBe( `uncertain` )
+
+        // No monitor took it: says so at once, and the same id is really sent again
+        store.pending.delete( request_id )
+        store.send( { session: state( [] ), text: `y`, request_id } )
+        store.pending.get( request_id ).created_at -= 5 * 60_000
+        store.cleanup_pending()
+        expect( store.pending.get( request_id ) ).toMatchObject( { status: `timed_out`, attaching: false } )
+        store.send( { session: state( [] ), text: `y`, request_id } )
+        expect( store.pending.get( request_id ).status ).toBe( `pending` )
+        store.pending.set( request_id, tracked )
+
         // Gone two minutes after it settled
         tracked.settled_at -= 3 * 60_000
         expect( shown( [] ) ).toEqual( [] )

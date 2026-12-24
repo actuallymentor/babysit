@@ -83,15 +83,25 @@ const text = ( response, status_code, body ) => {
     response.end( body )
 }
 
+const BODY_TIMEOUT_MS = 60_000
+
 const request_body = ( request, maximum_bytes=17_408 ) => new Promise( ( resolve_body, reject_body ) => {
     const chunks = []
     let bytes = 0
+
+    // Only file uploads get the server's long request timeout
+    const timer = setTimeout( () => {
+        reject_body( Object.assign( new Error( `Request took too long` ), { status_code: 408 } ) )
+        request.destroy()
+    }, BODY_TIMEOUT_MS )
+    request.on( `close`, () => clearTimeout( timer ) )
 
     request.on( `data`, chunk => {
         bytes += chunk.length
         if( bytes <= maximum_bytes ) chunks.push( chunk )
     } )
     request.on( `end`, () => {
+        clearTimeout( timer )
         if( bytes > maximum_bytes ) return reject_body( Object.assign( new Error( `Request body is too large` ), { status_code: 413 } ) )
 
         try {

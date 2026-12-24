@@ -41,6 +41,21 @@ export const read_live_epoch = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {
 }
 
 /**
+ * Whether a session's monitor holds messages waiting for a file copy.
+ * @param {string} babysit_id - Launch
+ * @param {Object} [options]
+ * @param {string} [options.bridge_dir=WEB_BRIDGE_DIR] - Bridge root
+ * @returns {boolean}
+ */
+export const is_attaching = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
+    try {
+        return JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).state, `${ babysit_id }.json` ), `utf8` ) ).attaching === true
+    } catch {
+        return false
+    }
+}
+
+/**
  * Load the exact launch record (never an alias or a successor).
  * @param {string} babysit_id - Launch
  * @param {Function} [load=load_session] - Record reader seam

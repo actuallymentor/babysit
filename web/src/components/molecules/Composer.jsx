@@ -331,7 +331,16 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     // block everyone's for an hour. Never mid-send: that message still needs them
     const leaving_ref = useRef( null )
     leaving_ref.current = () => !sending && attachments.forEach( drop_upload )
-    useEffect( () => () => leaving_ref.current(), [] )
+    const here_ref = useRef( true )
+    useEffect( () => {
+        here_ref.current = true
+        return () => {
+            // A moment later: StrictMode unmounts and mounts again right away in dev
+            here_ref.current = false
+            const leave = leaving_ref.current
+            setTimeout( () => !here_ref.current && leave() )
+        }
+    }, [] )
 
     const detach = attachment => {
         const { key } = attachment
@@ -362,9 +371,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         picked.filter( file => file.size > max_mb * 1_024 ** 2 ).forEach( file => toast( `${ file.name }: larger than ${ max_mb } MB`, { error: true } ) )
 
         // Every chip takes its place before the first upload starts, so nothing can be added past the cap
-        const jobs = picked
-            .filter( file => file.size <= max_mb * 1_024 ** 2 )
-            .slice( 0, MAX_ATTACHMENTS - attachments.length )
+        const fitting = picked.filter( file => file.size <= max_mb * 1_024 ** 2 )
+        const free = MAX_ATTACHMENTS - attachments.length
+        if( fitting.length > free ) toast( `Up to ${ MAX_ATTACHMENTS } files per message: ${ fitting.length - free } not added`, { error: true } )
+        const jobs = fitting
+            .slice( 0, free )
             .map( file => ( { file, key: new_request_id() } ) )
         jobs.forEach( ( { key } ) => uploads_ref.current.set( key, new AbortController() ) )
         attach( jobs.map( ( { file, key } ) => ( { key, name: file.name, preview: IMAGE_TYPES.includes( file.type || `none` ) ? URL.createObjectURL( file ) : null, id: null } ) ) )
