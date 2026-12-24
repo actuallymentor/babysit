@@ -62,7 +62,7 @@ export function AllUsersToggle() {
     const shown = use_store( state => Boolean( state.me?.admin && state.users.length ) )
     const on = use_store( state => state.all_users )
     if( !shown ) return null
-    return <Chips>
+    return <Chips data-chips="users">
         <Chip aria-pressed={ on } onClick={ () => set_all_users( !on ) } title={ on ? `Showing every user's threads: show only yours` : `Showing only your threads: show every user's` } type="button">
             { on ? <Check aria-hidden="true" strokeWidth={ 2.5 } /> : <Plus aria-hidden="true" strokeWidth={ 2.5 } /> }All users
         </Chip>

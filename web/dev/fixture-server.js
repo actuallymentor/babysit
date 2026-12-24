@@ -42,7 +42,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -53,7 +53,7 @@ const new_projects = new Map()
 
 const HOST_REQUIRED = {
     queue_launch: [ `when`, `launch`, `agents` ],
-    queued_launch: [ `id`, `op` ],
+    queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
     // `repo_key`, or `project` + `root` for a new project (checked in the launch handler)
     launch: [ `agent` ],
@@ -673,7 +673,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `launch_queue` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue` ],
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -724,7 +724,13 @@ const seed_state = ( { no_roots = false } = {} ) => {
             notify: { 'th-wait': `mute` },
             // The host's default (src/web_host/prefs.js DEFAULT_MUTED) plus a nudge of yours
             muted: [ `idle`, `continue` ],
+            files: { max_mb: 100, keep_days: 30, store_gb: 5 },
         },
+        // Stored uploads; the second one's bytes are `stored before` (duplicate check)
+        files: [
+            { sha256: `a`.repeat( 64 ), name: `quarterly-report.pdf`, size: 2_411_724, used_at: iso( now, 30 ) },
+            { sha256: createHash( `sha256` ).update( `stored before` ).digest( `hex` ), name: `notes.txt`, size: 13, used_at: iso( now, 90 ) },
+        ],
         results: [],
         system: {
             hostname: `chonki`,
@@ -818,7 +824,7 @@ const status_doc = ( state, me ) => {
     }
 }
 
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `launch_queue` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files`, `launch_queue` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -1006,7 +1012,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         const threads = state.sessions.map( session => ( { thread_id: session.thread_id, name: session.name, owner: session.owner || `admin`, workspace: session.repo_key, state: `running`, loop: session.modifiers.includes( `loop` ) || session.queue.items.some( item => item.trigger === `repeat` ) } ) )
         const polls = new Map( [ [ `fixture`, { started_at: Infinity, finished_at: Date.now(), pulls: state.pulls, closed: { has: number => !state.pulls.some( pull => pull.number === number ) }, doubts: new Map() } ] ] )
         return state.launch_queue.map( entry => {
-            const { waiting_on, note } = check_when( { ...entry, slug: `fixture`, repo: entry.repo && { workspace: entry.repo.key } }, { threads, entries: state.launch_queue, is_loop: thread => thread.loop, polls, problem: null, now: Date.now() } )
+            const { waiting_on, note } = check_when( { ...entry, slug: `fixture`, repo: entry.repo && { workspace: entry.repo.key } }, { threads, known: { has: () => true }, entries: state.launch_queue, is_loop: thread => thread.loop, polls, problem: null, now: Date.now() } )
             return { ...entry, waiting_on: entry.state === `waiting` ? waiting_on : [], waiting_count: waiting_on.length, note }
         } )
     }
@@ -1205,8 +1211,9 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
         if( body.kind === `prefs` ) {
             // Notes and snoozes merge per thread (null deletes) and sections per id, as the host does
-            const { notes, sections, snooze, ...rest } = body.patch
+            const { notes, sections, snooze, files, ...rest } = body.patch
             Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
+            if( files ) state.prefs.files = { ...state.prefs.files, ...files }
             if( sections ) state.prefs.sections = { ...state.prefs.sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...state.prefs.sections?.[ id ], ...section } ] ) ) }
             if( notes ) {
                 state.prefs.notes = { ...state.prefs.notes, ...notes }
@@ -1432,6 +1439,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/system': () => fixture.state.system,
         '/api/launch-queue': () => ( { entries: judge_queue() } ),
+        '/api/files': () => ( { files: fixture.state.files } ),
         '/api/usage-stats': () => fixture.state.usage_stats,
         '/api/recent-threads': () => fixture.state.recent_threads,
         '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
@@ -1478,12 +1486,18 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             const raw = await read_raw( request )
             const content_type = request.headers[ `content-type` ] || ``
             fixture.requests.push( { method: `POST`, path: pathname, body: { bytes: raw.length, content_type }, at: new Date().toISOString() } )
-            if( !content_type.startsWith( `image/` ) ) throw failure( 415, `Only images can be attached` )
-            if( raw.length > 5 * 1024 ** 2 ) throw failure( 413, `Image exceeds 5 MB` )
-            return json( response, 201, { id: randomUUID(), bytes: raw.length, type: content_type.split( `;` )[ 0 ].trim().replace( `image/`, `` ).replace( `jpeg`, `jpg` ) } )
+            if( raw.length > state.prefs.files.max_mb * 1024 ** 2 ) throw failure( 413, `File is larger than ${ state.prefs.files.max_mb } MB` )
+            return json( response, 201, { id: randomUUID(), bytes: raw.length, type: `application/octet-stream` } )
         }
 
-        const body = parse_json( await read_raw( request ) )
+        // Drained first: a discard has no body
+        const raw_json = await read_raw( request )
+        if( /^\/api\/uploads\/[0-9a-f-]{36}\/discard$/.test( pathname ) ) {
+            fixture.requests.push( { method: `POST`, path: pathname, at: new Date().toISOString() } )
+            return json( response, 200, {} )
+        }
+
+        const body = parse_json( raw_json )
         fixture.requests.push( { method: `POST`, path: pathname, body, at: new Date().toISOString() } )
         const request_id = body.request_id || randomUUID()
         const accepted = () => json( response, 202, { request_id, status: `pending` } )
@@ -1720,7 +1734,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         fixture.verdicts.clear()
         fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
-        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ] } )
+        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system`, `files` ] } )
     }
 
     const set_sse = enabled => {

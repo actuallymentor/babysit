@@ -30,6 +30,23 @@ export const read_json_store = ( path, fallback ) => {
 }
 
 /**
+ * Run something under a JSON store's lock without writing the store.
+ * @param {string} path - Store file
+ * @param {Function} task - () => result
+ * @param {Object} [options]
+ * @param {number} [options.wait_ms=LOCK_WAIT_MS] - Lock contention deadline
+ * @returns {*} What the task returned
+ */
+export const with_store_lock = ( path, task, { wait_ms = LOCK_WAIT_MS } = {} ) => {
+    const release = acquire_session_lock( basename( path ), { directory: join( dirname( path ), `.store` ), namespace: `json-store`, wait_ms } )
+    try {
+        return task()
+    } finally {
+        release()
+    }
+}
+
+/**
  * Mutate a JSON store under its lock. The mutator receives a copy and returns
  * the next document (or mutates and returns nothing). Returning the same
  * revision with no changes is cheap but still rewrites: keep mutators honest.
@@ -45,17 +62,13 @@ export const mutate_json_store = ( path, mutate, { fallback, wait_ms = LOCK_WAIT
     const directory = dirname( path )
     if( !existsSync( directory ) ) mkdirSync( directory, { recursive: true, mode: 0o700 } )
 
-    const release = acquire_session_lock( basename( path ), { directory: join( directory, `.store` ), namespace: `json-store`, wait_ms } )
-
-    try {
+    return with_store_lock( path, () => {
         const current = read_json_store( path, fallback )
         const draft = structuredClone( current )
         const next = mutate( draft ) ?? draft
         next.rev = ( current.rev || 0 ) + 1
         write_atomic_json( path, next )
         return next
-    } finally {
-        release()
-    }
+    }, { wait_ms } )
 
 }

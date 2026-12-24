@@ -8,7 +8,7 @@ import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, public_user, Sess
 import { artifact_prefixed, create_artifact_handler, is_artifact_target } from './artifacts.js'
 import { BridgeStore } from './bridge.js'
 import { make_lock, PASSWORD_LENGTH } from './link_lock.js'
-import { REQUEST_ID, ATTACHMENT_MAX_BYTES } from './protocol.js'
+import { REQUEST_ID } from './protocol.js'
 import { scope } from './scope.js'
 import { StreamHub } from './stream.js'
 import { security_headers } from './headers.js'
@@ -86,15 +86,25 @@ const text = ( response, status_code, body ) => {
     response.end( body )
 }
 
+const BODY_TIMEOUT_MS = 60_000
+
 const request_body = ( request, maximum_bytes=17_408 ) => new Promise( ( resolve_body, reject_body ) => {
     const chunks = []
     let bytes = 0
+
+    // Only file uploads get the server's long request timeout
+    const timer = setTimeout( () => {
+        reject_body( Object.assign( new Error( `Request took too long` ), { status_code: 408 } ) )
+        request.destroy()
+    }, BODY_TIMEOUT_MS )
+    request.on( `close`, () => clearTimeout( timer ) )
 
     request.on( `data`, chunk => {
         bytes += chunk.length
         if( bytes <= maximum_bytes ) chunks.push( chunk )
     } )
     request.on( `end`, () => {
+        clearTimeout( timer )
         if( bytes > maximum_bytes ) return reject_body( Object.assign( new Error( `Request body is too large` ), { status_code: 413 } ) )
 
         try {
@@ -103,22 +113,6 @@ const request_body = ( request, maximum_bytes=17_408 ) => new Promise( ( resolve
             reject_body( Object.assign( new Error( `Request body must be valid JSON` ), { status_code: 400 } ) )
         }
     } )
-    request.on( `error`, reject_body )
-} )
-
-// Raw (image) bodies: capped separately from JSON, and refused up front when declared too big
-const raw_body = ( request, maximum_bytes ) => new Promise( ( resolve_body, reject_body ) => {
-    const too_large = () => Object.assign( new Error( `Request body is too large` ), { status_code: 413 } )
-    if( Number( request.headers[ `content-length` ] ) > maximum_bytes ) return reject_body( too_large() )
-
-    const chunks = []
-    let bytes = 0
-
-    request.on( `data`, chunk => {
-        bytes += chunk.length
-        if( bytes <= maximum_bytes ) chunks.push( chunk )
-    } )
-    request.on( `end`, () => bytes > maximum_bytes ? reject_body( too_large() ) : resolve_body( Buffer.concat( chunks ) ) )
     request.on( `error`, reject_body )
 } )
 
@@ -287,7 +281,7 @@ const serve_static = ( request, response, pathname, config ) => {
     response.end( payload )
 }
 
-const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system`, '/api/usage-stats': `usage_stats`, '/api/recent-threads': `recent_threads`, '/api/launch-queue': `launch_queue` }
+const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system`, '/api/files': `files`, '/api/launch-queue': `launch_queue`, '/api/usage-stats': `usage_stats`, '/api/recent-threads': `recent_threads` }
 const SESSION_ID = `([A-Za-z0-9-]+)`
 
 /**
@@ -370,10 +364,11 @@ const write_route = async ( request, response, pathname, view ) => {
     }
 
     if( pathname === `/api/uploads` ) {
-        // Cap = one image; bodies larger than that never buffer in full
-        const bytes = await raw_body( request, ATTACHMENT_MAX_BYTES )
-        return json( response, 201, view.store_upload( bytes, request.headers[ `content-type` ] || `` ) )
+        return json( response, 201, await view.receive_upload( request ) )
     }
+
+    const discarded = pathname.match( /^\/api\/uploads\/([0-9a-f-]{36})\/discard$/ )
+    if( discarded ) return json( response, 200, view.discard_upload( discarded[ 1 ] ) )
 
     if( pathname === `/api/host` ) {
         const full_body = without_user( await request_body( request ) )
@@ -389,7 +384,8 @@ const write_route = async ( request, response, pathname, view ) => {
     const state = view.session( match[ 1 ] )
     if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
 
-    const body = without_user( await request_body( request ) )
+    // A full-length message plus its file names needs more room than the default
+    const body = without_user( await request_body( request, match[ 2 ] === `messages` ? 22_528 : undefined ) )
     const request_id = client_request_id( body )
 
     if( match[ 2 ] === `messages` ) return json( response, 202, view.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )
@@ -571,6 +567,9 @@ export const create_app = config => {
             return json( response, status_code, { error: status_code === 500 ? `Internal server error` : error.message } )
         }
     } )
+
+    // Node's default (5 min per request) would cut off a big file on a slow connection
+    server.requestTimeout = 30 * 60_000
 
     // Open event streams would hold close() forever: end them first
     const close = server.close.bind( server )

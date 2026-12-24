@@ -31,7 +31,7 @@ import { stored_launch_options } from './stored_launch.js'
 import { drop_snooze } from './prefs.js'
 import { prefs_path_for } from '../users/files.js'
 import { owner_of } from '../users/store.js'
-import { assert_live_launch, load_exact, with_fenced_launch } from './fence.js'
+import { assert_live_launch, is_attaching, load_exact, with_fenced_launch } from './fence.js'
 
 /**
  * `babysit __web-op <json>`: one lifecycle operation, run by the dispatcher as
@@ -314,7 +314,11 @@ export const run_web_op = async ( op, {
             choose: () => op.options ? { modes: restart_options_modes( session, op.options ) } : undefined,
             ask: async () => false,
             // The fence is re-checked under the lock right before the close
-            close: fenced_close,
+            close: () => {
+                // And a message may have come in since the dispatcher looked
+                if( !op.force && is_attaching( op.babysit_id, { bridge_dir } ) ) throw new Error( `Files are still being attached; try again when they are in` )
+                return fenced_close()
+            },
             print: line => lines.push( line ),
         } )
         return { message: lines.at( -1 ) || `Restarted`, ref: { babysit_id: op.babysit_id } }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Plus, Users } from 'lucide-react'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Chip } from '../atoms/Chip.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
@@ -12,8 +12,24 @@ import { set_all_users, set_ui, use_store } from '../../modules/store.js'
 import { board_items, column_of, needs_count, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
+// The board answers to its own width: the sidebar and enlarged text both take from it
+const Fit = styled.div`
+    container: board / inline-size;
+    height: 100%;
+    min-height: 0;
+    /* Scrolls itself: some engines cannot scroll to what overflows a container from outside it */
+    overflow-y: auto;
+    position: relative;
+`
+
+// Phones, and boards too narrow for three columns: they stack and the page scrolls
+const stacked = rules => css`
+    @media (max-width: 47.99rem) { ${ rules } }
+    @container board (max-width: 46rem) { ${ rules } }
+`
+
 // Wide: one viewport tall, header then the columns, each column scrolls on its
-// own so moving cards never resize the board. Below 64rem: a normal scrolling page.
+// own so moving cards never resize the board. Stacked: a normal scrolling page.
 const Page = styled.div`
     display: grid;
     gap: 1.25rem;
@@ -25,7 +41,7 @@ const Page = styled.div`
     padding: 1rem;
     width: 100%;
 
-    @media (max-width: 64rem) { align-content: start; grid-template-rows: none; height: auto; }
+    ${ stacked( `align-content: start; grid-template-rows: none; height: auto;` ) }
 
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
@@ -33,7 +49,7 @@ const Page = styled.div`
     > header > .actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 `
 
-// Three full-height columns; below 64rem they stack, content-sized, and the page scrolls
+// Three full-height columns, or stacked and content-sized
 const Columns = styled.div`
     display: grid;
     gap: 1rem;
@@ -41,7 +57,7 @@ const Columns = styled.div`
     min-height: 0;
 
     /* Stacked: as tall as its cards (min-height 0 would squash them on a short landscape phone) */
-    @media (max-width: 64rem) { grid-template-columns: minmax(0, 1fr); min-height: auto; }
+    ${ stacked( `grid-template-columns: minmax(0, 1fr); min-height: auto;` ) }
 `
 
 const Column = styled.section`
@@ -56,7 +72,7 @@ const Column = styled.section`
     overflow-y: auto;
     padding: 0 0.75rem 0.75rem;
 
-    @media (max-width: 64rem) { min-height: auto; overflow-y: visible; }
+    ${ stacked( `min-height: auto; overflow-y: visible;` ) }
 
     /* Idle as a drop target while a card is dragged: dashed, solid once the card is over it */
     outline: 2px dashed transparent;
@@ -236,7 +252,7 @@ export function BoardPage() {
     const all_users = use_store( state => state.all_users )
     const live = `${ model.rows.length } live${ loops ? ` · ${ loops } ${ loops === 1 ? `loop` : `loops` } running` : `` }`
 
-    return <Page>
+    return <Fit><Page>
         <header>
             <div>
                 <h1>Board</h1>
@@ -251,5 +267,5 @@ export function BoardPage() {
         </header>
 
         <BoardColumns />
-    </Page>
+    </Page></Fit>
 }

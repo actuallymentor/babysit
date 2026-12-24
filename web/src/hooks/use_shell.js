@@ -55,7 +55,7 @@ export const use_shortcuts = () => {
                 if( event.key === `Escape` ) event.target.blur()
                 return
             }
-            if( document.querySelector( `dialog[open]` ) ) return
+            if( document.querySelector( `dialog[open], form[data-mode="full"]` ) ) return
 
             const { ui } = get_state()
             const model = select_model( get_state() )

@@ -65,7 +65,7 @@ const Bone = styled.div`
 `
 
 const Skeleton = () => <div aria-label="Loading usage" role="status" style={ { display: `grid`, gap: `1rem` } }>
-    <Bone style={ { height: `3rem`, width: `16rem` } } />
+    <Bone style={ { height: `3rem`, width: `min(16rem, 100%)` } } />
     { [ `22rem`, `16rem`, `20rem` ].map( height => <Bone key={ height } style={ { height } } /> ) }
 </div>
 

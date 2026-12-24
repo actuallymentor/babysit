@@ -16,7 +16,7 @@ const publisher_with = ( files, extra ) => {
     const bridge_dir = join( dir, `bridge` )
     initialize_web_bridge( { directory: bridge_dir } )
     return create_publisher( {
-        bridge_dir, threads_root: join( dir, `threads` ), asks_root: join( dir, `asks` ), artifacts_root: join( dir, `artifacts` ), prefs_path: join( dir, `prefs.json` ),
+        bridge_dir, threads_root: join( dir, `threads` ), asks_root: join( dir, `asks` ), artifacts_root: join( dir, `artifacts` ), files_root: join( dir, `files` ), prefs_path: join( dir, `prefs.json` ),
         archive_root: () => null, publish: ( name, body ) => files[ name ] = body, publish_thread_fn: () => {}, ...extra,
     } )
 }

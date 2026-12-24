@@ -6,7 +6,7 @@ import { get_agent, has_accounts } from '../agents/index.js'
 import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/store.js'
 import { answers_pointer, mutate_artifact_index, read_artifact_index, remove_answers, remove_tree, write_answers } from '../artifacts/store.js'
 import { create_sharing, date_text } from '../artifacts/share.js'
-import { acquire_session_lock, lock_owner_is_stale } from '../sessions/lock.js'
+import { acquire_session_lock, lock_owner_is_stale, session_lock_held } from '../sessions/lock.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, session_runtime, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
@@ -21,13 +21,13 @@ import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
 import { build_catalog, resolve_preset_path } from './catalog.js'
-import { assert_live_launch, load_exact, read_live_epoch, read_live_state } from './fence.js'
+import { assert_live_launch, is_attaching, load_exact, read_live_epoch, read_live_state } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
 import { claim_launch, queue_launch, read_launch_queue, remove_launch, settle_launch } from './launch_queue.js'
 import { check_when, leaf_of, thread_state } from './launch_when.js'
-import { github_slug, is_pull_closed, open_pulls } from './pulls.js'
+import { closed_pulls, github_slug, open_pulls } from './pulls.js'
 import { merge_branch_into_source, user_namespace } from './merge_branch.js'
 import { list_claude_accounts } from '../cli/claude_accounts.js'
 import { add_login, save_user_profile, set_user_disabled } from './users.js'
@@ -74,6 +74,8 @@ const WAKE_SCAN_MS = 30_000
 // Queued launches: how often what they wait for is looked at (their own changes look at once)
 const LAUNCH_SCAN_MS = 5_000
 const PULLS_POLL_MS = 60_000
+// A GitHub answer this fresh may start a launch; an older one is asked again first
+const PULLS_START_MS = 15_000
 // A claimed launch nobody watches (its dispatcher restarted) may still be coming up this long
 const START_GRACE_MS = 5 * 60_000
 const MAX_WAITING_SHOWN = 20
@@ -164,7 +166,8 @@ export const create_dispatcher = ( {
     publish_launch_queue = () => {},
     slug_of = github_slug,
     list_pulls = open_pulls,
-    pull_closed = is_pull_closed,
+    confirm_closed = closed_pulls,
+    launch_locked = babysit_id => session_lock_held( `launch:${ babysit_id }` ),
 } = {} ) => {
 
     const ops_dir = join( host_root, `ops` )
@@ -214,6 +217,17 @@ export const create_dispatcher = ( {
         const marked = thread_launches( thread_id, sessions() ).filter( launch => launch.archived_at )
         marked.forEach( launch => update( launch.babysit_id, { archived_at: null } ) )
         return was || marked.length > 0
+    }
+
+    // The first words of a launch that never came up, when its next try has none
+    const drop_first = babysit_id => {
+        const is_first = item => item.id === `launch-${ babysit_id }` && item.state === `pending`
+        if( !( read_queue( babysit_id, { root: threads_root } ).items || [] ).some( is_first ) ) return
+        mutate_queue( babysit_id, queue => {
+            queue.items = queue.items.filter( item => !is_first( item ) )
+            return queue
+        }, { root: threads_root } )
+        update_thread_meta( babysit_id, { first_message: null }, { root: threads_root } )
     }
 
     // The person's first words for a woken thread go out before anything else queued.
@@ -520,6 +534,8 @@ export const create_dispatcher = ( {
     const polls = new Map()
     const jobs = new Set()
     let launches_scanned_at = -Infinity
+    // Claims a dispatcher before this one left open; null until first asked
+    let left_behind = null
     const scan_launches_soon = () => launches_scanned_at = -Infinity
 
     const queued_entry = id => read_launch_queue( queue_store ).find( entry => entry.id === id ) || null
@@ -541,12 +557,7 @@ export const create_dispatcher = ( {
                 const picked = read_launch_queue( queue_store )
                     .filter( entry => entry.state === `waiting` && entry.slug === slug && entry.when.numbers && !entry.when.numbers.some( number => open.has( number ) ) )
                     .flatMap( entry => entry.when.numbers )
-                const closed = new Set()
-                const doubts = new Map()
-                await Promise.all( [ ...new Set( picked ) ].map( number => pull_closed( slug, number ).then(
-                    is_closed => is_closed && closed.add( number ),
-                    error => doubts.set( number, first_line( error ) )
-                ) ) )
+                const { closed, doubts } = await confirm_closed( slug, [ ...new Set( picked ) ] )
                 polls.set( slug, { started_at, finished_at: now(), pulls, closed, doubts } )
             },
             // The last list stays to show what it was waiting for; `error` keeps it from proving anything
@@ -565,8 +576,13 @@ export const create_dispatcher = ( {
         return repo || refuse( `A new project has no pull requests yet` )
     }
 
-    // The same grant, for as long as the launch waits: taken back, nothing is asked or shown
-    const may_see_pulls = entry => is_admin( entry.owner ) || find_user( entry.owner, users_store )?.grants.env === true
+    // The same grants, for as long as the launch waits: taken back, nothing is asked or shown
+    const may_see_pulls = async entry => {
+        if( is_admin( entry.owner ) ) return true
+        const user = find_user( entry.owner, users_store )
+        if( !user || user.disabled || user.grants.env !== true ) return false
+        return refuse_powers( user, {}, entry.repo.path ).then( () => true, () => false )
+    }
 
     /**
      * Queue a launch (or edit a queued one): checked now as it will be when it starts.
@@ -589,7 +605,7 @@ export const create_dispatcher = ( {
         if( launch.project ) {
             if( !roots().includes( launch.root ) ) refuse( `That folder is not a launch root; refresh the folder list` )
             // A failed start may have made it already; whether it is really its own is checked when it starts
-            const maybe_made = was && ( was.launched.length || was.state === `failed` ) && was.launch.project === launch.project && was.launch.root === launch.root
+            const maybe_made = was && was.launch.project === launch.project && was.launch.root === launch.root
             if( existsSync( join( launch.root, launch.project ) ) && !maybe_made ) refuse( `${ launch.project } already exists in ${ launch.root }` )
             if( when.kind === `all_closed` && when.scope === `repo` ) refuse( `A new project has no threads to wait for` )
         } else {
@@ -601,12 +617,13 @@ export const create_dispatcher = ( {
         const mine = record => Boolean( record ) && ( !runner || owner_of( record ) === runner.id )
         for( const id of when.thread_ids || [] ) if( !mine( thread_owner( id ) ) ) refuse( `Unknown thread` )
         for( const id of when.entry_ids || [] ) if( !mine( queued_entry( id ) ) ) refuse( `A queued thread you picked is gone; it may have started already` )
+        const repo_workspace = repo && ( real_or_null( repo.path ) || refuse( `${ repo.path } is gone` ) )
         const slug = when.kind === `pulls` ? await slug_of( refuse_github( runner, repo ).path ) : null
 
         const entry = queue_launch( {
             owner, when, launch, agents, slug,
-            repo: repo && { key: repo.key, name: repo.name, path: repo.path, workspace: real_or_null( repo.path ) },
-        }, { replaces, rev, ...queue_store, now } )
+            repo: repo && { key: repo.key, name: repo.name, path: repo.path, workspace: repo_workspace },
+        }, { replaces, rev, asked_by: request.request_id, ...queue_store, now } )
         scan_launches_soon()
         return { message: was ? `Queue updated` : `Queued`, ref: { queued_id: entry.id } }
 
@@ -624,12 +641,16 @@ export const create_dispatcher = ( {
         }
 
         // Operations under way: watched ones, and claims a dispatcher that restarted left behind
-        const receipts = [ ...recent_receipts( { limit: Infinity, since: now() - START_GRACE_MS, root: host_root } ), ...[ ...running.keys() ].map( id => read_receipt( id, { root: host_root } ) ) ]
+        // (only a restart leaves any, so they are looked up once)
+        left_behind ||= recent_receipts( { limit: Infinity, root: host_root } ).filter( receipt => receipt.state === `claimed` ).map( receipt => receipt.request_id )
+        const receipts = [ ...new Set( [ ...left_behind, ...running.keys() ] ) ].map( id => read_receipt( id, { root: host_root } ) )
         const starting = new Map()
         for( const receipt of receipts ) {
             if( receipt?.state !== `claimed` || !STARTING_KINDS.includes( receipt.kind ) ) continue
-            if( !running.has( receipt.request_id ) && now() - Date.parse( receipt.claimed_at ) > START_GRACE_MS ) continue
             const { thread_id, babysit_id } = receipt.ref || {}
+            // Copying a big clone takes as long as it takes: its launch lock says it is still at it
+            const under_way = running.has( receipt.request_id ) || now() - Date.parse( receipt.claimed_at ) <= START_GRACE_MS || babysit_id && launch_locked( babysit_id )
+            if( !under_way ) continue
             const record = load_record( babysit_id )
             const id = thread_id || record && thread_id_of( record, load_record ) || babysit_id || receipt.request_id
             starting.set( id, receipt )
@@ -641,7 +662,8 @@ export const create_dispatcher = ( {
             return real.get( path ) || null
         }
 
-        return [ ...new Set( [ ...threads.keys(), ...starting.keys() ] ) ].flatMap( thread_id => {
+        const known = new Set( [ ...threads.keys(), ...starting.keys() ] )
+        const open = [ ...known ].flatMap( thread_id => {
             const launches = threads.get( thread_id ) || []
             const receipt = starting.get( thread_id )
             const state = thread_state( launches, { live, starting: Boolean( receipt ), load: load_record } )
@@ -655,13 +677,17 @@ export const create_dispatcher = ( {
                 modifiers: latest?.modifiers || [],
             } ]
         } )
+        return { threads: open, known }
 
     }
 
     // The web's own idea of a loop: --loop, an idle rule (the monitor says), or a repeat in its queue
-    const is_loop = thread => thread.modifiers.includes( `loop` )
-        || read_live_state( thread.babysit_id, { bridge_dir } )?.loop === true
-        || ( read_queue( thread.thread_id, { root: threads_root } ).items || [] ).some( item => item.trigger === `repeat` )
+    const is_loop = thread => {
+        // Its monitor knows best: --loop can be switched off since
+        const live = read_live_state( thread.babysit_id, { bridge_dir } )?.loop
+        if( typeof live === `boolean` ) return live
+        return thread.modifiers.includes( `loop` ) || ( read_queue( thread.thread_id, { root: threads_root } ).items || [] ).some( item => item.trigger === `repeat` )
+    }
 
     /**
      * How one agent of a claimed entry stands. The receipt is the truth; without
@@ -685,7 +711,7 @@ export const create_dispatcher = ( {
         // No receipt, or no child yet: the ids are stored, so running it now cannot run it twice
         if( !receipt || !existsSync( op_paths( request_id ).log_path ) ) return `run`
 
-        const booting = record?.status === `preparing` && !lock_owner_is_stale( record.launch_owner )
+        const booting = record?.status === `preparing` && !lock_owner_is_stale( record.launch_owner ) || launch_locked( babysit_id )
         if( booting || !record && now() - Date.parse( receipt.claimed_at ) < START_GRACE_MS ) return `wait`
         const message = `Could not confirm it started`
         finish_receipt( request_id, { status: `failed`, message }, receipt_options )
@@ -715,13 +741,13 @@ export const create_dispatcher = ( {
 
     // An agent keeps its launch id until a launch under it is known to have failed: one that
     // turns out to have come up late is then found again, never started twice
-    const fresh_ids = ( { babysit_id } ) => {
+    const fresh_ids = live => ( { babysit_id } ) => {
         const record = babysit_id && load_exact( babysit_id, load )
-        const failed = record && ( record.status === `failed` || record.status === `preparing` && lock_owner_is_stale( record.launch_owner ) )
+        const failed = record && ( record.status === `failed` || record.status === `preparing` && lock_owner_is_stale( record.launch_owner ) ) && !live.has( record.tmux_session )
         return { babysit_id: babysit_id && !failed ? babysit_id : generate_id(), request_id: randomUUID() }
     }
 
-    const start_queued = async ( id, options = {} ) => advance_launch( claim_launch( id, { identify: fresh_ids, ...options, ...queue_store } ) )
+    const start_queued = async ( id, options = {} ) => advance_launch( claim_launch( id, { identify: fresh_ids( await live_tmux() ), ...options, ...queue_store } ) )
 
     // Slots for all of its agents, so a group comes up together
     const has_room = entry => running.size + entry.agents.length <= MAX_CHILDREN
@@ -732,9 +758,11 @@ export const create_dispatcher = ( {
         if( !user ) return null
         // Its other launches on their way up may have no record yet: they take their slots too
         const starting = read_launch_queue( queue_store ).filter( other => other.state === `launching` && other.owner === entry.owner )
-        const running_now = await count_running_launches( user.id, { sessions, live_tmux } ) + starting.reduce( ( total, { agents } ) => total + agents.length, 0 )
+        const running_now = await count_running_launches( user.id, { sessions, live_tmux } ) + starting.flatMap( ( { agents } ) => agents ).filter( agent => !load_exact( agent.babysit_id, load ) ).length
         return running_now + entry.agents.length > user.grants.session_cap ? `Waiting for one of your ${ user.grants.session_cap } running sessions to close` : null
     }
+
+    const has_come_up = agent => Boolean( agent.unconfirmed ) && load_exact( agent.babysit_id, load )?.status === `active`
 
     /** One look at the queue: settle, start what is due, publish what the rest waits for. */
     const run_launch_queue = async () => {
@@ -742,14 +770,25 @@ export const create_dispatcher = ( {
         if( now() - launches_scanned_at < LAUNCH_SCAN_MS ) return
         launches_scanned_at = now()
 
-        for( const entry of read_launch_queue( queue_store ) ) if( entry.state === `launching` ) await advance_launch( entry )
+        for( const entry of read_launch_queue( queue_store ) ) {
+            if( entry.state === `launching` ) await advance_launch( entry )
+            // "Could not confirm it started", and then it did: it is a thread after all
+            else if( entry.state === `failed` && entry.agents.some( has_come_up ) ) settle_launch(
+                entry.id, entry.agents.map( agent => has_come_up( agent ) ? { thread_id: agent.babysit_id } : { error: entry.error, unconfirmed: agent.unconfirmed } ), queue_store
+            )
+        }
         const queued = read_launch_queue( queue_store )
         if( !queued.length ) return publish_launch_queue( { entries: [] } )
 
         // Pull requests are asked for first, so an answer is on its way
+        const unseen = new Set()
         for( const entry of queued ) {
             const { state, when, slug, updated_at } = entry
-            if( state !== `waiting` || when.kind !== `pulls` || !may_see_pulls( entry ) ) continue
+            if( state !== `waiting` || when.kind !== `pulls` ) continue
+            if( !await may_see_pulls( entry ) ) {
+                unseen.add( entry.id )
+                continue
+            }
             const poll = polls.get( slug )
             if( !poll || !poll.busy && ( now() - poll.started_at >= PULLS_POLL_MS || poll.started_at < Date.parse( updated_at ) ) ) poll_pulls( slug )
         }
@@ -758,27 +797,51 @@ export const create_dispatcher = ( {
         let facts
         try {
             const { records, live, problem } = await thread_facts()
-            facts = { threads: open_threads( records, live ), problem }
+            facts = { ...open_threads( records, live ), problem }
         } catch ( error ) {
-            facts = { threads: [], problem: `Threads could not be checked: ${ first_line( error ) }` }
+            facts = { threads: [], known: new Set(), problem: `Threads could not be checked: ${ first_line( error ) }` }
         }
-        const judge = entry => entry.when.kind === `pulls` && !may_see_pulls( entry )
-            ? { ready: false, waiting_on: [], note: `Pull requests need the host environment grant` }
-            : check_when( entry, { ...facts, entries: read_launch_queue( queue_store ), is_loop, polls, now: now() } )
+        const loops = new Map()
+        const is_loop_now = thread => {
+            if( !loops.has( thread.thread_id ) ) loops.set( thread.thread_id, is_loop( thread ) )
+            return loops.get( thread.thread_id )
+        }
+        const judge = entry => unseen.has( entry.id )
+            ? { ready: false, waiting_on: [], note: `Pull requests need the host environment grant and access to the repo` }
+            : check_when( entry, { ...facts, entries: read_launch_queue( queue_store ), is_loop: is_loop_now, polls, now: now() } )
 
         // "No more threads" goes last and oldest first: every launch started before it counts,
         // so a line of these runs one at a time
         const waiting = queued.filter( entry => entry.state === `waiting` )
         const in_turn = [ ...waiting.filter( entry => entry.when.kind !== `all_closed` ), ...waiting.filter( entry => entry.when.kind === `all_closed` ) ]
         const verdicts = new Map()
+        // Whose turn it is, when it has no room yet: the ones behind it in that line stay behind
+        const next_up = new Set()
         for( const entry of in_turn ) {
             const verdict = judge( entry )
             verdicts.set( entry.id, verdict )
             if( !verdict.ready ) continue
+            const in_line = entry.when.kind === `all_closed`
+            if( in_line && next_up.has( entry.owner ) ) {
+                verdict.note = `Waiting for the one queued before it`
+                continue
+            }
             verdict.note = await cap_note( entry ) || ( has_room( entry ) ? null : `Waiting for other launches to finish starting` )
+            // It may have waited for room since GitHub answered: ask once more, right before it starts
+            if( !verdict.note && entry.when.kind === `pulls` && now() - polls.get( entry.slug ).finished_at > PULLS_START_MS ) {
+                verdict.note = `Checking GitHub`
+                poll_pulls( entry.slug )
+            }
             // The repo may point elsewhere since: then the answer was about another one
-            if( !verdict.note && entry.slug && await slug_of( entry.repo.path ).catch( () => null ) !== entry.slug ) verdict.note = `The repo's origin is no longer ${ entry.slug }; edit it to wait for the new one`
-            if( verdict.note ) continue
+            if( !verdict.note && entry.when.kind === `pulls` ) {
+                const slug = await slug_of( entry.repo.path ).catch( () => null )
+                if( !slug ) verdict.note = `The repo's origin could not be read`
+                else if( slug !== entry.slug ) verdict.note = `The repo's origin is no longer ${ entry.slug }; edit it to wait for the new one`
+            }
+            if( verdict.note ) {
+                if( in_line ) next_up.add( entry.owner )
+                continue
+            }
             try {
                 await start_queued( entry.id, { rev: entry.rev } )
             } catch ( error ) {
@@ -823,7 +886,7 @@ export const create_dispatcher = ( {
         case `launch`: {
             // Before new_project(): a refused colleague must not leave a folder behind
             refuse_place( user, request )
-            const repo = request.project ? new_project( { ...request, group: request.group || queued_id } ) : find_repo( request.repo_key )
+            const repo = request.project ? new_project( { ...request, group: queued_id || request.group } ) : find_repo( request.repo_key )
             const { workspace, config_path } = await check_launch( user, request, repo, { count: true } )
 
             // The new thread's id is its first launch id: chosen here, so the
@@ -831,6 +894,8 @@ export const create_dispatcher = ( {
             const babysit_id = claimed_id || generate_id()
             // Its item id follows the launch: a queued launch picked up again queues the words once
             if( request.message ) queue_first( babysit_id, request.message, `launch-${ babysit_id }` )
+            // Edited to say nothing: an earlier try may have left its words behind
+            else if( claimed_id ) drop_first( babysit_id )
 
             // An unnamed thread is titled from exactly this text, never from the transcript
             // (which can surface Babysit's own launch prompt as the "first" user turn).
@@ -925,6 +990,8 @@ export const create_dispatcher = ( {
             authorized( session_original_workspace( session ) )
             refuse_account( user, request.account )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
+            // The monitor's own guard never sees this path. Forcing it is an explicit choice
+            if( !request.force && is_attaching( request.babysit_id, { bridge_dir } ) ) refuse( `Files are still being attached; try again when they are in` )
             // Options picked in the restart sheet; absent keys keep the session's own
             const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `dns` ] ) : {}
             return {
@@ -1004,6 +1071,8 @@ export const create_dispatcher = ( {
 
         // Each person's own prefs: the admin's legacy file, a colleague's under ~/.babysit/users/<id>
         case `prefs`:
+            // One store for everybody: its limits are the admin's
+            if( request.patch.files && !is_admin( request.user ) ) refuse( `Only the admin can change file limits` )
             patch_prefs( request.patch, { path: prefs_of( request.user ) } )
             return { message: `Saved` }
 
@@ -1108,9 +1177,15 @@ export const create_dispatcher = ( {
         case `queued_launch`: {
             const entry = queued_entry( request.id ) || refuse( `That queued thread is gone; it may have started already` )
             if( request.op === `run` && !has_room( entry ) ) refuse( `Too many operations are running; try again shortly` )
-            if( request.op === `run` ) await start_queued( entry.id, { from: [ `waiting`, `failed` ] } )
-            else remove_launch( entry.id, queue_store )
+            const { rev } = request
             scan_launches_soon()
+            if( request.op === `run` ) {
+                const full = await cap_note( entry )
+                if( full ) refuse( full )
+                await start_queued( entry.id, { from: [ `waiting`, `failed` ], rev } )
+                const now_failed = queued_entry( entry.id )
+                if( now_failed?.state === `failed` ) refuse( now_failed.error )
+            } else remove_launch( entry.id, { rev, ...queue_store } )
             return { message: request.op === `run` ? `Starting…` : `Removed from the queue`, ref: { queued_id: entry.id } }
         }
 
@@ -1288,7 +1363,12 @@ export const create_dispatcher = ( {
                     await process_claim( claim )
                 } else if( receipt.state === `claimed` && !running.has( claim.request_id ) ) {
                     const { result, log_path } = op_paths( claim.request_id )
-                    if( !LIFECYCLE.includes( receipt.kind ) ) {
+                    // Queued, and only the answer was lost: say so, or it would be queued twice
+                    const queued = receipt.kind === `queue_launch` && read_launch_queue( queue_store ).find( entry => entry.asked_by === claim.request_id )
+                    if( queued ) {
+                        finish_receipt( claim.request_id, { status: `done`, message: `Queued`, ref: { queued_id: queued.id } }, receipt_options )
+                        results_dirty = true
+                    } else if( !LIFECYCLE.includes( receipt.kind ) ) {
                         finish_receipt( claim.request_id, { status: `failed`, message: INTERRUPTED_MESSAGE }, receipt_options )
                         results_dirty = true
                     } else if( !existsSync( result ) && !existsSync( log_path ) ) {

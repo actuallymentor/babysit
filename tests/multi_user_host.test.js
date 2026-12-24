@@ -297,7 +297,7 @@ describe( `per-user prefs`, () => {
         const publisher = create_publisher( {
             bridge_dir: world.bridge, prefs_path: world.prefs_path, users_root: world.users_root,
             users: () => read_users( { path: world.users_file } ),
-            asks_root: world.asks_root, threads_root: world.threads_root, artifacts_root: world.artifacts_root,
+            asks_root: world.asks_root, threads_root: world.threads_root, artifacts_root: world.artifacts_root, files_root: join( world.base, `files` ),
             publish: ( name, body ) => files[ name ] = body,
             publish_thread_fn: () => {},
         } )
@@ -305,6 +305,26 @@ describe( `per-user prefs`, () => {
         expect( files.prefs.pins ).toEqual( [ `admin-pin` ] )
         expect( files[ `prefs-${ ADA }` ].pins ).toEqual( [ `ada-pin` ] )
         expect( files[ `prefs-${ BEN }` ].pins ).toEqual( [] )
+    } )
+
+    it( `file limits are the admin's: a colleague can't change them, and gets the admin's published`, async () => {
+        const world = make_world()
+        world.send( { kind: `prefs`, patch: { files: { max_mb: 20 } } }, 1 )
+        world.send( { kind: `prefs`, patch: { files: { max_mb: 900 } }, user: ADA }, 2 )
+        await world.settle()
+        expect( world.receipt( 1 ).state ).toBe( `done` )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `failed`, message: `Only the admin can change file limits` } )
+
+        const files = {}
+        await create_publisher( {
+            bridge_dir: world.bridge, prefs_path: world.prefs_path, users_root: world.users_root,
+            users: () => read_users( { path: world.users_file } ),
+            asks_root: world.asks_root, threads_root: world.threads_root, artifacts_root: world.artifacts_root, files_root: join( world.base, `files` ),
+            publish: ( name, body ) => files[ name ] = body,
+            publish_thread_fn: () => {},
+        } ).publish_all()
+        expect( files[ `prefs-${ ADA }` ].files ).toEqual( files.prefs.files )
+        expect( files.prefs.files.max_mb ).toBe( 20 )
     } )
 
     it( `publishes colleague prefs under kind prefs with the user id`, () => {

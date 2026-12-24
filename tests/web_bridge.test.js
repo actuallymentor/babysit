@@ -458,7 +458,7 @@ describe( `per-session web bridge`, () => {
         expect( sent ).toHaveLength( 1 )
         expect( claimed_before_typing ).toBe( `claimed` )
         const results = read_state( directory, bridge ).results.filter( entry => entry.request_id === make_request().request_id )
-        expect( results.map( entry => [ entry.status, entry.message ] ) ).toEqual( Array( 3 ).fill( [ `accepted`, `Message sent` ] ) )
+        expect( results.map( entry => [ entry.status, entry.message ] ) ).toEqual( [ [ `accepted`, `Message sent` ] ] )
 
         const press = make_request( { kind: `keys`, keys: [ `esc` ], request_id: `523e4567-e89b-12d3-a456-426614174000` } )
         delete press.text
@@ -633,7 +633,8 @@ describe( `per-session web bridge`, () => {
         const state = JSON.parse( readFileSync( state_path, `utf8` ) )
 
         expect( Object.keys( state ).sort() ).toEqual( [
-            `actions`, `activity`, `agent`, `attachment`, `container`, `directory`, `epoch`, `last_message`, `workspace`, `workspace_kind`,
+            `actions`, `activity`, `agent`, `attaching`,
+            `attachment`, `container`, `directory`, `epoch`, `last_message`, `workspace`, `workspace_kind`,
             `modifiers`, `name`, `protocol`, `raw_screen`, `results`, `revision`, `session_id`, `updated_at`,
             `last_opened`, `unread`, `parked`, `status`, `title`, `capabilities`, `thread_id`, `babysit_id`,
             `repo_key`, `model`, `effort`, `account`, `started_at`, `forked_from`, `preview`, `last_activity_at`, `launch`,

@@ -15,6 +15,10 @@ export const MAX_REQUEST_BYTES = 17 * 1_024
 // Control and text-direction characters the host refuses in a message
 export const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
+// Uploaded file limits until the host publishes its own (protocol FILE_LIMITS fallbacks)
+const DEFAULT_FILE_LIMITS = { max_mb: 100, keep_days: 30, store_gb: 5 }
+const FILE_SHA256 = /^[0-9a-f]{64}$/
+
 // ── Small helpers ───────────────────────────────────────────────────
 
 const text = value => typeof value === `string` ? value : ``
@@ -410,8 +414,15 @@ export const normalize_prefs = raw => {
         last_launch_prompt: text( raw?.last_launch_prompt ) || null,
         // Muted reply patterns. The host fills in its default (`idle`); hosts before 2.35 send none and mute nothing
         muted: list( raw?.muted ).filter( pattern => typeof pattern === `string` && pattern.trim() ),
+        // Uploaded files: largest upload (MB), days kept since last use, store size (GB)
+        files: { ...DEFAULT_FILE_LIMITS, ...object( raw?.files ) },
     }
 }
+
+/** files.json: uploaded files the host still stores, last used first. */
+export const normalize_stored_files = raw => list( raw?.files )
+    .filter( file => FILE_SHA256.test( file?.sha256 ) && text( file.name ) && file.size > 0 )
+    .map( ( { sha256, name, size, used_at } ) => ( { sha256, name, size, used_at: time( used_at ) } ) )
 
 export const normalize_results = raw => list( raw?.results ?? raw )
 
@@ -537,6 +548,7 @@ export const HOST_FILES = {
     artifacts: [ `/api/artifacts`, normalize_artifacts ],
     system: [ `/api/system`, normalize_system ],
     launch_queue: [ `/api/launch-queue`, normalize_launch_queue ],
+    files: [ `/api/files`, normalize_stored_files ],
 }
 
 /**
@@ -669,17 +681,45 @@ export const await_report = async ( session_id, request_id, { timeout_ms = 120_0
 /** Run a write operation now (the outbox wraps this with retries). */
 export const send_op = ( { path, body } ) => api( path, { body: JSON.stringify( body ), method: `POST` } )
 
+// Hashing reads the whole file into memory: past this, uploading again is the safer choice
+const MAX_HASH_BYTES = 256 * 1_024 ** 2
+
 /**
- * Upload one image to the attachment spool.
- * @param {File} file - png, jpg, webp or gif, ≤5 MB
+ * A stored copy of this exact file, so it need not be uploaded again. Only
+ * hashed when a stored file has the same size; never fails, it just finds nothing.
+ * @param {File} file - Picked file
+ * @param {Object[]} stored - From normalize_stored_files
+ * @returns {Promise<Object|null>} The stored file
+ */
+export const find_stored = async ( file, stored ) => {
+    const same_size = stored.filter( ( { size } ) => size === file.size )
+    // crypto.subtle only exists on https and localhost
+    if( !same_size.length || file.size > MAX_HASH_BYTES || !globalThis.crypto?.subtle ) return null
+    try {
+        const digest = await crypto.subtle.digest( `SHA-256`, await file.arrayBuffer() )
+        const sha256 = [ ...new Uint8Array( digest ) ].map( byte => byte.toString( 16 ).padStart( 2, `0` ) ).join( `` )
+        return same_size.find( candidate => candidate.sha256 === sha256 ) || null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Upload one file to the attachment spool.
+ * @param {File} file - Any file within the host's size limit
+ * @param {AbortSignal} [signal] - Cancels the upload
  * @returns {Promise<string>} Attachment id to send with a message
  */
-export const upload_image = async file => {
-    const response = await fetch( `/api/uploads`, { body: file, credentials: `same-origin`, headers: { 'Content-Type': file.type }, method: `POST` } )
+export const upload_file = async ( file, signal ) => {
+    const response = await fetch( `/api/uploads`, { body: file, credentials: `same-origin`, headers: { 'Content-Type': file.type || `application/octet-stream` }, method: `POST`, signal } )
     const body = await response.json().catch( () => ( {} ) )
-    if( !response.ok ) throw Object.assign( new Error( body.error || `Upload failed` ), { status_code: response.status } )
+    // A reverse proxy with a lower limit answers 413 itself, without our message
+    if( !response.ok ) throw Object.assign( new Error( body.error || ( response.status === 413 ? `Your proxy refuses files this large` : `Upload failed` ) ), { status_code: response.status } )
     return body.id
 }
+
+/** Free an upload that won't be sent after all. Best effort: the server expires it within the hour anyway. */
+export const discard_upload = id => api( `/api/uploads/${ id }/discard`, { method: `POST` } ).catch( () => {} )
 
 // ── Capabilities ────────────────────────────────────────────────────
 

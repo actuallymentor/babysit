@@ -2,10 +2,13 @@ import styled from 'styled-components'
 
 const Group = styled.div`
     background: var(--soft);
-    border-radius: 999px;
+    /* Half of one row's height: a pill that stays tidy when enlarged text wraps it */
+    border-radius: 1.0625rem;
     display: inline-flex;
     flex-shrink: 0;
+    flex-wrap: wrap;
     gap: 0.125rem;
+    max-width: 100%;
     padding: 0.1875rem;
 
     button {

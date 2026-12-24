@@ -18,7 +18,7 @@ import { owner_of } from '../users/store.js'
 
 // `locked_links`: public links behind a password, with their verifiers. The companion's server
 // reads it and its API never returns it; companions from before passwords ignore it (link = 404)
-export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `locked_links`, `usage_stats`, `recent_threads`, `launch_queue` ]
+export const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files`, `launch_queue`, `locked_links`, `usage_stats`, `recent_threads` ]
 // One prefs file per colleague; the admin keeps `prefs`
 export const USER_PREFS_FILE = /^prefs-(u_[a-f0-9]{12})$/
 

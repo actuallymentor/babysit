@@ -14,7 +14,7 @@ import { merge_ref_of } from './users.js'
 // ── Launch queue (host feature `launch_queue`) ──────────────────────
 
 /** Start a queued launch without waiting any longer; also retries one that failed. */
-export const run_queued = entry => host( `queued_launch`, { id: entry.id, op: `run` }, `Launch ${ entry.title }` ).catch( report )
+export const run_queued = entry => host( `queued_launch`, { id: entry.id, op: `run`, rev: entry.rev }, `Launch ${ entry.title }` ).catch( report )
 
 /** Open a queued launch in the New thread sheet. */
 export const edit_queued = entry => set_ui( { sheet: { queued: entry } } )
@@ -24,7 +24,7 @@ export const remove_queued = async entry => {
     const waiters = select_model( get_state() ).queued.filter( other => other.when.entry_ids?.includes( entry.id ) ).length
     const body = `It never starts, and its message is gone.${ waiters ? ` ${ waiters === 1 ? `A queued thread waits` : `${ waiters } queued threads wait` } for it and will need you.` : `` }`
     if( !await confirm( { title: `Remove “${ entry.title }” from the queue?`, body, action: `Remove`, danger: true } ) ) return
-    return host( `queued_launch`, { id: entry.id, op: `remove` }, `Remove ${ entry.title }` ).catch( report )
+    return host( `queued_launch`, { id: entry.id, op: `remove`, rev: entry.rev }, `Remove ${ entry.title }` ).catch( report )
 }
 
 /**
