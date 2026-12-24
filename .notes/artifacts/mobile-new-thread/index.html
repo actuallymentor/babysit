@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New thread on phones: pick a layout</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main class="page" id="page">
+    <header class="head">
+        <h1>New thread on phones</h1>
+        <p class="muted">With one agent, the buttons under your message already take two lines. With two agents they take three, and the saved prompt’s name shrinks to one letter. The previews are at real phone size. Desktop stays as it is.</p>
+    </header>
+</main>
+<div class="bar"><span id="progress" role="status">0 of 2 picked</span></div>
+<script src="icons.js"></script>
+<script>
+const i = name => ICONS[ name ]
+const p = ( content, cls = '' ) => `<span class="p ${ cls }">${ content }</span>`
+
+// ── Phone parts ─────────────────────────────────────────────────────
+const TYPED = 'The login button on the settings page should be blue'
+const WAVE = [ 3, 5, 4, 9, 14, 20, 12, 7, 16, 24, 18, 10, 5, 8, 15, 22, 26, 17, 9, 4, 6, 12, 19, 13, 6, 3 ]
+const wave = `<span class="wave">${ WAVE.map( h => `<i style="height:${ h }px"></i>` ).join( '' ) }</span>`
+const recorder = `${ p( i( 'Trash2' ), 'i bare' ) }<i class="rec-dot"></i><span>0:07</span>${ wave }${ p( `${ i( 'Square' ) }Stop` ) }`
+const player = `${ p( i( 'Play' ), 'i' ) }<span class="track"></span><span class="num">0:27</span>${ p( i( 'X' ), 'i bare' ) }`
+const keyboard = `<div class="keys" aria-hidden="true">${ [ 'qwertyuiop', 'asdfghjkl', 'zxcvbnm' ].map( row => `<div>${ [ ...row ].map( k => `<i>${ k }</i>` ).join( '' ) }</div>` ).join( '' ) }<div><i>,</i><i class="w"></i><i>.</i></div></div>`
+
+const prompt_menu = style => `<div class="menu" style="${ style }"><div class="sel">${ i( 'Check' ) }monstermerge</div><div>${ i( 'Zap' ) }Review</div><div>${ i( 'Zap' ) }Continue</div><div class="cut">${ i( 'Pencil' ) }Edit prompts…</div></div>`
+// Agents in one button: every agent to launch is a row, tap one for its model and effort
+const agent_menu = style => `<div class="menu" style="${ style }"><div>${ i( 'Bot' ) }Claude<small>default model</small>${ i( 'ChevronRight' ) }</div><div class="cut">${ i( 'Plus' ) }Add an agent</div></div>`
+const agent_list = style => `<div class="menu" style="${ style };width:190px"><div class="sel">${ i( 'Check' ) }Claude</div><div>${ i( 'Bot' ) }Codex</div><div>${ i( 'Bot' ) }OpenCode</div><div>${ i( 'Bot' ) }Antigravity</div></div>`
+
+const zap = state => p( i( 'Zap' ), `i ${ state === 'prompts' ? 'lit' : '' }` )
+const mic = ( state, cls = '' ) => p( i( 'Mic' ), `i bare ${ cls } ${ state === 'recorded' ? 'off' : '' }` )
+const agent_pill = ( name, removable ) => removable ? `<span class="sp">${ p( `${ name }${ i( 'ChevronDown' ) }` ) }${ p( i( 'X' ) ) }</span>` : p( `${ name }${ i( 'ChevronDown' ) }` )
+const one_agent_button = state => p( `Claude${ state === 'two' ? ' +1' : '' }${ i( 'ChevronDown' ) }`, state === 'agent' ? 'lit' : '' )
+
+/** The message box: text, then one line that is buttons, the recorder or the player. */
+const box = ( state, tools, extra = '' ) => `<div class="box ${ [ 'empty', 'typing' ].includes( state ) ? 'focus' : '' }">
+    <div class="txt ${ state === 'typing' ? 'typed' : '' }">${ state === 'typing' ? TYPED : 'What should it work on? (optional)' }</div>
+    ${ tools.map( line => `<div class="tools">${ line }</div>` ).join( '' ) }${ extra }</div>`
+
+// One line only: recording takes it over, a finished clip takes the microphone's place
+const calm_line = ( state, left, right ) => state === 'recording' ? recorder : state === 'recorded' ? `${ left }${ player }` : `${ left }${ right }`
+
+const repo = ( path = true ) => `<div class="repo">${ i( 'FolderGit2' ) }<b>babysit</b>${ path ? '<small>/home/mentor/dev/babysit</small>' : '' }${ i( 'X' ) }</div>`
+const repo_field = `<div class="f"><span>Repo</span>${ repo() }</div>`
+
+// ── Layouts: what stands above the switches ─────────────────────────
+const LAYOUTS = {
+
+    today: state => repo_field + box( state, [
+        ...state === 'recording' ? [ recorder ] : state === 'recorded' ? [ player ] : [],
+        `<span class="sp shrink" ${ state === 'two' ? 'style="max-width:86px"' : '' }>${ p( `${ i( 'Zap' ) }<span>monstermerge</span>` ) }${ p( i( 'ChevronDown' ), state === 'prompts' ? 'lit' : '' ) }</span>${ state === 'recording' ? '' : mic( state ) }
+        <span class="rows" style="max-width:122px">${ state === 'two' ? agent_pill( 'Claude', true ) + agent_pill( 'Codex', true ) : agent_pill( 'Claude' ) }${ p( `${ i( 'Plus' ) }Agent` ) }</span>`,
+    ], state === 'prompts' ? prompt_menu( 'left:6px;bottom:52px' ) : state === 'agent' ? agent_list( 'right:6px;top:calc(100% - 38px)' ) : '' ),
+
+    top: state => `<div class="duo" style="position:relative"><div class="f"><span>Repo</span>${ repo( false ) }</div>
+        <div class="f"><span>Agent</span><div class="repo">Claude${ state === 'two' ? ' +1' : '' }${ i( 'ChevronDown' ) }</div></div>${ state === 'agent' ? agent_menu( 'right:0;top:calc(100% + 4px)' ) : '' }</div>
+        ${ box( state, [ calm_line( state, zap( state ), mic( state, 'end' ) ) ], state === 'prompts' ? prompt_menu( 'left:6px;bottom:44px' ) : '' ) }`,
+
+    line: state => repo_field + box( state, [ calm_line( state, zap( state ) + ( state === 'recorded' ? '' : one_agent_button( state ) ), mic( state, 'end' ) ) ],
+        state === 'prompts' ? prompt_menu( 'left:6px;bottom:44px' ) : state === 'agent' ? agent_menu( 'left:46px;bottom:44px' ) : '' ),
+
+    below: state => `${ repo_field }${ box( state, [ calm_line( state, zap( state ), mic( state, 'end' ) ) ], state === 'prompts' ? prompt_menu( 'left:6px;bottom:44px' ) : '' ) }
+        <div style="align-items:center;display:flex;flex-wrap:wrap;gap:8px;position:relative">${ state === 'two' ? agent_pill( 'Claude', true ) + agent_pill( 'Codex', true ) : agent_pill( 'Claude' ) }${ p( i( 'Plus' ), 'i' ) }${ state === 'agent' ? agent_list( 'left:0;bottom:36px' ) : '' }</div>`,
+
+    full: state => `${ repo() }${ box( state, [ calm_line( state, zap( state ), mic( state, 'end' ) ) ], state === 'prompts' ? prompt_menu( 'left:6px;bottom:44px' ) : '' ) }
+        <div class="adv" style="position:relative">${ i( 'SlidersHorizontal' ) }<span><b>Claude${ state === 'two' ? ' +1' : '' }</b> · YOLO · Clone</span>${ i( 'ChevronDown' ) }${ state === 'agent' ? agent_menu( 'left:0;bottom:52px;color:var(--text);font-size:16px' ) : '' }</div>`,
+}
+
+// ── Switches ────────────────────────────────────────────────────────
+const CHIPS = [ [ 'Zap', 'YOLO', 1 ], [ 'Copy', 'Clone', 1 ], [ 'Repeat', 'Loop' ], [ 'Box', 'Docker' ], [ 'MonitorSmartphone', `Devices${ i( 'ChevronDown' ) }` ], [ 'HardDrive', 'dna' ] ]
+const chips = cls => `<div class="chips ${ cls }">${ CHIPS.map( ( [ icon, label, on ] ) => p( `${ i( icon ) }${ label }`, on ? 'lit' : '' ) ).join( '' ) }</div>`
+const advanced = `<div class="adv"><b>Advanced</b><span>Account auto · default DNS</span>${ i( 'ChevronDown' ) }</div>`
+const SWITCHES = {
+    keep: () => chips( '' ) + advanced,
+    swipe: () => chips( 'swipe' ) + advanced,
+    fold: () => `<div class="adv"><b>Options</b><span>YOLO · Clone</span>${ i( 'ChevronDown' ) }</div>`,
+}
+
+/** One phone. Typing opens the keyboard, which leaves 438px for the sheet. */
+const phone = ( { layout, switches, state } ) => `<div class="phone" ${ layout === 'full' ? 'data-full' : '' } data-state="${ state }">
+    <div class="top"><span>Babysit</span>${ i( 'ChartNoAxesColumn' ) }${ i( 'Settings' ) }</div>
+    <div class="sheet"><header>New thread${ i( 'X' ) }</header>
+        <div class="in">${ LAYOUTS[ layout ]( state ) }${ layout === 'full' ? '' : SWITCHES[ switches ]() }</div>
+        <footer><span>${ state === 'two' ? 'One group · ' : '' }In /home/mentor/dev/babysit</span><span class="sp go">${ p( `${ i( state === 'two' ? 'Layers' : 'Rocket' ) }Launch${ state === 'two' ? ' 2' : '' }`, 'go' ) }${ p( i( 'ChevronDown' ), 'go' ) }</span></footer>
+    </div>${ state === 'typing' ? keyboard : '' }</div>`
+
+// ── Decisions ───────────────────────────────────────────────────────
+const STATES = [ [ 'empty', 'Empty' ], [ 'typing', 'Typing' ], [ 'recording', 'Recording' ], [ 'recorded', 'Recorded' ], [ 'two', 'Two agents' ], [ 'prompts', 'Saved prompts open' ], [ 'agent', 'Agent open' ] ]
+
+const DECISIONS = [
+    {
+        id: 'layout', title: 'Where the agent and saved prompts go', rec: 'top',
+        why: 'In every new layout the message box has one line of buttons, and saved prompts become a single ⚡ button.',
+        rec_why: 'Only ⚡ and the microphone stay where you type and record. The agent moves next to the repo, so the New thread panel gets shorter, not longer.',
+        options: [
+            { id: 'top', name: 'Agent next to the repo', info: 'Repo and Agent share the top line. A second agent shows as “Claude +1”; tap it to see, change or add agents.', plus: [ 'Calmest message box', 'Adds no extra line' ], minus: [ 'The repo’s path only shows at the bottom of the panel', 'Adding an agent takes one more tap' ] },
+            { id: 'line', name: 'One line in the box', info: '⚡, agent and microphone on a single line inside the box. A second agent shows as “Claude +1”.', plus: [ 'Closest to today', 'Repo line keeps its path' ], minus: [ 'Three buttons stay in the box', 'Adding an agent takes one more tap' ] },
+            { id: 'below', name: 'Agents under the box', info: 'The agent buttons get their own line below the message box, with a round + to add one.', plus: [ 'Every agent stays visible by name', 'Adding an agent stays one tap' ], minus: [ 'Another line of buttons, right above the switches' ] },
+            { id: 'full', name: 'Full screen, message first', info: 'The New thread panel fills the screen and the message takes all free space. Agent, switches and Advanced fold into one line that opens them.', plus: [ 'Most room to write', 'Fewest buttons on screen' ], minus: [ 'Changing the agent or a switch takes an extra tap', 'Biggest change from today' ] },
+        ],
+        more: [ 'While you record, the recorder replaces the buttons. Today it adds a line above them.', 'A finished recording takes the microphone’s place until you remove it.', '⚡ opens your list of saved prompts, and tapping one fills in its text. Today, one tap on the last-used prompt’s name fills it in; with ⚡ that becomes two taps.', 'Everything you can do now stays possible: several agents, a model and effort per agent, editing prompts.', 'Only phones change.' ],
+    },
+    {
+        id: 'switches', title: 'The switches below the message box', rec: 'fold',
+        why: 'YOLO, Clone, Loop and the others take two lines, plus a separate Advanced line. If you picked “Full screen” above, they are already folded and you can skip this one.',
+        rec_why: 'One line still tells you what is on, and the panel becomes much shorter.',
+        options: [
+            { id: 'fold', name: 'Fold into one line', info: 'Switches and Advanced become one “Options” line that names what is on. Tap it to open all of them.', plus: [ 'Three lines become one', 'You still see what is on' ], minus: [ 'Turning on Loop or Docker takes one more tap' ] },
+            { id: 'swipe', name: 'One line you swipe', info: 'The switches stay on one line that scrolls sideways. Advanced stays below.', plus: [ 'YOLO, Clone and Loop stay one tap' ], minus: [ 'Devices and mounts (like “dna”) are hidden until you swipe' ] },
+            { id: 'keep', name: 'Leave as it is', info: 'No change to the switches.', plus: [ 'Everything one tap away' ], minus: [ 'All three lines stay under your message' ] },
+        ],
+        more: [ 'The preview uses the layout you picked above, or the recommended one.', 'New threads keep starting with the same switches on as today.' ],
+    },
+]
+
+// ── Page ────────────────────────────────────────────────────────────
+const picks = Object.fromEntries( DECISIONS.map( d => [ d.id, { pick: null, comment: '' } ] ) )
+const redraw = []
+
+const save = () => {
+    // Full screen folds the switches itself: that second pick is optional then
+    const open = DECISIONS.filter( d => !picks[ d.id ].pick && !( d.id === 'switches' && picks.layout.pick === 'full' ) ).length
+    document.getElementById( 'progress' ).textContent = open ? `${ DECISIONS.length - open } of ${ DECISIONS.length } picked` : 'All picked. Press Submit in Babysit.'
+    parent.postMessage( { type: 'babysit:save', state: { picks } }, '*' )
+}
+
+DECISIONS.forEach( ( d, number ) => {
+
+    const section = document.createElement( 'section' )
+    section.className = 'decision'
+    section.dataset.id = d.id
+    const rec = d.options.find( option => option.id === d.rec )
+    section.innerHTML = `
+        <div class="head"><h2>${ number + 1 }. ${ d.title }</h2><p class="muted">${ d.why }</p></div>
+        <div class="tabs"><button data-show="today">Today</button>${ d.options.filter( o => o.id !== 'keep' ).map( o => `<button data-show="${ o.id }">${ o.name }</button>` ).join( '' ) }</div>
+        ${ number ? '' : `<div class="states" role="group" aria-label="What the phone shows">${ STATES.map( ( [ id, label ] ) => `<button data-state="${ id }">${ label }</button>` ).join( '' ) }</div>` }
+        <div class="stage" role="img"></div>
+        <p><span class="rec">★ Recommended</span> <b>${ rec.name }.</b> ${ d.rec_why }</p>
+        <div class="cards" role="radiogroup" aria-label="${ d.title }">${ d.options.map( o => `<div class="card" data-option="${ o.id }">
+            <button class="pick" role="radio" aria-checked="false"><i>${ i( 'Check' ) }</i><span>${ o.name }${ o.id === d.rec ? ' <span class="rec">★</span>' : '' }</span></button>
+            <button class="info" aria-expanded="false" aria-label="More about ${ o.name }">${ i( 'Info' ) }</button>
+            <div class="more" hidden>${ o.info }</div>
+            <ul>${ o.plus.map( t => `<li class="plus"><b>+</b>${ t }</li>` ).join( '' ) }${ o.minus.map( t => `<li class="minus"><b>−</b>${ t }</li>` ).join( '' ) }</ul>
+        </div>` ).join( '' ) }</div>
+        <details><summary>How it will work</summary><ul>${ d.more.map( t => `<li>${ t }</li>` ).join( '' ) }</ul></details>
+        <label class="comment">Comment<textarea rows="1" placeholder="Optional"></textarea></label>`
+    document.getElementById( 'page' ).append( section )
+
+    const stage = section.querySelector( '.stage' )
+    const shown = { id: d.rec, state: 'empty' }
+
+    const draw = () => {
+        const today = { layout: 'today', switches: 'keep', state: shown.state }
+        // Decision 1 shows today's switches, so only one thing changes at a time
+        const layout = picks.layout.pick && picks.layout.pick !== 'full' ? picks.layout.pick : 'top'
+        const next = d.id === 'layout' ? { ...today, layout: shown.id } : { ...today, layout, switches: shown.id }
+        const name = d.options.find( o => o.id === shown.id )?.name
+        stage.innerHTML = `<figure data-today>${ phone( today ) }<figcaption>Today</figcaption></figure>${ name ? `<figure>${ phone( next ) }<figcaption>${ name }</figcaption></figure>` : '' }`
+        stage.setAttribute( 'aria-label', `Preview: ${ name || 'Today' }, ${ STATES.find( ( [ id ] ) => id === shown.state )[ 1 ] }` )
+        // As the browser does: scroll the sheet until the line under the message is in view
+        stage.querySelectorAll( '.in' ).forEach( body => {
+            const bottom = body.querySelector( '.box' ).getBoundingClientRect().bottom + 12
+            body.scrollTop += Math.max( 0, bottom - body.getBoundingClientRect().bottom )
+        } )
+        section.querySelectorAll( '[data-show]' ).forEach( b => b.setAttribute( 'aria-pressed', b.dataset.show === shown.id ) )
+        section.querySelectorAll( '.states button' ).forEach( b => b.setAttribute( 'aria-pressed', b.dataset.state === shown.state ) )
+    }
+    redraw.push( draw )
+
+    section.querySelectorAll( '[data-show]' ).forEach( b => b.onclick = () => { shown.id = b.dataset.show; draw() } )
+    section.querySelectorAll( '.states button' ).forEach( b => b.onclick = () => { shown.state = b.dataset.state; draw() } )
+    section.querySelectorAll( '.card' ).forEach( card => {
+        const more = card.querySelector( '.more' )
+        card.querySelector( '.info' ).onclick = event => event.currentTarget.setAttribute( 'aria-expanded', !( more.hidden = !more.hidden ) )
+        card.querySelector( '.pick' ).onclick = () => {
+            picks[ d.id ].pick = card.dataset.option
+            section.querySelectorAll( '.card' ).forEach( other => {
+                const on = other === card
+                other.toggleAttribute( 'data-on', on )
+                other.querySelector( '.pick' ).setAttribute( 'aria-checked', on )
+            } )
+            shown.id = card.dataset.option === 'keep' ? 'today' : card.dataset.option
+            redraw.forEach( run => run() )
+            save()
+        }
+    } )
+    section.querySelector( '.comment textarea' ).oninput = event => { picks[ d.id ].comment = event.target.value; save() }
+    draw()
+
+} )
+</script>
+</body>
+</html>

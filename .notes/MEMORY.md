@@ -41,6 +41,7 @@
 | [WORKSPACE_SESSIONS_PLAN.md](WORKSPACE_SESSIONS_PLAN.md) | Workspace (parent-folder) sessions + `babysit threads` list/read/send: decisions, lanes, tests | Before building or changing workspace sessions or the threads helper |
 | [LOOP_RESCHEDULE.md](LOOP_RESCHEDULE.md) | Move-a-loop's-next-run options round: artifact URL, picks location, recs | Before building loop rescheduling |
 | [NEW_THREAD_SHEET.md](NEW_THREAD_SHEET.md) | New-thread sheet saved-prompts + simplification options round; artifact URL, db doc, source in artifacts/new-thread-options/ | Before implementing new-thread sheet picks |
+| [MOBILE_NEW_THREAD.md](MOBILE_NEW_THREAD.md) | New thread on phones: options page id, recs, promises, measurements | Before changing the New thread message bar or switches on mobile |
 | [SERVER_LOAD_OPTIONS.md](SERVER_LOAD_OPTIONS.md) | Sidebar server-load indicator options + shipped 2.51.0 picks (`single-pill`, `popover`, `whole-host`, `auto-hide`) | Before changing the sidebar server-load pill or `/api/system` |
 | [PAGES_RESEARCH.md](PAGES_RESEARCH.md) | Artifacts design history: final design + public sharing, spikes, threat model | Before changing artifact security or lifecycle |
 | [ARTIFACTS_CONTRACT.md](ARTIFACTS_CONTRACT.md) | Artifacts wire contract: ids, bridge layout, host doc, CLI, routes, headers, view keys | Before touching `babysit artifact`, /a/ or /p/ serving, or the artifacts UI |
