@@ -230,7 +230,9 @@ function AppearancePane( { reading } ) {
     </>
 }
 
-// A short number field with its unit
+// A short number field with its unit; on a small phone with large text it goes below its label
+const LimitRow = styled( Row )`flex-wrap: wrap;`
+
 const Limit = styled.span`
     align-items: center;
     color: var(--muted);
@@ -426,10 +428,10 @@ function LimitField( { label, unit, min, max, value, save } ) {
     }
 
     return <>
-        <Row as="label">
+        <LimitRow as="label">
             <span>{ label }</span>
             <Limit><input aria-invalid={ invalid } inputMode="numeric" onBlur={ commit } onChange={ event => set_draft( event.target.value ) } onKeyDown={ keydown } value={ shown } />{ unit }</Limit>
-        </Row>
+        </LimitRow>
         { invalid && <Hint role="alert">{ label }: a whole number from { min } to { max.toLocaleString() }.</Hint> }
     </>
 }

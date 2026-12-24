@@ -46,7 +46,9 @@ export const scroll_within = ( element, edge, behavior = `auto` ) => {
     const box = element.getBoundingClientRect()
     const view = scroller.getBoundingClientRect()
     const margin = parseFloat( getComputedStyle( element )[ edge === `start` ? `scrollMarginTop` : `scrollMarginBottom` ] ) || 0
-    const to_start = box.top - margin - view.top
+    // Phones: the header lies over the stream, scroll-padding-top is its height
+    const covered = parseFloat( getComputedStyle( scroller ).scrollPaddingTop ) || 0
+    const to_start = box.top - margin - covered - view.top
     const to_end = box.bottom + margin - view.bottom
     const nearest = to_start < 0 ? to_start : Math.max( 0, Math.min( to_end, to_start ) )
     scroller.scrollBy( { top: { start: to_start, end: to_end, nearest }[ edge ], behavior } )

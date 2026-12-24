@@ -92,6 +92,21 @@ const Form = styled.form`
         [data-answering] { flex-shrink: 0; max-height: calc(var(--screen, 100dvh) * 0.25); overflow-y: auto; }
     }
 
+    /* Short on room (keyboard up): files, the time picker and the text scroll inside, the tools never move off */
+    &[data-mode='open'] {
+        display: flex;
+        flex-direction: column;
+
+        > * { flex-shrink: 0; }
+        > textarea { flex-shrink: 1; }
+        > [data-files], > fieldset { flex-shrink: 1; min-height: 2.75rem; overflow-y: auto; }
+
+        /* Large text wraps the tools: the queue count shares the icons' row, Send stays on the right */
+        ${ Bar } { justify-content: flex-end; }
+        ${ Bar } > div:last-child { display: contents; }
+        ${ Bar } > div:last-child > :first-child { margin-left: auto; }
+    }
+
     /* Everything on one line: prompts · message · queue · send */
     &[data-mode='rest'] {
         align-items: center;
@@ -122,7 +137,7 @@ const Form = styled.form`
         position: fixed;
         right: 0;
         top: var(--pan, 0px);
-        /* Over the header, under menus and toasts */
+        /* Within the dock, which is over the header */
         z-index: 30;
 
         textarea { border-top: 1px solid var(--line); flex: 1; max-height: none; min-height: 4rem; padding-top: 0.75rem; }
@@ -729,7 +744,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         </Answering> }
 
         { /* An upload still running can't be carried over: updates wait for it */ }
-        { attachments.length > 0 && <Chips data-unsaved={ uploading || undefined }>
+        { attachments.length > 0 && <Chips data-files data-unsaved={ uploading || undefined }>
             { attachments.map( attachment => <span key={ attachment.key }>
                 { attachment.preview
                     ? <img alt="" onError={ event => event.currentTarget.hidden = true } src={ attachment.preview } />

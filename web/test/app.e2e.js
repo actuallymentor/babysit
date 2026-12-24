@@ -583,7 +583,7 @@ try {
         await page.type( box, `Ship it` )
         await page.keyboard.press( `Enter` )
         await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Ship it` )
-        await page.waitForFunction( selector => document.querySelector( selector ).value === ``, {}, box )
+        await page.waitForFunction( selector => document.querySelector( selector )?.value === ``, {}, box )
         await page.keyboard.press( `ArrowUp` )
         assert.equal( await value(), `Ship it` )
         await page.keyboard.press( `ArrowDown` )
@@ -1107,8 +1107,10 @@ try {
         await tab.goto( `${ fixture.origin }/?artifact=${ PAGE }`, { waitUntil: `networkidle2` } )
         await tab.waitForSelector( `[data-own-tab] iframe` )
         assert.equal( new URL( tab.url() ).pathname, `/artifact/${ PAGE }` )
-        // Capped: puppeteer sometimes never settles this one, past its own timeout too. The checks below decide
-        await Promise.race( [ tab.goto( `${ fixture.origin }/a/${ PAGE }/`, { waitUntil: `networkidle2` } ), wait( 10_000 ) ] )
+        // Capped: puppeteer sometimes never settles this one, past its own timeout too. The new document decides
+        await tab.evaluate( () => window.previous_page = true )
+        await Promise.race( [ tab.goto( `${ fixture.origin }/a/${ PAGE }/`, { waitUntil: `networkidle2` } ).catch( () => {} ), wait( 10_000 ) ] )
+        await tab.waitForFunction( () => !window.previous_page && document.querySelector( `[data-own-tab] iframe` ) )
 
         // The whole tab is the viewer: its own address and title, no sidebar or sheet
         const frame_element = await tab.waitForSelector( `[data-own-tab] iframe` )
@@ -2181,7 +2183,7 @@ try {
         await tab.keyboard.press( `Enter` )
         await posted( request => request.body.text === `/council` )
         // Leaving before the box clears keeps the draft for the next page on this thread
-        await tab.waitForFunction( selector => document.querySelector( selector ).value === ``, {}, box )
+        await tab.waitForFunction( selector => document.querySelector( selector )?.value === ``, {}, box )
 
         // Codex calls skills with $
         await go( tab, `/t/th-grp-codex` )
@@ -2367,6 +2369,13 @@ try {
         await reader.waitForFunction( () => [ ...document.querySelectorAll( `button` ) ].some( button => /^\d+ new$/.test( button.textContent.trim() ) ) )
         const counts = [ await count() ]
         assert.equal( counts[ 0 ], 6, `landing counts all 6, like the divider` )
+
+        // The header lies over the stream: the divider lands below it, not under it
+        const [ divider, header ] = await reader.evaluate( () => [
+            document.evaluate( `//*[text()='New since you left']`, document ).iterateNext().getBoundingClientRect().top,
+            ( document.querySelector( `[data-slim]` ) || document.querySelector( `[aria-label="Rename thread"]` ).closest( `header` ) ).getBoundingClientRect().bottom,
+        ] )
+        assert.ok( divider >= header, `divider at ${ divider }, header ends at ${ header }` )
 
         // Layout settling never counts it down: only scrolling does
         await wait( 400 )
@@ -4185,6 +4194,55 @@ try {
         await phone.evaluate( () => window.__viewport( { height: 422, offsetTop: 0, scale: 2 } ) )
         assert.equal( await phone.evaluate( () => document.documentElement.style.getPropertyValue( `--screen` ) ), `` )
         await phone.close()
+    } )
+
+    await step( `phone: files come from the paperclip menu, and never push Send under the keyboard (large text too)`, async () => {
+        for( const [ width, text_size ] of [ [ 390, 100 ], [ 320, 150 ] ] ) {
+            fixture.reset()
+            const phone = await phone_thread( `th-run`, { width, init: () => {
+                const viewport = new EventTarget()
+                Object.assign( viewport, { height: innerHeight, offsetTop: 0, scale: 1 } )
+                Object.defineProperty( window, `visualViewport`, { value: viewport } )
+                window.__viewport = patch => {
+                    Object.assign( viewport, patch )
+                    viewport.dispatchEvent( new Event( `resize` ) )
+                }
+            } } )
+            await phone.evaluate( size => document.documentElement.style.fontSize = `${ size }%`, text_size )
+            // The stand-in is made before the page has a height
+            await phone.evaluate( () => window.__viewport( { height: innerHeight } ) )
+            await phone.tap( MESSAGE )
+            await in_mode( phone, `open` )
+
+            // A recent file from the paperclip, then three uploads with long names
+            await phone.tap( `form[aria-label="Composer"] [aria-label="Attach file"]` )
+            await click_menu( phone, `[role="menu"] [data-item^="attach-"]:not([data-item="attach-upload"])` )
+            await phone.waitForSelector( `form[aria-label="Composer"] [aria-label^="Remove "]` )
+            const picker = await phone.$( `form[aria-label="Composer"] input[type="file"]` )
+            await picker.uploadFile( ...[ 1, 2, 3 ].map( number => write_temp( `a-really-long-quarterly-report-name-${ number }.csv`, Buffer.from( `row ${ number }` ) ) ) )
+            await phone.waitForFunction( () => {
+                const box = document.querySelector( `form[aria-label="Composer"]` )
+                return box.querySelectorAll( `[aria-label^="Remove "]` ).length === 4 && !box.querySelector( `[data-unsaved]` )
+            } )
+
+            await phone.evaluate( () => window.__viewport( { height: 360, offsetTop: 200 } ) )
+            await phone.focus( MESSAGE )
+            for( let line = 0; line < 8; line++ ) {
+                await phone.keyboard.type( `line` )
+                await phone.keyboard.down( `Shift` )
+                await phone.keyboard.press( `Enter` )
+                await phone.keyboard.up( `Shift` )
+            }
+            await wait( 100 )
+            const { send, text, header } = await phone.evaluate( () => ( {
+                send: document.querySelector( `form[aria-label="Composer"] button[type="submit"]` ).getBoundingClientRect().bottom,
+                text: document.querySelector( `form[aria-label="Composer"] textarea` ).clientHeight,
+                header: document.querySelector( `[data-slim]` ).getBoundingClientRect().top,
+            } ) )
+            await shot( phone, `phone-files-${ width }` )
+            assert.ok( send <= 560 && text >= 40 && header === 200, `${ width }px: Send ends at ${ send } (keyboard at 560), text ${ text }px, header at ${ header }` )
+            await phone.close()
+        }
     } )
 
     await step( `phone: new thread repo list stays inside the sheet (keyboard up)`, async () => {

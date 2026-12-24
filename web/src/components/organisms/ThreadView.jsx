@@ -52,7 +52,7 @@ const Page = styled.div`
 `
 
 // The conversation keeps a few lines; where header and composer leave less
-// (small phone, enlarged text) the column itself scrolls, so Send stays reachable
+// (small window, enlarged text) the column itself scrolls, so Send stays reachable
 const Column = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -422,14 +422,14 @@ const Dock = styled.div`
     width: 100%;
     @media (max-width: 47.99rem) { padding: 0.375rem 0.5rem max(0.5rem, var(--below, env(safe-area-inset-bottom))); }
 
-    /* Phones: with the keyboard up an open queue gives way and scrolls, Send stays in view */
+    /* Phones: with the keyboard up an open queue gives way first, then the box's own files and text: Send stays in view */
     @media (max-width: 47.99rem) {
         display: flex;
         flex-direction: column;
         max-height: calc(var(--screen, 100dvh) - 2.75rem);
 
-        > form { flex-shrink: 0; }
-        > [data-queue]:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }
+        > form { min-height: 0; }
+        > [data-queue]:not([hidden]) { display: flex; flex-direction: column; flex-shrink: 1000; min-height: 0; }
         > [data-queue] > * { min-height: 0; }
     }
 `
