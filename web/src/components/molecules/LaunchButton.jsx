@@ -99,6 +99,11 @@ function ThreadsPanel( { draft, change, repo, threads, queued } ) {
         ...threads.filter( thread => draft.everywhere || here( thread ) || draft.thread_ids.includes( thread.thread_id ) ),
         ...queued.filter( entry => draft.everywhere || entry.repo?.key === repo?.key && entry.repo || draft.entry_ids.includes( entry.id ) ),
     ]
+    // Picked and closed (or started) since: still shown, so it can be let go
+    const gone = [
+        ...draft.thread_ids.filter( id => !threads.some( thread => thread.thread_id === id ) ).map( id => [ `thread_ids`, id, `Closed since` ] ),
+        ...draft.entry_ids.filter( id => !queued.some( entry => entry.id === id ) ).map( id => [ `entry_ids`, id, `Left the queue` ] ),
+    ]
     const running = threads.filter( thread => !thread.loop && thread.mine && ( draft.everywhere || here( thread ) ) ).length
     // Picking one leaves "all"; dropping the last one goes back to it
     const pick = ( key, id ) => {
@@ -111,7 +116,7 @@ function ThreadsPanel( { draft, change, repo, threads, queued } ) {
             <span>{ draft.everywhere ? `All threads in every repo` : `All threads in ${ repo?.name || `this repo` }` }</span>
             <small>{ running ? `${ running } open` : `none open` }</small>
         </Tick>
-        { listed.length > 0 && <List aria-label="Threads to wait for" role="group">
+        { listed.length + gone.length > 0 && <List aria-label="Threads to wait for" role="group">
             { listed.map( item => item.thread_id
                 ? <li key={ item.thread_id }><Tick change={ () => pick( `thread_ids`, item.thread_id ) } checked={ draft.thread_ids.includes( item.thread_id ) }>
                     <StatusGlyph state={ item.state } />
@@ -123,6 +128,7 @@ function ThreadsPanel( { draft, change, repo, threads, queued } ) {
                     <span>{ item.title }</span>
                     <small>Queued{ item.repo && !here( { repo_key: item.repo.key } ) ? ` · ${ item.repo.name }` : `` }</small>
                 </Tick></li> ) }
+            { gone.map( ( [ key, id, label ] ) => <li key={ id }><Tick change={ () => pick( key, id ) } checked><span>{ label }</span></Tick></li> ) }
         </List> }
         <p>{ draft.all ? `Starts once they are all closed; idle still counts as open. Loops don't count.` : `Starts once ${ draft.thread_ids.length + draft.entry_ids.length === 1 ? `it is` : `they are all` } closed; idle still counts as open.` }</p>
         <Switch change={ everywhere => change( { ...draft, everywhere } ) } checked={ draft.everywhere } disabled={ !repo?.key } label="Include other repos" />
@@ -133,15 +139,15 @@ function ThreadsPanel( { draft, change, repo, threads, queued } ) {
 /** Which pull requests to wait for: every open one by default, or picked ones. */
 function PullsPanel( { draft, change, repo } ) {
 
-    const [ { pulls, error }, set_answer ] = useState( { pulls: null, error: null } )
+    const [ { pulls, total, error }, set_answer ] = useState( { pulls: null, total: 0, error: null } )
     const [ attempt, set_attempt ] = useState( 0 )
 
     useEffect( () => {
         let is_current = true
-        set_answer( { pulls: null, error: null } )
+        set_answer( { pulls: null, total: 0, error: null } )
         load_pulls( repo.key ).then(
-            found => is_current && set_answer( { pulls: found, error: null } ),
-            problem => is_current && set_answer( { pulls: null, error: problem.message } )
+            found => is_current && set_answer( { ...found, error: null } ),
+            problem => is_current && set_answer( { pulls: null, total: 0, error: problem.message } )
         )
         return () => {
             is_current = false
@@ -154,12 +160,12 @@ function PullsPanel( { draft, change, repo } ) {
     }
 
     // Picked before (Edit) and closed since: still shown, so it can be let go
-    const gone = pulls ? draft.numbers.filter( number => !pulls.some( pull => pull.number === number ) ).map( number => ( { number, title: `No longer open` } ) ) : []
+    const gone = pulls ? draft.numbers.filter( number => !pulls.some( pull => pull.number === number ) ).map( number => ( { number, title: total > pulls.length ? `Not among the newest ${ pulls.length }` : `No longer open` } ) ) : []
 
     return <>
         <Tick change={ () => change( { ...draft, all: true, numbers: [] } ) } checked={ draft.all }>
             <span>All open pull requests</span>
-            { pulls && <small>{ pulls.length ? `${ pulls.length } open` : `none open` }</small> }
+            { pulls && <small>{ total ? `${ total } open` : `none open` }</small> }
         </Tick>
         <div aria-live="polite">
             { !pulls && !error && <p>Asking GitHub…</p> }
@@ -280,7 +286,7 @@ export function LaunchButton( { offered, disabled, busy, count, editing, draft, 
             </header>
             { draft.kind === `threads` && <ThreadsPanel change={ change } draft={ draft } queued={ queued } repo={ repo } threads={ threads } /> }
             { draft.kind === `pulls` && repo?.key && <PullsPanel change={ change } draft={ draft } repo={ repo } /> }
-            { draft.kind === `at` && <div data-pad=""><WhenField id="launch-when" initial={ draft.initial } set_read={ make => change( { kind: `at`, read: make() } ) } verb="Starts" /></div> }
+            { draft.kind === `at` && <div data-pad=""><WhenField id="launch-when" initial={ draft.initial || draft.read( Date.now() ) } set_read={ make => change( { kind: `at`, read: make() } ) } verb="Starts" /></div> }
         </Panel> }
 
     </Split>

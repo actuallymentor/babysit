@@ -54,6 +54,32 @@ const explain = ( status, slug, token ) => {
     return `GitHub answered ${ status }`
 }
 
+const ask = async ( path, slug, { fetch, secret } ) => {
+    const response = await fetch( `https://api.github.com/repos/${ slug }/${ path }`, {
+        headers: { Accept: `application/vnd.github+json`, 'User-Agent': `babysit`, ...secret && { Authorization: `Bearer ${ secret }` } },
+        signal: AbortSignal.timeout( FETCH_TIMEOUT_MS ),
+    } ).catch( () => {
+        throw new Error( `GitHub is unreachable` )
+    } )
+    if( !response.ok ) throw Object.assign( new Error( explain( response.status, slug, secret ) ), { status: response.status } )
+    return response.json().catch( () => null )
+}
+
+/**
+ * Whether GitHub says a pull request is closed (or merged). The list alone
+ * cannot: one can slip between two pages, or never have existed.
+ * @param {string} slug - `owner/repo`
+ * @param {number} number - Pull request
+ * @param {Object} [seams] - `{ fetch, token }`
+ * @returns {Promise<boolean>}
+ */
+export const is_pull_closed = async ( slug, number, { fetch = globalThis.fetch, token = github_token } = {} ) => {
+    const pull = await ask( `pulls/${ number }`, slug, { fetch, secret: await token() } ).catch( error => {
+        throw error.status === 404 ? new Error( `#${ number } is not a pull request the host can see` ) : error
+    } )
+    return pull?.state === `closed`
+}
+
 /**
  * Every open pull request, newest first. All pages or an error.
  * @param {string} slug - `owner/repo`
@@ -66,15 +92,7 @@ export const open_pulls = async ( slug, { fetch = globalThis.fetch, token = gith
     const pulls = []
 
     for( let page = 1; page <= MAX_PAGES; page++ ) {
-        const response = await fetch( `https://api.github.com/repos/${ slug }/pulls?state=open&per_page=${ PER_PAGE }&page=${ page }`, {
-            headers: { Accept: `application/vnd.github+json`, 'User-Agent': `babysit`, ...secret && { Authorization: `Bearer ${ secret }` } },
-            signal: AbortSignal.timeout( FETCH_TIMEOUT_MS ),
-        } ).catch( () => {
-            throw new Error( `GitHub is unreachable` )
-        } )
-        if( !response.ok ) throw new Error( explain( response.status, slug, secret ) )
-
-        const rows = await response.json().catch( () => null )
+        const rows = await ask( `pulls?state=open&per_page=${ PER_PAGE }&page=${ page }`, slug, { fetch, secret } )
         if( !Array.isArray( rows ) ) throw new Error( `GitHub gave no pull request list` )
         pulls.push( ...rows.map( ( { number, title, user, draft } ) => ( { number, title: String( title || `` ).slice( 0, MAX_TITLE ), author: user?.login || null, draft: draft === true } ) ) )
         if( rows.length < PER_PAGE ) return pulls

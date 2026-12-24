@@ -12,7 +12,8 @@ import { use_menu_keys } from '../molecules/Popover.jsx'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
-import { draft_of, draft_when, missing_from, when_of } from '../../modules/launch_when.js'
+import { use_name_of } from '../molecules/QueuedThread.jsx'
+import { draft_of, draft_when, missing_from, when_label, when_of } from '../../modules/launch_when.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
 import { ADMIN_ID, grants_of, granted_repos, owner_of } from '../../modules/users.js'
@@ -1138,6 +1139,9 @@ export function NewThreadSheet( { prefill } ) {
     const [ name, set_name ] = useState( () => editing?.launch.name || `` )
     const [ preset_id, set_preset_id ] = useState( () => editing?.launch.preset_id || null )
     // What it waits for (modules/launch_when.js); null launches now
+    // The last queue request, until the host answers it
+    const attempt_ref = useRef( null )
+    const name_of = use_name_of()
     const [ when, set_when ] = useState( () => editing ? draft_of( editing.when ) : null )
     const [ busy, set_busy ] = useState( false )
 
@@ -1194,6 +1198,17 @@ export function NewThreadSheet( { prefill } ) {
     const last_prompt_id = separate_prompt ? prefs?.last_launch_prompt : prefs?.last_prompt
     const current_prompt = prompts.find( prompt => prompt.id === last_prompt_id ) || prompts[ 0 ]
 
+    // Another repo: what it waits for was picked in the old one, so back to all of it.
+    // Pull requests need a single repo with a remote
+    const pick_repo = repo => {
+        const makes_new = is_new( repo )
+        set_fresh( makes_new ? repo : null )
+        set_repo_key( makes_new ? null : repo?.key || null )
+        if( !when || when.kind === `at` || ( repo?.key || null ) === known_repo?.key ) return
+        const kind = when.kind === `pulls` && ( makes_new || is_workspace( repo ) ) ? `threads` : when.kind
+        set_when( { ...draft_when( kind ), ...kind === `threads` && { everywhere: Boolean( when.everywhere || makes_new ) } } )
+    }
+
     // A pick fills the message (appended below anything typed); Launch starts it
     const use_prompt = prompt => {
         // Trailing whitespace goes; leading indentation (a Markdown code block) stays
@@ -1228,8 +1243,7 @@ export function NewThreadSheet( { prefill } ) {
     const preset_items = presets.map( entry => ( { id: entry.id, label: entry.label, hint: entry.repo_label || undefined, icon: entry.id === preset_id ? Check : Sparkles, checked: entry.id === preset_id, run: () => {
         set_preset_id( entry.id === preset_id ? null : entry.id )
         if( entry.id === preset_id ) return
-        set_fresh( null )
-        set_repo_key( entry.repo_key )
+        pick_repo( repos.find( repo => repo.key === entry.repo_key ) || { key: entry.repo_key } )
     } } ) )
 
     // One request per agent; a group id ties them together (Add an agent reuses the group's).
@@ -1264,7 +1278,7 @@ export function NewThreadSheet( { prefill } ) {
     // JSON-escaped: measure the exact body Launch would send
     const bytes = encode( message )
     // Queued, one request carries every agent: `launch` holds what they share
-    const queue_fields = stored => ( { when: stored, launch: base, agents: requests.map( ( { agent: name_of_agent, model, effort } ) => ( { agent: name_of_agent, ...model && { model }, ...effort && { effort } } ) ), ...editing && { replaces: editing.id } } )
+    const queue_fields = stored => ( { when: stored, launch: base, agents: requests.map( ( { agent: name_of_agent, model, effort } ) => ( { agent: name_of_agent, ...model && { model }, ...effort && { effort } } ) ), ...editing && { replaces: editing.id, rev: editing.rev } } )
     const now = Date.now()
     const stored_when = when && when_of( when, now )
     // Edited to start now: due at once, through the same queue
@@ -1294,11 +1308,13 @@ export function NewThreadSheet( { prefill } ) {
     // but not live (crashed, restarting), so saving it never lets one go unseen
     const can_queue = Boolean( fleet?.host_features?.includes( `launch_queue` ) )
     const owner = editing ? owner_of( editing ) : me?.admin === false ? me.id : ADMIN_ID
-    const live_threads = waitable_threads( rows || [], session => owner_of( session ) === owner )
+    // A colleague's launch can only wait for their own threads, whoever edits it
+    const theirs = record => owner === ADMIN_ID || owner_of( record ) === owner
+    const live_threads = waitable_threads( ( rows || [] ).filter( row => theirs( row.session ) ), session => owner_of( session ) === owner )
     const open_threads = [
         ...live_threads,
         ...( editing?.waiting_on || [] ).filter( blocker => blocker.kind === `thread` && !live_threads.some( thread => thread.thread_id === blocker.thread_id ) )
-            .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: ``, repo_key: known_repo?.key, mine: true } ) ),
+            .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: `Not running`, mine: true } ) ),
     ]
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
@@ -1336,9 +1352,18 @@ export function NewThreadSheet( { prefill } ) {
         if( when || editing ) {
             try {
                 const sent_at = Date.now()
-                toast( await queue_launch( queue_fields( when ? when_of( when, sent_at ) : { kind: `at`, at: new Date( sent_at ).toISOString() } ) ) )
+                const stored = when ? when_of( when, sent_at ) : { kind: `at`, at: new Date( sent_at ).toISOString() }
+                // It read as a time when the button was drawn, and passed since
+                if( !stored ) throw new Error( `that time has passed` )
+                const body = queue_fields( stored )
+                // Sent before without an answer: the same request again, so it is queued once
+                const same = JSON.stringify( { ...body, when: null } )
+                if( attempt_ref.current?.same !== same || attempt_ref.current.when !== when ) attempt_ref.current = { same, when, request_id: new_request_id() }
+                const answer = await queue_launch( { ...body, request_id: attempt_ref.current.request_id } )
+                toast( when ? answer : `Starting…` )
                 close()
             } catch ( error ) {
+                if( error.refused ) attempt_ref.current = null
                 toast( `Queue: ${ error.message }`, { error: true } )
             } finally {
                 set_busy( false )
@@ -1395,11 +1420,8 @@ export function NewThreadSheet( { prefill } ) {
             <Field>
                 <span id="repo-label">Repo</span>
                 <RepoPicker pick={ repo => {
-                    set_fresh( is_new( repo ) ? repo : null )
-                    set_repo_key( is_new( repo ) ? null : repo?.key || null )
+                    pick_repo( repo )
                     set_preset_id( null )
-                    // What it waits for was picked in the other repo: back to all of it
-                    if( when && when.kind !== `at` && ( repo?.key || null ) !== known_repo?.key ) set_when( { ...draft_when( when.kind === `pulls` && is_new( repo ) ? `threads` : when.kind ), ...when.everywhere !== undefined && { everywhere: when.everywhere || is_new( repo ) } } )
                     if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
                 } } repos={ repos } roots={ fleet.roots } can_create={ can_create } start_on_chip={ prefilled } value={ known_repo }
                 />
@@ -1425,12 +1447,12 @@ export function NewThreadSheet( { prefill } ) {
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }
                 <div>
                     <span id="first-message-problem" role="status">{ problem }</span>
-                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? `One group · ` : `` }{ fresh ? `New git repo at ` : `In ` }{ known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? `One group · ` : `` }{ stored_when && `${ when_label( stored_when, { name_of } ) } · ` }{ fresh ? `New git repo at ` : `In ` }{ known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
                 </div>
                 <LaunchButton
                     busy={ busy } change={ set_when } count={ agents.length } disabled={ !known_repo || invalid } draft={ when } editing={ Boolean( editing ) }
                     no_pulls={ fresh ? `Not for a new project` : workspace ? `Not for a folder of repos` : grants && !grants.env ? `Needs the env grant` : null }
-                    offered={ can_queue } queued={ queued.filter( entry => entry.id !== editing?.id && entry.state !== `launching` ) }
+                    offered={ can_queue } queued={ queued.filter( entry => entry.id !== editing?.id && entry.state !== `launching` && theirs( entry ) ) }
                     repo={ known_repo && { key: fresh ? null : known_repo.key, name: known_repo.name } } threads={ open_threads }
                 />
             </Footer>

@@ -127,10 +127,13 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         publish_fleet: () => publisher.publish_all(),
         // Queued launches: a record or tmux that cannot be read is a reason to wait, never a closed thread
         thread_facts: async () => {
+            // Terminals first: a launch writes its record before its terminal, so one that starts
+            // between the two reads is in the records
+            const live = new Set( ( await list_sessions( { strict: true } ) ).map( session => session.name ) )
             const { records, invalid_files } = inspect_stored_sessions()
             return {
                 records: records.map( ( { session } ) => session ),
-                live: new Set( ( await list_sessions( { strict: true } ) ).map( session => session.name ) ),
+                live,
                 problem: invalid_files.length ? `A session record cannot be read: ${ basename( invalid_files[ 0 ] ) }` : null,
             }
         },

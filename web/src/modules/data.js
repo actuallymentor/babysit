@@ -420,6 +420,8 @@ export const normalize_launch_queue = raw => list( raw?.entries )
     .filter( entry => typeof entry?.id === `string` && typeof entry.when?.kind === `string` && list( entry.agents ).length )
     .map( entry => ( {
         id: entry.id,
+        // The version an edit is made from
+        rev: Number( entry.rev ) || 0,
         owner: entry.owner,
         state: [ `launching`, `failed` ].includes( entry.state ) ? entry.state : `waiting`,
         when: entry.when,

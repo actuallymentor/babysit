@@ -30,23 +30,24 @@ export const remove_queued = async entry => {
 /**
  * Queue a launch (or edit one: `replaces`) and wait for the host's word, so a
  * refusal still finds the sheet open.
- * @param {Object} fields - `queue_launch` fields
- * @returns {Promise<string>} The host's message; throws what it refused
+ * @param {Object} fields - `queue_launch` fields; the same `request_id` again never queues twice
+ * @returns {Promise<string>} The host's message; throws what it refused (`refused`: a definite no)
  */
 export const queue_launch = async fields => {
     const { request_id } = await host( `queue_launch`, fields, `Queue`, { queue: false, follow: false } )
     const result = await wait_for_result( request_id )
-    if( !result ) throw new Error( `the host has not answered yet; look under Queued before trying again` )
-    if( result.state === `failed` ) throw new Error( result.message )
+    if( !result ) throw new Error( `the host has not answered yet; trying again is safe` )
+    if( result.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
     return result.message
 }
 
-/** A repo's open pull requests, asked of GitHub by the host; throws what went wrong. */
+/** A repo's open pull requests, asked of GitHub by the host; throws what went wrong. `total` can be more than it lists. */
 export const load_pulls = async repo_key => {
     const { request_id } = await host( `pulls`, { repo_key }, `Pull requests`, { queue: false, follow: false } )
     const result = await wait_for_result( request_id )
     if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
-    return result.ref?.pulls || []
+    const pulls = result.ref?.pulls || []
+    return { pulls, total: result.ref?.total || pulls.length }
 }
 
 // ── Confirm dialog ──────────────────────────────────────────────────

@@ -1811,6 +1811,8 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     if( stored_resume_session ) update_session( stored_resume_session.babysit_id, {
         superseded_by: babysit_id,
         expected_open: false,
+        // It was still meant to be open (a crash): if this launch fails, the thread did not close
+        ...stored_resume_session.expected_open === true && { close_reason: `restart` },
     } )
 
     return {

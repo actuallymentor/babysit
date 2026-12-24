@@ -570,8 +570,9 @@ const HOST_SHAPES = {
     // Admin: set a Babysit setting, or clear it (no `value`). The value is never published
     setting: [ [ `name` ], [ `value` ] ],
     // Launch later: `launch` holds the fields every agent shares, `agents` one `{ agent, model?, effort? }`
-    // each. `replaces` = Edit: that queued launch, with its place in line, gets this content
-    queue_launch: [ [ `when`, `launch`, `agents` ], [ `replaces` ] ],
+    // each. `replaces` = Edit: that queued launch, with its place in line, gets this content;
+    // `rev` is the version the edit was made from
+    queue_launch: [ [ `when`, `launch`, `agents` ], [ `replaces`, `rev` ] ],
     // A queued launch: `run` it now (also: retry a failed one) or `remove` it
     queued_launch: [ [ `id`, `op` ], [] ],
     // A repo's open pull requests, answered in the receipt's `ref.pulls`
@@ -693,9 +694,10 @@ export const validate_launch_when = when => {
 export const queued_requests = ( { launch, agents } ) => agents.map( ( { agent, model, effort } ) => ( { ...launch, agent, ...model && { model }, ...effort && { effort } } ) )
 
 const validate_queue_launch = request => {
-    const { when, launch, agents, replaces } = request
+    const { when, launch, agents, replaces, rev } = request
     validate_launch_when( when )
     if( replaces !== undefined && !is_identifier( replaces ) ) fail( `Invalid queued launch` )
+    if( replaces === undefined ? rev !== undefined : !Number.isSafeInteger( rev ) ) fail( `An edit names the version it was made from` )
     if( !is_object( launch ) || [ `agent`, `model`, `effort`, `user`, `request_id`, `protocol`, `kind`, `created_at` ].some( key => key in launch ) ) fail( `Invalid launch` )
     if( !Array.isArray( agents ) || !agents.length || agents.length > MAX_QUEUED_AGENTS ) fail( `A queued launch starts one to ${ MAX_QUEUED_AGENTS } agents` )
     for( const agent of agents ) exact_keys( agent, [ `agent` ], [ `model`, `effort` ], `agent` )

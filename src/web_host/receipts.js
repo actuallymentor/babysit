@@ -94,10 +94,11 @@ export const read_receipt = ( request_id, { root = WEB_HOST_DIR } = {} ) => {
  * Newest receipts, for the published results file.
  * @param {Object} [options]
  * @param {number} [options.limit=50] - How many
+ * @param {number} [options.since] - Only ones written after this moment (epoch ms)
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @returns {Object[]} Receipts, newest first
  */
-export const recent_receipts = ( { limit = 50, root = WEB_HOST_DIR } = {} ) => {
+export const recent_receipts = ( { limit = 50, since = 0, root = WEB_HOST_DIR } = {} ) => {
 
     const directory = receipts_dir( root )
     if( !existsSync( directory ) ) return []
@@ -105,6 +106,7 @@ export const recent_receipts = ( { limit = 50, root = WEB_HOST_DIR } = {} ) => {
     return readdirSync( directory )
         .filter( name => name.endsWith( `.json` ) )
         .map( name => ( { name, mtime: statSync( join( directory, name ) ).mtimeMs } ) )
+        .filter( ( { mtime } ) => mtime >= since )
         .sort( ( a, b ) => b.mtime - a.mtime )
         .slice( 0, limit )
         .map( ( { name } ) => read_json_store( join( directory, name ), () => ( {} ) ) )

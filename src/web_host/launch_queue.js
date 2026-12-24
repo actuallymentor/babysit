@@ -46,6 +46,9 @@ const mutate = ( root, change ) => {
     return outcome
 }
 
+// Every change to an entry counts up: an edit names the version it was made from
+const touch = entry => Object.assign( entry, { rev: ( entry.rev || 0 ) + 1 } )
+
 const find = ( document, id ) => document.entries.find( entry => entry.id === id ) || refuse( `That queued thread is gone; it may have started already` )
 
 const waits_for = entry => entry.when.kind === `threads` ? entry.when.entry_ids || [] : []
@@ -71,8 +74,10 @@ const release_waiters = ( document, entry ) => {
         const { when } = waiter
         when.entry_ids = when.entry_ids.filter( id => id !== entry.id )
         when.thread_ids = [ ...new Set( [ ...when.thread_ids || [], ...entry.launched ] ) ]
-        // Removed before it ever ran: nothing to wait for, and never a reason to start by itself
-        if( !entry.launched.length ) Object.assign( waiter, { state: `failed`, error: REMOVED_MESSAGE } )
+        // Removed before it ever ran: nothing to wait for, and never a reason to start by itself.
+        // One that is starting already (Launch now) waits for nobody any more
+        if( !entry.launched.length && waiter.state === `waiting` ) Object.assign( waiter, { state: `failed`, error: REMOVED_MESSAGE } )
+        touch( waiter )
     }
     document.entries = document.entries.filter( other => other !== entry )
 }
@@ -82,14 +87,16 @@ const release_waiters = ( document, entry ) => {
  * @param {Object} fields - `{ owner, when, launch, agents, repo, slug }`
  * @param {Object} [options]
  * @param {string|null} [options.replaces] - Entry to edit
+ * @param {number|null} [options.rev] - The version the edit was made from; a newer one refuses it
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @param {Function} [options.now=Date.now] - Clock seam
  * @returns {Object} The stored entry
  */
-export const queue_launch = ( fields, { replaces = null, root = WEB_HOST_DIR, now = Date.now } = {} ) => mutate( root, document => {
+export const queue_launch = ( fields, { replaces = null, rev = null, root = WEB_HOST_DIR, now = Date.now } = {} ) => mutate( root, document => {
 
     const was = replaces && find( document, replaces )
     if( was?.state === `launching` ) refuse( `It is starting already` )
+    if( was && was.rev !== rev ) refuse( `It changed while you were editing; open it again` )
     if( !was && document.entries.length >= MAX_QUEUED_LAUNCHES ) refuse( `The queue is full (${ MAX_QUEUED_LAUNCHES }); remove one first` )
 
     const at = new Date( now() ).toISOString()
@@ -99,10 +106,13 @@ export const queue_launch = ( fields, { replaces = null, root = WEB_HOST_DIR, no
         // Agents of it that already run (a group that came up halfway)
         launched: was?.launched || [],
         ...fields,
+        // One that may still come up keeps its launch id: started again, it is found, never doubled
+        agents: fields.agents.map( ( agent, index ) => was?.agents[ index ]?.unconfirmed ? { ...agent, babysit_id: was.agents[ index ].babysit_id, unconfirmed: true } : agent ),
         // An admin's edit of a colleague's entry leaves it theirs
         owner: was?.owner || fields.owner,
         state: `waiting`,
         updated_at: at,
+        rev: ( was?.rev || 0 ) + 1,
     }
 
     const known = new Set( document.entries.map( other => other.id ) )
@@ -123,24 +133,24 @@ export const queue_launch = ( fields, { replaces = null, root = WEB_HOST_DIR, no
  * @param {Object} options
  * @param {Function} options.identify - ( agent ) => `{ babysit_id, request_id }`
  * @param {string[]} [options.from] - States it may leave
- * @param {string} [options.updated_at] - Claim only this version: an edit in between wins
+ * @param {number} [options.rev] - Claim only this version: an edit in between wins
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @returns {Object} The claimed entry
  */
-export const claim_launch = ( id, { identify, from = [ `waiting` ], updated_at = null, root = WEB_HOST_DIR } ) => mutate( root, document => {
+export const claim_launch = ( id, { identify, from = [ `waiting` ], rev = null, root = WEB_HOST_DIR } ) => mutate( root, document => {
     const entry = find( document, id )
-    if( !from.includes( entry.state ) || updated_at && entry.updated_at !== updated_at ) refuse( entry.state === `launching` ? `It is starting already` : `It changed meanwhile` )
+    if( !from.includes( entry.state ) || rev !== null && entry.rev !== rev ) refuse( entry.state === `launching` ? `It is starting already` : `It changed meanwhile` )
     entry.agents = entry.agents.map( agent => ( { ...agent, ...identify( agent ) } ) )
     entry.state = `launching`
     delete entry.error
-    return entry
+    return touch( entry )
 } )
 
 /**
  * Record how a claimed entry's agents ended. The ones that run leave it; with
  * none left it is done, otherwise it stays as failed with only the rest.
  * @param {string} id - Entry
- * @param {Object[]} outcomes - Per agent, in order: `{ thread_id }` or `{ error }`
+ * @param {Object[]} outcomes - Per agent, in order: `{ thread_id }` or `{ error, unconfirmed? }`
  * @param {Object} [options]
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @returns {Object} The entry as it ended
@@ -148,7 +158,10 @@ export const claim_launch = ( id, { identify, from = [ `waiting` ], updated_at =
 export const settle_launch = ( id, outcomes, { root = WEB_HOST_DIR } = {} ) => mutate( root, document => {
     const entry = find( document, id )
     entry.launched.push( ...outcomes.map( outcome => outcome.thread_id ).filter( Boolean ) )
-    entry.agents = entry.agents.filter( ( _, index ) => !outcomes[ index ].thread_id )
+    entry.agents = entry.agents
+        .map( ( { unconfirmed: _, ...agent }, index ) => ( { ...agent, ...outcomes[ index ].unconfirmed && { unconfirmed: true } } ) )
+        .filter( ( _, index ) => !outcomes[ index ].thread_id )
+    touch( entry )
     if( entry.agents.length ) Object.assign( entry, { state: `failed`, error: outcomes.find( outcome => outcome.error ).error } )
     else release_waiters( document, entry )
     return entry

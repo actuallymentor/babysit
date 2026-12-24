@@ -1004,7 +1004,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     const judge_queue = () => {
         const { state } = fixture
         const threads = state.sessions.map( session => ( { thread_id: session.thread_id, name: session.name, owner: session.owner || `admin`, workspace: session.repo_key, state: `running`, loop: session.modifiers.includes( `loop` ) || session.queue.items.some( item => item.trigger === `repeat` ) } ) )
-        const polls = new Map( [ [ `fixture`, { started_at: Infinity, finished_at: Date.now(), pulls: state.pulls } ] ] )
+        const polls = new Map( [ [ `fixture`, { started_at: Infinity, finished_at: Date.now(), pulls: state.pulls, closed: { has: number => !state.pulls.some( pull => pull.number === number ) }, doubts: new Map() } ] ] )
         return state.launch_queue.map( entry => {
             const { waiting_on, note } = check_when( { ...entry, slug: `fixture`, repo: entry.repo && { workspace: entry.repo.key } }, { threads, entries: state.launch_queue, is_loop: thread => thread.loop, polls, problem: null, now: Date.now() } )
             return { ...entry, waiting_on: entry.state === `waiting` ? waiting_on : [], waiting_count: waiting_on.length, note }
@@ -1129,7 +1129,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const { when, launch, agents, replaces } = body
             const repo = state.fleet.repos.find( ( { key } ) => key === launch.repo_key )
             const was = state.launch_queue.find( ( { id } ) => id === replaces )
-            const entry = { id: was?.id || randomUUID(), owner: `admin`, state: `waiting`, when, launch, agents, repo: repo && { key: repo.key, name: repo.name, path: repo.path }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: null }
+            if( was && was.rev !== body.rev ) throw failure( 400, `It changed while you were editing; open it again` )
+            const entry = { id: was?.id || randomUUID(), rev: ( was?.rev || 0 ) + 1, owner: `admin`, state: `waiting`, when, launch, agents, repo: repo && { key: repo.key, name: repo.name, path: repo.path }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: null }
             if( was ) state.launch_queue[ state.launch_queue.indexOf( was ) ] = entry
             else state.launch_queue.push( entry )
             const started = run_queue()

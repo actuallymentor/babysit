@@ -88,7 +88,9 @@ const waits = {
         const open = ( poll?.pulls || [] ).filter( pull => !when.numbers || when.numbers.includes( pull.number ) )
         // Only an answer asked for after this was queued counts, and only while it is recent
         const usable = poll?.pulls && !poll.error && poll.started_at >= Date.parse( updated_at ) && now - poll.finished_at < PULLS_FRESH_MS
-        return { waiting_on: open.map( ( { number, title } ) => ( { kind: `pull`, number, title } ) ), unknown: usable ? null : poll?.error || `Checking GitHub` }
+        // A picked one missing from the list proves nothing: GitHub has to say it is closed
+        const unsure = usable && !open.length && when.numbers?.find( number => !poll.closed.has( number ) )
+        return { waiting_on: open.map( ( { number, title } ) => ( { kind: `pull`, number, title } ) ), unknown: !usable ? poll?.error || `Checking GitHub` : unsure ? poll.doubts.get( unsure ) || `Checking GitHub` : null }
     },
 
     at: ( { when }, { now } ) => ( { waiting_on: now >= Date.parse( when.at ) ? [] : [ { kind: `at`, at: when.at } ] } ),
@@ -102,7 +104,7 @@ const waits = {
  * @param {Object[]} facts.threads - Open threads: `{ thread_id, name, owner, workspace, state }`
  * @param {Object[]} facts.entries - Every queue entry
  * @param {Function} facts.is_loop - ( thread ) => boolean
- * @param {Map} facts.polls - `owner/repo` → `{ started_at, finished_at, pulls, error }`
+ * @param {Map} facts.polls - `owner/repo` → `{ started_at, finished_at, pulls, closed: Set, doubts: Map, error }`
  * @param {string|null} facts.problem - Why the thread facts cannot be trusted
  * @param {number} facts.now - Epoch ms
  * @returns {{ ready: boolean, waiting_on: Object[], note: string|null }}
