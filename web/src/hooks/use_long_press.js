@@ -10,17 +10,22 @@ const RELEASE_MS = 300
 
 // The release after a hold clicks whatever is under the finger by then, often
 // an item of the menu the hold just opened: catch it before anything hears it.
+// Listens on the window, as a live update can remove the row under the finger.
 // The next touch ends the watch, so a quick tap on the menu always counts
 const swallow_release_click = () => {
     const watch = new AbortController()
     const options = { capture: true, signal: watch.signal }
+    const released = () => setTimeout( () => watch.abort(), RELEASE_MS )
+    window.addEventListener( `pointerup`, released, options )
+    window.addEventListener( `pointercancel`, released, options )
+    window.addEventListener( `pointerdown`, () => watch.abort(), options )
     window.addEventListener( `click`, event => {
+        // Keyboard and assistive clicks have no detail: never the finger's
+        if( !event.detail ) return
         event.preventDefault()
         event.stopPropagation()
         watch.abort()
     }, options )
-    window.addEventListener( `pointerdown`, () => watch.abort(), options )
-    setTimeout( () => watch.abort(), RELEASE_MS )
 }
 
 /**
@@ -44,26 +49,21 @@ export const use_long_press = hold => {
 
     const down = event => {
         end()
-        if( !hold || event.pointerType === `mouse` ) return
+        // One finger, on the row itself (React also bubbles touches from a menu's portal)
+        if( !hold || event.pointerType === `mouse` || !event.isPrimary || !event.currentTarget.contains( event.target ) ) return
 
-        const current = { x: event.clientX, y: event.clientY, held: false }
-        current.timer = setTimeout( () => {
-            current.held = true
+        const timer = setTimeout( () => {
+            swallow_release_click()
             navigator.vibrate?.( 10 )
             hold()
         }, HOLD_MS )
-        gesture.current = current
+        gesture.current = { x: event.clientX, y: event.clientY, timer }
     }
 
     const move = event => {
         const { current } = gesture
-        if( !current || current.held ) return
+        if( !current ) return
         if( Math.abs( event.clientX - current.x ) >= SLOP_PX || Math.abs( event.clientY - current.y ) >= SLOP_PX ) end()
-    }
-
-    const up = () => {
-        if( gesture.current?.held ) swallow_release_click()
-        end()
     }
 
     return {
@@ -72,7 +72,7 @@ export const use_long_press = hold => {
         onPointerCancel: end,
         onPointerDown: down,
         onPointerMove: move,
-        onPointerUp: up,
+        onPointerUp: end,
     }
 
 }

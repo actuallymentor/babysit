@@ -5,12 +5,14 @@
 Phones open on the full board; swiping is gone. Web 0.93.0.
 
 ### Changed
-- Web: the Board on phones shows every thread like the desktop board, as stacked columns (Needs you · Working · Idle) in one scrolling page. It replaces the one-card-at-a-time swipe deck
+- Web: the Board on phones shows the same threads as the desktop board, as stacked columns (Needs you · Working · Idle) in one scrolling page. It replaces the one-card-at-a-time swipe deck
 
 ### Removed
 - Web: swipe gestures, both on the phone Board and on Threads rows (right = mark read, left = archive). Mark read and Archive are in the thread menu: ⋯ on a card, long-press on a row
 
 ### Fixed
+- Web: phone pages open at their top; Board and Threads used to inherit each other's scroll position
+- Web: board cards drag to Idle with a mouse only, so a touch hold can't snooze a thread by accident
 - Web: lifting your finger after a long-press on a Threads row no longer presses the menu item that opened under it, and iOS no longer opens its link preview over the menu
 
 ## 2.67.0 — 2026-12-23

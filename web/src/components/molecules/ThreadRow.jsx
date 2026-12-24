@@ -77,9 +77,11 @@ const Row = styled( Link )`
     text-decoration: none;
     /* The loop chip hides on narrow rows */
     container: row / inline-size;
-    /* A long-press is the row's own menu: no iOS link preview, no text selection */
-    -webkit-touch-callout: none;
-    @media (pointer: coarse) { user-select: none; -webkit-user-select: none; }
+    /* A long-press is a live row's own menu: no iOS link preview, no text selection */
+    &[data-row-link] {
+        -webkit-touch-callout: none;
+        @media (pointer: coarse) { user-select: none; -webkit-user-select: none; }
+    }
 
     &:focus-visible { border-radius: 0 0.5rem 0.5rem 0; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
 `
@@ -233,7 +235,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     const { session } = row
     // A launch on its way (row.pending) is shown, never acted on
     const live = Boolean( session?.live ) && !row.pending
-    const bind = use_long_press( live ? () => set_ui( { menu: row.thread_id } ) : null )
+    const bind = use_long_press( live && !selecting ? () => set_ui( { menu: row.thread_id } ) : null )
 
     const toggle_selected = () => set_ui( ui => ( { selection: ui.selection.includes( row.thread_id ) ? ui.selection.filter( id => id !== row.thread_id ) : [ ...ui.selection, row.thread_id ] } ) )
 

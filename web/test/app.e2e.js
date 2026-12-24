@@ -3391,6 +3391,17 @@ try {
         await phone.click( `nav[aria-label="Main"] a[aria-label="Threads"]` )
         // The board has this thread too: wait for the list's row
         await phone.waitForSelector( `[data-thread="th-run"] [data-row-link]` )
+
+        // Tabs share one scroller: each opens at its top, whatever the last one was scrolled to
+        await phone.$eval( `main`, main => {
+            main.scrollTop = 100
+        } )
+        assert.ok( await phone.$eval( `main`, main => main.scrollTop ) > 0, `Threads scrolled` )
+        await phone.click( `nav[aria-label="Main"] a[aria-label="Board"]` )
+        await phone.waitForSelector( `section[aria-label="Needs you"]` )
+        assert.equal( await phone.$eval( `main`, main => main.scrollTop ), 0 )
+        await phone.click( `nav[aria-label="Main"] a[aria-label="Threads"]` )
+        await phone.waitForSelector( `[data-thread="th-run"] [data-row-link]` )
         assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
 
         // Dragging sideways over a row does nothing: no action, no menu, no navigation
@@ -3409,7 +3420,7 @@ try {
         const run = await ( await phone.$( `[data-thread="th-run"] a` ) ).boundingBox()
         await phone.evaluate( () => {
             window.release_clicks = 0
-            window.addEventListener( `click`, () => window.release_clicks++, true )
+            window.addEventListener( `click`, event => window.release_clicks += event.detail, true )
         } )
         await phone.touchscreen.touchStart( run.x + 40, run.y + 20 )
         await phone.waitForSelector( `dialog[open] [role="menu"]` )

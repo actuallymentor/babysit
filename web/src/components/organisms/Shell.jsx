@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { Link, NavLink, useMatch } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { Link, NavLink, useLocation, useMatch } from 'react-router-dom'
 import { ChartColumn, ChevronLeft, ChevronRight, CloudOff, LayoutDashboard, MessagesSquare, RefreshCw, Settings as Gear, SquarePen } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
@@ -288,6 +288,13 @@ export function Shell( { menu, children } ) {
     const usage_link = <UsageButton $bare $icon aria-label="Usage statistics" as={ NavLink } title="Usage statistics" to="/usage"><ChartColumn aria-hidden="true" strokeWidth={ 1.5 } /></UsageButton>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
+    // Phone pages share one scroller: each opens at its top (the Board on Needs you)
+    const phone_main = useRef( null )
+    const { pathname } = useLocation()
+    useLayoutEffect( () => {
+        if( phone_main.current ) phone_main.current.scrollTop = 0
+    }, [ pathname ] )
+
     // Only the edge handle folds or unfolds the sidebar
     const toggle_rail = () => {
         const { view } = select_prefs( get_state() )
@@ -355,7 +362,7 @@ export function Shell( { menu, children } ) {
             <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ usage_link }<PhoneGear open_settings={ open_settings } /></span>
         </TopBar> }
         <StaleBar />
-        <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>
+        <PhoneMain $thread={ in_thread } ref={ phone_main }>{ children }</PhoneMain>
         { in_thread ? <div /> : <Tabs aria-label="Main">
             <NavLink aria-label="Board" end to="/"><LayoutDashboard aria-hidden="true" strokeWidth={ 1.5 } />{ needs > 0 && <Count>{ needs }</Count> }</NavLink>
             <NavLink aria-label="Threads" to="/threads"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>
