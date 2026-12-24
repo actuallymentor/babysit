@@ -12,7 +12,8 @@ const Line = styled.button`
     container: usage-line / inline-size;
     cursor: pointer;
     display: flex;
-    flex: 1 1 4.5rem;
+    /* Room for the name, or it takes its own row (Shell's SideFoot) */
+    flex: 1 1 7rem;
     font: inherit;
     font-size: 0.75rem;
     gap: 0.5rem;
@@ -25,8 +26,6 @@ const Line = styled.button`
     &:hover { background: var(--hover); color: var(--text); }
     &:focus-visible { box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
     > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    /* A busy server's pill beside it: the percent alone, the button's label says whose */
-    @container usage-line (max-width: 5rem) { > span:first-child { display: none; } }
     > span:last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 `
 

@@ -34,7 +34,7 @@ const Table = styled.table`
     }
     /* Narrower still: the trend goes, then the name gets a line above share and total */
     @container usage-ranking (max-width: 18rem) { .trend { display: none; } }
-    @container usage-ranking (max-width: 12rem) {
+    @container usage-ranking (max-width: 14rem) {
         tr { border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 0.5rem 0; }
         th, td { border: 0; padding: 0; }
         th:first-child, td:first-child { grid-column: 1 / -1; }
@@ -61,13 +61,14 @@ export function UsageRanking( { ranking, text } ) {
     const top = Math.max( ...ranking.map( ( { share } ) => share ) ) || 1
 
     return <>
-        <Fit><Table>
-            <thead><tr><th>Name</th><th className="trend">Last 30 days</th><th>Share</th><th>{ text.column }</th></tr></thead>
-            <tbody>{ rows.map( ( { name, id, total, share, trend } ) => <tr key={ `${ id }-${ name }` }>
-                <td><div className="name"><Swatch $color={ series_color( id ) } /><span title={ name }>{ name }</span></div></td>
-                <td className="trend"><Trend color={ series_color( id ) } values={ trend } /></td>
-                <td><div className="share"><i style={ { background: series_color( id ), width: `${ share / top * 60 }%` } } />{ share_label( share ) }</div></td>
-                <td>{ text.format( total ) }</td>
+        { /* Roles spelled out: rows laid out as a grid lose them */ }
+        <Fit><Table role="table">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Name</th><th className="trend" role="columnheader">Last 30 days</th><th role="columnheader">Share</th><th role="columnheader">{ text.column }</th></tr></thead>
+            <tbody role="rowgroup">{ rows.map( ( { name, id, total, share, trend } ) => <tr role="row" key={ `${ id }-${ name }` }>
+                <td role="cell"><div className="name"><Swatch $color={ series_color( id ) } /><span title={ name }>{ name }</span></div></td>
+                <td className="trend" role="cell"><Trend color={ series_color( id ) } values={ trend } /></td>
+                <td role="cell"><div className="share"><i style={ { background: series_color( id ), width: `${ share / top * 60 }%` } } />{ share_label( share ) }</div></td>
+                <td role="cell">{ text.format( total ) }</td>
             </tr> ) }</tbody>
         </Table></Fit>
         { ranking.length > FOLDED && <Button $quiet aria-expanded={ open } onClick={ () => set_open( !open ) } style={ { marginTop: `0.75rem` } } type="button">{ open ? `Show less` : `Show all ${ ranking.length }` }</Button> }

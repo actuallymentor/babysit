@@ -34,6 +34,23 @@ const scroller_of = element => {
 }
 
 /**
+ * Scroll `element` to its scroller's top or bottom edge, moving only that
+ * scroller: scrollIntoView also drags the column around it, header and all.
+ * @param {HTMLElement|null} element
+ * @param {"start"|"end"} edge
+ * @param {ScrollBehavior} [behavior]
+ */
+const scroll_within = ( element, edge, behavior = `auto` ) => {
+    const scroller = scroller_of( element )
+    if( !scroller ) return element?.scrollIntoView( { block: edge, behavior } )
+    const box = element.getBoundingClientRect()
+    const view = scroller.getBoundingClientRect()
+    const margin = parseFloat( getComputedStyle( element )[ edge === `start` ? `scrollMarginTop` : `scrollMarginBottom` ] ) || 0
+    const by = edge === `start` ? box.top - margin - view.top : box.bottom + margin - view.bottom
+    scroller.scrollBy( { top: by, behavior } )
+}
+
+/**
  * How many unseen cards are still ahead: their bottom edge sits below the
  * visible bottom of the scroller (or the screen), so they were not yet read
  * through. Cards marked `data-unseen` by the timeline.
@@ -128,7 +145,7 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
         const target = divider_ref.current || top_ref.current
         if( unseen.count < 2 || !target ) return
         hold?.()
-        target.scrollIntoView( { block: `start` } )
+        scroll_within( target, `start` )
         // A short tail lands at the end anyway: nothing to offer
         if( reached( end_ref.current ) ) return
         // Counting starts here: input before the landing (a swipe on the cached copy) is not reading these
@@ -235,7 +252,7 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
 
     const jump = () => {
         const smooth = !window.matchMedia( `(prefers-reduced-motion: reduce)` ).matches
-        end_ref.current?.scrollIntoView( { block: `end`, behavior: smooth ? `smooth` : `auto` } )
+        scroll_within( end_ref.current, `end`, smooth ? `smooth` : `auto` )
         // Asking for the newest is reading it: no need to wait for the scroll to land
         at_end.current = true
         remember()

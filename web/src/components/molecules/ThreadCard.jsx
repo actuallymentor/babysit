@@ -18,7 +18,9 @@ import { swallow_release_click } from '../../hooks/use_long_press.js'
 
 // The card is a link, so its ⋯ menu sits beside it in this wrapper, over the time corner
 const Wrap = styled.div`
+    container: thread-card / inline-size;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     position: relative;
 
     /* ⋯ shows on hover, keyboard focus and while its menu is open; the time steps aside */
@@ -32,12 +34,12 @@ const Wrap = styled.div`
     /* Snoozed: the wake chip sits in the bottom corner beside the repo, clear of the state words and the ⋯ */
     > [data-snooze] { bottom: 0.625rem; position: absolute; right: 0.875rem; }
 
-    /* Touch has no hover: ⋯ always shows, and the time moves left of it instead of hiding */
+    /* Touch has no hover: ⋯ always shows, and the top line ends left of it instead of hiding */
     @media (pointer: coarse) {
         > div:last-child { opacity: 1; }
-        && time { margin-right: 2rem; opacity: 1; }
-        /* The line keeps clear of it, whichever part wrapped */
-        && [data-member] > div { padding-right: 2rem; }
+        && time { opacity: 1; }
+        /* The top line keeps clear of it, whichever part wrapped */
+        && > a > div:first-child { padding-right: 2rem; }
         && [data-member] > div > :last-child { opacity: 1; }
     }
 `
@@ -65,6 +67,8 @@ const Card = styled( Link )`
     &:focus-visible { box-shadow: var(--stripe), 0 0 0 5px var(--halo); }
     &:hover:focus-visible { box-shadow: var(--stripe), 0 0 0 5px var(--halo), 0 4px 14px rgb(0 0 0 / 8%); }
     > div { align-items: center; display: flex; gap: 0.5rem; min-width: 0; }
+    /* State, owner, ready to merge, age: more than fits wraps */
+    &:not([data-member]) > div:first-child { flex-wrap: wrap; }
     strong { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; margin-left: auto; transition: opacity 160ms ease; white-space: nowrap; }
     p { color: var(--muted); display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; }
@@ -77,7 +81,10 @@ const Card = styled( Link )`
     &[data-member] > div > :last-child { margin-left: auto; min-width: 0; }
 
     /* Room for the snooze chip at the repo pill's end; with no pill, room below the content */
-    ${ ( { $snoozed } ) => $snoozed && `> [data-repo-pill] { max-width: calc(100% - 9rem); }` }
+    ${ ( { $snoozed } ) => $snoozed && `
+        > [data-repo-pill] { max-width: calc(100% - 9rem); }
+        @container thread-card (max-width: 18rem) { padding-bottom: 2.5rem; > [data-repo-pill] { max-width: 100%; } }
+    ` }
     ${ ( { $chip_row } ) => $chip_row && `padding-bottom: 2.5rem;` }
 `
 

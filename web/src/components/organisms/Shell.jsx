@@ -82,12 +82,20 @@ const SideFoot = styled.div`
     border-top: 1px solid var(--line);
     display: flex;
     flex-direction: ${ ( { $rail } ) => $rail ? `column` : `row` };
-    /* Enlarged text: the usage line moves up to its own row */
-    flex-wrap: ${ ( { $rail } ) => $rail ? `nowrap` : `wrap` };
+    /* Busy server or enlarged text: the usage line takes the bottom row, so the pill stays next to its popover */
+    flex-wrap: ${ ( { $rail } ) => $rail ? `nowrap` : `wrap-reverse` };
     gap: 0.5rem;
     justify-content: ${ ( { $rail } ) => $rail ? `center` : `flex-end` };
     padding: 0.375rem 0.5rem;
     position: relative;
+`
+
+// Pill and icons wrap as one
+const FootTools = styled.div`
+    align-items: center;
+    display: flex;
+    gap: 0.5rem;
+    margin-left: auto;
 `
 
 // Phone header: quiet dot on the gear only when server load is warm or hot
@@ -301,7 +309,7 @@ export function Shell( { menu, children } ) {
     const usage_link = <UsageButton $bare $icon aria-label="Usage statistics" as={ NavLink } title="Usage statistics" to="/usage"><ChartColumn aria-hidden="true" strokeWidth={ 1.5 } /></UsageButton>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
-    // Phone pages share one scroller: each opens at its top (the Board on Needs you)
+    // Phone pages share one scroller: each opens at its top (the Board has its own, new on every visit)
     const phone_main = useRef( null )
     const { pathname } = useLocation()
     useLayoutEffect( () => {
@@ -349,9 +357,9 @@ export function Shell( { menu, children } ) {
                 { rail ? <SectionRail /> : <ThreadList new_thread={ new_thread } /> }
             </SideScroll>
             <SideFoot $rail={ rail }>
-                { rail ? <ServerLoadRail /> : <><UsageFooter /><ServerLoadFooter /></> }
-                { usage_link }
-                { gear }
+                { rail
+                    ? <><ServerLoadRail />{ usage_link }{ gear }</>
+                    : <><UsageFooter /><FootTools><ServerLoadFooter />{ usage_link }{ gear }</FootTools></> }
             </SideFoot>
         </Sidebar>
         <Main $thread={ Boolean( thread_match ) }>

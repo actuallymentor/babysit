@@ -15,6 +15,7 @@ const Menu = styled.div`
     border-radius: 0.75rem;
     box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     max-width: calc(100vw - 1rem);
     min-width: min(13.5rem, 100vw - 1rem);
     /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */

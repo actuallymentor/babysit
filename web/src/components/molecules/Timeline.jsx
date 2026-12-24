@@ -25,6 +25,7 @@ const found_flash = keyframes`
 `
 
 const List = styled.ol`
+    container: timeline / inline-size;
     display: grid;
     gap: 0.75rem;
     grid-template-columns: minmax(0, 1fr);
@@ -89,8 +90,8 @@ const Head = styled.div`
     &[aria-expanded='true'] > svg { transform: rotate(180deg); }
     @media (prefers-reduced-motion: reduce) { > svg { transition: none; } }
 
-    /* Phones: the title keeps the width, length and time drop under it */
-    @media (max-width: 40rem) {
+    /* Phones, or beside a tablet's sidebar: the title keeps the width, length and time drop under it */
+    @container timeline (max-width: 36rem) {
         align-items: flex-start;
         flex-wrap: wrap;
         row-gap: 0.25rem;
@@ -104,7 +105,7 @@ const Head = styled.div`
 const Meta = styled.span`
     display: contents;
 
-    @media (max-width: 40rem) {
+    @container timeline (max-width: 36rem) {
         align-items: center;
         display: flex;
         flex-basis: 100%;
@@ -153,7 +154,7 @@ const Slim = styled.li`
     padding: 0 0.5rem;
 
     > button { margin: 0 -0.5rem; padding-block: 0.125rem; }
-    @media (max-width: 40rem) { > button > span[title] { display: none; } }
+    @container timeline (max-width: 36rem) { > button > span[title] { display: none; } }
     > button h3 { color: var(--muted); font-size: 0.875rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > button[aria-expanded='true'] h3 { color: var(--text); white-space: normal; }
     > button > svg:first-child { height: 1.5rem; margin: -0.25rem; order: 0; width: 1.5rem; }

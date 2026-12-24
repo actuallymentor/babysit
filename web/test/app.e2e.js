@@ -3397,7 +3397,7 @@ try {
                 .filter( node => getComputedStyle( node ).overflowY === `visible` && node.scrollHeight > node.clientHeight + 12 )
                 .map( node => `squashed ${ node.textContent.slice( 0, 30 ) }` )
             // Scrollers hide a spill from the document: ask them, and the tables, directly
-            const sideways = [ ...document.querySelectorAll( `[data-sidebar] > div, main, main table:not([data-transcript] *), [role="dialog"][aria-label$="view options"]` ) ]
+            const sideways = [ ...document.querySelectorAll( `[data-sidebar] > div, main, main table:not([data-transcript] *), main > *, main section[aria-label], [data-transcript], [role="dialog"][aria-label$="view options"]` ) ]
                 .filter( node => node.checkVisibility() && ( node.scrollWidth > node.clientWidth + 1 || node.tagName === `TABLE` && node.offsetWidth > node.parentElement.clientWidth + 1 ) )
                 .map( node => `sideways ${ node.tagName } ${ node.scrollWidth }>${ node.clientWidth } "${ node.textContent.slice( 0, 30 ) }"` )
             const { scrollWidth, scrollHeight } = document.documentElement
@@ -3466,6 +3466,10 @@ try {
             const title_width = await tab.$eval( `h1`, node => node.getBoundingClientRect().width )
             assert.ok( title_width >= 72, `title is ${ title_width }px, ${ at }` )
 
+            // Reply titles too: beside a sidebar the length and time drop under them
+            const heading = await tab.$$eval( `[data-transcript] li button h3`, nodes => Math.min( ...nodes.map( node => node.getBoundingClientRect().width ) ) )
+            assert.ok( heading >= 5 * 0.16 * text_size, `reply title is ${ heading }px, ${ at }` )
+
             // Send shows, or a real wheel brings it (scrollIntoView would also move boxes a finger cannot)
             const header = await ( await tab.$( `main header` ) ).boundingBox()
             await tab.mouse.move( header.x + 5, header.y + 5 )
@@ -3512,34 +3516,56 @@ try {
             await tab.mouse.move( main_box.x + main_box.width / 2, main_box.y + 20 )
             await tab.mouse.wheel( { deltaY: 20_000 } )
             await wait( 150 )
-            const last_reached = await tab.$$eval( `main section`, ( sections, wide_board ) => {
-                const { bottom } = sections.at( -1 ).getBoundingClientRect()
-                return wide_board || bottom <= innerHeight + 1
-            }, width >= 1280 && text_size === 100 )
+            const last_reached = await tab.$$eval( `main section`, sections => {
+                // In columns each one scrolls: the middle one is under the mouse
+                const columns = sections[ 0 ].getBoundingClientRect().top === sections.at( -1 ).getBoundingClientRect().top
+                const card = [ ...( columns ? sections[ 1 ] : sections.at( -1 ) ).querySelectorAll( `[data-thread]` ) ].at( -1 )
+                return card.getBoundingClientRect().bottom <= document.querySelector( `main` ).getBoundingClientRect().bottom + 1
+            } )
             assert.equal( last_reached, true, `board scrolls to its end, ${ at }` )
 
             await tab.close()
 
         }
 
-        // An admin with colleagues also has a name by the brand and an All users toggle
+        // An admin with colleagues also has a name by the brand, an All users toggle and owners on rows and cards; the server is busy
         fixture.set_me( { role: `write`, user: { id: `admin`, name: `Alexandria Montgomery`, admin: true, grants: null } } )
-        fixture.set_users( [ { id: `u_0123456789ab`, name: `Ada`, disabled: false, invited: false, grants: {} } ] )
-        // Back to 100% text: the loop's last size is still in this browser's storage
-        const init = `if( self.origin !== 'null' ) localStorage.setItem( 'babysit-reading-preferences', '{"theme":"light","text_size":100}' )`
-        const admin = await open_page( { width: 768, height: 1024, mobile: true, init } )
-        await admin.waitForSelector( `[data-chips="users"]` )
-        await admin.click( `[aria-label="Threads view options"]` )
-        await admin.waitForSelector( `[role="dialog"][aria-label="Threads view options"]` )
-        assert.deepEqual( await admin.evaluate( () => {
-            const sidebar = document.querySelector( `[data-sidebar]` ).getBoundingClientRect()
-            const brand = document.querySelector( `[data-sidebar] a[title="Board"] > span` )
-            return {
-                panel: document.querySelector( `[role="dialog"][aria-label="Threads view options"]` ).getBoundingClientRect().right <= sidebar.right,
-                brand: brand.scrollWidth <= brand.clientWidth + 1,
-            }
-        } ), { panel: true, brand: true } )
-        await admin.close()
+        fixture.set_users( [ { id: `u_0123456789ab`, name: `Bartholomew Featherstonehaugh`, disabled: false, invited: false, grants: {} } ] )
+        fixture.state.sessions.forEach( session => Object.assign( session, { title: long, owner: `u_0123456789ab`, ready_to_merge: true } ) )
+        // A note on every row as well: the most a row can hold
+        fixture.remote_prefs( { notes: Object.fromEntries( fixture.state.sessions.map( session => [ session.thread_id, `Check the reconnect first` ] ) ) } )
+        fixture.set_system( { cpu: { percent: 94, cores: 16, load_avg: [ 11.2, 9.4, 7.1 ] } } )
+        for( const text_size of [ 100, 150 ] ) {
+
+            const at = `admin at ${ text_size }%`
+            const init = `if( self.origin !== 'null' ) localStorage.setItem( 'babysit-reading-preferences', '{"theme":"light","text_size":${ text_size }}' )`
+            const admin = await open_page( { width: 768, height: 1024, mobile: true, init } )
+            await admin.waitForSelector( `[data-chips="users"]` )
+            await admin.waitForSelector( `[data-sidebar] [data-row-link] [data-owner]` )
+            await admin.waitForSelector( `main section [data-owner]` )
+            assert.deepEqual( await spills( admin ), [], at )
+            const titles = await admin.$$eval( `[data-sidebar] [data-row-link] strong`, nodes => Math.min( ...nodes.map( node => node.getBoundingClientRect().width ) ) )
+            assert.ok( titles >= 32, `row title is ${ titles }px, ${ at }` )
+            // On touch ⋯ always shows: a card's top line stays clear of it
+            const under_menu = await admin.$$eval( `main section [data-thread]`, cards => cards.filter( card => {
+                const dots = card.querySelector( `[aria-haspopup="menu"]` )?.getBoundingClientRect()
+                return dots && [ ...card.querySelectorAll( `a > div:first-child > *` ) ].some( part => part.getBoundingClientRect().right > dots.left + 8 )
+            } ).length )
+            assert.equal( under_menu, 0, `text under ⋯, ${ at }` )
+            const foot = await admin.$$eval( `[data-sidebar] [aria-label="Usage statistics"], [data-sidebar] [data-server-load], [data-sidebar] [aria-label^="Settings"]`, nodes => nodes.map( node => {
+                const { top, bottom } = node.getBoundingClientRect()
+                return Math.round( ( top + bottom ) / 2 )
+            } ) )
+            assert.ok( foot.length === 3 && Math.max( ...foot ) - Math.min( ...foot ) <= 2, `footer tools share a line: ${ foot }, ${ at }` )
+            const usage = await admin.$eval( `[data-sidebar] button[aria-label*="open usage"] > span`, node => node.getBoundingClientRect().width )
+            assert.ok( usage >= 32, `usage name is ${ usage }px, ${ at }` )
+            await admin.click( `[aria-label="Threads view options"]` )
+            await admin.waitForSelector( `[role="dialog"][aria-label="Threads view options"]` )
+            assert.deepEqual( await spills( admin ), [], `view panel, ${ at }` )
+            if( text_size === 100 ) assert.equal( await admin.$eval( `[data-sidebar] a[title="Board"] > span`, brand => brand.scrollWidth <= brand.clientWidth + 1 ), true, `brand` )
+            await admin.close()
+
+        }
         fixture.set_me( { role: `write` } )
         fixture.set_users( [] )
 

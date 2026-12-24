@@ -707,6 +707,11 @@ export function ThreadView( { thread_id } ) {
     // reading back, so it stops following until you scroll down again.
     const working = summary_session?.activity === `running`
     const [ scroll_element, set_scroll_element ] = useState( null )
+    // The column scrolls too on the smallest screens: each thread opens with its header in view
+    const column = useRef( null )
+    useLayoutEffect( () => {
+        if( column.current ) column.current.scrollTop = 0
+    }, [ thread_id ] )
     const pin = () => {
         if( !scroll_element ) return
         // Back where they were reading, refined as the timeline loads until it fits
@@ -840,7 +845,7 @@ export function ThreadView( { thread_id } ) {
     return <Page data-unsaved={ report.status === `pending` || undefined }>
         { /* A custom width is a desktop thing: phones and narrow windows keep the default.
             Desktop keeps a gutter each side for the resize grips, clear of the scrollbar */ }
-        <Column style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
+        <Column ref={ column } style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
             <Header $accent={ AGENT_ACCENTS[ agent ] || `var(--line)` }>
@@ -874,7 +879,7 @@ export function ThreadView( { thread_id } ) {
                     { agent && <span data-agent>{ [ AGENT_NAMES[ agent ] || agent, model_label( session?.model ) ].filter( Boolean ).join( ` ` ) }{ session?.effort && <Effort title="Reasoning effort">{ session.effort }</Effort> }</span> }
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
-                    { row?.owner_name && <span><OwnerPill name={ row.owner_name } /></span> }
+                    { row?.owner_name && <span><OwnerPill name={ row.owner_name } style={ { maxWidth: `9rem` } } /></span> }
                     { session?.ready_to_merge && <span><ReadyBadge /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
