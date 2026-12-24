@@ -49,7 +49,7 @@ describe( `web threads protocol`, () => {
 
     it( `a copy that fails after minutes still shows its error, and a retry never fails a taken message`, () => {
         const { store } = make_store()
-        const state = results => ( { ...session, capabilities: [ `attachments`, `files` ], results } )
+        const state = results => ( { ...session, capabilities: [ `attachments`, `files` ], attaching: true, results } )
         const id = `11111111-2222-4333-8444-555555555555`
         store.upload = () => ( { name: `${ id }.bin`, size: 1 } )
         const send = () => store.send( { session: state( [] ), text: `x`, attachments: [ { id, name: `a` } ], request_id } )
@@ -72,6 +72,11 @@ describe( `web threads protocol`, () => {
         tracked.attaching = true
         tracked.status = `accepted`
         expect( store.pending_for( { ...state( [] ), epoch: `next` } )[ 0 ].status ).toBe( `uncertain` )
+
+        // Copies all done, its answer pushed out by newer ones: unknown, not still attaching
+        tracked.attaching = true
+        tracked.status = `accepted`
+        expect( store.pending_for( { ...state( [] ), attaching: false } )[ 0 ].status ).toBe( `uncertain` )
 
         // No monitor took it: says so at once, and the same id is really sent again
         store.pending.delete( request_id )

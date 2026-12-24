@@ -682,6 +682,9 @@ export const create_web_bridge = ( {
     }
 
     const publish_result = ( request_id, status, message ) => {
+        // One slot per request, or a long copy's two results push others out early
+        const earlier = results.findIndex( result => result.request_id === request_id )
+        if( earlier >= 0 ) results.splice( earlier, 1 )
         results.push( {
             request_id,
             status,
@@ -807,15 +810,25 @@ export const create_web_bridge = ( {
         const claim_all = async () => {
             const limits = file_limits_fn()
             const files = []
-            for( const attachment of request.attachments ) files.push( await claim_attachment( paths.uploads, attachment, { root: files_dir, limits } ) )
+            // Stored files first: taking them marks them in use, so a new upload can't push them out
+            const order = [ ...request.attachments.keys() ].sort( ( first, second ) => Boolean( request.attachments[ second ].sha256 ) - Boolean( request.attachments[ first ].sha256 ) )
+            for( const index of order ) {
+                if( current.cancelled ) return []
+                files[ index ] = await claim_attachment( paths.uploads, request.attachments[ index ], { root: files_dir, limits } )
+            }
+            if( current.cancelled ) return []
             const container_paths = await stage_fn( files )
             return files.map( ( file, index ) => ( { ...file, path: container_paths[ index ] } ) )
         }
-        const current = { request_id, cancelled: false }
+        const current = { request_id, attachments: request.attachments, cancelled: false }
         staging = current
         claim_all()
-            .then( files => current.cancelled || staged_sends.push( { request_id, text: with_attachments( request.text, files ) } ) )
+            .then( files => {
+                staging = null
+                if( !current.cancelled ) staged_sends.push( { request_id, text: with_attachments( request.text, files ) } )
+            } )
             .catch( error => {
+                staging = null
                 discard_uploads( paths.uploads, request.attachments )
                 if( current.cancelled ) return
                 const refused = error instanceof FileError
@@ -828,9 +841,6 @@ export const create_web_bridge = ( {
                 } catch {
                     log.debug( `Could not publish the attachment result for ${ session_id }` )
                 }
-            } )
-            .finally( () => {
-                staging = null
             } )
     }
 
@@ -927,7 +937,7 @@ export const create_web_bridge = ( {
             // Freezing stops what has not been typed yet, like a message sent while frozen
             const copying = staging && !staging.cancelled ? [ staging ] : []
             if( frozen && ( copying.length || staged_sends.length || held_sends.length ) ) {
-                // The copy itself runs on; its message is just never typed
+                // The file being copied runs on; the rest is skipped and the message never typed
                 copying.forEach( send => {
                     send.cancelled = true
                 } )
@@ -991,9 +1001,10 @@ export const create_web_bridge = ( {
 
                 processed += 1
                 let action = null
+                let request = null
 
                 try {
-                    const request = validate_request(
+                    request = validate_request(
                         read_claimed_request( claimed_path, now_fn() ),
                         { session_id, epoch, request_id },
                         capabilities
@@ -1069,6 +1080,8 @@ export const create_web_bridge = ( {
                         sent = true
                     }
                 } catch ( error ) {
+                    // Never sent now, and the page asks for its files again
+                    discard_uploads( paths.uploads, request?.attachments )
                     const rejected = error instanceof RejectedRequest
                     add_result(
                         request_id,
@@ -1092,8 +1105,9 @@ export const create_web_bridge = ( {
             }
 
             // Copying a big file takes a while, so later messages wait behind it here.
-            // Last, one per pass: keys and a freeze that just arrived go first
-            if( !sent && !acted && !frozen && !submit_blocked ) {
+            // Last, one per pass: keys and a freeze that just arrived go first. Never into a
+            // question that opened meanwhile: the Enter would answer something the sender never saw
+            if( !sent && !acted && !frozen && !submit_blocked && !thread?.current_question?.() ) {
                 const next = !staging && !staged_sends.length && held_sends.shift()
                 if( next?.attachments?.length ) begin_attachment_send( next.request_id, next )
                 else if( next ) staged_sends.push( next )

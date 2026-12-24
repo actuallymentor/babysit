@@ -197,6 +197,12 @@ describe( `file store`, () => {
         expect( reuse_file( ( await store( `whole`, `a.txt` ) ).sha256, `a.txt`, { root } ).size ).toBe( 5 )
     } )
 
+    it( `a lowered size limit holds for stored files too`, async () => {
+        const { sha256 } = await store_file( Readable.from( [ Buffer.alloc( 2 * 1_024 ** 2, `x` ) ] ), `big.txt`, { limits: { ...limits, max_mb: 2 }, root } )
+        expect( () => reuse_file( sha256, `big.txt`, { limits: { ...limits, max_mb: 1 }, root } ) ).toThrow( `larger than 1 MB` )
+        expect( reuse_file( sha256, `big.txt`, { limits: { ...limits, max_mb: 2 }, root } ).size ).toBe( 2 * 1_024 ** 2 )
+    } )
+
     it( `sweeps no stored file without a readable index`, async () => {
         const { path } = await store( `kept`, `kept.txt` )
         utimesSync( path, OLD, OLD )

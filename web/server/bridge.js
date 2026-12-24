@@ -70,7 +70,7 @@ const IMAGE_SIGNATURES = [
 ]
 
 // A request is dropped two minutes after it settled, however long that took; one still copying files is kept until they must be in
-const ATTACHING_MS = 30 * 60_000
+const ATTACHING_MS = 3 * 60 * 60_000
 // How long an oversized upload may keep sending before it is cut off
 const OVERFLOW_DRAIN_MS = 30_000
 
@@ -311,6 +311,8 @@ const normalize_state = parsed => {
     if( parsed.protocol !== 1 || !BRIDGE_TOKEN_PATTERN.test( parsed.session_id ) || !BRIDGE_TOKEN_PATTERN.test( parsed.epoch ) ) return null
 
     return {
+        // Messages wait for a file copy (2.60.0 monitors)
+        attaching: parsed.attaching === true,
         activity: [ `idle`, `running`, `waiting` ].includes( parsed.activity ) ? parsed.activity : `unknown`,
         // Monitors before 2.8.0 publish no list: they know no actions
         actions: Array.isArray( parsed.actions ) ? ACTIONS.filter( action => parsed.actions.includes( action ) ) : [],
@@ -734,7 +736,7 @@ export class BridgeStore {
 
         this.pending.set( request_id, {
             // A message behind a file copy waits as long as the copy does
-            attaching: Boolean( body.attachments?.length ) || body.kind === `text` && [ ...this.pending.values() ].some( other => other.session_id === session.session_id && other.attaching ),
+            attaching: Boolean( body.attachments?.length ) || body.kind === `text` && ( session.attaching || [ ...this.pending.values() ].some( other => other.session_id === session.session_id && other.attaching ) ),
             epoch: session.epoch,
             uploads: ( body.attachments || [] ).map( attachment => attachment.id || attachment ).filter( id => typeof id === `string` ),
             created_at: Date.now(),
@@ -1049,9 +1051,11 @@ export class BridgeStore {
                 request.attaching = attaching
             }
 
-            // The monitor that took it is gone (restarted), and it never said how it went
+            // The monitor that took it is gone (restarted), or done with every copy and its answer
+            // was pushed out by newer ones: nobody can say how it went
             const unfinished = request.status === `claimed` || request.attaching && request.status === `accepted`
-            if( unfinished && !result && request.epoch !== state.epoch ) settle( request, `uncertain` )
+            const done_copying = request.attaching && request.status === `accepted` && state.capabilities.includes( `files` ) && !state.attaching
+            if( unfinished && !result && ( request.epoch !== state.epoch || done_copying ) ) settle( request, `uncertain` )
 
             if( request.status === `pending` && !existsSync( request.request_path ) ) request.status = `claimed`
             if( request.status === `pending` && now - request.created_at > this.request_ttl_ms ) this.time_out( request )

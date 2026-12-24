@@ -117,7 +117,7 @@ export const store_file = async ( source, name, { limits, root = FILES_DIR, now 
  * @param {Object} [options] - `{ root, now }`
  * @returns {{ sha256: string, name: string, size: number, path: string }}
  */
-export const reuse_file = ( sha256, name, { root = FILES_DIR, now = Date.now() } = {} ) => {
+export const reuse_file = ( sha256, name, { limits, root = FILES_DIR, now = Date.now() } = {} ) => {
     const path = join( root, sha256 )
     const gone = () => new FileError( `This file is no longer stored. Attach it again.` )
     // Checked before locking: a missing store must not be created just to say no
@@ -138,6 +138,7 @@ export const reuse_file = ( sha256, name, { root = FILES_DIR, now = Date.now() }
         index.files = files
     } )
     if( size === null ) throw gone()
+    if( limits && size > limits.max_mb * 1_024 ** 2 ) throw new FileError( `File is larger than ${ limits.max_mb } MB` )
     return { sha256, name: stored_name, size, path }
 }
 

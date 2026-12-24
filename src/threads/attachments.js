@@ -120,7 +120,7 @@ async function* chunks_of( handle ) {
 export const claim_attachment = async ( uploads, attachment, { limits, root } ) => {
 
     if( attachment.sha256 ) {
-        const file = reuse_file( attachment.sha256, attachment.name, { root } )
+        const file = reuse_file( attachment.sha256, attachment.name, { limits, root } )
         return { ...file, image: Boolean( image_type_at( file.path ) ) }
     }
 
@@ -138,14 +138,17 @@ export const claim_attachment = async ( uploads, attachment, { limits, root } ) 
     spool.check()
     const handle = await open_upload( source )
     try {
+        // Whoever removes the entry owns the upload: two monitors can't both send it
+        try {
+            spool.check()
+            unlinkSync( source )
+        } catch {
+            throw new FileError( `Attachment not found or expired` )
+        }
         const file = await store_file( Readable.from( chunks_of( handle ) ), name || entry.name, { limits, root } )
         return { ...file, image: Boolean( image_type_at( file.path ) ) }
     } finally {
         await handle.close()
-        try {
-            spool.check()
-            unlinkSync( source )
-        } catch { /* swept meanwhile, or the spool was swapped: the bytes are ours either way */ }
     }
 
 }

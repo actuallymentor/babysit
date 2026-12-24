@@ -390,7 +390,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     }
 
     // Files sent to any thread before, minus the ones already on this message
-    const recent_files = takes_files ? stored_files.filter( file => !attachments.some( attachment => attachment.sha256 === file.sha256 ) ).slice( 0, RECENT_FILES ) : []
+    const recent_files = takes_files ? stored_files.filter( file => file.size <= max_mb * 1_024 ** 2 && !attachments.some( attachment => attachment.sha256 === file.sha256 ) ).slice( 0, RECENT_FILES ) : []
     const attach_options = [
         { id: `attach-upload`, label: `Upload a file…`, icon: Upload, run: () => file_ref.current.click() },
         ...recent_files.map( ( { sha256, name, size } ) => ( {

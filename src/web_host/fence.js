@@ -40,6 +40,9 @@ export const read_live_epoch = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {
 
 }
 
+// Monitors rewrite their state every few seconds: an older one died, and its waiting messages with it
+const ATTACHING_FRESH_MS = 60_000
+
 /**
  * Whether a session's monitor holds messages waiting for a file copy.
  * @param {string} babysit_id - Launch
@@ -49,7 +52,8 @@ export const read_live_epoch = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {
  */
 export const is_attaching = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
     try {
-        return JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).state, `${ babysit_id }.json` ), `utf8` ) ).attaching === true
+        const state = JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).state, `${ babysit_id }.json` ), `utf8` ) )
+        return state.attaching === true && Date.now() - Date.parse( state.updated_at ) < ATTACHING_FRESH_MS
     } catch {
         return false
     }

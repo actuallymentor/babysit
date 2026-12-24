@@ -341,7 +341,8 @@ describe( `dispatcher`, () => {
         world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1` } )
         world.live_state( `b1`, `e1` )
         const path = join( world.paths.state, `b1.json` )
-        writeFileSync( path, JSON.stringify( { ...JSON.parse( readFileSync( path, `utf8` ) ), attaching: true } ) )
+        const publish = updated_at => writeFileSync( path, JSON.stringify( { ...JSON.parse( readFileSync( path, `utf8` ) ), attaching: true, updated_at: new Date( updated_at ).toISOString() } ) )
+        publish( Date.now() )
         const restart = async ( id, fields ) => {
             world.store.host_request( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, ...fields }, { request_id: ID( id ) } )
             await world.settle()
@@ -352,6 +353,10 @@ describe( `dispatcher`, () => {
         expect( read_receipt( ID( 60 ), { root: world.host_root } ).message ).toContain( `still being attached` )
         await restart( 62, { force: true } )
         expect( world.ops.length ).toBe( 1 )
+        // The monitor died mid-copy: nothing is waiting any more
+        publish( Date.now() - 5 * 60_000 )
+        await restart( 63, {} )
+        expect( world.ops.length ).toBe( 2 )
     } )
 
     it( `turns each lifecycle kind into its operation`, async () => {

@@ -259,6 +259,8 @@ const start_stream = () => {
         const present = host ? Object.keys( host ).filter( name => host[ name ] !== null ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ]
         const absent = host ? Object.keys( host ).filter( name => host[ name ] === null && name === `system` ) : []
         if( absent.length ) accept( { system: null } )
+        // An index from another host would skip uploads this one still needs
+        if( host && !host.files ) accept( { files: [] } )
         if( snapshots_seen === 1 ) initial_hosts = present
         // Skip refetching eager docs on the initial snapshot while the boot fetch succeeded or is in flight;
         // still fetch any extra advertised docs (such as `system`) and refetch all on failure or SSE reconnect.
@@ -430,7 +432,7 @@ export const refresh_detail = async session_id => {
 
 const refresh_details = ( sessions, { force = false } = {} ) => Object.entries( state.details ).forEach( ( [ session_id, detail ] ) => {
     const summary = sessions.find( session => session.session_id === session_id )
-    if( summary && ( force || summary.revision !== detail.session?.revision ) ) refresh_detail( session_id )
+    if( summary && ( force || summary.revision !== detail.session?.revision || summary.epoch !== detail.session?.epoch ) ) refresh_detail( session_id )
 } )
 
 /**

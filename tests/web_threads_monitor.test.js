@@ -995,10 +995,36 @@ describe( `keys and attachments`, () => {
         expect( calls.text.length ).toBe( 4 )
         expect( results().findLast( result => result.request_id === running.request_id ).status ).toBe( `rejected` )
 
+        // Refused on arrival: its uploads are freed too
+        const early = request( { kind: `text`, text: `x`, attachments: attach( `g.txt` ) } )
+        write( directory, early )
+        await bridge.process_requests( { frozen: true } )
+        expect( results().findLast( result => result.request_id === early.request_id ).status ).toBe( `rejected` )
+        expect( spool() ).toEqual( [] )
+
         // One bad file: the rest of that message's uploads go too
         await send( { kind: `text`, text: `ninth`, attachments: [ { id: randomUUID(), name: `gone.txt` }, ...attach( `f.txt` ) ] } )
         for( let round = 0; round < 100 && spool().length; round++ ) await Bun.sleep( 5 )
         expect( spool() ).toEqual( [] )
+    } )
+
+    it( `a message delayed by a copy never answers a question that opened meanwhile`, async () => {
+        let question = null
+        const thread = { state: () => ( { ready: true } ), current_question: () => question }
+        const { bridge, directory, calls } = setup( { thread, stage_fn: async files => files.map( file => `/x/${ file.name }` ) } )
+        const id = randomUUID()
+        writeFileSync( join( directory, `requests`, `uploads`, `${ id }.bin` ), `a`, { mode: 0o600 } )
+        write( directory, request( { kind: `text`, text: `late`, attachments: [ { id, name: `a.txt` } ] } ) )
+        await bridge.process_requests()
+        question = { fingerprint: `q` }
+        for( let round = 0; round < 20; round++ ) {
+            await Bun.sleep( 5 )
+            await bridge.process_requests()
+        }
+        expect( calls.text ).toEqual( [] )
+        question = null
+        await bridge.process_requests()
+        expect( calls.text.length ).toBe( 1 )
     } )
 
     it( `validates magic bytes per type`, () => {

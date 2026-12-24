@@ -15,6 +15,7 @@ Attach any file to a thread, and reuse it in other threads without uploading aga
 - `POST /api/uploads` takes any file as a raw body and streams it to disk; type is detected from the bytes, so `Content-Type` no longer matters. A reverse proxy with a lower body limit still applies
 - Web: while files are copied into a session, later messages wait behind them in order; keys, freeze and queue edits go through at once
 - Web: restarting or moving account is refused while files are being attached unless forced, and freezing refuses messages still waiting behind a copy
+- Web: a message delayed by a copy waits while the agent has a question open, so its Enter never answers it
 
 ### Fixed
 - Web: queueing, waking or answering with files attached sent the text without them. The composer now says files only go with Send. Resending a failed message asks for its files again

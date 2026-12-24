@@ -402,7 +402,7 @@ describe( `per-session web bridge`, () => {
         expect( sent ).toHaveLength( 1 )
         expect( claimed_before_typing ).toBe( `claimed` )
         const results = read_state( directory, bridge ).results.filter( entry => entry.request_id === make_request().request_id )
-        expect( results.map( entry => [ entry.status, entry.message ] ) ).toEqual( Array( 3 ).fill( [ `accepted`, `Message sent` ] ) )
+        expect( results.map( entry => [ entry.status, entry.message ] ) ).toEqual( [ [ `accepted`, `Message sent` ] ] )
 
         const press = make_request( { kind: `keys`, keys: [ `esc` ], request_id: `523e4567-e89b-12d3-a456-426614174000` } )
         delete press.text
