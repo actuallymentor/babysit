@@ -6,7 +6,7 @@ Source of truth for the redesign. Raw picks: artifacts listed in WEB_THREADS_RED
 - Desktop-first, phone at full parity, same release. Calm look (current tokens), density switch, per-agent accent
 - One app: sidebar w/ triage built in ("Needs you" on top, open thread right, `e` = mark read + next). Views: threads (messenger), state board (no drag), ⌘K palette
 - Sidebar: Sort Recent|State + separate "Group by repo" switch; preview line, status glyph, agent+mode badges, loop countdown, fork tree, pins, labels, quiet drawer, search, icon-rail collapse. History drawer (closed threads, search, Resume) under Quiet
-- Phone: bottom tabs (Inbox · Threads · New · …), chat-app stack inside; swipe deck in Inbox. Swipe right = read, left = quiet, long-press = menu
+- Phone: bottom tabs (Inbox · Threads · New · …), chat-app stack inside; full stacked Board as home, long-press = menu (swipe deck and all row swipes removed 2.68.0, user: "not actually helpful"; don't bring them back)
 - Pins, labels, view toggles: ALL host-stored, identical on every device
 - Keyboard (watch letters), ⌘K, deep links, offline-tolerant (stale marker, queued sends), drafts per thread, Enter sends on desktop only, image attach
 
@@ -70,7 +70,7 @@ Source of truth for the redesign. Raw picks: artifacts listed in WEB_THREADS_RED
 
 ## Round 6 (2026-12-02)
 - Picks artifact: https://claude.ai/artifact/N7z65FvQnXYtoTMZ8Cw5yx — db `picks/<id>` = `{choice, comment}` (ids: quiet archive note board system remove search inactive settings minimal)
-- Quiet dropped: parked threads stay in place, rendered inactive (muted title + hollow glyph, no opacity). Swipe left = Archive (confirm w/ note field)
+- Quiet dropped: parked threads stay in place, rendered inactive (muted title + hollow glyph, no opacity). ~~Swipe left = Archive~~ (removed 2.68.0; Archive is in the thread menu)
 - Note to self: host prefs `notes[thread_id] = {text, at}`; never reaches the agent. Archive dialog field, thread sticky, archive/history row line 2, board chip
 - Inbox renamed Board; full-height columns; host/usage off the board → sidebar footer meter + Settings → System
 - Outbox + Asks pages removed (UI only; backend/CLI kept). Phone tabs: Board · Threads · New

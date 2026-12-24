@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Archive, CornerDownRight, MailOpen, StickyNote } from 'lucide-react'
+import { CornerDownRight, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
@@ -11,9 +11,8 @@ import { SnoozeChip } from './SnoozeChip.jsx'
 import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, countdown, day_time } from '../../modules/format.js'
-import { archive, mark_read } from '../../modules/actions.js'
 import { select_prefs, set_ui, use_store } from '../../modules/store.js'
-import { use_swipe } from '../../hooks/use_swipe.js'
+import { swallow_release_click, use_long_press } from '../../hooks/use_long_press.js'
 
 // State edge: 3px in the row's state color, dashed while waiting. The glyph
 // and the state word carry the meaning; the edge only makes it scannable
@@ -38,22 +37,6 @@ const Wrap = styled.li`
     &:nth-of-type(even) { --row-base: color-mix(in srgb, var(--text) 2.5%, var(--surface-sidebar, var(--surface))); }
 `
 
-// Revealed behind a swiping row: read on the left, archive on the right
-const Behind = styled.div`
-    align-items: center;
-    color: var(--on-primary);
-    display: flex;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    inset: 0;
-    justify-content: space-between;
-    padding: 0 1rem;
-    position: absolute;
-
-    span { align-items: center; display: inline-flex; gap: 0.375rem; }
-    svg { height: 1rem; width: 1rem; }
-`
-
 // Selected: the hover tint, stronger; the state edge stays on every row
 const Line = styled.div`
     align-items: center;
@@ -65,7 +48,6 @@ const Line = styled.div`
     gap: 0.25rem;
     padding-left: ${ ( { $depth } ) => `${ $depth * 1.25 }rem` };
     position: relative;
-    touch-action: pan-y;
     transition: background 160ms ease;
 
     &:hover { background: ${ ( { $active } ) => $active ? `var(--soft)` : `var(--hover)` }; }
@@ -95,6 +77,11 @@ const Row = styled( Link )`
     text-decoration: none;
     /* The loop chip hides on narrow rows */
     container: row / inline-size;
+    /* A long-press is a live row's own menu: no iOS link preview, no text selection */
+    &[data-row-link] {
+        -webkit-touch-callout: none;
+        @media (pointer: coarse) { user-select: none; -webkit-user-select: none; }
+    }
 
     &:focus-visible { border-radius: 0 0.5rem 0.5rem 0; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
 `
@@ -231,8 +218,8 @@ const row_facts = ( row, { title, word } ) => {
  * State word, slug, agent, labels, pin, note and loop timer live in the
  * tooltip and the accessible name. A note to self adds a post-it mark; hover
  * or keyboard focus shows the note itself (in place of the tooltip). Parked threads render inactive: muted
- * title, hollow glyph. A 3px left edge repeats the state in color. Touch rows
- * swipe right to mark read and left to archive; a long-press opens the menu.
+ * title, hollow glyph. A 3px left edge repeats the state in color. On touch a
+ * long-press opens the menu.
  * Desktop rows show a ⋯ menu on hover, focus and when open; right-click too.
  * @param {Object} props
  * @param {Object} props.row - Thread row from triage
@@ -248,11 +235,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     const { session } = row
     // A launch on its way (row.pending) is shown, never acted on
     const live = Boolean( session?.live ) && !row.pending
-    const { offset, bind } = use_swipe( live ? {
-        right: () => mark_read( session ),
-        left: () => archive( session ),
-        hold: () => set_ui( { menu: row.thread_id } ),
-    } : {} )
+    const bind = use_long_press( live && !selecting ? () => set_ui( { menu: row.thread_id } ) : null )
 
     const toggle_selected = () => set_ui( ui => ( { selection: ui.selection.includes( row.thread_id ) ? ui.selection.filter( id => id !== row.thread_id ) : [ ...ui.selection, row.thread_id ] } ) )
 
@@ -292,25 +275,24 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     } )
 
     // Right-click opens the row's own ⋯ menu where it is shown, else the touch
-    // sheet; a touch long-press is the swipe hook's (it prevents the default).
+    // sheet; a touch long-press is the hook's (it prevents the default).
     // Shift/⌘ keep the browser's menu (open in new tab); Ctrl is a Mac right-click.
     // Events bubbling from the open menu's portal are not the row's.
     const context_menu = event => {
         if( row.pending || !event.currentTarget.contains( event.target ) || event.shiftKey || event.metaKey ) return
         bind.onContextMenu?.( event )
+        // Selecting: a hold does nothing, the browser's own touch menu included
+        if( selecting && event.pointerType === `touch` ) event.preventDefault()
         if( selecting || event.defaultPrevented ) return
         event.preventDefault()
+        swallow_release_click()
         const trigger = event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` )
         if( trigger?.offsetParent ) trigger.click()
         else set_ui( { menu: row.thread_id } )
     }
 
     return <Wrap data-inactive={ row.inactive || undefined } data-state={ edge } data-thread={ row.thread_id } { ...peek_bind }>
-        { offset !== 0 && <Behind aria-hidden="true" style={ { background: offset > 0 ? `var(--primary)` : `var(--muted)` } }>
-            <span><MailOpen strokeWidth={ 1.5 } />Mark read</span>
-            <span>Archive<Archive strokeWidth={ 1.5 } /></span>
-        </Behind> }
-        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ edge } style={ offset ? { transform: `translateX(${ offset }px)` } : undefined } { ...bind } onContextMenu={ context_menu }>
+        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ edge } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
             <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ row.note && !active ? undefined : facts.join( ` · ` ) } data-row-link to={ `/t/${ row.thread_id }` }>
                 { counting
