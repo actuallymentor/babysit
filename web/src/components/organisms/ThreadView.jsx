@@ -58,7 +58,7 @@ const Column = styled.div`
     grid-template-rows: auto minmax(min(6rem, 25dvh), 1fr) auto;
     min-height: 0;
     min-width: 0;
-    overflow-y: auto;
+    overflow: hidden auto;
     position: relative;
 `
 
@@ -74,6 +74,9 @@ const Header = styled.header`
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
 `
+
+// No room for the word Outdated: a dot, the button's name says it
+const OUTDATED_DOT = `[data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }`
 
 const TitleRow = styled.div`
     align-items: center;
@@ -96,14 +99,11 @@ const TitleRow = styled.div`
         /* Back left, everything else right; with large text the actions wrap, still on the right */
         > a:first-child { margin-right: auto; }
         > div:last-child { flex-shrink: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; }
-        /* No room for the word: a dot, the button's name says it */
-        [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
+        ${ OUTDATED_DOT }
     }
 
-    /* Beside a tablet's sidebar: Outdated is a dot here too; with enlarged text the actions take their own row */
-    @container thread-header (max-width: 32rem) {
-        [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
-    }
+    /* Beside a tablet's sidebar: the dot here too; with enlarged text the actions take their own row */
+    @container thread-header (max-width: 34rem) { ${ OUTDATED_DOT } }
     @media (min-width: 48rem) {
         @container thread-header (max-width: 26rem) {
             flex-wrap: wrap;
@@ -231,6 +231,7 @@ const Scroll = styled.div`
     mask-image: linear-gradient(to bottom, black calc(100% - ${ FADE }), transparent);
     min-height: 0;
     overflow-y: auto;
+    position: relative;
 
     /* Pinned to the bottom, the last card (the live one's working line, its halo) ends clear of the fade */
     > div { padding-bottom: calc(${ FADE } + 1.25rem); }

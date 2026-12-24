@@ -51,6 +51,7 @@ const Flyout = styled.div`
     grid-template-columns: minmax(0, 1fr);
     left: 4.5rem;
     max-height: min(32rem, calc(100dvh - 1rem));
+    max-width: calc(100vw - 5rem);
     overflow-y: auto;
     padding: 0.5rem;
     position: fixed;

@@ -340,7 +340,7 @@ export function Shell( { menu, children } ) {
                     : search_open
                         ? <SearchField />
                         : <>
-                            <Brand aria-label={ needs ? `Babysit board, ${ needs } need you` : `Babysit board` } title="Board" to="/"><img alt="" src="/icon.svg" /><span>Babysit</span>{ needs > 0 && <Count>{ needs }</Count> }{ who_label }</Brand>
+                            <Brand aria-label={ [ `Babysit board`, needs && `${ needs } need you`, who && `signed in as ${ who }` ].filter( Boolean ).join( `, ` ) } title="Board" to="/"><img alt="" src="/icon.svg" /><span>Babysit</span>{ needs > 0 && <Count>{ needs }</Count> }{ who_label }</Brand>
                             <SearchButton />
                         </> }
                 { new_button }

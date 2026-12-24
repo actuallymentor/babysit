@@ -64,7 +64,7 @@ export function UsageFooter() {
 
     const percent = format_percent( tightest.percent )
     const width_pct = `${ Math.min( 100, Math.max( 0, tightest.percent ) ) }%`
-    return <Line aria-label={ `${ tightest.name } ${ percent } used; open usage and host details` } onClick={ () => set_ui( { settings: `system` } ) } title="Usage and host" type="button">
+    return <Line aria-label={ `${ tightest.name } ${ percent } used; open usage and host details` } onClick={ () => set_ui( { settings: `system` } ) } title={ `${ tightest.name } ${ percent } · usage and host` } type="button">
         <span>{ tightest.name }</span>
         <Bar $tone={ usage_tone( tightest.percent ) } aria-hidden="true" style={ { '--pct': width_pct } } />
         <span>{ percent }</span>

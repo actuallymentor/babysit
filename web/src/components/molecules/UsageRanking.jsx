@@ -32,9 +32,14 @@ const Table = styled.table`
         .name span { overflow-wrap: anywhere; white-space: normal; }
         .share i { display: none; }
     }
-    /* Narrower still: the name beats the trend line, then the share */
+    /* Narrower still: the trend goes, then the name gets a line above share and total */
     @container usage-ranking (max-width: 18rem) { .trend { display: none; } }
-    @container usage-ranking (max-width: 12rem) { th:nth-child(3), td:nth-child(3) { display: none; } }
+    @container usage-ranking (max-width: 12rem) {
+        tr { border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 0.5rem 0; }
+        th, td { border: 0; padding: 0; }
+        th:first-child, td:first-child { grid-column: 1 / -1; }
+        th:nth-child(3), td:last-child, th:last-child { width: auto; }
+    }
 `
 
 const TREND = { width: 128, height: 28 }

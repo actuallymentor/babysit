@@ -36,7 +36,9 @@ const Wrap = styled.div`
     @media (pointer: coarse) {
         > div:last-child { opacity: 1; }
         && time { margin-right: 2rem; opacity: 1; }
-        && [data-member] > div > :last-child { margin-right: 2rem; opacity: 1; }
+        /* The line keeps clear of it, whichever part wrapped */
+        && [data-member] > div { padding-right: 2rem; }
+        && [data-member] > div > :last-child { opacity: 1; }
     }
 `
 

@@ -24,7 +24,7 @@ const Form = styled.form`
 const Pair = styled.div`
     display: grid;
     gap: 1rem;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
 `
 
 const Field = styled.div`

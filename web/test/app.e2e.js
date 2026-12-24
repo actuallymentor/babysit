@@ -3466,19 +3466,33 @@ try {
             const title_width = await tab.$eval( `h1`, node => node.getBoundingClientRect().width )
             assert.ok( title_width >= 72, `title is ${ title_width }px, ${ at }` )
 
-            // Send can be brought on screen, sideways and down
+            // Send shows, or a real wheel brings it (scrollIntoView would also move boxes a finger cannot)
+            const header = await ( await tab.$( `main header` ) ).boundingBox()
+            await tab.mouse.move( header.x + 5, header.y + 5 )
+            await tab.mouse.wheel( { deltaY: 600 } )
+            await wait( 150 )
             const send = await tab.$eval( `main form button[type="submit"]`, node => {
-                node.scrollIntoView( { block: `nearest` } )
-                const { bottom, right } = node.getBoundingClientRect()
-                return bottom <= innerHeight + 1 && right <= innerWidth + 1
+                const { top, bottom, left, right } = node.getBoundingClientRect()
+                return node.contains( document.elementFromPoint( ( left + right ) / 2, ( top + bottom ) / 2 ) )
             } )
             assert.equal( send, true, `Send on screen, ${ at }` )
-
-            // A narrow header drops its Search pill: ⋯ still has it. Settle first: a scroll closes menus
-            await tab.$eval( `[aria-label="Thread actions"]`, node => node.scrollIntoView( { block: `nearest` } ) )
+            await tab.mouse.wheel( { deltaY: -600 } )
             await wait( 150 )
+
+            // Whatever the narrow header drops, ⋯ has
+            const pills = await tab.$$eval( `main header [data-roomy]`, nodes => nodes.map( node => ( { name: node.ariaLabel, shown: node.checkVisibility() } ) ) )
+            if( wide ) assert.equal( pills.length, 3, `Search, Artifacts, Close, ${ at }` )
+            if( width === 768 ) assert.ok( pills.every( ( { shown } ) => !shown ), `narrow header, ${ at }` )
             await tab.click( `[aria-label="Thread actions"]` )
-            await tab.waitForSelector( `[role="menu"] [data-item="search"]`, { visible: true, timeout: 10_000 } ).catch( error => assert.fail( `Search in ⋯, ${ at }: ${ error.message }` ) )
+            await tab.waitForSelector( `[role="menu"]`, { visible: true, timeout: 10_000 } ).catch( error => assert.fail( `⋯, ${ at }: ${ error.message }` ) )
+            const menu = await tab.$eval( `[role="menu"]`, node => {
+                const { left, right } = node.getBoundingClientRect()
+                return { inside: left >= 0 && right <= innerWidth, items: [ ...node.querySelectorAll( `[data-item]` ) ].map( item => item.dataset.item ) }
+            } )
+            assert.equal( menu.inside, true, `⋯ menu on screen, ${ at }` )
+            assert.ok( [ `search`, `artifacts`, `close` ].every( item => menu.items.includes( item ) ), `⋯ has ${ menu.items }, ${ at }` )
+            await tab.click( `[role="menu"] [data-item="search"]` )
+            await tab.waitForSelector( `dialog[open] input`, { visible: true } )
             await tab.keyboard.press( `Escape` )
 
             // The Usage tables fit the page beside the sidebar, not the window, and names stay readable
@@ -3489,12 +3503,21 @@ try {
             const name_width = await tab.$eval( `main table .name span`, node => node.getBoundingClientRect().width )
             assert.ok( name_width >= 30, `ranking name is ${ name_width }px, ${ at }` )
 
-            // Phones: the stacked board
-            if( !wide ) {
-                await go( tab, `/` )
-                await tab.waitForSelector( `main section [data-thread]` )
-                assert.deepEqual( await spills( tab ), [], `board, ${ at }` )
-            }
+            // The board, stacked or in columns: nothing sticks out, and its last card can be reached
+            await go( tab, `/` )
+            await tab.waitForSelector( `main section [data-thread]` )
+            assert.equal( await tab.evaluate( () => parseFloat( getComputedStyle( document.documentElement ).fontSize ) ), 16 * text_size / 100, `text size, ${ at }` )
+            assert.deepEqual( await spills( tab ), [], `board, ${ at }` )
+            const main_box = await ( await tab.$( `main` ) ).boundingBox()
+            await tab.mouse.move( main_box.x + main_box.width / 2, main_box.y + 20 )
+            await tab.mouse.wheel( { deltaY: 20_000 } )
+            await wait( 150 )
+            const last_reached = await tab.$$eval( `main section`, ( sections, wide_board ) => {
+                const { bottom } = sections.at( -1 ).getBoundingClientRect()
+                return wide_board || bottom <= innerHeight + 1
+            }, width >= 1280 && text_size === 100 )
+            assert.equal( last_reached, true, `board scrolls to its end, ${ at }` )
+
             await tab.close()
 
         }

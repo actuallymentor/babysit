@@ -50,10 +50,11 @@ const ViewPanel = styled.div`
     /* Out to the section's edge (past Corner's inset), so an 18rem sidebar fits it whole */
     right: -1.75rem;
     top: calc(100% + 0.375rem);
-    max-width: calc(100vw - 2rem);
+    /* Never wider than the list, nor taller than the half it opens into */
+    max-height: calc(50dvh - 3rem);
+    max-width: 100cqi;
+    overflow-y: auto;
     width: 16.5rem;
-    /* Enlarged text: stay inside the sidebar, which stops growing at 40vw */
-    @media (min-width: 48rem) { max-width: calc(40vw - 1.5rem); }
 
     /* Low in the sidebar: open upward so the scroller doesn't clip it */
     &[data-up] { bottom: calc(100% + 0.375rem); top: auto; }
@@ -109,7 +110,9 @@ const CornerSection = styled( Section )`
     /* Loops' next-run time stays by the title, clear of the corner tools */
     > details > summary > small { margin-left: 0.25rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     > details > summary > small + svg:last-child { margin-left: auto; }
-    > details > summary > span { flex-shrink: 0; }
+    > details > summary > :is(svg, ${ Count }) { flex-shrink: 0; }
+    > details > summary > span:not(${ Count }) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    > details > summary > span:has(+ small) { flex-shrink: 0; }
     /* What comes last before the chevron stops short of the tools */
     > details > summary > :is(small, span):nth-last-child(2) { margin-right: 4rem; }
 
@@ -203,7 +206,7 @@ const HistoryRow = styled.li`
     small[data-note] svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
     small[data-note] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     button { grid-row: 1 / 3; grid-column: 3; }
-    @container history-row (max-width: 18rem) {
+    @container history-row (max-width: 19rem) {
         button { padding: 0; width: 2rem; }
         button > span { display: none; }
     }

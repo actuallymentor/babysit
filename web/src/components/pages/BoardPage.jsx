@@ -16,6 +16,9 @@ const Fit = styled.div`
     container: board / inline-size;
     height: 100%;
     min-height: 0;
+    /* Scrolls itself: some engines cannot scroll to what overflows a container from outside it */
+    overflow-y: auto;
+    position: relative;
 `
 
 // Phones, and boards too narrow for three columns: they stack and the page scrolls
