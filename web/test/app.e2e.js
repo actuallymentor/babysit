@@ -3704,6 +3704,9 @@ try {
         // At rest ⚡ sits in the left corner: its menu still opens on screen
         await phone.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
         await phone.waitForSelector( `[role="menu"] [data-item="prompt-p1"]`, { visible: true } )
+        // iOS slides the page back as the keyboard leaves: the menu follows, it doesn't close
+        await phone.evaluate( () => document.dispatchEvent( new Event( `scroll` ) ) )
+        await wait( 100 )
         const menu = await phone.$eval( `[role="menu"]`, list => list.getBoundingClientRect().toJSON() )
         assert.ok( menu.left >= 0 && menu.right <= 390, JSON.stringify( menu ) )
         await phone.keyboard.press( `Escape` )

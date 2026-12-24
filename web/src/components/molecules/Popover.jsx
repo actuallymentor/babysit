@@ -310,8 +310,9 @@ export function Popover( { label, items, children, button = {}, nested = false, 
         // Only a scroll that moves the trigger closes it: a pane auto-following
         // new messages elsewhere must not shut the menu under the cursor
         const close = event => {
-            const target = event.target === document ? document.documentElement : event.target
-            if( target.contains?.( trigger_ref.current ) ) set_open( false )
+            // The page itself: an iPhone sliding back as its keyboard leaves. Follow it
+            if( event.target === document ) return update()
+            if( event.target.contains?.( trigger_ref.current ) ) set_open( false )
         }
         window.addEventListener( `resize`, update )
         // An iPhone's keyboard coming or going moves the trigger without a window resize
@@ -381,8 +382,9 @@ export function PanelPopover( { label, icon, children, trigger: Trigger = Button
         update()
         // As the menu: a scroll that moves the trigger closes it; a panel that grows is placed again
         const close = event => {
-            const target = event.target === document ? document.documentElement : event.target
-            if( target.contains?.( trigger_ref.current ) ) set_open( false )
+            // The page itself: an iPhone sliding back as its keyboard leaves. Follow it
+            if( event.target === document ) return update()
+            if( event.target.contains?.( trigger_ref.current ) ) set_open( false )
         }
         window.addEventListener( `resize`, update )
         // An iPhone's keyboard coming or going moves the trigger without a window resize
