@@ -255,7 +255,7 @@ export function LaunchButton( { offered, disabled, busy, count, editing, draft, 
 
     const items = [
         { id: `now`, label: `Launch now`, icon: Rocket, checked: !draft, run: pick_now },
-        { id: `all`, label: `When no threads are running`, icon: Moon, checked: all, run: pick_all },
+        { id: `all`, label: `When all threads are closed`, icon: Moon, checked: all, run: pick_all },
         { id: `threads`, label: `After specific threads…`, icon: MessagesSquare, checked: draft?.kind === `threads` && !all, run: () => pick( `threads` ) },
         { id: `pulls`, label: `After pull requests…`, icon: GitPullRequest, checked: draft?.kind === `pulls`, run: () => pick( `pulls` ), disabled: Boolean( no_pulls ), hint: no_pulls },
         { id: `at`, label: `At a date or time…`, icon: AlarmClock, checked: draft?.kind === `at`, run: () => pick( `at` ) },

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.71.1 — 2026-12-24
+
+Launch later says what it waits for. Web 0.96.1.
+
+### Changed
+- Web: ▾ beside **Launch** reads "When all threads are closed" instead of "When no threads are running", and a launch queued on every repo reads "When all closed in every repo" instead of "When all repos are quiet". Idle threads always counted as open; what it waits for is unchanged
+
 ## 2.71.0 — 2026-12-24
 
 Talk to your threads: record a voice message in the web app, your own server turns it into text. Web 0.96.0.
