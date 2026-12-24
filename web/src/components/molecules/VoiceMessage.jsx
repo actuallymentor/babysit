@@ -231,7 +231,7 @@ export function MicButton( { place, disabled = false, primary = false } ) {
         if( voice.ready || voice.installing ) return start_recording( place )
         const sure = await confirm( {
             title: `Set up voice messages?`,
-            body: `${ voice.error ? `${ voice.error }. ` : `` }Your server downloads a speech model once (${ disk_size( voice.bytes ) }, plus 1 GB of tools). Recordings are turned into text on your own server and never leave it.`,
+            body: `${ voice.error ? `${ voice.error }. ` : `` }Your server downloads a speech model once (${ disk_size( voice.bytes ) }, plus 1 GB of tools). Recordings are turned into text on your own server. Agents that can hear, such as Antigravity, also get the recording.`,
             action: `Download`,
         } )
         if( sure ) host( `voice_setup`, {}, `Voice messages` ).catch( error => toast( error.message, { error: true } ) )
@@ -274,8 +274,10 @@ export function OutgoingVoice( { place, thread_id } ) {
 
     const percent = voice?.bytes ? Math.floor( voice.done_bytes / voice.bytes * 100 ) : 0
     const status_of = clip => clip.state === `failed` ? clip.error
-        : clip.state === `sending` ? navigator.onLine ? `Uploading…` : `Sends when you are back online`
-            : voice.installing ? `Waiting for the speech model (${ percent }%)` : `Transcribing…`
+        : clip.sends ? navigator.onLine ? `Uploading…` : `Sends when you are back online`
+            : clip.state === `sending` ? `Sending…`
+                : voice.installing ? `Waiting for the speech model (${ percent }%)`
+                    : voice.ready ? `Transcribing…` : `Waiting for the speech model. ${ voice.error || `` }`
 
     const retry = clip => clip.sends ? retry_clip( clip ) : host( `voice_clip`, { id: clip.id, op: `retry` }, `Retry` ).catch( error => toast( error.message, { error: true } ) )
     const remove = clip => clip.sends ? discard_clip( clip.id ) : host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
@@ -286,13 +288,14 @@ export function OutgoingVoice( { place, thread_id } ) {
         return <Pending data-voice={ clip.state } key={ clip.id }>
             <div>
                 { spoken?.typed && <p>{ spoken.typed }</p> }
-                { clip.sends ? <Player clip={ clip } length={ clip.seconds } /> : <Line><Mic aria-hidden="true" strokeWidth={ 1.5 } /><time>{ clock_of( clip.seconds ) }</time></Line> }
+                { spoken?.transcript && <p>{ spoken.transcript }</p> }
+                { clip.sends ? <Player clip={ clip } length={ clip.seconds } /> : clip.playable && failed ? <Player length={ clip.seconds } src={ `/api/voice/${ clip.id }` } /> : <Line><Mic aria-hidden="true" strokeWidth={ 1.5 } /><time>{ clock_of( clip.seconds ) }</time></Line> }
             </div>
             <small data-problem={ failed || undefined } role="status">
                 { failed && <CircleAlert aria-hidden="true" strokeWidth={ 1.5 } /> }
                 { status_of( clip ) }
                 { failed && <Button $quiet onClick={ () => retry( clip ) } type="button"><RotateCw aria-hidden="true" strokeWidth={ 1.5 } />Retry</Button> }
-                { ( failed || !clip.sends ) && <Button $bare onClick={ () => remove( clip ) } type="button">{ failed ? `Delete` : `Cancel` }</Button> }
+                { ( failed || clip.state === `waiting` ) && <Button $bare onClick={ () => remove( clip ) } type="button">{ failed ? `Delete` : `Cancel` }</Button> }
             </small>
         </Pending>
     } )

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { hostname, tmpdir } from 'os'
 import { join } from 'path'
@@ -148,6 +148,7 @@ describe( `transcript`, () => {
     it( `goes behind the mark, after what was typed`, () => expect( with_transcript( `Look:\n\n${ MARK }`, `fix it` ) ).toBe( `Look:\n\n[Voice message ${ CLIP } 0:07, transcribed]\nfix it` ) )
     it( `says so when nobody spoke`, () => expect( with_transcript( MARK, ` ` ) ).toBe( `[Voice message ${ CLIP } 0:07, no speech heard]` ) )
     it( `never reads "$&" as a pattern`, () => expect( with_transcript( MARK, `costs $& or $1` ) ).toEndWith( `costs $& or $1` ) )
+    it( `survives a message without room left`, () => expect( with_transcript( `${ `x`.repeat( 16_340 ) }${ MARK }`, `hello there` ) ).toEndWith( `]\n…` ) )
     it( `drops control characters`, () => expect( with_transcript( MARK, `a\u001bb` ) ).toEndWith( `a b` ) )
     it( `fits the message limit, on a whole character`, () => {
         const text = with_transcript( MARK, `é`.repeat( 20_000 ) )
@@ -252,6 +253,16 @@ describe( `voice messages through the dispatcher`, () => {
         expect( world.queued().map( item => item.text ) ).toEqual( [ HEARD ] )
     } )
 
+    it( `starts nobody on silence alone, but sends what was typed with it`, async () => {
+        const world = await make_world()
+        world.engine.answer = ``
+        await world.speak( [ queue_send() ] )
+        expect( world.queued() ).toEqual( [] )
+        expect( world.published.clips ).toMatchObject( [ { state: `failed`, error: `No speech heard` } ] )
+        await world.speak( [ queue_send( `Look:\n\n${ MARK.replace( CLIP, `v${ `c`.repeat( 16 ) }` ) }` ) ], { clip: `v${ `c`.repeat( 16 ) }` } )
+        expect( world.queued() ).toHaveLength( 1 )
+    } )
+
     it( `retries only the launch that failed`, async () => {
         const world = await make_world()
         // The queue item goes out; the wake has no archived thread to wake
@@ -272,6 +283,38 @@ describe( `voice messages through the dispatcher`, () => {
         await world.settle()
         expect( world.queued() ).toEqual( [] )
         expect( world.playable() ).toBe( false )
+    } )
+
+    it( `offers Retry when the thread did not start, without transcribing again`, async () => {
+        const world = await make_world()
+        world.fail_launch = true
+        await world.speak( [ { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude`, message: MARK } ] )
+        expect( world.published.clips ).toMatchObject( [ { state: `failed`, error: `No image`, text: HEARD, playable: true } ] )
+        world.fail_launch = false
+        await world.ask( { kind: `voice_clip`, id: CLIP, op: `retry` } )
+        expect( world.ops ).toHaveLength( 2 )
+        expect( world.engine.calls ).toBe( 1 )
+        expect( world.clip().state ).toBe( `sent` )
+    } )
+
+    it( `stays cancelled when a browser that was offline offers it again`, async () => {
+        const world = await make_world()
+        world.engine.answer = new VoiceError( `x` )
+        await world.speak( [ queue_send() ] )
+        await world.ask( { kind: `voice_clip`, id: CLIP, op: `delete` } )
+        world.engine.answer = `fix the login page`
+        expect( ( await world.speak( [ queue_send() ] ) ).state ).toBe( `done` )
+        expect( world.queued() ).toEqual( [] )
+        expect( readdirSync( world.paths.uploads ) ).toEqual( [] )
+    } )
+
+    it( `links a launch only to that person's own recording`, async () => {
+        const world = await make_world()
+        await world.speak( [ queue_send() ] )
+        world.dispatcher.voice.link( HEARD, `20261224-110000-dddddddddddd`, `u_0123456789ab` )
+        expect( world.clip().thread_ids ).toEqual( [ THREAD ] )
+        world.dispatcher.voice.link( HEARD, `20261224-110000-dddddddddddd` )
+        expect( world.clip().thread_ids ).toHaveLength( 2 )
     } )
 
     it( `goes on after a service restart`, async () => {

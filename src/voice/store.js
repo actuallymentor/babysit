@@ -46,11 +46,15 @@ export const publish_recording = ( file, id, owner, options ) => {
     renameSync( `${ target }.tmp`, target )
 }
 
-/** Delete a recording everywhere. The message it was sent in keeps its text. */
-export const remove_clip = ( id, { root = VOICE_DIR, bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
-    const { owner } = read_voice( { root } ).clips[ id ] || {}
+/**
+ * Delete a recording everywhere. The message it was sent in keeps its text.
+ * Its id stays marked until `forget`: a browser that was offline may still offer it again.
+ */
+export const remove_clip = ( id, { root = VOICE_DIR, bridge_dir = WEB_BRIDGE_DIR, forget = false } = {} ) => {
+    const { owner, created_at } = read_voice( { root } ).clips[ id ] || {}
     mutate_voice( index => {
-        delete index.clips[ id ]
+        if( forget ) delete index.clips[ id ]
+        else index.clips[ id ] = { owner, thread_ids: [], state: `deleted`, created_at }
     }, { root } )
     for( const path of [ recording_path( id, { root } ), published_path( id, owner, { bridge_dir } ) ] ) rmSync( path, { force: true } )
 }
@@ -77,7 +81,7 @@ export const without_mark = text => text.replace( VOICE_MARK, `` ).trim()
 const cut_to_bytes = ( text, max_bytes ) => {
     if( Buffer.byteLength( text ) <= max_bytes ) return text
     // A character cut in half decodes to U+FFFD: drop it
-    return `${ Buffer.from( text ).subarray( 0, max_bytes - 4 ).toString( `utf8` ).replace( /\uFFFD+$/, `` ) }…`
+    return `${ Buffer.from( text ).subarray( 0, Math.max( 0, max_bytes - 4 ) ).toString( `utf8` ).replace( /\uFFFD+$/, `` ) }…`
 }
 
 /**

@@ -1,9 +1,10 @@
-import { readFileSync, readlinkSync, rmSync, statSync } from 'fs'
+import { lstatSync, readFileSync, readlinkSync, rmSync, statSync } from 'fs'
 import { basename } from 'path'
 
 import { docker_command_prefix } from '../docker/run.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
+import { VOICE_MAX_SECONDS } from '../web_bridge/protocol.js'
 
 /**
  * Speech to text on this host: Whisper large in a container without a network.
@@ -40,6 +41,9 @@ const LEVEL = `speechnorm=e=25:r=0.0001:l=1`
 
 /** A recording that can't be used; the message is safe to show. */
 export class VoiceError extends Error {}
+
+// What a browser says about its length is only a claim: a small file can decode to days
+const MAX_SECONDS = VOICE_MAX_SECONDS + 30
 
 /**
  * Cut a recording into parts Whisper reads well, each cut at the quietest moment
@@ -103,11 +107,18 @@ export const create_engine = ( { name = `babysit-voice`, run_command = run, gpu 
     // Every use puts off the idle stop
     const inside = ( script, timeout_ms ) => docker( [ `exec`, name, `sh`, `-c`, `touch /tmp/used; ${ script }` ], timeout_ms )
 
+    // docker cp keeps a link a link: never follow one out of a container that parses strangers' files
+    const copy_out = async ( from, to ) => {
+        rmSync( to, { force: true } )
+        await docker( [ `cp`, `${ name }:${ from }`, to ] )
+        if( !lstatSync( to ).isFile() ) throw new Error( `Unexpected output` )
+    }
+
     const start = async () => {
         const running = await docker( [ `inspect`, `--format`, `{{.State.Running}}`, name ] ).catch( () => `` )
         if( running.trim() === `true` ) return
         await docker( [ `rm`, `--force`, name ] ).catch( () => {} )
-        const until_idle = `touch /tmp/used; while [ -n "$(find /tmp/used -mmin -${ IDLE_MINUTES })" ]; do sleep 20; done`
+        const until_idle = `touch /tmp/used; while [ -n "$(find /tmp/used -mmin -${ IDLE_MINUTES })" ] || pidof whisper-cli ffmpeg >/dev/null; do sleep 20; done`
         await docker( [
             `run`, `--detach`, `--rm`, `--init`, `--name`, name,
             // It parses whatever a browser uploaded: no network, no privileges
@@ -171,16 +182,16 @@ export const create_engine = ( { name = `babysit-voice`, run_command = run, gpu 
                 await docker( [ `exec`, `--interactive`, name, `sh`, `-c`, `cat > ${ work }/in` ], 60_000, readFileSync( recording ) )
 
                 // One pass over the untrusted file: a copy for the player, and levelled 16 kHz for Whisper
-                await inside( `cd ${ work } && ffmpeg -nostdin -loglevel error -i in -map 0:a:0 -ac 1 -b:a 48k -movflags +faststart out.m4a -map 0:a:0 -ac 1 -ar ${ RATE } -af ${ LEVEL } in.wav && ffmpeg -nostdin -loglevel error -i in.wav -f s16le in.pcm`, 3 * 60_000 ).catch( error => {
+                await inside( `cd ${ work } && ffmpeg -nostdin -loglevel error -i in -t ${ MAX_SECONDS } -map 0:a:0 -ac 1 -b:a 48k -movflags +faststart out.m4a -t ${ MAX_SECONDS } -map 0:a:0 -ac 1 -ar ${ RATE } -af ${ LEVEL } in.wav && ffmpeg -nostdin -loglevel error -i in.wav -f s16le in.pcm`, 3 * 60_000 ).catch( error => {
                     if( /timed out/.test( error.message ) ) throw error
                     log.warn( `Recording ${ id } can't be read: ${ error.message }` )
                     throw new VoiceError( `The recording can't be read` )
                 } )
-                await docker( [ `cp`, `${ name }:${ work }/in.pcm`, samples_path ] )
+                await copy_out( `${ work }/in.pcm`, samples_path )
                 const pcm = readFileSync( samples_path )
                 const seconds = pcm.length / 2 / RATE
                 if( !seconds ) throw new VoiceError( `The recording is empty` )
-                await docker( [ `cp`, `${ name }:${ work }/out.m4a`, playable ] )
+                await copy_out( `${ work }/out.m4a`, playable )
                 on_playable()
 
                 // Whisper invents sentences for a part without speech: leave those out

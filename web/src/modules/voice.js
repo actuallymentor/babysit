@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { host_op, new_request_id, send_op, upload_file } from './data.js'
+import { MAX_REQUEST_BYTES, host_op, new_request_id, send_op, upload_file } from './data.js'
 import { get_state, retryable, toast, wait_for_result } from './store.js'
 
 /**
@@ -20,6 +20,8 @@ export const NEW_THREAD = `new-thread`
 export const MAX_SECONDS = 10 * 60
 const SLICE_MS = 1_000
 const RETRY_MS = 15_000
+// Half a request: the other half of a message is for what was said
+const MAX_SENDS_BYTES = MAX_REQUEST_BYTES / 2
 const UPLOAD_MS = 3 * 60_000
 // Speech needs no more, and ten minutes stay under 3 MB
 const BITS_PER_SECOND = 32_000
@@ -171,6 +173,15 @@ export const start_recording = async place => {
     // Claimed before the first await: a double tap must not record twice
     set_voice( { recording: { place, starting: true } } )
     let stream
+    let release = () => {}
+    let wake_lock = null
+    // Microphone, screen and lock back, whatever happened
+    const free = () => {
+        stream?.getTracks().forEach( track => track.stop() )
+        wake_lock?.release().catch( () => {} )
+        release()
+        set_voice( { recording: null } )
+    }
     try {
 
         stream = await navigator.mediaDevices.getUserMedia( { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } } )
@@ -181,16 +192,13 @@ export const start_recording = async place => {
         const recorder = new MediaRecorder( stream, { ...type && { mimeType: type }, audioBitsPerSecond: BITS_PER_SECOND } )
         const clip = { id: new_clip_id(), place, user: person(), type: recorder.mimeType || type || `audio/mp4`, created_at: Date.now(), seconds: 0, state: `recording` }
         await transact( `readwrite`, clips => clips.put( clip ) )
-        const release = await hold_lock( clip.id )
+        release = await hold_lock( clip.id )
         // Keeps the screen on; a locked phone records on anyway
-        const wake_lock = await navigator.wakeLock?.request( `screen` ).catch( () => null )
+        wake_lock = await navigator.wakeLock?.request( `screen` ).catch( () => null )
 
         // Left while the phone asked for the microphone
         if( state.recording.abandoned ) {
-            release()
-            wake_lock?.release().catch( () => {} )
-            stream.getTracks().forEach( track => track.stop() )
-            set_voice( { recording: null } )
+            free()
             return await discard_clip( clip.id )
         }
 
@@ -223,16 +231,19 @@ export const start_recording = async place => {
         // Ends by our Stop, but also when a call or another app takes the microphone
         const finished = new Promise( resolve => recorder.onstop = async () => {
             clearTimeout( limit )
-            stream.getTracks().forEach( track => track.stop() )
-            wake_lock?.release().catch( () => {} )
             await writes
             const { asked } = state.recording || {}
-            set_voice( { recording: null } )
             const kept = sound && asked !== `discard`
             const held = { ...clip, seconds: Math.max( 1, Math.round( seconds ) ), state: `held` }
-            if( kept ) await save_clip( held )
-            else await discard_clip( clip.id )
-            release()
+            try {
+                if( kept ) await save_clip( held )
+                else await discard_clip( clip.id )
+            } catch ( error ) {
+                // No room for even this: what is saved comes back as a recovered clip on the next load
+                write_error ||= error
+            } finally {
+                free()
+            }
             if( write_error ) toast( `This device is full: the recording stopped, the first ${ clock_of( seconds ) } is kept`, { error: true } )
             else if( kept && !asked ) toast( `Recording stopped at ${ clock_of( seconds ) } and kept in the message box` )
             resolve( kept ? held : null )
@@ -244,8 +255,7 @@ export const start_recording = async place => {
         set_voice( { recording: { id: clip.id, place, started_at, stream, recorder, finished } } )
 
     } catch ( error ) {
-        stream?.getTracks().forEach( track => track.stop() )
-        set_voice( { recording: null } )
+        free()
         toast( MICROPHONE_ERRORS[ error.name ] || `Could not record: ${ error.message }`, { error: true } )
     }
 
@@ -283,6 +293,8 @@ export const clip_url = async clip => URL.createObjectURL( await read_blob( clip
  * @param {Object[]} sends - Host request bodies (`host_op( … ).body`)
  */
 export const send_clip = async ( clip, sends ) => {
+    // The transcript needs room in the message, and every agent of a group gets its own copy
+    if( new Blob( [ JSON.stringify( sends ) ] ).size > MAX_SENDS_BYTES ) throw new Error( `too much text to go with a voice message. Shorten it, or send it separately` )
     const [ send ] = sends
     const text = send.item?.text ?? send.launch?.message ?? send.message ?? send.text
     await save_clip( { ...clip, state: `sending`, sends, text } )
@@ -293,23 +305,27 @@ export const retry_clip = clip => save_clip( { ...clip, state: `sending`, error:
 
 const upload_clip = async clip => {
 
-    // Asked before, and only the answer was lost
-    if( clip.request_id && await wait_for_result( clip.request_id, 0 ).then( result => result?.state === `done` ) ) return discard_clip( clip.id )
-
-    const blob = await read_blob( clip )
-    const upload = await upload_file( new File( [ blob ], clip.id, { type: clip.type } ), AbortSignal.timeout( UPLOAD_MS ) )
-    const request_id = new_request_id()
-    await send_op( host_op( `voice`, { request_id, clip: { id: clip.id, upload, seconds: clip.seconds }, sends: clip.sends } ) )
-    const sending = await save_clip( { ...clip, request_id } )
+    // The same request again after a lost answer: the server runs it once, and nothing is uploaded twice
+    let { attempt } = clip
+    if( !attempt ) {
+        const blob = await read_blob( clip )
+        const upload = await upload_file( new File( [ blob ], clip.id, { type: clip.type } ), AbortSignal.timeout( UPLOAD_MS ) )
+        attempt = { request_id: new_request_id(), upload }
+        await save_clip( { ...clip, attempt } )
+    }
+    const { request_id, upload } = attempt
+    if( !await wait_for_result( request_id, 0 ) ) await send_op( host_op( `voice`, { request_id, clip: { id: clip.id, upload, seconds: clip.seconds }, sends: clip.sends } ) )
 
     const result = await wait_for_result( request_id )
     if( result?.state === `done` ) return discard_clip( clip.id )
-    if( result ) await fail_clip( sending, result.message )
+    // The server keeps an upload for an hour: a longer outage needs a new one, next round
+    if( result && /not found or expired/.test( result.message ) ) return save_clip( { ...clip, attempt: null } )
+    if( result ) await fail_clip( clip, result.message )
 
 }
 
 const fail_clip = async ( clip, message ) => {
-    await save_clip( { ...clip, state: `failed`, error: message || `The server refused it` } )
+    await save_clip( { ...clip, state: `failed`, error: message || `The server refused it`, attempt: null } )
     toast( `Voice message not sent: ${ message }`, { error: true } )
 }
 

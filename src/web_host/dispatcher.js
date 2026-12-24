@@ -920,7 +920,7 @@ export const create_dispatcher = ( {
             const babysit_id = claimed_id || generate_id()
             // Its item id follows the launch: a queued launch picked up again queues the words once
             if( request.message ) queue_first( babysit_id, request.message, `launch-${ babysit_id }` )
-            voice.link( request.message, babysit_id )
+            voice.link( request.message, babysit_id, request.user )
 
             // An unnamed thread is titled from exactly this text, never from the transcript
             // (which can surface Babysit's own launch prompt as the "first" user turn).
@@ -1366,8 +1366,10 @@ export const create_dispatcher = ( {
             const { fresh } = begin_receipt( request_id, request, receipt_options )
             if( fresh ) await run_request( request_id, request )
             results_dirty = true
-            const receipt = read_receipt( request_id, { root: host_root } )
-            return fresh || receipt.state !== `claimed` ? receipt : { state: `failed`, message: INTERRUPTED_MESSAGE }
+            const receipt = () => read_receipt( request_id, { root: host_root } )
+            if( !fresh ) return { settled: receipt().state === `claimed` ? { state: `failed`, message: INTERRUPTED_MESSAGE } : receipt() }
+            // A launch is not done before its child is
+            return { settled: Promise.resolve( running.get( request_id ) ).then( receipt ) }
         },
     } )
 
