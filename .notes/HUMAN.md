@@ -173,3 +173,6 @@ Known, not fixed (reviewers' remaining items, judged lower risk than the hotfix 
 ## Artifact view keys (2.64.1 council, 2026-12-22)
 - Astra + Sol: a copied, valid view link serves that artifact's files without a login (≤12 h, one artifact, dies on logout). Accepted design (sandboxed pages can't send cookies), kept. Stricter privacy between colleagues would need a different design for subresources.
 - app.e2e context-menu / sidebar steps are timing-flaky and can hold up a release: snooze (right-click while the card changes lane), rail flyout.
+
+## 2026-12-24: long-press needs one check on a real iPhone (2.68.0)
+- Threads rows have no ⋯ on phones, so long-press is the only way to their menu there. It was only tested in Chromium touch emulation: hold a row on an iPhone, check that the menu opens (no Safari link preview) and that lifting the finger presses nothing.
