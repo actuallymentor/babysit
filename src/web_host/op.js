@@ -4,7 +4,6 @@ import { basename, dirname, isAbsolute, resolve } from 'path'
 import { restart_modes, restart_refusal } from '../cli/launcher.js'
 import { host_conflicts } from '../modes/host.js'
 import { parse_args } from '../cli/parse.js'
-import { flags_from_modifiers } from '../cli/registry.js'
 import { cmd_start } from '../cli/start.js'
 import { cmd_fork } from '../cli/fork.js'
 import { get_agent } from '../agents/index.js'
@@ -12,6 +11,7 @@ import { close_session, cmd_recover } from '../cli/recover.js'
 import { cmd_restart } from '../cli/restart.js'
 import { cmd_resume } from '../cli/resume.js'
 import { cmd_freeze } from '../cli/freeze.js'
+import { take_web_user } from '../cli/launch_owner.js'
 import { inspect_docker_container_state, stop_docker_container } from '../docker/file_transport.js'
 import { session_original_workspace, update_session } from '../sessions/store.js'
 import { archive_thread, unarchive_thread } from '../threads/archive.js'
@@ -27,7 +27,10 @@ import {
     LAUNCH_SWITCHES,
 } from '../web_bridge/protocol.js'
 import { authorize_workspace, read_web_roots } from './authorize.js'
+import { stored_launch_options } from './stored_launch.js'
 import { drop_snooze } from './prefs.js'
+import { prefs_path_for } from '../users/files.js'
+import { owner_of } from '../users/store.js'
 import { assert_live_launch, is_attaching, load_exact, with_fenced_launch } from './fence.js'
 
 /**
@@ -89,6 +92,8 @@ export const launch_argv = op => [
     ...( op.ports || [] ).map( port => `--port=${ port }` ),
     // An empty list is meaningful: pass every ~/.babysitrc variable
     ...Array.isArray( op.env_exclude ) ? [ `--env-exclude=${ op.env_exclude.join( `,` ) }` ] : [],
+    // An empty list is meaningful too: no named mounts (a restart turning them all off)
+    ...Array.isArray( op.mounts ) ? [ `--mounts=${ op.mounts.join( `,` ) }` ] : [],
     ...typeof op.log === `string` ? [ `--log=${ op.log }` ] : [],
     ...op.name ? [ `--name=${ op.name }` ] : [],
     ...op.account ? [ `--account=${ op.account }` ] : [],
@@ -100,18 +105,18 @@ export const launch_argv = op => [
  * Restart modes for a web restart sheet: the session as it runs, with the
  * picked options on top, parsed like a menu choice so the CLI path is shared.
  * @param {Object} session - Stored session
- * @param {Object} options - Validated restart options (mode, switches, ports, env_exclude, dns)
+ * @param {Object} options - Validated restart options (mode, switches, ports, env_exclude, mounts, dns)
  * @returns {Object} Modes for cmd_resume
  */
 export const restart_options_modes = ( session, options ) => {
 
-    const current = flags_from_modifiers( session.modifiers )
-    const host_runtime = Boolean( current.host )
+    // No mounts: unless the sheet sends them, resume resolves the stored ones (requested_mounts)
+    const stored = stored_launch_options( session )
+    delete stored.mounts
+    const host_runtime = Boolean( stored.host )
     const base = {
         agent: session.agent,
-        mode: current.sandbox ? `sandbox` : current.mudbox ? `mudbox` : `regular`,
-        ...Object.fromEntries( LAUNCH_SWITCHES.map( flag => [ flag, Boolean( current[ flag ] ) ] ) ),
-        ports: Array.isArray( session.ports ) ? session.ports : [],
+        ...stored,
         // No env_exclude: unless the sheet sends one, resume resolves the stored list
         // plus groups added since launch (a new default-off key stays out)
         // Host runtime takes no DNS preset (the record may still carry the default)
@@ -198,6 +203,8 @@ export const run_web_op = async ( op, {
     threads_root = THREADS_DIR,
     now = Date.now,
     forget_snooze = drop_snooze,
+    // Who asked (take_web_user): a fresh launch is theirs. Every other op keeps its record's owner
+    web_user = `admin`,
 } = {} ) => {
 
     const fenced = fn => with_fenced_launch( op, fn, { bridge_dir, ...fence } )
@@ -222,7 +229,7 @@ export const run_web_op = async ( op, {
         chdir( workspace )
         const cmd = parse_args( launch_argv( op ) )
         const passthrough = [ ...cmd.passthrough, ...agent_launch_args( op ) ]
-        const session = await start( { ...cmd, passthrough, detached: true, batch: true, babysit_id: op.babysit_id, flags: { ...cmd.flags, yes: true } } )
+        const session = await start( { ...cmd, passthrough, detached: true, batch: true, babysit_id: op.babysit_id, web_user, flags: { ...cmd.flags, yes: true } } )
         const babysit_id = session?.babysit_id || op.babysit_id
         return { message: `Started ${ op.name || op.agent }`, ref: { babysit_id, thread_id: session?.thread_id || babysit_id } }
     }
@@ -281,9 +288,10 @@ export const run_web_op = async ( op, {
                 update( session.babysit_id, { archived_at: null } )
                 throw error
             }
-            // Only once it really is archived; a prefs hiccup never fails the archive
+            // Only once it really is archived; a prefs hiccup never fails the archive.
+            // The reminder lives in the thread owner's prefs, not the admin's
             try {
-                forget_snooze( thread_id )
+                forget_snooze( thread_id, { path: prefs_path_for( owner_of( session ) ) } )
             } catch {
                 // A prefs hiccup leaves a stale reminder at worst
             }
@@ -297,7 +305,7 @@ export const run_web_op = async ( op, {
         await restart( {
             session_id: op.babysit_id,
             session_ids: [ op.babysit_id ],
-            flags: { force: Boolean( op.force ), detach: true, batch: true, account: op.account || false, continue_prompt: Boolean( op.continue ), no_continue: !op.continue },
+            flags: { force: Boolean( op.force ), detach: true, batch: true, account: op.account || false, continue_prompt: Boolean( op.continue ), no_continue: !op.continue, web_user },
         }, {
             // The exact launch the web saw; never a successor found by alias
             select: async () => session,
@@ -377,8 +385,11 @@ export const cmd_web_op = async ( args, seams = {} ) => {
         throw new Error( `Internal: invalid __web-op operation` )
     }
 
+    // Read once and removed from the environment: nothing this op starts may inherit it
+    const web_user = take_web_user()
+
     try {
-        const { message, ref } = await run_web_op( op, seams )
+        const { message, ref } = await run_web_op( op, { web_user, ...seams } )
         write_atomic_json( op.result, { status: `done`, message, ...ref ? { ref } : {} } )
         return 0
     } catch ( error ) {

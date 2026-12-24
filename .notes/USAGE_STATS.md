@@ -1,0 +1,36 @@
+# Usage statistics panel (2026-12-23)
+
+- Ask: activity by model, user, repo, with good charts
+- Page (`--ask`): https://babysit.mylentor.life/?artifact=f39403de7307e7481cd4e84dcc4a4141 · read picks: `babysit artifact answers f39403de7307e7481cd4e84dcc4a4141`
+- **Page source is not in this repo on purpose**: it holds real usage totals and the repo is public. Never commit them
+- Decisions and ★: `charts` (multi) ★ daily, ranking, flow, hours · `place` ★ page · `user` ★ account · `measure` ★ written (output tokens)
+
+## Data findings
+- Cache reads are ~96% of all tokens: a total-token chart mostly shows conversation length
+- Repo cannot come from a transcript: container cwd is `/workspace` (~88% of calls). Join via the archive index `<root>/sessions/<babysit_id>.json` (`workspace`, `claude_account`, `account_switches`, native id)
+- Claude repeats usage on streamed records: keep the last per message id. Codex usage is cumulative
+- Raw session ids overcount threads (one day had ~7,000): do not chart them as threads
+
+## Owner's picks (2026-12-23)
+- Charts: daily, hours, ranking · own page · **named people** · written tokens. Added later: recent threads with who started them
+
+## Decisions (shipped 2.66.0)
+- "User" = thread owner of the multi-user web (2.62). An own named-people build was dropped when main turned out to have it (2.60-2.65 landed while this was built)
+- Colleague view is filtered on the server: rows AND name tables, `recent_threads` too
+- Real archive check: index within 0.03% of an independent count over the same closed period; first pass ~35-70 s, later passes ~2.5 s
+- A large share of written tokens comes from nested `claude -p`; linked through `babysit-launches.jsonl` (SessionStart hook) from 2.66.0, unlinked before
+- Never commit real usage numbers: public repo
+- New host documents with other people's data get their OWN file, never a new field in `fleet`: an older web server spreads fleet and filters only fields it knows
+- Codex 0.17x forks (checked live 2026-12-23): no token counts copied, records restamped, cumulative total goes on from the parent: a fork's first count must use `last_token_usage`
+- OpenCode `--fork` (checked live 2026-12-23) copies messages under new ids with the same created/completed times: dedupe on the times
+- Reply ids are deduplicated per person, never across people (council round 3): one person's file must not change another's count
+- SQLite sources: a reply can sit in `-wal` while the `.db` keeps its size and mtime, so change detection covers the sidecars
+- Known limits: days are cut on whole UTC hours, so half-hour time zones are up to 30 min off; one single file slower than the 5 min kill would never finish
+- Council on the build: 6.3 → 7.2 → 6.9 → 7.3 (4 rounds, the maximum); no leak found from round 2 on
+
+## API cost estimate (2.67.0, 2026-12-23)
+- Prices live by hand in `src/usage_stats/prices.js`: update them and `PRICES_AT` when a model launches (models.dev/api.json is a quick cross-check). No index rebuild needed: prices apply on the way out
+- Input means different things: Codex `input_tokens` includes cached, Antigravity's excludes it (checked on 6,378 real replies), Claude lists input, reads and writes apart
+- Checked: Claude cost on real transcripts equals an independent calculation to the cent, per model
+- Index VERSION 1 → 2 migrates in place (columns added, files read again): dropping it would lose sandbox work already moved to a remote archive. Do the same next time
+- Council on the cost estimate: 7.3 → 7.4 → 7.4 → 7.3 (4 rounds, the maximum); no leak found. OpenCode multi-step undercount was claimed, unverified: no OpenCode data on chonki

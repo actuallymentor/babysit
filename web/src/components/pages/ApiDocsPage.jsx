@@ -48,7 +48,9 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/status
 | \`GET /api/prefs\` | Synced view prefs: pins, labels, view, notify levels, status report prompt |
 | \`GET /api/results\` | Recent host request receipts |
 | \`GET /api/system\` | Whole-host CPU, RAM, swap and disk usage |
-| \`GET /api/files\` | \`{ files[] }\`: uploaded files the host stores (name, size, sha256), last used first |
+| \`GET /api/files\` | \`{ files[] }\`: files you sent that the host still stores (name, size, sha256), last used first |
+| \`GET /api/usage-stats\` | Written tokens per hour, model, repo and person, last 90 days |
+| \`GET /api/recent-threads\` | The newest 30 threads and their owner |
 | \`GET /api/stream\` | Server-sent events, see below |
 | \`GET /api/me\` | \`{ role }\`, always \`read\` for API keys |
 

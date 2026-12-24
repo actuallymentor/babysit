@@ -150,7 +150,7 @@ export const YOLO_DIALOG = {
  * Only the pane's bottom counts: the same words in transcript history, or a
  * cursor a person moved elsewhere, never match.
  * @param {string} screen - ANSI-free pane capture
- * @returns {{ title: string, question: string, answer: string } | null} Dialog details
+ * @returns {{ title: string, question: string, answer: string, key: string } | null} Dialog details; `key` tells two dialogs apart
  */
 export const find_yolo_dialog = screen => {
 
@@ -188,7 +188,15 @@ export const find_yolo_dialog = screen => {
     // to answer, whatever its options say: its footer reads like a permission dialog's since 2.1.346
     if( is_question_title( body[ 0 ] ) || options.some( option => YOLO_DIALOG.free_text.test( option[ 3 ] ) ) ) return null
 
-    return { title: body[ 0 ]?.trim() || ``, question, answer }
+    // The whole dialog, minus what ticks while it waits: the countdown and the title's
+    // `1 of 2`. Without its top border on screen, count from the command box: rows
+    // above that belong to the transcript and tick too
+    const box = lines.findIndex( line => /^\s*╌{4,}/.test( line ) )
+    const shown = opened >= 0 ? body : lines.slice( box >= 0 && box < top ? box : top - 1, top - 1 )
+    const key = [ ...shown, question, ...options.map( option => option[ 0 ] ) ]
+        .map( ( line, index ) => index ? line.replace( /(this request in) \d+:\d{2}/, `$1` ) : line.replace( /\d+ of \d+\s*$/, `` ) )
+        .join( `\n` )
+    return { title: body[ 0 ]?.trim() || ``, question, answer, key }
 
 }
 

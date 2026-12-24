@@ -1,7 +1,7 @@
 import { AppWindow, Check, Download, FileText, Globe, MessageCircleQuestion } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
-import { artifact_status, artifact_url, artifacts_on, download_url, kind_size, public_of } from '../../modules/artifacts.js'
+import { artifact_status, artifacts_on, download_url, kind_size, public_of, tab_url } from '../../modules/artifacts.js'
 import { clock } from '../../modules/format.js'
 import { set_ui, use_store } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -113,7 +113,7 @@ export function ArtifactCard( { entry, unseen, node } ) {
         { ( state === `live` || artifact && write ) && <div>
             { /* Open defaults to a new tab; the in-app viewer (and its Submit for asks) stays one tap away */ }
             { state === `live` && <>
-                <Button $quiet as="a" href={ artifact_url( artifact ) } rel="noopener" target="_blank">Open</Button>
+                <Button $quiet as="a" href={ tab_url( artifact ) } rel="noopener" target="_blank">Open</Button>
                 <Button $bare $icon aria-label="Open here" onClick={ () => set_ui( { artifact: artifact.id } ) } title="Open here" type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                 <Button $bare $icon aria-label="Download" as="a" download href={ download_url( artifact ) } title="Download"><Download aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </> }

@@ -208,7 +208,7 @@ describe( `publisher`, () => {
         add_ask( { repo: `/code/app`, thread_id: `live-1`, babysit_id: `live-2`, agent: `claude`, text: `Merge it?` }, { root: world.asks_root } )
         patch_prefs( { pins: [ `live-1` ] }, { path: world.prefs_path } )
 
-        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `artifacts`, `asks`, `files`, `fleet`, `prefs` ] )
+        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `artifacts`, `asks`, `files`, `fleet`, `prefs`, `recent_threads` ] )
         await world.publisher.settled()
 
         const { fleet, asks, prefs } = world.files
@@ -223,7 +223,8 @@ describe( `publisher`, () => {
         // Presets never carry paths
         expect( fleet.presets[0].path ).toBeUndefined()
         expect( fleet.history ).toEqual( [ {
-            thread_id: `done-1`, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`, workspace_kind: `folder`,
+            thread_id: `done-1`, owner: `admin`, ready_to_merge: false, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`, workspace_kind: `folder`,
+            isolated: false, sandbox: false,
             closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, group: null, launches: [ `done-1` ],
             queue: { count: 0, paused: false, uncertain: 0, rev: 0 },
             archived: null, disk_bytes: null,
@@ -250,7 +251,7 @@ describe( `publisher`, () => {
         // Nothing changed: nothing rewritten (recover candidates arrived in the background)
         await world.publisher.publish_all()
         expect( await world.publisher.publish_all() ).toEqual( [] )
-        expect( world.files.fleet.recover ).toEqual( [ { id: `done-1`, name: `Finished`, status: `blocked`, blockers: [ `Intentionally closed` ] } ] )
+        expect( world.files.fleet.recover ).toEqual( [ { id: `done-1`, name: `Finished`, owner: `admin`, status: `blocked`, blockers: [ `Intentionally closed` ] } ] )
 
         // Grouping a closed thread (meta only) republishes its history row
         update_thread_meta( `done-1`, { group: `g1` }, { root: world.threads_root } )

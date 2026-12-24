@@ -27,6 +27,7 @@ import { parse_queue_args } from '../src/cli/queue_args.js'
 import { cmd_queue } from '../src/cli/queue.js'
 import { parse_args } from '../src/cli/parse.js'
 import { get_agent } from '../src/agents/index.js'
+import pkg from '../package.json' with { type: 'json' }
 
 let dir
 beforeEach( () => {
@@ -175,7 +176,7 @@ describe( `thread runtime state`, () => {
         tick( 2 )
         runtime.observe( { screen: CLAUDE_IDLE, activity: `idle` } )
         const state = runtime.state( { unread: true } )
-        expect( state ).toMatchObject( { ready: true, blocked: null, needs: `done`, versions: { protocol: 1 } } )
+        expect( state ).toMatchObject( { ready: true, blocked: null, needs: `done`, versions: { protocol: 1, babysit: pkg.version } } )
         // --loop seeded a repeat item on the first launch
         expect( state.queue.items.map( item => item.trigger ) ).toEqual( [ `repeat` ] )
         expect( Object.keys( state.stats ).sort() ).toEqual( [ `active_s`, `idle_s`, `input_tokens`, `output_tokens`, `tokens` ] )

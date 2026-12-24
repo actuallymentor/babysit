@@ -2,6 +2,7 @@ import { lstatSync, realpathSync } from 'fs'
 import { basename, isAbsolute, sep } from 'path'
 
 import { add_ask, dismiss_ask, repo_key_for } from '../asks/store.js'
+import { is_admin } from '../users/store.js'
 import { copy_from_container } from '../artifacts/container.js'
 import { ARTIFACT_QUOTA, classify, index_fits, mutate_artifact_index, new_artifact_id, read_answers, read_artifact_index, remove_answers, remove_tree, stage_tree } from '../artifacts/store.js'
 import { copy_tree } from '../artifacts/tree.js'
@@ -170,7 +171,7 @@ export const create_artifact_handler = ( session, { thread_id, on_publish = () =
 
     try {
         if( ask && kind === `file` ) throw new Error( `--ask needs a page: publish an .html file or a folder with index.html` )
-        if( ask ) ask_id = add_ask( { repo, thread_id, babysit_id: session.babysit_id, agent: session.agent, text: `Answer the page: ${ title }`, artifact_id: id }, stores.asks ).id
+        if( ask ) ask_id = add_ask( { repo, thread_id, babysit_id: session.babysit_id, agent: session.agent, text: `Answer the page: ${ title }`, artifact_id: id, owner: session.owner }, stores.asks ).id
     } catch ( error ) {
         undo()
         throw error
@@ -182,6 +183,8 @@ export const create_artifact_handler = ( session, { thread_id, on_publish = () =
         files: tree.files.map( ( { path, size } ) => ( { path, size } ) ),
         bytes: tree.bytes, version: tree.version, created_at,
         ask_id, repo_key: repo ? repo_key_for( repo ) : null, source,
+        // The publishing thread's owner (multi-user; missing = admin)
+        ...!is_admin( session.owner ) && { owner: session.owner },
     }
 
     // Latest only: the same path from the same thread replaces what it published before
@@ -227,7 +230,8 @@ export const create_artifact_handler = ( session, { thread_id, on_publish = () =
     const origin = public_origin( env, bridge_dir )
     return [
         `Published "${ title }" (${ plural( tree.files.length, `file` ) }, ${ format_bytes( tree.bytes ) }). Open it in Babysit Web → this thread → Artifacts.`,
-        `Link: ${ origin || `` }/a/${ id }/`,
+        // An answer page opens in the viewer: on its own it has nothing to submit through
+        `Link: ${ origin || `` }${ ask ? `/?artifact=${ id }` : `/a/${ id }/` }`,
         ...replaced.length ? [ `Replaced the previous version of ${ source }.` ] : [],
         ...ask ? [ `Answers: babysit artifact answers ${ id } (you will be told when they arrive)` ] : [],
     ].join( `\n` )

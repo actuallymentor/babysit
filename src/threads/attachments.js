@@ -114,13 +114,14 @@ async function* chunks_of( handle ) {
  * @param {string|Object} attachment - Upload id, `{ id, name }` or `{ sha256, name }`
  * @param {Object} options
  * @param {{ max_mb: number, keep_days: number, store_gb: number }} options.limits - Web prefs `files`
+ * @param {string} [options.user] - Who sends it (missing = admin)
  * @param {string} [options.root] - Store directory
  * @returns {Promise<{ sha256: string, name: string, size: number, path: string, image: boolean }>} Stored file
  */
-export const claim_attachment = async ( uploads, attachment, { limits, root } ) => {
+export const claim_attachment = async ( uploads, attachment, { limits, user, root } ) => {
 
     if( attachment.sha256 ) {
-        const file = reuse_file( attachment.sha256, attachment.name, { limits, root } )
+        const file = reuse_file( attachment.sha256, attachment.name, { limits, user, root } )
         return { ...file, image: Boolean( image_type_at( file.path ) ) }
     }
 
@@ -145,7 +146,7 @@ export const claim_attachment = async ( uploads, attachment, { limits, root } ) 
         } catch {
             throw new FileError( `Attachment not found or expired` )
         }
-        const file = await store_file( Readable.from( chunks_of( handle ) ), name || entry.name, { limits, root } )
+        const file = await store_file( Readable.from( chunks_of( handle ) ), name || entry.name, { limits, user, root } )
         return { ...file, image: Boolean( image_type_at( file.path ) ) }
     } finally {
         await handle.close()

@@ -198,6 +198,16 @@ if [ -f "$CLAUDE_ACCOUNT_BOOTSTRAP" ]; then
 fi
 unset CLAUDE_ACCOUNT_BOOTSTRAP
 
+# Babysit settings from the web (src/settings/store.js) arrive the same way,
+# installed private to the agent user; run_agent reads them after the rc
+SETTINGS_BOOTSTRAP=/tmp/.babysit-settings.env
+if [ -f "$SETTINGS_BOOTSTRAP" ]; then
+    install -m 600 -o "$HOST_UID" -g "$HOST_GID" \
+        "$SETTINGS_BOOTSTRAP" /home/node/.babysit-settings.env
+    rm -f "$SETTINGS_BOOTSTRAP"
+fi
+unset SETTINGS_BOOTSTRAP
+
 # --mac / --windows: remote machine registry and secrets (passwords, ssh keys)
 # uploaded into the container, like the GitHub profile above. Only launches
 # with the kind carry its bootstrap. ~/.config/babysit-<kind> is a tmpfs mount
@@ -245,6 +255,14 @@ run_agent() {
                 unset "$babysit_rc_name"
             done
             unset babysit_rc_excluded babysit_rc_name
+        fi
+        # Babysit settings from the web (src/settings/store.js) win over the
+        # rc and its exclusions: Babysit itself needs them. Literal KEY=value lines.
+        if [ -f /home/node/.babysit-settings.env ]; then
+            while IFS= read -r setting_line || [ -n "$setting_line" ]; do
+                [ -n "$setting_line" ] && export "${setting_line?}"
+            done < /home/node/.babysit-settings.env
+            unset setting_line
         fi
         # The Claude account chosen for this session wins over the rc.
         # Literal KEY=value lines, never evaluated as shell.

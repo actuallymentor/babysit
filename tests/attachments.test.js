@@ -197,6 +197,19 @@ describe( `file store`, () => {
         expect( reuse_file( ( await store( `whole`, `a.txt` ) ).sha256, `a.txt`, { root } ).size ).toBe( 5 )
     } )
 
+    it( `one copy for two people, but each sees and reuses only their own, by their own name`, async () => {
+        const ADA = `u_aaaaaaaaaaaa`
+        const { sha256 } = await store( `same`, `secret plan.txt` )
+        expect( () => reuse_file( sha256, `x.txt`, { user: ADA, root } ) ).toThrow( `no longer stored` )
+        // Refusing Ada left the admin's file alone
+        expect( stored_files( { root } ).map( ( { owner } ) => owner ) ).toEqual( [ `admin` ] )
+
+        await store_file( Readable.from( [ Buffer.from( `same` ) ] ), `notes.txt`, { limits, user: ADA, root } )
+        expect( Object.fromEntries( stored_files( { root } ).map( ( { owner, name } ) => [ owner, name ] ) ) ).toEqual( { admin: safe_file_name( `secret plan.txt` ), [ ADA ]: `notes.txt` } )
+        expect( readdirSync( root ).filter( name => name.length === 64 ) ).toEqual( [ sha256 ] )
+        expect( reuse_file( sha256, `again.txt`, { user: ADA, root } ).name ).toBe( `again.txt` )
+    } )
+
     it( `a lowered size limit holds for stored files too`, async () => {
         const { sha256 } = await store_file( Readable.from( [ Buffer.alloc( 2 * 1_024 ** 2, `x` ) ] ), `big.txt`, { limits: { ...limits, max_mb: 2 }, root } )
         expect( () => reuse_file( sha256, `big.txt`, { limits: { ...limits, max_mb: 1 }, root } ) ).toThrow( `larger than 1 MB` )

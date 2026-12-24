@@ -32,6 +32,9 @@ export const ASKS_DIR = join( BABYSIT_DIR, `asks` )
 export const ARTIFACTS_DIR = join( BABYSIT_DIR, `artifacts` )
 export const FILES_DIR = join( BABYSIT_DIR, `files` )
 export const WEB_HOST_DIR = join( BABYSIT_DIR, `web-host` )
+// Usage statistics: one row per agent reply, rebuilt from the transcript archive when missing
+export const USAGE_INDEX_PATH = join( BABYSIT_DIR, `usage-stats`, `index.db` )
+
 export const WEB_PREFS_PATH = join( BABYSIT_DIR, `web-prefs.json` )
 export const CREDENTIAL_RECOVERY_DIR = join( BABYSIT_DIR, `credential-recovery` )
 // Durable credential sync state (hashes + copy location), never secrets

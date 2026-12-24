@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
+import { OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -28,7 +29,10 @@ import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
 import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
-import { answer_question, clear_woke, close, mark_read, rename, resume, unsnooze } from '../../modules/actions.js'
+import { close_look, close_title } from '../../modules/close_check.js'
+import { answer_question, clear_woke, close, mark_read, merge_branch, rename, resume, set_ready, unsnooze } from '../../modules/actions.js'
+import { skills_for } from '../../modules/skills.js'
+import { merge_powers } from '../../modules/users.js'
 import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
@@ -61,6 +65,7 @@ const Header = styled.header`
     border-top: 3px solid ${ ( { $accent } ) => $accent };
     display: grid;
     gap: 0.25rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
 `
@@ -75,6 +80,20 @@ const TitleRow = styled.div`
     form { display: flex; flex: 1; gap: 0.5rem; min-width: 0; }
     form input { border: 1px solid var(--accent); border-radius: 0.5rem; flex: 1; font-family: 'Montserrat Variable', system-ui, sans-serif; font-size: 1.25rem; min-width: 0; padding: 0.125rem 0.5rem; }
     > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+
+    /* Phones: Back and every action on the first line, the title below at full width */
+    @media (max-width: 47.99rem) {
+        flex-wrap: wrap;
+        gap: 0.125rem 0.25rem;
+
+        h1, form { flex: 1 0 100%; order: 1; }
+        h1 { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
+        /* Back left, everything else right; with large text the actions wrap, still on the right */
+        > a:first-child { margin-right: auto; }
+        > div:last-child { flex-shrink: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; }
+        /* No room for the word: a dot, the button's name says it */
+        [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
+    }
 `
 
 // Terminal, Side chat, Mark read, Archive, Close and ⋯ at the row's end
@@ -91,6 +110,7 @@ const Actions = styled.div`
 // Not $icon: the report pill grows to fit its "Outdated" badge.
 const Pill = styled( Button )`
     ${ ( { $danger } ) => $danger && `color: var(--danger); svg { color: var(--danger); }` }
+    ${ ( { $tone } ) => $tone && `color: ${ $tone }; svg { color: ${ $tone }; }` }
     gap: 0;
     min-width: 2rem;
     padding: 0 calc(0.5rem - 1px);
@@ -733,6 +753,11 @@ export function ThreadView( { thread_id } ) {
     }, [ queue_open, queue_known, queued, set_queue_open ] )
 
     const agent = session?.agent || closed?.agent
+    const repo_key = session?.repo_key || closed?.repo_key
+    const isolated = session ? session.modifiers.includes( `ignore-host-agents-md` ) : closed?.isolated === true
+    const sandbox = session ? session.modifiers.includes( `sandbox` ) : closed?.sandbox === true
+    // The composer is memoized: same list object until the host or the thread changes
+    const skills = useMemo( () => skills_for( model.fleet, { agent, repo_key, isolated, sandbox } ), [ model.fleet?.skills, agent, repo_key, isolated, sandbox ] )
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const plan = session?.plan?.length ? session.plan : doc?.plan || EMPTY_ENTRIES
     // The running turn's card: plan step and elapsed time (memoized before early returns so Timeline's React.memo stays effective)
@@ -769,12 +794,16 @@ export function ThreadView( { thread_id } ) {
     const plan_at = session?.plan?.length ? session.plan_at : doc?.plan_at ?? null
     const last_reply = session?.last_message || doc_entries.findLast( entry => entry.kind === `reply` )?.text || ``
     const cost = model.cost[ thread_id ]
+    // Safe to close?: the list row's verdict (a merged detail could hold an older one)
+    const close_tone = close_look( summary_session )
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
     const has_note = Boolean( note_of( model.prefs, thread_id ) )
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     const tools = doc?.tools || []
+    // Merge-back: a colleague hands their clone over; the admin merges one handed over
+    const { can_ready, can_merge } = merge_powers( model.me, model.fleet, session )
     // A live session's own `where` wins even when empty (a paragraph-only summary cleared it)
     const where = session ? session.where || null : doc?.where || null
     // Only a real summary time: thread activity is not a summary update
@@ -808,15 +837,17 @@ export function ThreadView( { thread_id } ) {
                         { desktop && <Pill $bare aria-label="Search thread" onClick={ () => set_modal( `search` ) } title="Search thread" type="button"><Search aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
-                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
+                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true" data-outdated>Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
                         { /* Phones keep the title readable: Artifacts stays in ⋯ there */ }
                         { artifact_count > 0 && desktop && <Pill $bare aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
                             <Counted><Files aria-hidden="true" strokeWidth={ 1.5 } /><b>{ artifact_count }</b></Counted>
                         </Pill> }
+                        { can_ready && <Pill $bare aria-label="Ready to merge" aria-pressed={ session.ready_to_merge } onClick={ () => set_ready( session, !session.ready_to_merge ) } $tone={ session.ready_to_merge ? `var(--success)` : undefined } title={ session.ready_to_merge ? `Ready to merge: tap to take it back` : `Mark ready to merge` } type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { can_merge && session.ready_to_merge && <Pill $bare aria-label="Merge branch" onClick={ () => merge_branch( session, row?.owner_name || undefined ) } $tone="var(--success)" title="Merge branch" type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
-                        { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
@@ -825,6 +856,8 @@ export function ThreadView( { thread_id } ) {
                     { agent && <span data-agent>{ [ AGENT_NAMES[ agent ] || agent, model_label( session?.model ) ].filter( Boolean ).join( ` ` ) }{ session?.effort && <Effort title="Reasoning effort">{ session.effort }</Effort> }</span> }
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
+                    { row?.owner_name && <span><OwnerPill name={ row.owner_name } /></span> }
+                    { session?.ready_to_merge && <span><ReadyBadge /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />
@@ -911,6 +944,7 @@ export function ThreadView( { thread_id } ) {
                     history={ history }
                     key={ thread_id }
                     session={ session }
+                    skills={ skills }
                     textarea_ref={ composer_ref }
                     thread_id={ thread_id }
                     title={ heading }

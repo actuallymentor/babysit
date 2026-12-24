@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 // ACTIONS: monitor actions (watch shortcuts + summarize), one list shared with the monitor
-import { ACTIONS, HOST_REQUEST_FILE, IDENTIFIER, LEGACY_IMAGE_MAX_BYTES, MAX_ATTACHMENTS, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_TTL_MS, file_limits, host_request_name, is_attachment, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ACTIONS, HOST_REQUEST_FILE, IDENTIFIER, LEGACY_IMAGE_MAX_BYTES, LINK_LOCK, MAX_ATTACHMENTS, MAX_MOUNTS, MAX_TEXT_BYTES, MOUNT_NAME, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_TTL_MS, file_limits, host_request_name, is_attachment, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
+import { scope_host_document } from './scope.js'
 
 const BRIDGE_TOKEN_PATTERN = /^[A-Za-z0-9-]+$/
 const REQUEST_FILE_PATTERN = /^[A-Za-z0-9-]+--[A-Za-z0-9-]+--[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/
@@ -33,13 +34,18 @@ const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
 const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files` ]
+// Read when a page asks, never announced on the stream: only the Usage page needs them
+const QUIET_FILES = [ `usage_stats`, `recent_threads` ]
+// A colleague's own prefs (the admin keeps prefs.json)
+const USER_PREFS_FILE = /^prefs-u_[a-f0-9]{12}$/
+const OWNER = /^(admin|u_[a-f0-9]{12})$/
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
 const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 // Keys every monitor since the key pad accepts; anything else needs `typing`
 /**
  * Launch facts a monitor publishes for the restart sheet.
  * @param {*} raw - Published `launch`
- * @returns {{ clone: boolean, ports: string[]|null, dns: string|null, env_exclude: string[]|null, env_known: string[]|null }|null}
+ * @returns {{ clone: boolean, ports: string[]|null, dns: string|null, env_exclude: string[]|null, env_known: string[]|null, mounts: string[]|null }|null}
  */
 const normalize_launch = raw => {
     if( !raw || typeof raw !== `object` ) return null
@@ -51,6 +57,7 @@ const normalize_launch = raw => {
         dns: typeof raw.dns === `string` && /^[a-z-]{1,20}$/.test( raw.dns ) ? raw.dns : null,
         env_exclude: strings( raw.env_exclude, 256, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
         env_known: strings( raw.env_known, 512, /^[A-Za-z_][A-Za-z0-9_]{0,127}$/ ),
+        mounts: strings( raw.mounts, MAX_MOUNTS, MOUNT_NAME ),
     }
 }
 
@@ -212,6 +219,16 @@ const normalize_report = report => {
     }
 }
 
+// Safe to close? (2.60.0 monitors): the verdict and its short reasons, null while busy
+const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
+const normalize_close_check = check => {
+    if( !check || typeof check !== `object` || !CLOSE_VERDICTS.includes( check.verdict ) ) return null
+    // Clean first, then drop what's left empty or repeated: no blank or duplicate bullets
+    const cleaned = Array.isArray( check.reasons ) ? check.reasons.map( reason => report_text( reason, 1_000 ).replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) : []
+    const reasons = [ ...new Set( cleaned ) ].slice( 0, 6 )
+    return { verdict: check.verdict, reasons, at: iso_time( check.at ) }
+}
+
 // Free-form numeric counters (tokens, active_ms, …): keep the finite ones
 const normalize_stats = stats => stats && typeof stats === `object` && !Array.isArray( stats )
     ? Object.fromEntries( Object.entries( stats ).filter( ( [ key, value ] ) => IDENTIFIER.test( key ) && finite( value ) !== null ).slice( 0, 24 ) )
@@ -291,6 +308,7 @@ const state_summary = state => ( {
     summary: state.summary,
     where: state.where,
     summary_at: state.summary_at,
+    close_check: state.close_check,
     thread_id: state.thread_id,
     versions: state.versions,
     agent: state.agent,
@@ -305,6 +323,8 @@ const state_summary = state => ( {
     revision: state.revision,
     session_id: state.session_id,
     updated_at: state.updated_at,
+    owner: state.owner,
+    ready_to_merge: state.ready_to_merge,
 } )
 
 const normalize_state = parsed => {
@@ -319,7 +339,7 @@ const normalize_state = parsed => {
         agent: typeof parsed.agent === `string` ? parsed.agent : `agent`,
         babysit_id: identifier( parsed.babysit_id ),
         blocked: enum_or_null( parsed.blocked, BLOCKED_REASONS ),
-        capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 16 ) : [],
+        capabilities: Array.isArray( parsed.capabilities ) ? [ ...new Set( parsed.capabilities.filter( value => typeof value === `string` && /^[a-z_]{1,32}$/.test( value ) ) ) ].slice( 0, 32 ) : [],
         needs: enum_or_null( parsed.needs, NEEDS ),
         // A numbered-choice dialog on screen (2.20.0 monitors)
         question: normalize_question( parsed.question ),
@@ -335,6 +355,7 @@ const normalize_state = parsed => {
         where: normalize_where( parsed.where ),
         summary_at: typeof parsed.summary_at === `string` ? parsed.summary_at.slice( 0, 40 ) : null,
         report: normalize_report( parsed.report ),
+        close_check: normalize_close_check( parsed.close_check ),
         thread_id: identifier( parsed.thread_id ),
         versions: normalize_versions( parsed.versions ),
         attachment: [ `attached`, `detached`, `unknown` ].includes( parsed.attachment ) ? parsed.attachment : `unknown`,
@@ -384,6 +405,10 @@ const normalize_state = parsed => {
         revision: Number.isSafeInteger( parsed.revision ) ? parsed.revision : 0,
         session_id: parsed.session_id,
         updated_at: typeof parsed.updated_at === `string` ? parsed.updated_at : null,
+        // Who launched it (multi-user); missing means the admin
+        owner: typeof parsed.owner === `string` && OWNER.test( parsed.owner ) ? parsed.owner : `admin`,
+        // A colleague's clone flagged ready for the admin to merge
+        ready_to_merge: parsed.ready_to_merge === true,
     }
 }
 
@@ -418,6 +443,10 @@ export class BridgeStore {
         this.receiving = new Map()
         this.state_cache = new Map()
         this.published_cache = new Map()
+        // Parsed artifacts doc → the copy with locked links merged in (see host_file)
+        this.merged_cache = new WeakMap()
+        // Parsed host doc → per-colleague filtered copies (see scoped_host_file)
+        this.scoped_cache = new WeakMap()
         this.usage_cache = null
         this.cleanup_timer = setInterval( () => {
             try {
@@ -527,8 +556,8 @@ export class BridgeStore {
         return { sessions, usage, views: compute_views( sessions, usage, this.host_file( `prefs` ) ) }
     }
 
-    status() {
-        const { sessions, usage, views } = this.overview()
+    status( overview = this.overview() ) {
+        const { sessions, usage, views } = overview
 
         return {
             containers: container_totals( sessions ),
@@ -560,7 +589,7 @@ export class BridgeStore {
      * @param {string} [options.request_id] - Client operation id, reused on retry
      * @returns {{ request_id: string, status: string }}
      */
-    send( { session, text, attachments, request_id } ) {
+    send( { session, text, attachments, request_id, user, stored } ) {
         const body = { kind: `text`, text: valid_message( text ) }
 
         // A retry after a lost answer: the monitor may have taken its uploads already
@@ -572,11 +601,11 @@ export class BridgeStore {
             if( !Array.isArray( attachments ) || !attachments.every( is_attachment ) ) throw http_error( `Invalid attachments`, 400 )
             if( attachments.length ) {
                 this.require_capability( session, `attachments` )
-                body.attachments = attachments.map( attachment => this.checked_attachment( session, attachment ) )
+                body.attachments = attachments.map( attachment => this.checked_attachment( session, attachment, stored ) )
             }
         }
 
-        return this.queue( session, body, { request_id } )
+        return this.queue( session, body, { request_id, user } )
     }
 
     /**
@@ -584,14 +613,15 @@ export class BridgeStore {
      * gone, so the person hears it now and not after the message left the composer.
      * @param {Object} session - Normalized session state
      * @param {Object|string} attachment - See protocol is_attachment
+     * @param {Object[]} [stored] - Stored files this person may reuse
      * @returns {Object|string}
      */
-    checked_attachment( session, attachment ) {
+    checked_attachment( session, attachment, stored = [] ) {
         const files = session.capabilities.includes( `files` )
 
         if( attachment.sha256 ) {
             if( !files ) throw http_error( restart_notice( `file attachments` ), 409 )
-            if( !this.host_file( `files` )?.files?.some( file => file.sha256 === attachment.sha256 ) ) throw http_error( `${ attachment.name } is no longer stored. Attach it again.`, 400 )
+            if( !stored.some( file => file.sha256 === attachment.sha256 ) ) throw http_error( `${ attachment.name } is no longer stored. Attach it again.`, 400 )
             return attachment
         }
 
@@ -623,12 +653,12 @@ export class BridgeStore {
      * @param {string} [options.expect] - Question fingerprint; the monitor refuses a changed pane
      * @param {string} [options.request_id] - Client operation id
      */
-    send_keys( { session, keys, expect, request_id } ) {
+    send_keys( { session, keys, expect, request_id, user } ) {
         this.require_capability( session, `keys` )
         // Malformed keys get their 400 from the protocol check, not a 409
         if( Array.isArray( keys ) && keys.every( is_key ) && keys.some( key => !LEGACY_KEYS.includes( key ) ) ) this.require_capability( session, `typing` )
         // `expect`: the question fingerprint an answer was meant for
-        return this.queue( session, { kind: `keys`, keys, ...expect !== undefined && { expect } }, { request_id } )
+        return this.queue( session, { kind: `keys`, keys, ...expect !== undefined && { expect } }, { request_id, user } )
     }
 
     /**
@@ -638,14 +668,14 @@ export class BridgeStore {
      * @param {Object} options.operation - `{ op, item?, item_id?, to?, resolution?, at? }`
      * @param {string} [options.request_id] - Client operation id
      */
-    queue_op( { session, operation, request_id } ) {
+    queue_op( { session, operation, request_id, user } ) {
         this.require_capability( session, `queue` )
         const { op, item, item_id, to, resolution, at } = operation || {}
         // Moving the loop's next run needs a monitor that knows next_at
         if( op === `move_loop` ) this.require_capability( session, `loop_move` )
         const fields = Object.fromEntries( Object.entries( { op, item, item_id, to, resolution, at } ).filter( ( [ , value ] ) => value !== undefined ) )
 
-        return this.queue( session, { kind: `queue`, ...fields }, { request_id } )
+        return this.queue( session, { kind: `queue`, ...fields }, { request_id, user } )
     }
 
     /**
@@ -657,11 +687,11 @@ export class BridgeStore {
      * @param {Object[]} [options.context] - Earlier `{ role, text }` side-chat turns (≤ 8)
      * @param {string} [options.request_id] - Client operation id
      */
-    report( { session, question, context, request_id } ) {
+    report( { session, question, context, request_id, user } ) {
         this.require_capability( session, `report` )
         const fields = Object.fromEntries( Object.entries( { question, context } ).filter( ( [ , value ] ) => value !== undefined ) )
 
-        return this.queue( session, { kind: `report`, ...fields }, { request_id } )
+        return this.queue( session, { kind: `report`, ...fields }, { request_id, user } )
     }
 
     /**
@@ -672,10 +702,10 @@ export class BridgeStore {
      * @param {string} [options.request_id] - Client operation id, reused on retry
      * @returns {{ request_id: string, status: string }}
      */
-    act( { session, action, request_id } ) {
+    act( { session, action, request_id, user } ) {
         if( !ACTIONS.includes( action ) ) throw Object.assign( new Error( `Unknown action` ), { status_code: 400 } )
         if( !session.actions.includes( action ) ) throw Object.assign( new Error( OUTDATED_MONITOR ), { status_code: 409 } )
-        return this.queue( session, { kind: `action`, action }, { request_id } )
+        return this.queue( session, { kind: `action`, action }, { request_id, user } )
     }
 
     /**
@@ -718,12 +748,14 @@ export class BridgeStore {
      * @param {Object} body - `{ kind, ... }` per protocol.validate_monitor_request
      * @param {Object} [options]
      * @param {string} [options.request_id] - Client operation id, reused on retry
+     * @param {string} [options.user] - A colleague requester, from the login (never a body); absent = admin
      * @returns {{ request_id: string, status: string }}
      */
-    queue( session, body, { request_id = randomUUID() } = {} ) {
+    queue( session, body, { request_id = randomUUID(), user } = {} ) {
         this.ensure_capacity()
 
-        const payload = { epoch: session.epoch, protocol: PROTOCOL, request_id, session_id: session.session_id, ...body }
+        // `user` last: the identity wins over anything a body carried
+        const payload = { epoch: session.epoch, protocol: PROTOCOL, request_id, session_id: session.session_id, ...body, ...user && { user } }
         try {
             validate_monitor_request( payload )
         } catch ( error ) {
@@ -755,12 +787,13 @@ export class BridgeStore {
      * @param {Object} body - `{ kind, ... }` per protocol.validate_host_request
      * @param {Object} [options]
      * @param {string} [options.request_id] - Client operation id, reused on retry
+     * @param {string} [options.user] - A colleague requester, from the login (never a body); absent = admin (or nobody yet, for `user_accept`)
      * @returns {{ request_id: string, status: string }}
      */
-    host_request( body, { request_id = randomUUID() } = {} ) {
+    host_request( body, { request_id = randomUUID(), user } = {} ) {
         this.ensure_capacity()
 
-        const payload = { protocol: PROTOCOL, request_id, ...body }
+        const payload = { protocol: PROTOCOL, request_id, ...body, ...user && { user } }
         try {
             validate_host_request( payload )
         } catch ( error ) {
@@ -788,7 +821,7 @@ export class BridgeStore {
      * @returns {Object|null} Document
      */
     host_file( name ) {
-        if( !HOST_FILES.includes( name ) ) return null
+        if( !HOST_FILES.includes( name ) && !QUIET_FILES.includes( name ) && !USER_PREFS_FILE.test( name ) ) return null
 
         const path = join( this.state_dir, `host`, `${ name }.json` )
         if( name === `system` ) {
@@ -800,17 +833,84 @@ export class BridgeStore {
         }
 
         // The artifacts index lists every file of every artifact, so it gets more room
-        const maximum_bytes = name === `artifacts` ? MAX_ARTIFACTS_INDEX_BYTES : MAX_PUBLISHED_BYTES
-        return this.read_published( path, maximum_bytes )
+        if( name === `artifacts` ) return this.with_locked_links( this.read_published( path, MAX_ARTIFACTS_INDEX_BYTES ) )
+        return this.read_published( path )
+    }
+
+    /**
+     * Everything in locked_links.json, broken locks included: none of these may count as open.
+     * @returns {Object[]|null} Null when the file is there but unreadable: then nobody knows
+     */
+    locked_entries() {
+        const path = join( this.state_dir, `host`, `locked_links.json` )
+        const document = this.read_published( path, MAX_ARTIFACTS_INDEX_BYTES )
+        if( Array.isArray( document?.links ) ) return document.links.filter( link => typeof link?.public_id === `string` )
+        return existsSync( path ) ? null : []
+    }
+
+    /**
+     * Public links behind a password, WITH their verifiers: for the `/p/`
+     * handler only. Not a HOST_FILES name, so no route can return it.
+     * @returns {Object[]} Links whose `lock` is valid; a broken one is no link at all
+     */
+    locked_links( entries = this.locked_entries() ) {
+        return ( entries || [] ).filter( link => typeof link.lock === `string` && LINK_LOCK.test( link.lock ) )
+    }
+
+    /**
+     * The artifacts document as everyone reads it: locked links listed with the
+     * open ones as `locked: true`, without their verifier. A link in both is locked.
+     */
+    with_locked_links( document ) {
+        const entries = document ? this.locked_entries() : []
+        // Any open link could be one of the unreadable locked ones: none until the next good file
+        if( !entries ) return { ...document, public: [] }
+        if( !entries.length ) return document
+        const links = this.locked_links( entries )
+
+        // Same content, same object: app.js caches its JSON by identity
+        const key = entries.map( link => `${ link.public_id }|${ link.lock }|${ link.expires_at }|${ link.owner }` ).join( `\n` )
+        const cached = this.merged_cache.get( document )
+        if( cached?.key === key ) return cached.merged
+
+        // Broken locks count too: a link in both files must not fall back to its open entry
+        const ids = new Set( entries.map( link => link.public_id ) )
+        const open = ( Array.isArray( document.public ) ? document.public : [] ).filter( link => !ids.has( link?.public_id ) )
+        const listed = links.map( ( { lock: _, ...link } ) => ( { ...link, locked: true } ) )
+        const link_of = new Map( links.map( link => [ link.artifact_id, link.public_id ] ) )
+        const artifacts = ( document.artifacts || [] ).map( artifact => link_of.has( artifact?.id ) ? { ...artifact, public_id: link_of.get( artifact.id ) } : artifact )
+        const merged = { ...document, artifacts, public: [ ...open, ...listed ] }
+        this.merged_cache.set( document, { key, merged } )
+        return merged
+    }
+
+    /**
+     * A host document filtered for one colleague, cached per parsed document
+     * (so app.js's JSON buffer cache keeps working) and per user + grants.
+     * @param {string} name - Host file name
+     * @param {Object} document - From host_file
+     * @param {Object} identity - Colleague identity (or an invite-blind admin, results only)
+     * @returns {Object}
+     */
+    scoped_host_file( name, document, identity ) {
+        let per_user = this.scoped_cache.get( document )
+        if( !per_user ) this.scoped_cache.set( document, per_user = new Map() )
+
+        const key = `${ identity.user }|${ JSON.stringify( identity.grants || null ) }`
+        if( !per_user.has( key ) ) per_user.set( key, scope_host_document( name, document, identity ) )
+        return per_user.get( key )
     }
 
     // ── Change markers (cheap polling for the SSE hub) ───────────────
 
-    /** `mtime:size` of one file, null when absent; atomic renames always move it. */
+    /**
+     * `mtime:size:inode` of one file, null when absent. The inode is what moves on a
+     * same-size rewrite within one clock tick, such as a new link password.
+     */
     file_marker( path ) {
         try {
             const details = lstatSync( path )
-            return `${ details.mtimeMs }:${ details.size }`
+            return `${ details.mtimeMs }:${ details.size }:${ details.ino }`
         } catch {
             return null
         }
@@ -818,6 +918,11 @@ export class BridgeStore {
 
     /** Fresh session files + usage + prefs: anything that changes the session list or its views. */
     sessions_marker() {
+        return `${ this.session_files_marker() }|prefs@${ this.host_marker( `prefs` ) }`
+    }
+
+    /** Fresh session files + usage, without prefs (each viewer adds their own). */
+    session_files_marker() {
         let files = []
         try {
             files = readdirSync( this.state_dir, { withFileTypes: true } )
@@ -830,12 +935,14 @@ export class BridgeStore {
                 } )
         } catch { /* no state dir yet: empty list */ }
 
-        return [ ...files.sort(), `prefs@${ this.host_marker( `prefs` ) }` ].join( `|` )
+        return files.sort().join( `|` )
     }
 
     host_marker( name ) {
         const path = join( this.state_dir, `host`, `${ name }.json` )
         const marker = this.file_marker( path )
+        // Locked links live in their own file but are part of the artifacts doc
+        if( name === `artifacts` && marker ) return `${ marker }|${ this.file_marker( join( this.state_dir, `host`, `locked_links.json` ) ) }`
         if( name === `system` && marker && Date.now() - Number.parseFloat( marker ) > SYSTEM_MAX_AGE_MS ) return null
         return marker
     }

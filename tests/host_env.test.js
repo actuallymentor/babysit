@@ -33,6 +33,12 @@ describe( `build_host_env`, () => {
         expect( env ).toMatchObject( { CLAUDE_CONFIG_DIR: `/cfg`, CODEX_HOME: `/codex`, OPENCODE_CONFIG_DIR: `/oc` } )
     } )
 
+    it( `gives Babysit settings from the web even when the launch excluded the variable`, () => {
+        const env = build_host_env( { launch_env: { ARTIFICIAL_ANALYSIS_API_KEY: `rc`, OTHER: `o` }, env_exclude: [ `ARTIFICIAL_ANALYSIS_API_KEY`, `OTHER` ], settings: { ARTIFICIAL_ANALYSIS_API_KEY: `web` } } )
+        expect( env.ARTIFICIAL_ANALYSIS_API_KEY ).toBe( `web` )
+        expect( env.OTHER ).toBeUndefined()
+    } )
+
     it( `passes a configured route unchanged when no account was chosen`, () => {
         const env = build_host_env( { launch_env: { ANTHROPIC_API_KEY: `key` }, claude_login: { account: null, route: `ANTHROPIC_API_KEY` } } )
         expect( env.ANTHROPIC_API_KEY ).toBe( `key` )

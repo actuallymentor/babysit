@@ -163,3 +163,16 @@ Known, not fixed (reviewers' remaining items, judged lower risk than the hotfix 
 - Pre-existing clone code (not the pull) still runs git on the source with its config: `status`, `stash create`, copy-mode `switch -c` can run repo-local clean filters.
 - Scratch repo lives in tmpdir: global `includeIf gitdir:` rules for the source don't apply to the fetch.
 - `spawnSync` timeout kills git only; a grandchild holding pipes (host ssh without ControlMaster=no) could stretch the wait.
+
+## Answer pages in their own tab: open points (2.64.1, 2026-12-22)
+- Closing a thread while a page has unsent answers keeps Submit active and the host accepts it (same in the in-app viewer, older than this change).
+- The whole-tab viewer has no link back to the thread (not asked for). Matters only if the installed app captures the link.
+- Bun 1.5.0 fails `tests/config.test.js` "config --transcripts"; CI pins 1.3.14, where it passes. Run `npx bun@1.3.14 test` locally.
+- The e2e step "sidebar server load" can time out when 6+ browser suites run at once; passes alone.
+
+## Artifact view keys (2.64.1 council, 2026-12-22)
+- Astra + Sol: a copied, valid view link serves that artifact's files without a login (≤12 h, one artifact, dies on logout). Accepted design (sandboxed pages can't send cookies), kept. Stricter privacy between colleagues would need a different design for subresources.
+- app.e2e context-menu / sidebar steps are timing-flaky and can hold up a release: snooze (right-click while the card changes lane), rail flyout.
+
+## 2026-12-24: long-press needs one check on a real iPhone (2.68.0)
+- Threads rows have no ⋯ on phones, so long-press is the only way to their menu there. It was only tested in Chromium touch emulation: hold a row on an iPhone, check that the menu opens (no Safari link preview) and that lifting the finger presses nothing.

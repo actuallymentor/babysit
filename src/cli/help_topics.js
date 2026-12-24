@@ -4,6 +4,8 @@ import { usage_help } from '../docker/assets/usage/command.mjs'
 import { FLAGS, LAUNCH_FLAG_ROWS, dashed, format_rows, options_table } from './registry.js'
 import { QUEUE_USAGE } from './queue_args.js'
 import { SHARE_USAGE } from './share_args.js'
+import { WEB_USER_USAGE } from './web_user_args.js'
+import { DEVICE_NAMES } from '../devices/kinds.js'
 
 /*
  * Per-command help: `babysit <command> [sub] --help` or `babysit help <command> [sub]`.
@@ -332,10 +334,14 @@ modes as able to do anything you can. Needs Babysit Web (babysit web init).
 
 Options:
   --for 24h|7d|30d   How long the link lasts (default 7d)
+  --password         Visitors need a password: made for you, shown once. Anyone
+                     logged in to Babysit Web skips it. babysit share password
+                     sets a new one on a live link; the old one stops working
 
 Examples:
   babysit share
-  babysit share 2 --for 24h
+  babysit share 2 --for 24h --password
+  babysit share password 2
   babysit share revoke 2`,
 
     rename: () => `Usage: babysit rename <number|session_id> <name>
@@ -614,6 +620,28 @@ Examples:
   babysit auth init --claude-token --name work
   echo "$TOKEN" | babysit auth init --claude-token --token-stdin`,
 
+    mounts: () => `Usage: babysit mounts [list]
+       babysit mounts add NAME HOST_PATH [CONTAINER_PATH] [--read-only]
+       babysit mounts remove NAME
+
+Named host folders sessions may bind with --mounts NAME[,NAME…] or the Mounts
+chips in the web's New thread and Restart sheets (e.g. a Samba share already
+mounted on the host). Stored as mounts: in ~/.babysitrc.yaml, which no container
+sees; add and remove refuse inside a session, so agents can pick names but
+never define a folder. CONTAINER_PATH defaults to /mnt/NAME.
+
+Sources are stored as their realpath and re-checked at every start: still the
+same folder (no symlink swapped in), still mounted when on a share, and never
+holding ~/.babysit, ~/.babysitrc(.yaml), the web bridge or a Docker socket.
+Resume, restart, recovery and forks ask for the same names again; one that
+can't bind is skipped with a warning. --mudbox binds them read-only.
+
+Examples:
+  babysit mounts add nas /mnt/nas
+  babysit mounts add media /srv/media /data --read-only
+  babysit claude --mounts nas
+  babysit mounts remove nas`,
+
     mac: () => `Usage: babysit mac [add [NAME]]           asks for name, host, user and password
        babysit mac list | check [NAME] | enable NAME | disable NAME | forget NAME
        babysit mac add NAME HOST --user U --password-stdin | --password-env VAR   (scripts)
@@ -664,13 +692,15 @@ Examples:
   babysit windows disable laptop
   babysit windows forget laptop`,
 
-    web: () => `Usage: babysit web init [--remove] | babysit web serve | babysit web key add|list|remove [NAME] | babysit web roots [add|remove PATH…]
+    web: () => `Usage: babysit web init [--remove] | babysit web serve | babysit web key add|list|remove [NAME] | babysit web roots [add|remove PATH…] | babysit web user …
 
 Babysit Web is a mobile companion for your sessions (see babysit web init --help).
 babysit web serve runs the host dispatcher that starts, closes and restarts
 sessions for it (see babysit web serve --help).
 Read-only API keys open its JSON API to scripts (see babysit web key --help).
 babysit web roots lists or edits the folders the web may launch sessions in.
+babysit web user manages colleagues who sign in with their own grants
+(see babysit web user --help).
 
 Examples:
   babysit web init
@@ -706,6 +736,42 @@ Examples:
   babysit web roots
   babysit web roots add ~/dev ~/work
   babysit web roots remove ~/work`,
+
+    'web user': () => `${ WEB_USER_USAGE }
+
+Colleagues sign in to Babysit Web with their own invite and see only their
+own threads. add and edit ask every option on one form, show a summary, and
+save on y. Scripts pass the options as flags with --yes (left out: nothing
+for add, unchanged for edit). add and invite print a one-time invite link
+(7 days); invite replaces an earlier one. Host only: refused inside a session.
+
+What a colleague's sessions get: their own clone of a granted repo (the
+original at /original read-only), ~/.agents read-only, their git identity,
+no GitHub login and no host agent preferences; host runtime, --docker and
+--read-transcripts stay admin only.
+
+Options:
+  --name NAME             Shown in the web app
+  --git-name NAME         Commit author name (default: the name)
+  --git-email EMAIL       Commit author email
+  --folders PATH,…        Repos they may work in; under the web roots, never
+                          ~/.agents or Babysit's own paths ("" for none)
+  --devices KIND,…        ${ DEVICE_NAMES.join( `, ` ) } ("" for none)
+  --ports yes|no          May publish ports
+  --env yes|no            May pass environment values
+  --rc-names NAME,…       ~/.babysitrc variables they get (all others stay out)
+  --mounts NAME[:rw],…    Named mounts (babysit mounts); read-only unless :rw
+  --logins NAME,…         default (your rc Claude token), your Claude account
+                          names, codex, opencode, antigravity
+  --session-cap N         Running sessions at once (default 4)
+  --yes                   No form, no confirmation
+
+Examples:
+  babysit web user add
+  babysit web user add --name Ada --git-email ada@example.com --folders ~/dev/site --logins default --yes
+  babysit web user edit Ada
+  babysit web user invite Ada
+  babysit web user disable Ada`,
 
     'web key': () => `Usage: babysit web key add|list|remove [NAME]
 

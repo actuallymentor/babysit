@@ -1,12 +1,15 @@
 import { readFileSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { brotliCompressSync, constants as zlib_constants, gzipSync } from 'node:zlib'
 import { log } from 'mentie'
-import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, SessionStore } from './auth.js'
+import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, public_user, SessionStore } from './auth.js'
 import { artifact_prefixed, create_artifact_handler, is_artifact_target } from './artifacts.js'
 import { BridgeStore } from './bridge.js'
+import { make_lock, PASSWORD_LENGTH } from './link_lock.js'
 import { REQUEST_ID } from './protocol.js'
+import { scope } from './scope.js'
 import { StreamHub } from './stream.js'
 import { security_headers } from './headers.js'
 
@@ -135,6 +138,17 @@ const valid_unsafe_origin = ( request, config ) => {
 
 const secure_cookie = ( _, config ) => !config.allow_insecure_http
 
+// Secure cookies would never come back over plain HTTP
+const lacks_https = ( request, config ) => secure_cookie( request, config ) && !/^https:/i.test( request_origin( request, config ) )
+
+// Stricter, for the public password form only (login checks its Origin): with an https public
+// origin a proxy may still pass on http visitors. Browsers send Sec-Fetch-* over https alone,
+// which clears an inner proxy that says `http` about its own hop behind a tunnel
+const visitor_lacks_https = ( request, config ) => lacks_https( request, config ) || Boolean(
+    secure_cookie( request, config ) && !request.headers[ `sec-fetch-site` ]
+    && forwarded_value( request, `x-forwarded-proto` )?.toLowerCase() === `http`
+)
+
 const client_address = ( request, config ) => {
     const forwarded_addresses = config.trust_proxy ? request.headers[ `x-forwarded-for` ]?.split( `,` ) : null
     return forwarded_addresses?.at( -1 )?.trim() || request.socket.remoteAddress || `unknown`
@@ -161,12 +175,16 @@ const clear_cookie = ( request, config ) => [
     secure_cookie( request, config ) ? `Secure` : null,
 ].filter( Boolean ).join( `; ` )
 
-// The signature is keyed on the current access token, so a rotated token
-// fails verification here without any explicit invalidation step.
+// The signature is keyed on that person's current token, so a rotated token
+// (or a disabled colleague) fails verification here without any explicit
+// invalidation step, and only for them.
 const authenticated_session = ( request, sessions, access ) => sessions.get(
     cookie_value( request.headers.cookie, COOKIE_NAME ),
-    access.current_access_id()
+    user => access.identity( user )
 )
+
+// Who is logged in, as the app sees it (`/api/me`, login and invite replies)
+const me = identity => ( { id: identity.user, name: identity.name, admin: identity.admin, grants: identity.admin ? null : identity.grants } )
 
 const static_path = ( pathname, static_dir ) => {
     const requested_path = pathname === `/` ? `index.html` : decodeURIComponent( pathname.slice( 1 ) )
@@ -263,51 +281,81 @@ const serve_static = ( request, response, pathname, config ) => {
     response.end( payload )
 }
 
-const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system`, '/api/files': `files` }
+const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system`, '/api/files': `files`, '/api/usage-stats': `usage_stats`, '/api/recent-threads': `recent_threads` }
 const SESSION_ID = `([A-Za-z0-9-]+)`
 
-/** GET endpoints, shared by browser sessions and API keys. */
-const read_route = ( request, response, pathname, identity, { bridge, hub, revalidate } ) => {
+/**
+ * GET endpoints, shared by browser sessions and API keys. `view` is the
+ * identity's scoped bridge (scope.js): every read here is already filtered.
+ */
+const read_route = ( request, response, pathname, identity, { access, view, hub, revalidate } ) => {
 
-    if( pathname === `/api/me` ) return json( response, 200, { role: identity.role }, {}, request )
-    if( pathname === `/api/sessions` ) return json( response, 200, bridge.overview(), {}, request )
-    if( pathname === `/api/status` ) return json( response, 200, bridge.status(), {}, request )
+    if( pathname === `/api/me` ) return json( response, 200, { role: identity.role, user: me( identity ) }, {}, request )
+    if( pathname === `/api/sessions` ) return json( response, 200, view.overview(), {}, request )
+    if( pathname === `/api/status` ) return json( response, 200, view.status(), {}, request )
+
+    // Colleagues for the admin console; never a hash
+    if( pathname === `/api/users` ) {
+        if( !identity.admin ) return json( response, 403, { error: `Only the admin can list users` }, {}, request )
+        return json( response, 200, { users: access.colleagues().map( public_user ) }, {}, request )
+    }
 
     if( pathname === `/api/stream` ) {
-        if( hub.add( request, response, revalidate ) ) return
+        if( hub.add( request, response, view, revalidate ) ) return
         return json( response, 503, { error: `Too many open streams` }, { 'Retry-After': `5` }, request )
     }
 
     // Host-published documents; absent until a dispatcher has published them
     if( HOST_DOCUMENTS[ pathname ] ) {
-        const document = bridge.host_file( HOST_DOCUMENTS[ pathname ] )
+        const document = view.host_file( HOST_DOCUMENTS[ pathname ] )
         return document ? json( response, 200, document, {}, request, { cacheable: true } ) : json( response, 404, { error: `Not published yet` }, {}, request )
     }
 
     const thread_match = pathname.match( /^\/api\/threads\/([A-Za-z0-9-]+)$/ )
     if( thread_match ) {
-        const thread = bridge.thread( thread_match[ 1 ] )
+        const thread = view.thread( thread_match[ 1 ] )
         return thread ? json( response, 200, thread, {}, request, { cacheable: true } ) : json( response, 404, { error: `Thread is unavailable` }, {}, request )
     }
 
     const session_match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }$` ) )
     if( session_match ) {
-        const state = bridge.session( session_match[ 1 ] )
+        const state = view.session( session_match[ 1 ] )
         if( !state ) return json( response, 404, { error: `Session is unavailable or stale` }, {}, request )
         // A report is the owner's side chat: read-only keys don't get its text
-        const visible = identity.role === `write` ? state : ( ( { report, ...rest } ) => rest )( state )
-        return json( response, 200, { pending: bridge.pending_for( state ), session: visible }, {}, request )
+        const shown = identity.role === `write` ? state : ( ( { report, ...rest } ) => rest )( state )
+        return json( response, 200, { pending: view.pending_for( state ), session: shown }, {}, request )
     }
 
     return json( response, 404, { error: `Not found` }, {}, request )
 
 }
 
+// `user` is stamped from the login; a body naming one is a bug or a forgery
+const without_user = body => {
+    if( body && Object.hasOwn( body, `user` ) ) throw Object.assign( new Error( `The server sets the user; remove it from the request` ), { status_code: 400 } )
+    return body
+}
+
+/**
+ * A public link's password becomes its verifier here: the plaintext never
+ * reaches the request spool, so no file on the host ever holds it.
+ */
+const with_lock = async ( { password, ...body } ) => {
+    if( Object.hasOwn( body, `lock` ) ) throw Object.assign( new Error( `Send a password; the server hashes it` ), { status_code: 400 } )
+    if( password === undefined ) return body
+    // Slow on purpose, so only for the two requests that take one
+    if( ![ `artifact publicize`, `public_link protect` ].includes( `${ body.kind } ${ body.op }` ) ) throw Object.assign( new Error( `This request takes no password` ), { status_code: 400 } )
+    const lock = await make_lock( password )
+    if( !lock ) throw Object.assign( new Error( `A password has ${ PASSWORD_LENGTH.min } to ${ PASSWORD_LENGTH.max } characters` ), { status_code: 400 } )
+    return { ...body, lock }
+}
+
 /**
  * POST endpoints for write keys. Each maps one body onto one bridge request;
  * `request_id` is the client's operation id, validated here and reused on retry.
+ * `view` stamps `user` on every request and only finds sessions this person can see.
  */
-const write_route = async ( request, response, pathname, bridge ) => {
+const write_route = async ( request, response, pathname, view ) => {
 
     const client_request_id = body => {
         if( body.request_id === undefined ) return undefined
@@ -316,35 +364,74 @@ const write_route = async ( request, response, pathname, bridge ) => {
     }
 
     if( pathname === `/api/uploads` ) {
-        return json( response, 201, await bridge.receive_upload( request ) )
+        return json( response, 201, await view.receive_upload( request ) )
     }
 
     const discarded = pathname.match( /^\/api\/uploads\/([0-9a-f-]{36})\/discard$/ )
-    if( discarded ) return json( response, 200, bridge.discard_upload( discarded[ 1 ] ) )
+    if( discarded ) return json( response, 200, view.discard_upload( discarded[ 1 ] ) )
 
     if( pathname === `/api/host` ) {
-        const full_body = await request_body( request )
+        const full_body = without_user( await request_body( request ) )
         const request_id = client_request_id( full_body )
         const { request_id: _, ...body } = full_body
-        return json( response, 202, bridge.host_request( body, { request_id } ) )
+        return json( response, 202, view.host_request( await with_lock( body ), { request_id } ) )
     }
 
     const match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }/(messages|queue|keys|actions|report)$` ) )
     if( !match ) return json( response, 404, { error: `Not found` } )
 
-    const state = bridge.session( match[ 1 ] )
+    // Someone else's session is simply not there
+    const state = view.session( match[ 1 ] )
     if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
 
     // A full-length message plus its file names needs more room than the default
-    const body = await request_body( request, match[ 2 ] === `messages` ? 22_528 : undefined )
+    const body = without_user( await request_body( request, match[ 2 ] === `messages` ? 22_528 : undefined ) )
     const request_id = client_request_id( body )
 
-    if( match[ 2 ] === `messages` ) return json( response, 202, bridge.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )
-    if( match[ 2 ] === `keys` ) return json( response, 202, bridge.send_keys( { keys: body.keys, expect: body.expect, request_id, session: state } ) )
-    if( match[ 2 ] === `queue` ) return json( response, 202, bridge.queue_op( { operation: body, request_id, session: state } ) )
-    if( match[ 2 ] === `report` ) return json( response, 202, bridge.report( { context: body.context, question: body.question, request_id, session: state } ) )
+    if( match[ 2 ] === `messages` ) return json( response, 202, view.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )
+    if( match[ 2 ] === `keys` ) return json( response, 202, view.send_keys( { keys: body.keys, expect: body.expect, request_id, session: state } ) )
+    if( match[ 2 ] === `queue` ) return json( response, 202, view.queue_op( { operation: body, request_id, session: state } ) )
+    if( match[ 2 ] === `report` ) return json( response, 202, view.report( { context: body.context, question: body.question, request_id, session: state } ) )
 
-    return json( response, 202, bridge.act( { action: body.action, request_id, session: state } ) )
+    return json( response, 202, view.act( { action: body.action, request_id, session: state } ) )
+
+}
+
+const sha256_hex = value => createHash( `sha256` ).update( value ).digest( `hex` )
+const http_error = ( message, status_code ) => Object.assign( new Error( message ), { status_code } )
+const sleep = ms => new Promise( resolve_sleep => setTimeout( resolve_sleep, ms ) )
+
+/**
+ * Turn an invite link into a login. The browser made the colleague's token
+ * and sends it with the invite; only their hashes go to the host, which
+ * checks the invite (expiry, reuse) and writes the token hash to users.json.
+ * We watch users.json for it, and the host's result for a refusal.
+ * @param {Object} body - `{ invite, token }`
+ * @param {Object} stores - `{ access, bridge, timeout_ms }`
+ * @returns {Promise<Object>} The colleague's identity
+ */
+const accept_invite = async ( { invite, token } = {}, { access, bridge, timeout_ms = 10_000 } ) => {
+
+    if( typeof invite !== `string` || !invite || invite.length > 256 ) throw http_error( `This invite link is incomplete. Open it again from the message you got.`, 400 )
+    if( typeof token !== `string` || token.length < 16 || token.length > 256 ) throw http_error( `Invalid access key`, 400 )
+
+    const token_sha256 = sha256_hex( token )
+    // No `user`: nobody is logged in yet (the host allows user_accept without one)
+    const { request_id } = bridge.host_request( { kind: `user_accept`, invite_sha256: sha256_hex( invite ), token_sha256 } )
+
+    const deadline = Date.now() + timeout_ms
+    while( Date.now() < deadline ) {
+        const identity = access.identity_for_hash( token_sha256 )
+        if( identity ) return identity
+
+        // The host refused (expired, used, disabled): its message is meant for people
+        const result = bridge.host_file( `results` )?.results?.find( entry => entry?.request_id === request_id )
+        if( result?.state === `failed` ) throw http_error( result.message || `This invite could not be accepted`, 400 )
+
+        await sleep( 200 )
+    }
+
+    throw http_error( `Babysit did not answer in time. Try the invite link again in a moment.`, 504 )
 
 }
 
@@ -357,25 +444,41 @@ const api_route = async ( request, response, pathname, stores, config ) => {
     // API keys: stateless and read-only, so no cookie, renewal or origin check
     const bearer = bearer_token( request )
     if( bearer ) {
-        if( !api_keys.authenticate( bearer ) ) return json( response, 401, { error: `Invalid API key` } )
+        const key_identity = api_keys.authenticate( bearer )
+        if( !key_identity ) return json( response, 401, { error: `Invalid API key` } )
         if( request.method !== `GET` ) return json( response, 403, { error: `API keys are read-only` } )
-        return read_route( request, response, pathname, { role: `read` }, { bridge, hub, revalidate: () => api_keys.authenticate( bearer ) } )
+        // Streams re-read the key every tick: a removed key ends them
+        const revalidate = () => {
+            const current = api_keys.authenticate( bearer )
+            return current ? scope( bridge, current ) : null
+        }
+        return read_route( request, response, pathname, key_identity, { access, view: scope( bridge, key_identity ), hub, revalidate } )
     }
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
 
+    const needs_https = () => lacks_https( request, config )
+    const https_required = () => json( response, 400, { error: `HTTPS is required. Set BABYSIT_WEB_ALLOW_INSECURE_HTTP=1 only for local development.` } )
+    const log_in = identity => json( response, 200, { role: identity.role, user: me( identity ) }, { 'Set-Cookie': session_cookie( sessions.create( identity ), request, config ) } )
+
+    // Any valid token: the admin's or a colleague's
     if( request.method === `POST` && pathname === `/api/login` ) {
         if( !limiter.consume( client_address( request, config ) ) ) return json( response, 429, { error: `Too many login attempts. Try again shortly.` } )
 
         const body = await request_body( request )
         const identity = access.authenticate( typeof body.token === `string` ? body.token : `` )
         if( !identity ) return json( response, 401, { error: `Invalid access key` } )
-        if( secure_cookie( request, config ) && new URL( request_origin( request, config ) ).protocol !== `https:` ) {
-            return json( response, 400, { error: `HTTPS is required. Set BABYSIT_WEB_ALLOW_INSECURE_HTTP=1 only for local development.` } )
-        }
+        return needs_https() ? https_required() : log_in( identity )
+    }
 
-        const token = sessions.create( identity )
-        return json( response, 200, { role: identity.role }, { 'Set-Cookie': session_cookie( token, request, config ) } )
+    // Accept an invite: no cookie yet, so it shares the login rate limit
+    if( request.method === `POST` && pathname === `/api/invite` ) {
+        if( !limiter.consume( client_address( request, config ) ) ) return json( response, 429, { error: `Too many attempts. Try again shortly.` } )
+        if( needs_https() ) return https_required()
+
+        const body = await request_body( request )
+        const identity = await accept_invite( body, { access, bridge, timeout_ms: config.invite_timeout_ms } )
+        return log_in( identity )
     }
 
     const identity = authenticated_session( request, sessions, access )
@@ -391,13 +494,22 @@ const api_route = async ( request, response, pathname, stores, config ) => {
         return json( response, 200, { ok: true }, { 'Set-Cookie': clear_cookie( request, config ) } )
     }
 
+    // Everything past here sees the bridge only through this person's view
+    const view = scope( bridge, identity )
+
     if( request.method === `GET` ) {
-        return read_route( request, response, pathname, identity, { bridge, hub, revalidate: () => !!authenticated_session( request, sessions, access ) } )
+        // Streams rebuild this person's view from the current access files every
+        // tick: rotated, disabled or re-invited ends theirs, a grants edit applies live
+        const revalidate = () => {
+            const current = authenticated_session( request, sessions, access )
+            return current?.user === identity.user ? scope( bridge, current ) : null
+        }
+        return read_route( request, response, pathname, identity, { access, view, hub, revalidate } )
     }
 
     if( request.method === `POST` ) {
         if( identity.role !== `write` ) return json( response, 403, { error: `This access key is read-only` } )
-        return write_route( request, response, pathname, bridge )
+        return write_route( request, response, pathname, view )
     }
 
     return json( response, 404, { error: `Not found` } )
@@ -423,8 +535,11 @@ export const create_app = config => {
         api_keys: stores.api_keys,
         bearer_of: bearer_token,
         bridge,
+        client_of: request => client_address( request, config ),
+        lacks_https: request => visitor_lacks_https( request, config ),
         origin_of: request => request_origin( request, config ),
         session_of: request => authenticated_session( request, stores.sessions, stores.access ),
+        secure_cookie: request => secure_cookie( request, config ),
         sessions: stores.sessions,
         state_dir: config.state_dir,
     } )

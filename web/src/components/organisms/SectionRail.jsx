@@ -58,7 +58,7 @@ const Flyout = styled.div`
     --surface-sidebar: var(--sidebar);
 
     > h2 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; margin: 0.25rem 0.5rem; text-transform: uppercase; }
-    ul { display: grid; gap: 0.125rem; margin: 0; padding: 0; }
+    ul { display: grid; gap: 0.125rem; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
     > p { color: var(--muted); font-size: 0.875rem; margin: 0; padding: 0.5rem; }
 `
 

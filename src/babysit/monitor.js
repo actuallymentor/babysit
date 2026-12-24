@@ -6,6 +6,7 @@ import { send_keys } from '../tmux/send.js'
 import { has_session, kill_session, mark_idle, mark_read, set_agent_status, set_next_turn, set_session_model } from '../tmux/session.js'
 import { model_from_screen } from '../agents/model_screen.js'
 import { screen_view } from '../agents/screen_view.js'
+import { APPROVAL_HOOK_TIMEOUT_S } from '../agents/completion_capture.js'
 import { IdleTracker, evaluate_rule, idle_timeout_for, strip_ansi } from './matcher.js'
 import { execute_action } from './actions.js'
 import { extract_session_id } from '../sessions/extract.js'
@@ -31,6 +32,10 @@ export const DEBOUNCE_MS = 3_000
 
 // Give an answered dialog time to close before judging a fresh one.
 export const APPROVAL_COOLDOWN_MS = 2_000
+// Claude shows a dialog while its PermissionRequest hook runs. Only one that outlives
+// the hook waits on the pane approver. Stay under ~6 s: then Claude's permission_prompt
+// notification marks the turn blocked
+export const APPROVAL_SETTLE_MS = APPROVAL_HOOK_TIMEOUT_S * 1_000 + 1_000
 
 // A lost login on screen asks for a real check at most this often while the
 // screen keeps showing it
@@ -203,6 +208,7 @@ export const should_fire_rule = ( rule, context, now ) => {
  * @param {Object} options.agent - Agent adapter
  * @param {Object|null} [options.web_bridge] - Optional filesystem bridge controller
  * @param {Function|null} [options.open_web_bridge_fn] - Retry bridge initialization until enabled
+ * @param {number} [options.approval_settle_ms] - How long a dialog must stay before YOLO answers it
  * @param {boolean} [options.approve_dialogs=false] - YOLO: accept the agent's blocking prompts whose default is yes
  * @param {string|null} [options.trust_path] - Host mudbox/sandbox scratch dir: the one folder whose trust dialog Babysit answers
  * @param {string} [options.tmux_target] - Launch-bound agent pane when known
@@ -231,6 +237,7 @@ export const start_monitor = async ( {
     open_web_bridge_fn = null,
     control_bridge = null,
     approve_dialogs = false,
+    approval_settle_ms = APPROVAL_SETTLE_MS,
     trust_path = null,
     tmux_target = session_name,
     on_session_id,
@@ -255,6 +262,7 @@ export const start_monitor = async ( {
     publish_agent_status_fn = publish_agent_status,
     publish_model_fn = set_session_model,
     execute_action_fn = execute_action,
+    command_runner = undefined,
     send_keys_fn = send_keys,
     write_loop_deadline_fn = write_loop_deadline,
     set_next_turn_fn = set_next_turn,
@@ -273,6 +281,7 @@ export const start_monitor = async ( {
     let agent_target = web_bridge?.tmux_target || tmux_target
     let control_revision = control_bridge?.revision || 0
     let approval_ready_at = 0
+    let dialog_seen = { key: null, at: 0 }
     let logout_check_ready_at = 0
     let limit_check_ready_at = 0
     let frozen = false
@@ -299,7 +308,9 @@ export const start_monitor = async ( {
         log.info( `Rule matched: on=${ rule.on.type }${ rule.on.value ? ` (${ rule.on.value })` : `` }` )
         rule.last_fired_at = now
         if( rule.on.type !== `watchdog` ) thread?.event( `rule`, `Rule on ${ rule.on.type }${ rule.on.value ? ` ${ rule.on.value }` : `` } fired`, { on: rule.on.type } )
-        own_input( () => execute_action_fn( agent_target, rule.do, config, { launch_channel, agent } ), `Action failed` )
+        // A failed named command shows in the thread, not only in the monitor log
+        const on_command_failed = ( name, message ) => thread?.event( `rule`, `Command ${ name } failed: ${ message }`, { on: `command`, command: name } )
+        own_input( () => execute_action_fn( agent_target, rule.do, config, { launch_channel, agent, run_command: command_runner, on_command_failed } ), `Action failed` )
 
     }
 
@@ -394,6 +405,7 @@ export const start_monitor = async ( {
                 idle_tracker.reset()
                 watchdog?.restart()
                 approval_ready_at = Date.now() + APPROVAL_COOLDOWN_MS
+                dialog_seen = { key: null, at: 0 }
             }
 
             on_tick?.()
@@ -425,6 +437,8 @@ export const start_monitor = async ( {
                 // Styled, so readiness can tell Claude's dim suggested prompt from a draft
                 raw_output = await capture_pane_fn( agent_target, 5_000, { escapes: true } )
             } catch {
+                // What happened meanwhile is unknown: a dialog starts settling anew
+                dialog_seen = { key: null, at: 0 }
                 if( live_tmux_capture && await session_gone() ) {
                     log.info( `Session ended: ${ session_name }` )
                     write_loop_deadline_fn( `idle` )
@@ -598,7 +612,20 @@ export const start_monitor = async ( {
             // YOLO: accept prompts that still stop the agent, the way a person
             // would. Babysit's own input owners finish first.
             const dialog = approve_dialogs && agent?.yolo_dialog?.( clean_output )
-            if( dialog && !action_busy && !control_bridge?.busy && can_type && Date.now() >= approval_ready_at ) {
+            if( !dialog || dialog.key !== dialog_seen.key ) dialog_seen = { key: dialog?.key ?? null, at: Date.now() }
+            const settled = dialog && Date.now() - dialog_seen.at >= approval_settle_ms
+            if( settled && !action_busy && !control_bridge?.busy && can_type && Date.now() >= approval_ready_at ) {
+                dialog_seen = { key: null, at: 0 }
+
+                // Look once more right before the key: an Enter after the dialog closed would
+                // submit whatever sits in the composer. Input may have a new owner by then too
+                const latest = await capture_pane_fn( agent_target, 5_000 ).catch( () => `` )
+                const taken = action_busy || control_bridge?.busy || !input_allowed() || control_bridge && control_bridge.revision !== control_revision
+                if( taken || agent.yolo_dialog( screen_view( agent, strip_ansi( latest ) ) )?.key !== dialog.key ) {
+                    await wait_fn( POLL_INTERVAL_MS )
+                    continue
+                }
+
                 log.info( `YOLO answered "${ dialog.answer }" to "${ dialog.question }"${ dialog.title ? ` (${ dialog.title.slice( 0, 120 ) })` : `` }` )
                 await send_keys_fn( agent_target, `Enter` )
                 thread?.event( `dialog`, `Answered "${ dialog.answer }" to "${ dialog.question }"`.slice( 0, 300 ) )
@@ -653,7 +680,8 @@ export const start_monitor = async ( {
                 continue
             }
 
-            if( action_busy || control_bridge?.busy || !can_type ) {
+            // A dialog YOLO is about to answer takes no rule text, watchdog nudge or queue item
+            if( action_busy || control_bridge?.busy || !can_type || dialog ) {
                 await wait_fn( POLL_INTERVAL_MS )
                 continue
             }

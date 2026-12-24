@@ -4,7 +4,7 @@ import { join } from 'path'
 
 import { ARTIFACTS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
-import { ARTIFACT_ID } from '../web_bridge/protocol.js'
+import { ARTIFACT_ID, LINK_LOCK } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
 import { create_tree_writer } from './tree.js'
 
@@ -12,13 +12,17 @@ import { create_tree_writer } from './tree.js'
  * Artifacts: pages and files an agent publishes with `babysit artifact`.
  * Host-only stores (never mounted):
  *
- *   artifacts/index.json         { rev, artifacts: [artifact], public: [link] }
+ *   artifacts/index.json         { rev, artifacts: [artifact], public: [link], locked: [link] }
  *   artifacts/answers/<id>.json  { id, status: submitted, payload, submitted_at }
  *
  *   artifact: { id, thread_id, babysit_id, agent, title, kind, entry, files: [{ path, size }],
  *               bytes, version, created_at, ask_id, repo_key, source }
  *   link:     { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version,
- *               created_at, expires_at }
+ *               created_at, expires_at, lock? }
+ *
+ * Links behind a password (`lock`, link_lock.js) sit in `locked` on disk only:
+ * a dispatcher from before passwords reads just `public`, so it can't publish
+ * them as open ones. Everyone here sees one `public` list.
  *
  * The files live in the web bridge state (read-only for the companion):
  * state/artifacts/<id>/ (private) and state/public/<public_id>/ (a frozen
@@ -50,26 +54,40 @@ export const answers_pointer = id => `Decisions answered. Run: babysit artifact 
 /** @returns {string} A fresh 128-bit hex id (artifact or public link) */
 export const new_artifact_id = () => randomBytes( 16 ).toString( `hex` )
 
+// On disk → in memory: one list. A broken lock drops its link: never read it as an open one
+const join_links = ( { locked, ...document } ) => {
+    const behind_lock = ( locked || [] ).filter( link => LINK_LOCK.test( link?.lock || `` ) )
+    // Broken locks count too: a link in both lists must not fall back to its open entry
+    const ids = new Set( ( locked || [] ).map( link => link?.public_id ) )
+    const open = ( document.public || [] ).filter( link => !ids.has( link.public_id ) && ( link.lock === undefined || LINK_LOCK.test( link.lock ) ) )
+    return { ...document, artifacts: document.artifacts || [], public: [ ...open, ...behind_lock ] }
+}
+
+// In memory → on disk
+const split_links = document => ( {
+    ...document,
+    public: document.public.filter( link => !link.lock ),
+    locked: document.public.filter( link => link.lock ),
+} )
+
 /**
  * @param {Object} [options] - `{ root }`
  * @returns {{ artifacts: Object[], public: Object[] }}
  */
 export const read_artifact_index = ( { root = ARTIFACTS_DIR } = {} ) => {
-    const document = read_json_store( index_path( root ), empty )
-    return { ...document, artifacts: document.artifacts || [], public: document.public || [] }
+    return join_links( read_json_store( index_path( root ), empty ) )
 }
 
 /**
  * Mutate the index under its lock.
  * @param {Function} mutate - ( document ) => document | undefined
  * @param {Object} [options] - `{ root }`
- * @returns {Object} The written document
+ * @returns {Object} The new document
  */
-export const mutate_artifact_index = ( mutate, { root = ARTIFACTS_DIR } = {} ) => mutate_json_store( index_path( root ), document => {
-    document.artifacts ||= []
-    document.public ||= []
-    return mutate( document ) ?? document
-}, { fallback: empty } )
+export const mutate_artifact_index = ( mutate, { root = ARTIFACTS_DIR } = {} ) => join_links( mutate_json_store( index_path( root ), stored => {
+    const document = join_links( stored )
+    return split_links( mutate( document ) ?? document )
+}, { fallback: empty } ) )
 
 /**
  * Submitted answers of one artifact, or null.

@@ -4,6 +4,7 @@ import { join } from 'path'
 import { Transform } from 'stream'
 import { pipeline } from 'stream/promises'
 
+import { ADMIN_ID, ANY_USER_ID } from '../users/store.js'
 import { FILES_DIR } from '../utils/paths.js'
 import { mutate_json_store, read_json_store, with_store_lock } from '../web_host/json_store.js'
 import { FILE_SHA256 } from '../web_bridge/protocol.js'
@@ -12,10 +13,11 @@ import { FILE_SHA256 } from '../web_bridge/protocol.js'
  * Uploaded files, stored once per content for every thread:
  *
  *   files/<sha256>      the bytes (0644 in a 0700 dir: the agent reads a root-owned copy)
- *   files/index.json    sha256 → { name, size, used_at }
+ *   files/index.json    sha256 → { size, used_at, names: { <user id>: name } }
  *
  * Host only: no session mounts it, and the web container can't write to it. A
- * thread gets a copy of exactly the files sent to it. Every change to a stored
+ * thread gets a copy of exactly the files sent to it. A file sent by two people
+ * is stored once, but each sees and reuses only what they sent, under their own name. Every change to a stored
  * file happens under the index lock, so pruning can't race a send.
  */
 
@@ -33,7 +35,7 @@ const MAX_NAME_BYTES = 200
 
 const empty_index = () => ( { files: {} } )
 const index_path = root => join( root, `index.json` )
-const is_entry = ( [ sha256, entry ] ) => FILE_SHA256.test( sha256 ) && typeof entry?.name === `string` && entry.size > 0
+const is_entry = ( [ sha256, entry ] ) => FILE_SHA256.test( sha256 ) && entry?.size > 0 && Boolean( entry.names ) && typeof entry.names === `object`
 const entries_of = index => Object.entries( index.files || {} ).filter( is_entry )
 const read_index = root => entries_of( read_json_store( index_path( root ), empty_index ) )
 const mutate_index = ( root, mutate ) => mutate_json_store( index_path( root ), mutate, { fallback: empty_index } )
@@ -60,11 +62,12 @@ export const safe_file_name = name => {
  * @param {string} name - Name as uploaded
  * @param {Object} options
  * @param {{ max_mb: number, keep_days: number, store_gb: number }} options.limits - Web prefs `files`
+ * @param {string} [options.user] - Who sent it (missing = admin)
  * @param {string} [options.root=FILES_DIR] - Store directory
  * @param {number} [options.now=Date.now()] - Epoch ms
  * @returns {Promise<{ sha256: string, name: string, size: number, path: string }>}
  */
-export const store_file = async ( source, name, { limits, root = FILES_DIR, now = Date.now() } ) => {
+export const store_file = async ( source, name, { limits, user = ADMIN_ID, root = FILES_DIR, now = Date.now() } ) => {
 
     mkdirSync( root, { recursive: true, mode: 0o700 } )
     const temporary = join( root, `.tmp-${ randomUUID() }` )
@@ -88,8 +91,8 @@ export const store_file = async ( source, name, { limits, root = FILES_DIR, now 
         const stored_name = safe_file_name( name )
         mutate_index( root, index => {
             const stored = entries_of( index )
-            const known = stored.some( ( [ other ] ) => other === sha256 )
-            const files = { ...Object.fromEntries( stored ), [ sha256 ]: { name: stored_name, size, used_at: new Date( now ).toISOString() } }
+            const known = stored.find( ( [ other ] ) => other === sha256 )?.[ 1 ]
+            const files = { ...Object.fromEntries( stored ), [ sha256 ]: { names: { ...known?.names, [ user ]: stored_name }, size, used_at: new Date( now ).toISOString() } }
 
             // Make room first; what is left can only be in use, so a full store refuses
             const dropped = expired_files( Object.entries( files ), limits, now )
@@ -114,10 +117,10 @@ export const store_file = async ( source, name, { limits, root = FILES_DIR, now 
  * file again uploads it instead of finding the broken copy.
  * @param {string} sha256 - Content hash
  * @param {string} name - Name to give this copy
- * @param {Object} [options] - `{ root, now }`
+ * @param {Object} [options] - `{ limits, user, root, now }`; only someone who sent it before may reuse it
  * @returns {{ sha256: string, name: string, size: number, path: string }}
  */
-export const reuse_file = ( sha256, name, { limits, root = FILES_DIR, now = Date.now() } = {} ) => {
+export const reuse_file = ( sha256, name, { limits, user = ADMIN_ID, root = FILES_DIR, now = Date.now() } = {} ) => {
     const path = join( root, sha256 )
     const gone = () => new FileError( `This file is no longer stored. Attach it again.` )
     // Checked before locking: a missing store must not be created just to say no
@@ -127,10 +130,12 @@ export const reuse_file = ( sha256, name, { limits, root = FILES_DIR, now = Date
     let size = null
     mutate_index( root, index => {
         const files = Object.fromEntries( entries_of( index ) )
+        // Someone else's: the same answer as a file nobody stored
+        if( files[ sha256 ] && !Object.hasOwn( files[ sha256 ].names, user ) ) return
         const details = lstatSync( path, { throwIfNoEntry: false } )
         if( files[ sha256 ] && details?.isFile() && details.size === files[ sha256 ].size ) {
             ( { size } = details )
-            files[ sha256 ] = { name: stored_name, size, used_at: new Date( now ).toISOString() }
+            files[ sha256 ] = { names: { ...files[ sha256 ].names, [ user ]: stored_name }, size, used_at: new Date( now ).toISOString() }
         } else {
             delete files[ sha256 ]
             rmSync( path, { force: true } )
@@ -143,12 +148,15 @@ export const reuse_file = ( sha256, name, { limits, root = FILES_DIR, now = Date
 }
 
 /**
- * Stored files for the web's recent list and duplicate check, last used first.
+ * Stored files for the web's recent list and duplicate check, last used first:
+ * one row per person who sent the file.
  * @param {Object} [options] - `{ root }`
- * @returns {{ sha256: string, name: string, size: number, used_at: string }[]}
+ * @returns {{ sha256: string, name: string, size: number, used_at: string, owner: string }[]}
  */
 export const stored_files = ( { root = FILES_DIR } = {} ) => read_index( root )
-    .map( ( [ sha256, { name, size, used_at } ] ) => ( { sha256, name, size, used_at } ) )
+    .flatMap( ( [ sha256, { names, size, used_at } ] ) => Object.entries( names )
+        .filter( ( [ owner ] ) => ANY_USER_ID.test( owner ) )
+        .map( ( [ owner, name ] ) => ( { sha256, name, size, used_at, owner } ) ) )
     .sort( ( first, second ) => Date.parse( second.used_at ) - Date.parse( first.used_at ) )
     .slice( 0, MAX_PUBLISHED )
 

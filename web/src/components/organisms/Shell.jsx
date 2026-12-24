@@ -1,6 +1,6 @@
-import { useEffect } from 'react'
-import { Link, NavLink, useMatch } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, CloudOff, LayoutDashboard, MessagesSquare, RefreshCw, Settings as Gear, SquarePen } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { Link, NavLink, useLocation, useMatch } from 'react-router-dom'
+import { ChartColumn, ChevronLeft, ChevronRight, CloudOff, LayoutDashboard, MessagesSquare, RefreshCw, Settings as Gear, SquarePen } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -91,6 +91,12 @@ const GearWrap = styled.span`
     position: relative;
 `
 
+// Usage statistics, beside the gear. On its page: brand color and a line under the icon
+const UsageButton = styled( Button )`
+    &[aria-current='page'] { color: var(--primary); }
+    &[aria-current='page']::after { background: var(--primary); border-radius: 2px; bottom: 0; content: ''; height: 2px; left: 0.5rem; position: absolute; right: 0.5rem; }
+`
+
 const LoadDot = styled.span`
     background: ${ ( { $level } ) => $level === `critical` ? `var(--critical-text)` : `var(--warning-text)` };
     border: 1.5px solid var(--background);
@@ -118,6 +124,21 @@ const Brand = styled( Link )`
     img { height: 1.5rem; width: 1.5rem; }
     ${ Count } { margin-left: -0.125rem; }
 `
+
+// Who is signed in, muted beside the brand (once there is more than one person)
+const Who = styled.span`
+    color: var(--muted);
+    font-family: 'Nunito Variable', system-ui, sans-serif;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    max-width: 8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+`
+
+/** The signed-in person's name: always for a colleague, for the admin once colleagues exist. */
+const use_who = () => use_store( state => state.me?.multi && ( !state.me.admin || state.users.length ) ? state.me.name || `Admin` : null )
 
 const SideScroll = styled.div`
     min-height: 0;
@@ -191,6 +212,14 @@ const Tabs = styled.nav`
     ${ Count } { left: calc(50% + 0.375rem); position: absolute; top: 0.5rem; }
 `
 
+// An artifact in its own tab: the whole window, clear of the notch and home bar
+const Solo = styled.main`
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+`
+
 const PhoneMain = styled.main`
     min-height: 0;
     overflow-y: ${ ( { $thread } ) => $thread ? `hidden` : `auto` };
@@ -231,13 +260,16 @@ function PhoneGear( { open_settings } ) {
  * to a rail of section icons, beside the routed view. The logo leads to the
  * Board (home) and carries the needs count. Phone: top bar with the gear,
  * routed view, and bottom icon tabs (Board · Threads · New), hidden inside
- * a thread. Settings open as one modal from either gear.
+ * a thread. An artifact in its own tab gets no chrome at all. Settings open as one modal from either gear.
  * @param {Object} props
  * @param {Object} props.menu - Props for Settings (reading, install, logout, …)
  */
 export function Shell( { menu, children } ) {
 
-    use_app_signals()
+    const artifact_id = useMatch( `/artifact/:artifact_id` )?.params.artifact_id
+    const artifact_title = use_store( state => artifact_id ? select_model( state ).artifacts.find( ( { id } ) => id === artifact_id )?.title : null )
+
+    use_app_signals( artifact_title )
     use_shortcuts()
     use_snooze_wake()
 
@@ -246,12 +278,22 @@ export function Shell( { menu, children } ) {
     const rail = use_store( state => select_prefs( state ).view.rail )
     const needs = use_store( state => select_model( state ).needs.length )
     const search_open = use_search_open()
+    const who = use_who()
+    const who_label = who && <Who data-who title={ `Signed in as ${ who }` }>{ who }</Who>
     const thread_match = useMatch( `/t/:thread_id` )
     const threads_tab = Boolean( useMatch( `/threads` ) )
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )
     const gear = <Button $bare $icon aria-label="Settings" onClick={ open_settings } title="Settings" type="button"><Gear aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+    const usage_link = <UsageButton $bare $icon aria-label="Usage statistics" as={ NavLink } title="Usage statistics" to="/usage"><ChartColumn aria-hidden="true" strokeWidth={ 1.5 } /></UsageButton>
     const new_button = <Button $bare $icon aria-label="New thread (c)" onClick={ () => new_thread() } title="New thread (c)" type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+
+    // Phone pages share one scroller: each opens at its top (the Board on Needs you)
+    const phone_main = useRef( null )
+    const { pathname } = useLocation()
+    useLayoutEffect( () => {
+        if( phone_main.current ) phone_main.current.scrollTop = 0
+    }, [ pathname ] )
 
     // Only the edge handle folds or unfolds the sidebar
     const toggle_rail = () => {
@@ -265,6 +307,15 @@ export function Shell( { menu, children } ) {
         if( rail_showing ) set_ui( { search: false, query: `` } )
     }, [ rail_showing ] )
 
+    // Overlays stay: Submit, Delete and Make public confirm through them
+    if( artifact_id ) return <>
+        <Solo>
+            <StaleBar />
+            { children }
+        </Solo>
+        <Overlays />
+    </>
+
     if( desktop ) return <Desktop $rail={ rail }>
         <Sidebar aria-label="Threads" data-sidebar>
             <Edge aria-expanded={ !rail } aria-label={ rail ? `Expand sidebar` : `Collapse sidebar` } onClick={ toggle_rail } title={ rail ? `Expand sidebar` : `Collapse sidebar` } type="button">
@@ -276,7 +327,7 @@ export function Shell( { menu, children } ) {
                     : search_open
                         ? <SearchField />
                         : <>
-                            <Brand aria-label={ needs ? `Babysit board, ${ needs } need you` : `Babysit board` } title="Board" to="/"><img alt="" src="/icon.svg" />Babysit{ needs > 0 && <Count>{ needs }</Count> }</Brand>
+                            <Brand aria-label={ needs ? `Babysit board, ${ needs } need you` : `Babysit board` } title="Board" to="/"><img alt="" src="/icon.svg" />Babysit{ needs > 0 && <Count>{ needs }</Count> }{ who_label }</Brand>
                             <SearchButton />
                         </> }
                 { new_button }
@@ -286,6 +337,7 @@ export function Shell( { menu, children } ) {
             </SideScroll>
             <SideFoot $rail={ rail }>
                 { rail ? <ServerLoadRail /> : <><UsageFooter /><ServerLoadFooter /></> }
+                { usage_link }
                 { gear }
             </SideFoot>
         </Sidebar>
@@ -306,11 +358,11 @@ export function Shell( { menu, children } ) {
     return <Phone $tabs={ !in_thread }>
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
-            { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit</Brand> }
-            <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }<PhoneGear open_settings={ open_settings } /></span>
+            { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" />Babysit{ who_label }</Brand> }
+            <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ usage_link }<PhoneGear open_settings={ open_settings } /></span>
         </TopBar> }
         <StaleBar />
-        <PhoneMain $thread={ in_thread }>{ children }</PhoneMain>
+        <PhoneMain $thread={ in_thread } ref={ phone_main }>{ children }</PhoneMain>
         { in_thread ? <div /> : <Tabs aria-label="Main">
             <NavLink aria-label="Board" end to="/"><LayoutDashboard aria-hidden="true" strokeWidth={ 1.5 } />{ needs > 0 && <Count>{ needs }</Count> }</NavLink>
             <NavLink aria-label="Threads" to="/threads"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>

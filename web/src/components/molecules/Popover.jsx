@@ -57,7 +57,7 @@ export const MenuItem = styled.button`
     background: transparent;
     border: 0;
     border-radius: 0.5rem;
-    color: ${ ( { $danger } ) => $danger ? `var(--danger)` : `var(--text)` };
+    color: ${ ( { $danger, $tone } ) => $tone || ( $danger ? `var(--danger)` : `var(--text)` ) };
     cursor: pointer;
     display: flex;
     font-size: 0.9375rem;
@@ -67,7 +67,7 @@ export const MenuItem = styled.button`
     text-align: left;
     width: 100%;
 
-    svg { color: ${ ( { $danger } ) => $danger ? `var(--danger)` : `var(--muted)` }; flex-shrink: 0; height: 1rem; width: 1rem; }
+    svg { color: ${ ( { $danger, $tone } ) => $tone || ( $danger ? `var(--danger)` : `var(--muted)` ) }; flex-shrink: 0; height: 1rem; width: 1rem; }
     small { color: var(--muted); display: block; font-size: 0.75rem; }
     &:hover:not(:disabled), &:focus-visible { background: var(--hover); outline: none; }
     &:disabled { cursor: not-allowed; opacity: 0.55; }
@@ -119,7 +119,7 @@ const Aside = styled.span`
 const Item = ( { item, done } ) => {
     if( item.items ) return <Submenu done={ done } item={ item } />
     const Icon = item.icon
-    return <MenuItem $danger={ item.danger } data-item={ item.id } disabled={ item.disabled } onClick={ () => {
+    return <MenuItem $danger={ item.danger } $tone={ item.tone } data-item={ item.id } data-tone={ item.tone_name } disabled={ item.disabled } onClick={ () => {
         done()
         item.run()
     } } role="menuitem" type="button"
@@ -170,7 +170,7 @@ const Submenu = ( { item, done } ) => {
  * collapsible row, so only the `end` group (archive, close) shows up front.
  * The `end` group is always set apart by a rule.
  * @param {Object} props
- * @param {Object[]} props.items - `{ id, label, icon?, run, group?, danger?, disabled?, hint?, aside?, items? }`; `items` makes a submenu
+ * @param {Object[]} props.items - `{ id, label, icon?, run, group?, danger?, tone?, tone_name?, disabled?, hint?, aside?, items? }` (`tone` = a CSS color overriding danger); `items` makes a submenu
  * @param {Function} props.done - Called after an item runs (closes the container)
  * @param {boolean} [props.nested=false] - Groups collapse behind their name
  */

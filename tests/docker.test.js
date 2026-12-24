@@ -17,6 +17,7 @@ import {
     BABYSIT_HOST_RC_ENV,
     BABYSIT_RC_EXCLUDE_ENV,
     BABYSIT_RC_CONTAINER_PATH,
+    CONTAINER_CLAUDE_TMPDIR,
     WATCHTOWER_DISABLE_LABEL,
     build_agent_command,
     build_agent_state_volume_name,
@@ -508,6 +509,19 @@ describe( `build_docker_command`, () => {
 
         expect( args ).toContain( `TZ=Europe/Amsterdam` )
         expect( args.indexOf( `TZ=Europe/Amsterdam` ) ).toBeLessThan( args.indexOf( get_image_name() ) )
+
+    } )
+
+    it( `moves Claude's temp root off the host's uid-wide /tmp/claude-$UID`, () => {
+
+        // A Docker-socket agent's scratchpad mounts must never create /tmp/claude-1000 on the host as root
+        const args = build_docker_command_args( make_options() )
+
+        const flag = `CLAUDE_CODE_TMPDIR=${ CONTAINER_CLAUDE_TMPDIR }`
+        expect( args[ args.indexOf( flag ) - 1 ] ).toBe( `-e` )
+        expect( args.indexOf( flag ) ).toBeLessThan( args.indexOf( get_image_name() ) )
+        expect( CONTAINER_CLAUDE_TMPDIR ).not.toMatch( /^\/tmp\/claude-/ )
+        expect( Buffer.byteLength( `${ CONTAINER_CLAUDE_TMPDIR }/claude-${ 4_294_967_294 }` ) ).toBeLessThanOrEqual( 44 )
 
     } )
 

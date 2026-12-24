@@ -168,6 +168,8 @@ const rebuild_flags = ( modifiers = [], session = {} ) => ( {
     log: false,
     config: false,
     ports: Array.isArray( session.ports ) ? session.ports : [],
+    // Not rebuilt: null lets the launch inherit the stored names (and drop vanished ones quietly)
+    mounts: null,
 } )
 
 const is_explicit_user_flag = ( [ key, value ] ) => {
@@ -313,6 +315,11 @@ export const cmd_resume = async ( cmd, options = {} ) => {
             // Mounts are fixed at container start
             if( merged_flags.read_transcripts && !session.modifiers?.includes( `read-transcripts` ) ) {
                 throw new Error( `--read-transcripts cannot be applied to an already-running session; use babysit restart ${ session.babysit_id } to add it.` )
+            }
+
+            // Named mounts are container binds, fixed at start
+            if( Array.isArray( flags.mounts ) ) {
+                throw new Error( `--mounts cannot be applied to an already-running session; change them in the web's Restart sheet, or exit it and babysit resume ${ session.babysit_id } --mounts …` )
             }
 
             // The running container already sourced its ~/.babysitrc

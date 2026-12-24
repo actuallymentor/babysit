@@ -46,13 +46,14 @@ export const claude_extra_mounts = ( {
     include_host_preferences = true,
     auth_probe = false,
     completion_capture = null,
+    approve_prompts = false,
 } = {} ) => {
 
     const mounts = []
 
     const settings_tmpfile = build_claude_settings_tmpfile(
         join( home, `.claude`, `settings.json` ),
-        { yolo, include_host_preferences, completion_capture }
+        { yolo, include_host_preferences, completion_capture, approve_prompts }
     )
     if( settings_tmpfile ) {
         mounts.push( { host: settings_tmpfile, container: `/home/node/.claude/settings.json` } )
@@ -113,13 +114,20 @@ export const build_claude_settings_tmpfile = ( host_settings_path, {
     yolo = false,
     include_host_preferences = true,
     completion_capture = null,
+    approve_prompts = false,
 } = {} ) => {
 
     let settings = {}
+    let unreadable = false
     if( include_host_preferences && existsSync( host_settings_path ) ) {
         try {
-            settings = JSON.parse( readFileSync( host_settings_path, `utf-8` ) )
-        } catch { /* malformed → start fresh */ }
+            const parsed = JSON.parse( readFileSync( host_settings_path, `utf-8` ) )
+            if( !parsed || typeof parsed !== `object` || Array.isArray( parsed ) ) throw new Error( `Not a settings object` )
+            settings = parsed
+        } catch {
+            // Malformed → start fresh, but its deny rules are unknown: no approval hook
+            unreadable = true
+        }
     }
 
     settings.statusLine = {
@@ -132,7 +140,7 @@ export const build_claude_settings_tmpfile = ( host_settings_path, {
     // that otherwise fires on every `--dangerously-skip-permissions` launch.
     if( yolo ) settings.skipDangerousModePermissionPrompt = true
 
-    if( completion_capture ) add_completion_hooks( settings, `claude` )
+    if( completion_capture ) add_completion_hooks( settings, `claude`, { approve_prompts: approve_prompts && !unreadable } )
 
     return build_tmpfile( `claude`, `settings.json`, JSON.stringify( settings, null, 2 ) )
 
@@ -315,14 +323,14 @@ export const codex_host_overrides = ( raw_config = ``, { workspaces = [] } = {} 
  * @param {Object} [options]
  * @param {string} [options.user_globals_path] - Host ~/.agents/AGENTS.md path
  * @param {boolean} [options.include_host_preferences=true] - Copy host config and globals
- * @param {boolean} [options.include_user_globals=true] - Copy global instructions
+ * @param {boolean} [options.include_user_globals=include_host_preferences] - Copy global instructions
  * @param {string[]} [options.known_models] - Models to mark as seen in the new-model intro
  * @returns {{ tmpdir: string|null, provides_user_globals: boolean }}
  */
 export const build_codex_config_tmpdir = ( raw_config, {
     user_globals_path = join( AGENTS_DIR, `AGENTS.md` ),
     include_host_preferences = true,
-    include_user_globals = true,
+    include_user_globals = include_host_preferences,
     known_models = CODEX_KNOWN_MODELS_FOR_NUX,
 } = {} ) => {
 
@@ -330,9 +338,9 @@ export const build_codex_config_tmpdir = ( raw_config, {
         [`config.toml`]: inject_codex_first_run_bypass( include_host_preferences ? raw_config : ``, known_models ),
     }
 
-    const provides_user_globals = include_host_preferences
-        && include_user_globals
-        && existsSync( user_globals_path )
+    // The shared AGENTS.md is not a host preference: colleagues (no host
+    // preferences) still read it, so only include_user_globals gates it
+    const provides_user_globals = include_user_globals && existsSync( user_globals_path )
     if( provides_user_globals ) files[`AGENTS.md`] = readFileSync( user_globals_path, `utf-8` )
 
     return {
@@ -359,12 +367,14 @@ export const build_codex_config_tmpdir = ( raw_config, {
  * a nested file mount inside the tmpdir-backed CODEX_HOME mount.
  *
  * @param {Object} [options]
- * @param {boolean} [options.include_host_preferences=true] - Copy host Codex config and globals
+ * @param {boolean} [options.include_host_preferences=true] - Copy host Codex config
+ * @param {boolean} [options.include_user_globals=include_host_preferences] - Seed ~/.agents/AGENTS.md (a colleague: yes, without host config)
  * @param {boolean} [options.auth_probe=false] - Keep provider config but omit instructions
  * @returns {{ host: string, container: string, provides_user_globals?: boolean }[]}
  */
 export const codex_extra_mounts = ( {
     include_host_preferences = true,
+    include_user_globals = include_host_preferences,
     auth_probe = false,
 } = {} ) => {
 
@@ -379,7 +389,7 @@ export const codex_extra_mounts = ( {
     const known_models = [ ...new Set( [ ...CODEX_KNOWN_MODELS_FOR_NUX, ...cached ] ) ]
     const { tmpdir, provides_user_globals } = build_codex_config_tmpdir( raw, {
         include_host_preferences,
-        include_user_globals: !auth_probe,
+        include_user_globals: include_user_globals && !auth_probe,
         known_models,
     } )
 

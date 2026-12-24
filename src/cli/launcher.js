@@ -486,7 +486,7 @@ export const fork_from_menu = async ( {
 
 // Flags a restart takes from the menu: switches, name, ports, log, rc picks, DNS. The rest
 // (account, continue prompt, detach) stay the restart's own.
-const RESTART_KEYS = [ ...Object.keys( flags_from_modifiers() ), `devices`, `name`, `ports`, `log`, `env_exclude`, `dns` ]
+const RESTART_KEYS = [ ...Object.keys( flags_from_modifiers() ), `devices`, `name`, `ports`, `log`, `env_exclude`, `dns`, `mounts` ]
 
 /**
  * Why a restart cannot take these switches, or null. Shared by the terminal
@@ -606,10 +606,15 @@ export const launch_from_menu = async ( { name = ``, config = false, flags = {},
     const keys = [ `agent`, `mode`, ...TOGGLES, ...ADVANCED_TOGGLES, ...ADVANCED_TEXT ]
     const chosen = await menu( { name: name || declared.name || ``, initial: { ...pick( keys ), ...typed }, fork_key: true } )
     if( !chosen ) return null
-    if( chosen.verb === `fork_menu` ) return fork( { menu } )
+    if( chosen.verb === `fork_menu` ) {
+        // A typed --mounts (even an empty one) rides into the fork too
+        const forked = await fork( { menu } )
+        return forked && Array.isArray( flags.mounts ) ? { ...forked, flags: { ...forked.flags, mounts: flags.mounts } } : forked
+    }
 
     // The menu's choice is the whole launch; the account is per launch, not a config key
     const cmd = launch_to_command( command_to_launch( chosen ), { config_path: config || null } )
-    return { ...cmd, flags: { ...cmd.flags, account: chosen.flags.account, env_exclude: chosen.flags.env_exclude, dns: chosen.flags.dns }, env_picks: chosen.env_picks }
+    // Named mounts have no menu row: typed --mounts rides through
+    return { ...cmd, flags: { ...cmd.flags, account: chosen.flags.account, env_exclude: chosen.flags.env_exclude, dns: chosen.flags.dns, mounts: flags.mounts ?? null }, env_picks: chosen.env_picks }
 
 }

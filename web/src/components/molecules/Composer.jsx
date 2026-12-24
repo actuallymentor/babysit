@@ -3,17 +3,20 @@ import { Check, ChevronDown, Clock, File as FileIcon, Hourglass, ListPlus, Messa
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
+import { SLASH_MENU_ID, SlashMenu, slash_option_id } from './SlashMenu.jsx'
 import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, discard_upload, find_stored, host_op, message_op, new_request_id, queue_op, upload_file } from '../../modules/data.js'
 import { patch_prefs, refresh_detail, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, disk_size, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
+import { match_skills } from '../../modules/skills.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { hold_updates } from '../../modules/api.js'
 import { use_coarse } from '../../hooks/use_media.js'
 import { unsnooze } from '../../modules/actions.js'
 
 const UTF8 = new TextEncoder()
+const NO_SKILLS = []
 
 // Attachments per message, and stored files offered for re-use (protocol MAX_ATTACHMENTS)
 const MAX_ATTACHMENTS = 4
@@ -37,6 +40,8 @@ const Form = styled.form`
     display: grid;
     gap: 0.5rem;
     padding: 0.5rem;
+    /* The / menu hangs from it */
+    position: relative;
     transition: border-color 160ms ease, box-shadow 160ms ease;
 
     &:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
@@ -84,7 +89,7 @@ const Split = styled.div`
     > div > button:disabled { border-left-color: transparent; }
 `
 
-// Saved prompt quicksend: an outline pill, the ▾ lists the others
+// Saved prompt quicksend: an outline pill, the ▾ picks which prompt it holds
 const Quick = styled.div`
     display: inline-flex;
     min-width: 0;
@@ -142,7 +147,8 @@ const QueueMenu = styled.fieldset`
  * can only queue, so Queue takes Send's place. Drafts persist per thread in
  * this browser. In answer mode it responds to an ask: delivered on idle by default.
  * ↑/↓ walk the thread's sent messages like a shell (see modules/history.js).
- * The ⚡ pill quicksends the last used saved prompt; its ▾ picks another or edits them.
+ * Typing / first lists the thread's skills; a pick fills in the call, never sends.
+ * The ⚡ pill quicksends the saved prompt it shows; its ▾ puts another on the pill (never sends) or edits them.
  * @param {Object} props
  * @param {Object|null} props.session - Live session, null for a closed thread
  * @param {string} props.thread_id - Thread (draft key, dormant queue target)
@@ -153,8 +159,9 @@ const QueueMenu = styled.fieldset`
  * @param {string} [props.title] - The thread's display name, for the placeholder
  * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
  * @param {Object[]} [props.history] - Sent messages `{ text, at }`, any order, for ↑/↓ recall
+ * @param {Object[]} [props.skills] - What the thread's agent can run (modules/skills.js)
  */
-export const Composer = memo( function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [] } ) {
+export const Composer = memo( function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [], skills = NO_SKILLS } ) {
 
     const coarse = use_coarse()
     const own_ref = useRef( null )
@@ -202,6 +209,29 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         caret_ref.current = null
     }, [ text ] )
 
+    // The / menu opens by typing only: a recalled or restored "/council" leaves ↑/↓ to the history
+    const [ slash_open, set_slash_open ] = useState( false )
+    const [ slash_active, set_slash_active ] = useState( 0 )
+    const [ slash_moved, set_slash_moved ] = useState( false )
+    const slash_skills = useMemo( () => slash_open && !answer ? match_skills( skills, text ) : NO_SKILLS, [ slash_open, answer, skills, text ] )
+    const slash_shown = slash_skills.length > 0
+    // A list that got shorter under the highlight (live update) falls back to its last row
+    const slash_at = Math.min( slash_active, slash_skills.length - 1 )
+
+    const highlight_skill = index => {
+        set_slash_active( index )
+        set_slash_moved( true )
+    }
+
+    const pick_skill = skill => {
+        const call = `${ skill.call } `
+        set_slash_open( false )
+        request_ref.current = null
+        caret_ref.current = call.length
+        set_text( call )
+        editor.current?.focus()
+    }
+
     const bytes = byte_length( text )
     const unsafe = UNSAFE_TEXT.test( text )
     const uploading = !attachments.every( is_ready )
@@ -238,6 +268,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const attempt = async ( operation, label, engage = true ) => {
         const sent = [ text, attachments, Date.now() ]
         set_sending( true )
+        set_slash_open( false )
         try {
             await submit( operation, { label } )
             reset( ...sent )
@@ -275,7 +306,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     }
 
     // Archived: the message rides the wake as its first queue item
-    const wake_and_send = () => valid && text_only() && attempt( host_op( `wake`, { thread_id, text: text.trim(), request_id: request_id() } ), `Wake and send` )
+    const wake_and_send = () => valid && text_only() && attempt( host_op( `wake`, { thread_id, text, request_id: request_id() } ), `Wake and send` )
 
     const answer_on_idle = () => valid && text_only() && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
 
@@ -296,10 +327,29 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         if( step.text === text ) event.target.setSelectionRange( text.length, text.length )
         else caret_ref.current = step.text.length
         request_ref.current = null
+        set_slash_open( false )
         set_text( step.text )
     }
 
+    /** Keys the open / menu takes; false hands the key on. */
+    const slash_keys = event => {
+        if( !slash_shown || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ) return false
+        const skill = slash_skills[ slash_at ]
+        if( event.key === `ArrowDown` || event.key === `ArrowUp` ) highlight_skill( ( slash_at + ( event.key === `ArrowDown` ? 1 : -1 ) + slash_skills.length ) % slash_skills.length )
+        else if( event.key === `Escape` ) set_slash_open( false )
+        // Typed out in full already: Enter sends it
+        else if( event.key === `Enter` && !coarse && skill.call === text ) return false
+        // "/review" is the agent's own command, "code-review" only contains it: Enter sends what was typed
+        else if( event.key === `Enter` && !slash_moved && !skill.name.toLowerCase().startsWith( text.slice( 1 ).toLowerCase() ) ) return false
+        else if( event.key === `Enter` || event.key === `Tab` ) pick_skill( skill )
+        else return false
+        event.preventDefault()
+        event.stopPropagation()
+        return true
+    }
+
     const keydown = event => {
+        if( slash_keys( event ) ) return
         // Plain ↑/↓ walk the history; modifiers keep their selection meaning
         const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing
         if( plain && [ `ArrowUp`, `ArrowDown` ].includes( event.key ) ) return recall( event )
@@ -309,6 +359,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         if( event.shiftKey && !event.metaKey && !event.ctrlKey ) return
         if( coarse && !event.metaKey && !event.ctrlKey ) return
         event.preventDefault()
+        // Enter still held down after picking a skill must not send it
+        if( event.repeat ) return
         if( answer ) return answer_on_idle()
         if( event.shiftKey ) return can_queue && add_to_queue( `idle` )
         if( !live && wakes ) return wake_and_send()
@@ -404,8 +456,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     ]
 
     // Saved prompts: send the body as-is like Send would (archived wakes, closed queues
-    // for idle) and make it the default. The composer's own text is left alone
-    const current_prompt = prompts.find( prompt => prompt.id === last_prompt ) || prompts[0]
+    // for idle). The composer's own text is left alone.
+    // A pick from the ▾ is held until it is sent or the thread is left: the shared default
+    // can move under it (another device, a late sync), and the pill must send what was picked
+    const [ picked, set_picked ] = use_draft( `picked-prompt:${ thread_id }`, null )
+    const current_prompt = [ picked, last_prompt ].map( id => prompts.find( prompt => prompt.id === id ) ).find( Boolean ) || prompts[0]
     // Older dispatchers reject the prompts prefs keys: hide the feature there
     const can_quick = !answer && has_prompts_feature && ( live || wakes || can_queue )
     // One prompt in flight at a time: a double tap must not send it twice
@@ -427,6 +482,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         try {
             await submit( operation, { label: prompt.name } )
             remember_own( body, sent_at )
+            set_picked( null )
             unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
@@ -437,9 +493,15 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         }
     }
 
-    // The default carries a ✓; the body's first line shows only when the name doesn't say it
+    // A pick only loads the pill, here and as the default elsewhere; pressing the pill sends
+    const pick_prompt = prompt => {
+        set_picked( prompt.id )
+        patch_prefs( { last_prompt: prompt.id } )
+    }
+
+    // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it
     const prompt_options = [
-        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: prompt === current_prompt ? Check : Zap, run: () => quick_send( prompt ), group: `Send` } ) ),
+        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: prompt === current_prompt ? Check : Zap, run: () => pick_prompt( prompt ) } ) ),
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
     ]
 
@@ -480,15 +542,24 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </span> ) }
         </Chips> }
 
+        { slash_shown && <SlashMenu active={ slash_at } highlight={ highlight_skill } pick={ pick_skill } skills={ slash_skills } /> }
+
         <textarea
+            aria-activedescendant={ slash_shown ? slash_option_id( slash_at ) : undefined }
+            aria-autocomplete={ slash_shown ? `list` : undefined }
+            aria-controls={ slash_shown ? SLASH_MENU_ID : undefined }
             aria-describedby="composer-help"
             aria-invalid={ unsafe || bytes > MAX_TEXT_BYTES }
             aria-label={ answer ? `Answer` : `Message` }
             onChange={ event => {
                 // New text is a new operation: a retry only reuses the id for the same text
                 request_ref.current = null
+                set_slash_open( event.target.value.startsWith( `/` ) )
+                set_slash_active( 0 )
+                set_slash_moved( false )
                 set_text( event.target.value )
             } }
+            onBlur={ () => set_slash_open( false ) }
             onKeyDown={ keydown }
             placeholder={ answer ? `Your answer…` : live ? `Message ${ title || session.name }…` : wakes ? `Message wakes the thread and sends when it's ready…` : `Queue a message for when it resumes…` }
             ref={ editor }

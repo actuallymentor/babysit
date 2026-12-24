@@ -7,6 +7,7 @@ import {
     clear_credential_recovery,
     register_credential_recovery,
 } from '../credentials/recovery.js'
+import { approves_prompts } from '../agents/approval_bypass.js'
 import { get_extra_mounts } from '../agents/setup.js'
 import { build_private_tmpfile, private_credential_tmpdir } from '../utils/tmpfile.js'
 import { run } from '../utils/exec.js'
@@ -136,10 +137,14 @@ export const build_docker_launch_plan = ( options, {
     const include_host_agent_context = options.include_host_agent_context ?? !mode.ignore_host_agents_md
     const generated_extra_mounts = options.extra_mounts || get_extra_mounts( options.agent.name )( {
         yolo: mode.yolo,
-        include_host_preferences: include_host_agent_context,
+        // A colleague's launch never carries the host's own agent preferences
+        include_host_preferences: include_host_agent_context && !options.colleague,
+        // …but they do read the shared ~/.agents/AGENTS.md
+        include_user_globals: include_host_agent_context,
         auth_probe: options.auth_probe === true,
         workspace: options.workspace,
         completion_capture: options.completion_capture,
+        approve_prompts: approves_prompts( mode.yolo, options.config ),
     } )
     const raw_credential_mounts = options.creds_mounts || []
     const has_staged_agent_credentials = raw_credential_mounts.some( mount => mount.type === `synced_file` )
