@@ -5,8 +5,8 @@ const HOLD_MS = 500
 // A finger wobbles this much while holding still
 const SLOP_PX = 8
 
-// A release fires its click right away, when it fires one at all
-const RELEASE_MS = 300
+// A release fires its click within this, when it fires one at all (iOS can take ~350 ms)
+const RELEASE_MS = 600
 
 // The release after a hold clicks whatever is under the finger by then, often
 // an item of the menu the hold just opened: catch it before anything hears it.

@@ -281,6 +281,8 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     const context_menu = event => {
         if( row.pending || !event.currentTarget.contains( event.target ) || event.shiftKey || event.metaKey ) return
         bind.onContextMenu?.( event )
+        // Selecting: a hold does nothing, the browser's own touch menu included
+        if( selecting && event.pointerType === `touch` ) event.preventDefault()
         if( selecting || event.defaultPrevented ) return
         event.preventDefault()
         swallow_release_click()

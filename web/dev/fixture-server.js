@@ -503,7 +503,7 @@ const build_thread = ( seed, now ) => {
         entry( 5, `tldr`, `Finished the first step; tests green`, { turn_end: true }, turn( 3 ) ),
         entry( 6, `event`, `Run the full suite`, { type: `queue`, trigger: `idle`, source: `web` } ),
         entry( 6.2, `user`, `Run the full suite` ),
-        entry( 6.6, `reply`, `The swipe tests assumed 300 ms animations; both now wait for transitionend instead of a timer.`, null, turn( 4 ) ),
+        entry( 6.6, `reply`, `The sheet tests assumed 300 ms animations; both now wait for transitionend instead of a timer.`, null, turn( 4 ) ),
         entry( 7, `tldr`, `Full suite passed after fixing two flaky assertions`, { turn_end: true }, turn( 4 ) ),
         entry( 8, `event`, `Dialog auto-answered by rule "trust folder"`, { type: `rule` } ),
         entry( 9, `reply`, seed.last_message, null, turn( 2 ) ),
