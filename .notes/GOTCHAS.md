@@ -597,3 +597,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - Browser tests: `waitForSelector` in a background tab never resolves reliably (no frames drawn); poll with `evaluate`. Reproduce CI slowness with `taskset -c 2,3 node web/test/<name>.e2e.js`.
 - **Phones keep both thread headers in the DOM.** The full one is hidden (`data-away`, inert) while `[data-slim]` shows: tests must scope selectors to `[data-slim]` or tap the name first, or they click a hidden Back.
 - **`web/test/app.e2e.js` `ONLY=` shards run in parallel (10 shards, ~50 s)**, run from `web/`. `responsive:` needs the draft `phone: / menu fits` leaves in `th-ask` (an empty box shows the mic, not a submit button): keep the two together.
+- `web/test/app.e2e.js` steps are not all independent: `responsive: long names…` fails when run with `ONLY=` (on `main` too), it needs an earlier step's leftovers. Splitting the suite by step gives false failures.
+- `tests/config.test.js` "config --transcripts saves the path or off" fails inside a babysit container on `main` too (2026-12-25).

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Bot, Check, ChevronDown, FolderGit2, FolderPlus, Folders, GitFork, Layers, Pencil, Plus, Rocket, Search, Sparkles, X, Zap } from 'lucide-react'
+import { Bot, Check, ChevronDown, FolderGit2, FolderPlus, Folders, GitFork, Pencil, Plus, Search, Sparkles, X, Zap } from 'lucide-react'
 import { HeldClip, MicButton, OutgoingVoice, Recorder, use_can_speak } from '../molecules/VoiceMessage.jsx'
 import { NEW_THREAD, leave_place, read_spoken, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import styled from 'styled-components'
@@ -11,6 +11,7 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { LaunchButton, waitable_threads } from '../molecules/LaunchButton.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
+import { use_desktop } from '../../hooks/use_media.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
@@ -157,6 +158,8 @@ const MenuBox = styled.div`
         ${ ( { $up } ) => $up ? `bottom: calc(100% + 0.25rem); max-height: 16rem; overflow-y: auto;` : `top: calc(100% + 0.25rem);` }
         z-index: 2;
     }
+    /* Phones: no higher than the room between the message bar and the sheet's sticky header, and clear of it */
+    ${ ( { $up } ) => $up && `@media (max-width: 47.99rem) { > [role='menu'] { max-height: 13rem; } > [role='menu'] button { scroll-margin-top: 4rem; } }` }
     /* Focusable (tabIndex -1): a click on the scrollbar or padding keeps focus inside the menu */
     > [role='menu']:focus { outline: none; }
     > [role='menu'] button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.5rem; text-align: left; white-space: nowrap; }
@@ -202,6 +205,14 @@ const MessageBox = styled.div`
     @media (max-width: 47.99rem) { > div > button[aria-label='Prompts'] > span { display: none; } }
     /* Agent ▾ sits right, with or without prompts on the left */
     > div > :last-child { margin-left: auto; }
+    > div:empty { display: none; }
+    @media (max-width: 47.99rem) {
+        /* ⚡ alone (no voice here) stays left, where its list has room */
+        > div > :only-child:not([aria-label='Record a voice message']) { margin-left: 0; }
+        /* A clip fills the one line; recording never changes the box's height */
+        > div > [data-voice-held] { flex: 1; }
+        > div > [data-recording] { min-height: 2rem; }
+    }
 `
 
 // The recorder, or the clip waiting to go with the message
@@ -386,7 +397,12 @@ const REQUEST_ID_SIZED = `00000000-0000-0000-0000-000000000000`
 // Recents first, then alphabetical
 const by_recency = ( first, second ) => ( second.recent_at || 0 ) - ( first.recent_at || 0 ) || first.name.localeCompare( second.name )
 
-/** Close a floating list on outside pointer-down; Escape is handled by its owner. */
+/**
+ * Close a list on a click outside it; Escape is handled by its owner.
+ * On the click, not the press: a phone's list is part of the sheet, and folding it
+ * mid-tap would move the tapped button out from under the finger. Only when the press
+ * began outside too: selecting text past the edge leaves it open.
+ */
 const use_outside = ( open, ref, close ) => {
 
     // Latest close in a ref: it reads the render's state, the listener lives across renders
@@ -395,9 +411,20 @@ const use_outside = ( open, ref, close ) => {
 
     useEffect( () => {
         if( !open ) return
-        const outside = event => !ref.current?.contains( event.target ) && close_ref.current()
-        document.addEventListener( `pointerdown`, outside )
-        return () => document.removeEventListener( `pointerdown`, outside )
+        let pressed = false
+        const press = event => {
+            pressed = !ref.current?.contains( event.target )
+        }
+        const outside = event => {
+            if( pressed && !ref.current?.contains( event.target ) ) close_ref.current()
+            pressed = false
+        }
+        document.addEventListener( `pointerdown`, press, true )
+        document.addEventListener( `click`, outside, true )
+        return () => {
+            document.removeEventListener( `pointerdown`, press, true )
+            document.removeEventListener( `click`, outside, true )
+        }
     }, [ open ] )
 
 }
@@ -783,6 +810,35 @@ const Agents = styled.div`
     position: relative;
 `
 
+// One agent's settings: agent, model, effort. Beside each other on desktop, stacked on phones
+const Settings = styled.div`
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    &[data-tune] { grid-template-columns: minmax(8.5rem, auto) minmax(0, 1fr); }
+
+    /* Suggestions always in view at a fixed height: nothing folds or resizes under a tap */
+    [role='listbox'] { box-shadow: none; height: 8.5rem; max-height: none; position: static; }
+    small { color: var(--muted); font-size: 0.75rem; }
+
+    > div:first-child { align-content: start; display: grid; }
+    &[data-tune] > div:first-child { border-right: 1px solid var(--line); padding-right: 0.5rem; }
+    > div:first-child button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; font-size: 0.875rem; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; text-align: left; }
+    > div:first-child button:hover, > div:first-child button:focus-visible { background: var(--hover); outline: none; }
+    > div:first-child button[aria-checked='true'] { background: var(--soft); font-weight: 600; }
+    > div:nth-child(2) { align-content: start; display: grid; gap: 0.75rem; min-width: 0; }
+
+    @media (max-width: 47.99rem) {
+        &[data-tune] { grid-template-columns: minmax(0, 1fr); }
+        /* Two by two: the model list below stays on screen */
+        > div:first-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        > div:first-child button { min-height: 2.75rem; }
+        > div:first-child button svg { height: 1rem; width: 1rem; }
+        &[data-tune] > div:first-child { border-bottom: 1px solid var(--line); border-right: 0; padding: 0 0 0.5rem; }
+    }
+`
+
 // One agent: the pill opens its panel (agent, model, effort); × drops it from the group
 const AgentPill = styled.div`
     display: inline-flex;
@@ -800,127 +856,321 @@ const AgentPill = styled.div`
         border-radius: 0.625rem;
         top: calc(100% + 0.375rem);
         box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
-        display: grid;
-        gap: 0.75rem;
-        grid-template-columns: minmax(8.5rem, auto) minmax(0, 1fr);
         padding: 0.5rem;
         position: absolute;
         right: 0;
         width: min(35rem, calc(100vw - 3rem));
         z-index: 3;
     }
-    /* Suggestions always in view at a fixed height: nothing folds or resizes under a tap */
-    > [role='dialog'] [role='listbox'] { box-shadow: none; height: 8.5rem; max-height: none; position: static; }
-    > [role='dialog']:not([data-tune]) { grid-template-columns: minmax(0, 1fr); width: 12rem; }
-    > [role='dialog'] > div:first-child { border-right: 1px solid var(--line); display: grid; align-content: start; padding-right: 0.5rem; }
-    > [role='dialog']:not([data-tune]) > div:first-child { border-right: 0; padding-right: 0; }
-    > [role='dialog'] > div:first-child button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; font-size: 0.875rem; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; text-align: left; }
-    > [role='dialog'] > div:first-child button:hover, > [role='dialog'] > div:first-child button:focus-visible { background: var(--hover); outline: none; }
-    > [role='dialog'] > div:first-child button[aria-checked='true'] { background: var(--soft); font-weight: 600; }
-    > [role='dialog'] > div:last-child { align-content: start; display: grid; gap: 0.75rem; min-width: 0; }
-    > [role='dialog'] small { color: var(--muted); font-size: 0.75rem; }
-
-    @media (max-width: 47.99rem) {
-        /* The sheet pads its header only on desktop */
-        > [role='dialog'] { grid-template-columns: minmax(0, 1fr); scroll-margin-top: 4rem; }
-        > [role='dialog'] > div:first-child { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 0.5rem; }
-    }
+    > [role='dialog']:not([data-tune]) { width: 12rem; }
 `
 
 /** Words for a picked model and effort; empty while both are the agent's default. */
 const tuning = ( { model, effort } ) => [ model.trim(), effort ].filter( Boolean ).join( ` · ` )
 
 /**
- * One agent to launch, as a pill: its name, and its model · effort only once
- * changed from the default. Tap opens a panel to switch agent, model, effort.
- * @param {Object} props
- * @param {Object} props.entry - `{ id, agent, model, effort }`
- * @param {Function} props.change - Receives the next entry
- * @param {Function} [props.remove] - Drop this agent (shown when there are several)
- * @param {boolean} props.tune - The host takes model/effort on launch
- * @param {boolean} [props.isolated] - The launch ignores host preferences (its own default model)
+ * A panel under its trigger, inside the sheet: opening moves focus in and the panel into view;
+ * Escape folds the panel (never the sheet), as do a tap outside and focus moving on.
+ * @param {string} focus - Selector of what takes focus on open
+ * @returns {Object} `{ open, set_open, shut, ref, trigger_ref }`; `shut` hands focus back to the trigger
  */
-function AgentChip( { entry, change, remove, tune, isolated = false } ) {
+const use_panel = focus => {
 
     const [ open, set_open ] = useState( false )
     const ref = useRef( null )
     const trigger_ref = useRef( null )
     use_outside( open, ref, () => set_open( false ) )
 
-    // Opened: focus lands on the checked agent, as in a menu. Escape folds the panel, not the
-    // sheet, wherever focus is (captured before the dialog sees it)
-    useEffect( () => {
-        if( !open ) return
-        ref.current?.querySelector( `[role='radio'][aria-checked='true']` )?.focus()
-        const escape = event => {
-            if( event.key !== `Escape` ) return
-            event.preventDefault()
-            event.stopPropagation()
-            shut()
-        }
-        // Focus moving elsewhere (Tab-out, another pill) folds it; taps outside are use_outside's
-        const away = event => !ref.current?.contains( event.target ) && set_open( false )
-        // Bring the whole panel on screen once; its size never changes while open
-        ref.current?.querySelector( `[role='dialog']` )?.scrollIntoView( { block: `nearest` } )
-        document.addEventListener( `keydown`, escape, true )
-        document.addEventListener( `focusin`, away )
-        return () => {
-            document.removeEventListener( `keydown`, escape, true )
-            document.removeEventListener( `focusin`, away )
-        }
-    }, [ open ] )
-
     const shut = () => {
         set_open( false )
         trigger_ref.current?.focus()
     }
 
-    // ↑/↓ walk the agents
-    const keys = event => {
+    useEffect( () => {
         if( !open ) return
-        const radios = [ ...ref.current.querySelectorAll( `[aria-label='Agent'] [role='radio']` ) ]
-        const at = radios.indexOf( document.activeElement )
-        if( at < 0 || ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
-        event.preventDefault()
-        radios[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + radios.length ) % radios.length ].focus()
-    }
+        ref.current?.querySelector( focus )?.focus()
+        // Focus moved by a press folds nothing: its click still has to land where it was
+        // aimed, and use_outside folds the panel then
+        let by_pointer = false
+        const press = () => {
+            by_pointer = true
+        }
+        const release = () => {
+            by_pointer = false
+        }
+        // Captured before the dialog sees it, wherever focus is
+        const escape = event => {
+            release()
+            if( event.key !== `Escape` ) return
+            event.preventDefault()
+            event.stopPropagation()
+            shut()
+        }
+        // Focus moving elsewhere (Tab-out, another pill) folds it
+        const away = event => !by_pointer && !ref.current?.contains( event.target ) && set_open( false )
+        // Bring the whole panel on screen once; its size never changes under a tap
+        ref.current?.querySelector( `[role='dialog']` )?.scrollIntoView( { block: `nearest` } )
+        document.addEventListener( `pointerdown`, press, true )
+        document.addEventListener( `click`, release, true )
+        document.addEventListener( `keydown`, escape, true )
+        document.addEventListener( `focusin`, away )
+        return () => {
+            document.removeEventListener( `pointerdown`, press, true )
+            document.removeEventListener( `click`, release, true )
+            document.removeEventListener( `keydown`, escape, true )
+            document.removeEventListener( `focusin`, away )
+        }
+    }, [ open ] )
 
+    return { open, set_open, shut, ref, trigger_ref }
+
+}
+
+/** What an agent launches with: the host's defaults, its effort segments, and the words for anything changed. */
+const use_tuning = ( entry, isolated ) => {
     // What "default" runs, as the host knows it, so the pickers can name it
     const fallback = default_of( use_model().fleet, entry.agent, isolated )
-    const efforts = EFFORTS[ entry.agent ] || []
     const effort_pick = effort_segments( entry.agent, entry.effort, { fallback: fallback.effort } )
+    // The hint says what the segments say: an explicit default level reads as the default
+    return { fallback, effort_pick, hint: tuning( { model: entry.model, effort: effort_pick.value } ), name: AGENT_NAMES[ entry.agent ] }
+}
+
+/**
+ * Agent, model and effort of one agent to launch.
+ * @param {Object} props
+ * @param {Object} props.entry - `{ id, agent, model, effort }`
+ * @param {Function} props.change - Receives the next entry
+ * @param {Function} props.done - Called after an agent is picked
+ * @param {boolean} props.tune - The host takes model/effort on launch
+ * @param {boolean} [props.isolated] - The launch ignores host preferences (its own default model)
+ */
+function AgentSettings( { entry, change, done, tune, isolated = false } ) {
+
+    const ref = useRef( null )
+    const { fallback, effort_pick, name } = use_tuning( entry, isolated )
     const model_ok = !entry.model.trim() || MODEL_ID.test( entry.model.trim() )
-    // The pill says what the segments say: an explicit default level reads as the default
-    const hint = tuning( { model: entry.model, effort: effort_pick.value } )
-    const name = AGENT_NAMES[ entry.agent ]
-    // Another agent's model and effort mean nothing here. A pick closes the panel, back on the pill
+
+    // Another agent's model and effort mean nothing here
     const pick = agent => {
         change( agent === entry.agent ? entry : { ...entry, agent, model: ``, effort: `` } )
-        shut()
+        done()
     }
 
-    return <AgentPill data-removable={ remove ? true : undefined } onKeyDown={ keys } ref={ ref }>
+    // Arrows walk the agents (two columns on phones)
+    const keys = event => {
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ event.key ]
+        const radios = [ ...ref.current.querySelectorAll( `[role='radio']` ) ]
+        const at = radios.indexOf( document.activeElement )
+        if( at < 0 || !step ) return
+        event.preventDefault()
+        radios[ ( at + step + radios.length ) % radios.length ].focus()
+    }
+
+    return <Settings data-tune={ tune ? true : undefined }>
+        <div aria-label="Agent" onKeyDown={ keys } ref={ ref } role="radiogroup">
+            { AGENTS.map( agent => <button aria-checked={ agent === entry.agent } key={ agent } onClick={ () => pick( agent ) } role="radio" type="button">
+                { agent === entry.agent ? <Check aria-hidden="true" strokeWidth={ 1.5 } /> : <Bot aria-hidden="true" strokeWidth={ 1.5 } /> }{ AGENT_NAMES[ agent ] }
+            </button> ) }
+        </div>
+        { tune && <div>
+            <Field>
+                <label htmlFor={ `model-${ entry.id }` }>Model</label>
+                <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } default_model={ fallback.model } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
+            </Field>
+            { EFFORTS[ entry.agent ]?.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ effort => change( { ...entry, effort } ) } label="Effort" options={ effort_pick.options } value={ effort_pick.value } /></Levels></Field> }
+            { /* The bottom line carries the model error: nothing above it moves under a tap */ }
+            <small role={ model_ok ? undefined : `alert` } style={ model_ok ? undefined : { color: `var(--danger)` } }>{ !model_ok ? `One model id, no spaces` : fallback.model ? `Default tracks the current default; a picked model is pinned` : `Default = what ${ name } picks on its own` }</small>
+        </div> }
+    </Settings>
+
+}
+
+/**
+ * One agent to launch, as a pill: its name, and its model · effort only once
+ * changed from the default. Tap opens a panel to switch agent, model, effort.
+ * @param {Object} props - As AgentSettings, plus:
+ * @param {Function} [props.remove] - Drop this agent (shown when there are several)
+ */
+function AgentChip( { entry, change, remove, tune, isolated = false } ) {
+
+    // Focus lands on the checked agent, as in a menu
+    const { open, set_open, shut, ref, trigger_ref } = use_panel( `[role='radio'][aria-checked='true']` )
+    const { hint, name } = use_tuning( entry, isolated )
+
+    return <AgentPill data-removable={ remove ? true : undefined } ref={ ref }>
         <Button $quiet aria-expanded={ open } aria-haspopup="dialog" aria-label={ `Agent: ${ name }${ hint ? `, ${ hint }` : `` }` } onClick={ () => set_open( !open ) } ref={ trigger_ref } type="button">
             { name }{ hint && <small>{ hint }</small> }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
         </Button>
         { remove && <Button $quiet $icon aria-label={ `Remove ${ name }` } onClick={ remove } title={ `Remove ${ name }` } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
         { open && <div aria-label={ `${ name } settings` } data-tune={ tune ? true : undefined } role="dialog">
-            <div aria-label="Agent" role="radiogroup">
-                { AGENTS.map( agent => <button aria-checked={ agent === entry.agent } key={ agent } onClick={ () => pick( agent ) } role="radio" type="button">
-                    { agent === entry.agent ? <Check aria-hidden="true" strokeWidth={ 1.5 } /> : <Bot aria-hidden="true" strokeWidth={ 1.5 } /> }{ AGENT_NAMES[ agent ] }
-                </button> ) }
-            </div>
-            { tune && <div>
-                <Field>
-                    <label htmlFor={ `model-${ entry.id }` }>Model</label>
-                    <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } default_model={ fallback.model } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
-                </Field>
-                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ effort => change( { ...entry, effort } ) } label="Effort" options={ effort_pick.options } value={ effort_pick.value } /></Levels></Field> }
-                { /* The bottom line carries the model error: nothing above it moves under a tap */ }
-                <small role={ model_ok ? undefined : `alert` } style={ model_ok ? undefined : { color: `var(--danger)` } }>{ !model_ok ? `One model id, no spaces` : fallback.model ? `Default tracks the current default; a picked model is pinned` : `Default = what ${ name } picks on its own` }</small>
-            </div> }
+            <AgentSettings change={ change } done={ shut } entry={ entry } isolated={ isolated } tune={ tune } />
         </div> }
     </AgentPill>
+
+}
+
+// ── Phone: repo and agent side by side, the message box keeps only ⚡ and the microphone ──
+
+// Around the repo on desktop too: turning a phone must not remount a half-typed search
+const Pair = styled.div`
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+
+    @media (max-width: 47.99rem) {
+        align-items: start;
+        container-type: inline-size;
+        gap: 0.625rem;
+        grid-template-columns: minmax(0, 1fr) fit-content(50%);
+
+        /* The repo's path gives way to its name: the footer still says where it runs */
+        ${ Chip } small { display: none; }
+        /* The open repo list spans the sheet, not its half of the line */
+        ${ Combo } ul { width: 100cqw; }
+    }
+`
+
+// No box of its own: the field takes the pair's right half, its open panel the line below
+const AgentBox = styled.div`
+    display: contents;
+
+    > ${ Field } > button {
+        align-items: center;
+        background: var(--soft);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        color: var(--text);
+        cursor: pointer;
+        display: flex;
+        font: inherit;
+        gap: 0.5rem;
+        min-height: 2.625rem;
+        padding: 0 0.75rem;
+        width: 100%;
+    }
+    > ${ Field } > button:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: 2px solid transparent; }
+    /* The model gives way first, a long name (large text) after it */
+    > ${ Field } > button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > ${ Field } > button small { color: var(--muted); flex-shrink: 1000; font-size: 0.75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > ${ Field } > button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+
+    /* In the flow, as the repo list: the sheet grows and scrolls with it, Launch stays in view */
+    > [role='dialog'] {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.625rem;
+        display: grid;
+        gap: 0.25rem;
+        grid-column: 1 / -1;
+        grid-template-columns: minmax(0, 1fr);
+        padding: 0.5rem;
+        /* The sheet's own header is sticky */
+        scroll-margin-top: 4rem;
+    }
+    hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0; width: 100%; }
+`
+
+// One agent of several: tap for its settings, × drops it
+const AgentLine = styled.div`
+    align-items: center;
+    display: flex;
+    gap: 0.5rem;
+    scroll-margin-top: 4rem;
+
+    /* Already finger-sized: no hit area over the settings right below */
+    > button::before { inset-block: 0; }
+    > button:first-child { flex: 1; justify-content: flex-start; min-height: 2.75rem; min-width: 0; padding: 0 0.5rem; }
+    > button:first-child small { color: var(--muted); font-size: 0.75rem; font-weight: 400; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > button:first-child svg { transition: transform 160ms ease; }
+    > button[aria-expanded='true'] svg { transform: rotate(180deg); }
+`
+
+// Where focus lands in the agent panel: the checked agent, or the first of several
+const PANEL_FOCUS = `[role='radio'][aria-checked='true'], [data-agent]`
+
+/** A row of the phone's agent panel, its settings folded below it. */
+function AgentRow( { entry, open, toggle, remove, change, tune, isolated } ) {
+    const { hint, name } = use_tuning( entry, isolated )
+    return <div>
+        <AgentLine>
+            <Button $bare aria-expanded={ open } aria-label={ `Agent: ${ name }${ hint ? `, ${ hint }` : `` }` } data-agent={ entry.id } onClick={ toggle } type="button">
+                { name }<small>{ hint || ( tune ? `default model` : `` ) }</small><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+            </Button>
+            <Button $bare $icon aria-label={ `Remove ${ name }` } onClick={ remove } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        </AgentLine>
+        { open && <AgentSettings change={ change } done={ toggle } entry={ entry } isolated={ isolated } tune={ tune } /> }
+    </div>
+}
+
+/**
+ * Every agent to launch behind one field, for phones: `Claude`, or `Claude +1`.
+ * One agent opens straight on its settings; several are rows, one unfolded at a time.
+ * @param {Object} props
+ * @param {Object[]} props.agents - Entries, as AgentSettings takes them
+ * @param {Function} props.change - `( index, entry )`
+ * @param {Function} props.remove - `( index )`
+ * @param {Function} [props.add] - Adds an agent and returns its id; left out where one is all there is
+ * @param {boolean} props.busy - Launching: nothing changes any more
+ * @param {boolean} props.tune
+ * @param {boolean} [props.isolated]
+ */
+function AgentField( { agents, change, remove, add, busy, tune, isolated = false } ) {
+
+    const { open, set_open, shut, ref, trigger_ref } = use_panel( PANEL_FOCUS )
+    const [ unfolded, set_unfolded ] = useState( null )
+    const { hint, name } = use_tuning( agents[ 0 ], isolated )
+    const several = agents.length > 1
+
+    // Rows come and go under the finger: focus stays in the panel, or it would fold
+    // An unfolding row goes to the top of the sheet, so its settings have room below it
+    const focus_row = ( id, top = false ) => requestAnimationFrame( () => {
+        const row = ref.current?.querySelector( id ? `[data-agent='${ id }']` : PANEL_FOCUS )
+        row?.focus()
+        if( top ) row?.parentElement.scrollIntoView( { block: `start` } )
+    } )
+
+    const drop = index => {
+        remove( index )
+        set_unfolded( null )
+        focus_row()
+    }
+    // The new one unfolds: which agent it is comes next
+    const extend = () => {
+        const id = add()
+        set_unfolded( id )
+        focus_row( id, true )
+    }
+
+    const toggle = id => {
+        const opens = unfolded !== id
+        set_unfolded( opens ? id : null )
+        focus_row( id, opens )
+    }
+
+    const shared = { tune, isolated }
+    // Starts as it reads on screen (voice control), then names the rest
+    const label = several ? `Agents: ${ name } +${ agents.length - 1 } (${ agents.slice( 1 ).map( entry => AGENT_NAMES[ entry.agent ] ).join( `, ` ) })` : `Agent: ${ name }${ hint ? `, ${ hint }` : `` }`
+
+    return <AgentBox aria-busy={ busy } aria-label="Agents" inert={ busy || undefined } ref={ ref } role="group">
+        <Field>
+            <span>{ several ? `Agents` : `Agent` }</span>
+            <button aria-expanded={ open } aria-haspopup="dialog" aria-label={ label } onClick={ () => {
+                set_unfolded( null )
+                set_open( !open )
+            } } ref={ trigger_ref } type="button"
+            >
+                <span>{ name }{ several && ` +${ agents.length - 1 }` }</span>{ !several && hint && <small>{ hint }</small> }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+            </button>
+        </Field>
+        { open && <div aria-label={ several ? `Agents to launch` : `${ name } settings` } role="dialog">
+            { several
+                ? agents.map( ( entry, index ) => <AgentRow change={ next => change( index, next ) } entry={ entry } key={ entry.id } open={ unfolded === entry.id } remove={ () => drop( index ) } toggle={ () => toggle( entry.id ) } { ...shared } /> )
+                : <AgentSettings change={ next => change( 0, next ) } done={ shut } entry={ agents[ 0 ] } { ...shared } /> }
+            { add && <>
+                <hr />
+                <AgentLine><Button $bare aria-label="Add an agent" onClick={ extend } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />Add an agent</Button></AgentLine>
+            </> }
+        </div> }
+    </AgentBox>
 
 }
 
@@ -1129,6 +1379,7 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
 export function NewThreadSheet( { prefill } ) {
 
     const { fleet, usage, rows, history, prefs, me, queued, users } = use_model()
+    const desktop = use_desktop()
     // Edit: the queued launch as it was when the sheet opened
     const [ editing ] = useState( () => prefill?.queued || null )
     const { pathname } = useLocation()
@@ -1266,7 +1517,12 @@ export function NewThreadSheet( { prefill } ) {
     }
     const change_agent = ( index, entry ) => set_agent_list( agents.map( ( current, at ) => at === index ? entry : current ) )
     // + Agent: the first one not picked yet (a second Claude with another model is a pick away)
-    const add_agent = () => set_agent_list( [ ...agents, agent_entry( AGENTS.find( value => !agents.some( entry => entry.agent === value ) ) || `claude` ) ] )
+    const add_agent = () => {
+        const entry = agent_entry( AGENTS.find( value => !agents.some( other => other.agent === value ) ) || `claude` )
+        set_agent_list( [ ...agents, entry ] )
+        return entry.id
+    }
+    const remove_agent = index => set_agent_list( agents.filter( ( _, at ) => at !== index ) )
     const models_ok = agents.every( entry => !entry.model.trim() || MODEL_ID.test( entry.model.trim() ) )
     // Picking the checked preset again clears it; one from another repo switches repo
     const preset_items = presets.map( entry => ( { id: entry.id, label: entry.label, hint: entry.repo_label || undefined, icon: entry.id === preset_id ? Check : Sparkles, checked: entry.id === preset_id, run: () => {
@@ -1354,8 +1610,9 @@ export function NewThreadSheet( { prefill } ) {
     useEffect( () => () => leave_place( NEW_THREAD ), [] )
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
+    // Phones: one ⚡ that opens the list
     const prompt_control = can_prompt && ( current_prompt
-        ? <Quick>
+        ? !desktop ? <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><Zap aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu> : <Quick>
             <Button $quiet onClick={ () => use_prompt( current_prompt ) } title={ `Use “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
             <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu>
         </Quick>
@@ -1477,40 +1734,52 @@ export function NewThreadSheet( { prefill } ) {
         <Notice>No folders are shared with you yet. Ask the admin to grant you one.</Notice>
     </Sheet>
 
+    const repo_field = <Field>
+        <span id="repo-label">Repo</span>
+        <RepoPicker pick={ repo => {
+            pick_repo( repo )
+            set_preset_id( null )
+            if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
+        } } repos={ repos } roots={ fleet.roots } can_create={ can_create } start_on_chip={ prefilled } value={ known_repo }
+        />
+    </Field>
+
+    // The microphone, or what came out of it
+    const clip = recording ? <Recorder recording={ recording } /> : held && <HeldClip clip={ held } disabled={ busy } />
+    const mic = can_speak && !recording && <MicButton disabled={ busy || Boolean( read_spoken( message ) ) } place={ NEW_THREAD } />
+
     return <Sheet close={ close } max_height="60rem" title={ editing ? `Edit queued thread` : group ? `Add an agent` : `New thread` } width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes (pwa.js can_swap) */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
-            { /* Repo */ }
-            <Field>
-                <span id="repo-label">Repo</span>
-                <RepoPicker pick={ repo => {
-                    pick_repo( repo )
-                    set_preset_id( null )
-                    if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
-                } } repos={ repos } roots={ fleet.roots } can_create={ can_create } start_on_chip={ prefilled } value={ known_repo }
-                />
-            </Field>
+            { /* Repo; on phones the agent shares its line */ }
+            <Pair>
+                { repo_field }
+                { !desktop && <AgentField add={ can_group && !group ? add_agent : undefined } agents={ agents } busy={ busy } change={ change_agent } isolated={ isolated } remove={ remove_agent } tune={ can_tune } /> }
+            </Pair>
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
             <OutgoingList><OutgoingVoice place={ NEW_THREAD } /></OutgoingList>
             <MessageBox>
                 <textarea aria-describedby="first-message-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
-                { held && !recording && <Spoken><HeldClip clip={ held } disabled={ busy } /></Spoken> }
-                { recording && <Spoken><Recorder recording={ recording } /></Spoken> }
-                <div>
+                { desktop && clip && <Spoken>{ clip }</Spoken> }
+                { desktop ? <div>
                     { prompt_control }
-                    { can_speak && !recording && <MicButton disabled={ busy || Boolean( read_spoken( message ) ) } place={ NEW_THREAD } /> }
+                    { mic }
                     <Agents aria-busy={ busy } aria-label="Agents" inert={ busy || undefined } role="group">
-                        { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } isolated={ isolated } key={ entry.id } remove={ several ? () => set_agent_list( agents.filter( ( _, at ) => at !== index ) ) : undefined } tune={ can_tune } /> ) }
+                        { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } isolated={ isolated } key={ entry.id } remove={ several ? () => remove_agent( index ) : undefined } tune={ can_tune } /> ) }
                         { /* A group needs a newer host; adding to an existing group stays at one more */ }
                         { can_group && !group && <Button $quiet aria-label="Add an agent" onClick={ add_agent } title="Same prompt in another agent: they launch as a group" type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />Agent</Button> }
                     </Agents>
-                </div>
+                </div> : <div>
+                    { /* One line, always: the recorder takes it over, a clip takes the microphone's place */ }
+                    { !recording && prompt_control }
+                    { clip || mic }
+                </div> }
             </MessageBox>
 
             { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
-            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } mounts={ mounts_of( fleet ) } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } />
+            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } mounts={ mounts_of( fleet ) } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } swipe />
 
             <Footer>
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }

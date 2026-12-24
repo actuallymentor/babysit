@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Box, Check, ChevronDown, Copy, FileX, HardDrive, History, Laptop, Monitor, MonitorSmartphone, Repeat, Server, Shield, Smartphone, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Chip } from '../atoms/Chip.jsx'
+import { use_desktop } from '../../hooks/use_media.js'
 import { Meter } from '../atoms/Meter.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import {
@@ -33,6 +34,36 @@ const Chips = styled.div`
 
     /* Quiet, compact pills: the message is the hero of the sheet */
     > button, > div > button { min-height: 1.75rem; padding: 0 0.625rem; }
+`
+
+// Phones: the chips on one line that swipes sideways, edge to edge.
+// The scroller has no `position`, nor has Devices ▾ in it: its list then hangs from this
+// box, and a scroller only clips what hangs from inside it
+const Swipe = styled.div`
+    @media (max-width: 47.99rem) {
+        margin-inline: -1.25rem;
+        position: relative;
+
+        > [role='group'] {
+            flex-wrap: nowrap;
+            /* Room for focus halos and tap areas, which a scroller cuts off */
+            margin-block: -0.5rem;
+            overflow-x: auto;
+            overscroll-behavior-x: contain;
+            /* The last chip scrolls clear of the fade */
+            padding: 0.5rem 2.5rem 0.5rem 1.25rem;
+            scroll-padding-inline: 1.25rem 2.5rem;
+            scrollbar-width: none;
+            /* A mouse cannot swipe: it gets the bar */
+            @media (pointer: fine) { scrollbar-width: thin; }
+        }
+        > [role='group'] > * { flex-shrink: 0; }
+        > [role='group'] > div { position: static; }
+        > [role='group'] > div > [role='menu'] { left: 1.25rem; margin-top: 0.25rem; top: auto; }
+
+        /* More this way */
+        &::after { background: linear-gradient( 90deg, transparent, var(--surface) ); content: ''; inset: 0 0 0 auto; pointer-events: none; position: absolute; width: 2.5rem; }
+    }
 `
 
 // Devices ▾: the kinds live in a small list under the chip, not a second chip row
@@ -254,6 +285,7 @@ function PortsInput( { ports, change, disabled } ) {
  */
 function DevicesMenu( { options, change, disabled, hint, kinds } ) {
 
+    const desktop = use_desktop()
     const [ open, set_open ] = useState( false )
     const ref = useRef( null )
     const trigger_ref = useRef( null )
@@ -272,6 +304,8 @@ function DevicesMenu( { options, change, disabled, hint, kinds } ) {
             set_open( false )
             trigger_ref.current?.focus()
         }
+        // Phones: the whole list on screen, clear of the sticky footer
+        if( !desktop ) ref.current?.querySelector( `[role='menu']` )?.scrollIntoView( { block: `nearest` } )
         document.addEventListener( `pointerdown`, outside )
         document.addEventListener( `keydown`, escape, true )
         return () => {
@@ -330,8 +364,9 @@ function DevicesMenu( { options, change, disabled, hint, kinds } ) {
  * @param {Object[]} [props.mounts] - Named host mounts on offer (babysit mounts): name, target, readonly
  * @param {Object} [props.lead] - Fields that open the Advanced disclosure (New thread: name, preset)
  * @param {string[]} [props.lead_summary] - Their words, ahead of the Advanced summary
+ * @param {boolean} [props.swipe] - Phones: the chips stay on one line that scrolls sideways
  */
-export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, no_mode = false, rich = true, accounts = [], env_groups: all_env_groups = [], mounts: all_mounts = [], lead = null, lead_summary = [] } ) {
+export function LaunchOptions( { options, change, agent, restart = false, no_clone = false, no_mode = false, rich = true, accounts = [], env_groups: all_env_groups = [], mounts: all_mounts = [], lead = null, lead_summary = [], swipe = false } ) {
 
     const [ hint, set_hint ] = useState( null )
     const [ expanded, set_expanded ] = useState( false )
@@ -374,34 +409,36 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
         set_expanded( !expanded )
     }
 
+    const switches = <Chips aria-label="Switches" role="group">
+        { show_mode && mode_label && <Chip icon={ Shield } label={ mode_label } on title="Mode · change under Advanced" toggle={ () => set_expanded( true ) } /> }
+        { chip( `yolo`, Zap ) }
+        { /* A colleague always works in a copy (the host forces it): nothing to pick */ }
+        { !restart && !no_clone && !colleague && chip( `clone`, Copy ) }
+        { chip( `loop`, Repeat ) }
+        { !colleague && chip( `docker`, Box ) }
+        { rich && kinds.length > 0 && <DevicesMenu change={ change } disabled={ disabled.devices } hint={ () => set_hint( `devices` ) } kinds={ kinds } options={ options } /> }
+        { /* Named host mounts: one chip each, defined on the host with babysit mounts add */ }
+        { rich && mounts.map( mount => <Chip
+            disabled={ disabled.mounts }
+            hint={ () => set_hint( mount ) }
+            icon={ HardDrive }
+            key={ `mount-${ mount.name }` }
+            label={ mount.name }
+            // A colleague's mount without a writable grant binds read-only: the chip says so
+            count={ colleague && mount.readonly ? `read-only` : undefined }
+            on={ Boolean( options.mounts?.includes( mount.name ) ) }
+            toggle={ () => {
+                // Names no longer on offer drop out: the host would refuse a picked unknown mount
+                set( { mounts: toggle_mount( mount.name, options.mounts ).filter( name => mounts.some( offered => offered.name === name ) ), mounts_dirty: true } )
+                set_hint( mount )
+            } }
+        /> ) }
+    </Chips>
+
     return <Wrap>
 
         { /* Common: one tap each; Devices opens its kinds */ }
-        <Chips aria-label="Switches" role="group">
-            { show_mode && mode_label && <Chip icon={ Shield } label={ mode_label } on title="Mode · change under Advanced" toggle={ () => set_expanded( true ) } /> }
-            { chip( `yolo`, Zap ) }
-            { /* A colleague always works in a copy (the host forces it): nothing to pick */ }
-            { !restart && !no_clone && !colleague && chip( `clone`, Copy ) }
-            { chip( `loop`, Repeat ) }
-            { !colleague && chip( `docker`, Box ) }
-            { rich && kinds.length > 0 && <DevicesMenu change={ change } disabled={ disabled.devices } hint={ () => set_hint( `devices` ) } kinds={ kinds } options={ options } /> }
-            { /* Named host mounts: one chip each, defined on the host with babysit mounts add */ }
-            { rich && mounts.map( mount => <Chip
-                disabled={ disabled.mounts }
-                hint={ () => set_hint( mount ) }
-                icon={ HardDrive }
-                key={ `mount-${ mount.name }` }
-                label={ mount.name }
-                // A colleague's mount without a writable grant binds read-only: the chip says so
-                count={ colleague && mount.readonly ? `read-only` : undefined }
-                on={ Boolean( options.mounts?.includes( mount.name ) ) }
-                toggle={ () => {
-                    // Names no longer on offer drop out: the host would refuse a picked unknown mount
-                    set( { mounts: toggle_mount( mount.name, options.mounts ).filter( name => mounts.some( offered => offered.name === name ) ), mounts_dirty: true } )
-                    set_hint( mount )
-                } }
-            /> ) }
-        </Chips>
+        { swipe ? <Swipe>{ switches }</Swipe> : switches }
         <div aria-live="polite">{ hint && ( typeof hint === `object`
             ? <Hint><b>{ hint.name }</b> · { disabled.mounts || mount_hint( hint ) }</Hint>
             : <Hint><b>{ LABELS[ hint ] }</b> · { disabled[ hint ] || HINTS[ hint ] }</Hint> ) }</div>

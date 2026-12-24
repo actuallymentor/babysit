@@ -1,20 +1,22 @@
 # Changelog
 
-## 2.71.1 — 2026-12-24
+## 2.72.0 — 2026-12-25
 
-Launch later says what it waits for. Web 0.96.1.
+Calmer phones: threads open with a one-line header, and New thread keeps to one line per thing. Launch later says what it waits for. Web 0.97.0.
 
 ### Changed
 - Web: ▾ beside **Launch** reads "When all threads are closed" instead of "When no threads are running", and a launch queued on every repo reads "When all closed in every repo" instead of "When all repos are quiet". Idle threads always counted as open; what it waits for is unchanged
-## 2.72.0 — 2026-12-24
-
-Phone threads open with a one-line header. Web 0.97.0.
-
-### Changed
 - Web, phones: a thread's header is one line (back, name, state, ⋯) from the start, also at the top of the thread. Tap the name for the full header; tap the name again, the conversation or the message box to close it. A chevron beside the name shows it opens. Your note to self is in the full header
+- Web, phones: the agent sits beside the repo in New thread, so the message box keeps one line: ⚡ saved prompts and the microphone. Recording takes that line over and a finished clip takes the microphone's place; the box no longer grows
+- Web, phones: several agents show as `Claude +1`. Tap for each one's model and effort, to add one or to drop one
+- Web, phones: ⚡ opens the list of saved prompts (it had the last used one beside it)
+- Web, phones: YOLO, Clone, Loop, Docker, Devices and mounts stay on one line that swipes sideways
 
 ### Fixed
 - Web, phones: the full header's icons sit in one evenly spaced group; Rename floated alone in the middle. Back and ⋯ stay in place when the header opens, and a wrapped status no longer starts its line with a loose dot
+- Web, phones: a tap on a switch could miss, because its hint line moved it away mid-tap
+- Web, phones: tapping elsewhere in New thread with the repo list open could close the whole sheet
+- Web: turning a phone, or resizing past the phone layout, no longer resets an open sheet and what you typed in it
 
 ## 2.71.0 — 2026-12-24
 

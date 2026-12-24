@@ -148,18 +148,25 @@ export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, fu
     }, [] )
 
     // Backdrop clicks land on the dialog element itself, outside its box
-    const dismiss = event => {
-        if( event.target !== ref.current ) return
+    const on_backdrop = event => {
+        if( event.target !== ref.current ) return false
         const { left, right, top, bottom } = ref.current.getBoundingClientRect()
-        if( event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom ) close()
+        return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom
     }
+    // Only a click that also started there closes: a sheet that shrinks mid-tap never
+    // turns a tap on one of its buttons into a dismissal
+    const pressed_ref = useRef( false )
+    const press = event => {
+        pressed_ref.current = on_backdrop( event )
+    }
+    const dismiss = event => pressed_ref.current && on_backdrop( event ) && close()
 
     const cancel = event => {
         event.preventDefault()
         close_ref.current()
     }
 
-    return <Dialog $full={ full } $max_height={ max_height } $width={ width } aria-label={ title } onCancel={ cancel } onClick={ dismiss } ref={ ref }>
+    return <Dialog $full={ full } $max_height={ max_height } $width={ width } aria-label={ title } onCancel={ cancel } onClick={ dismiss } onPointerDown={ press } ref={ ref }>
         <header>
             <h2 title={ title }>{ title }</h2>
             <div>
