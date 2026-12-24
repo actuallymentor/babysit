@@ -449,6 +449,17 @@ export const normalize_launch_queue = raw => list( raw?.entries )
         error: text( entry.error ),
     } ) )
 
+/** voice.json: whether the host can transcribe, and the voice messages that have not gone out yet. */
+export const normalize_voice = raw => raw && {
+    supported: raw.supported === true,
+    ready: raw.ready === true,
+    installing: raw.installing === true,
+    done_bytes: Number( raw.done_bytes ) || 0,
+    bytes: Number( raw.bytes ) || 0,
+    error: text( raw.error ),
+    clips: list( raw.clips ).map( clip => ( { ...clip, thread_ids: list( clip.thread_ids ), created_at: time( clip.created_at ), text: text( clip.text ), error: text( clip.error ) } ) ),
+}
+
 const finite_number = value => typeof value === `number` && Number.isFinite( value ) ? value : null
 const non_negative = value => typeof value === `number` && Number.isFinite( value ) && value >= 0 ? value : null
 const percent_value = value => {
@@ -551,6 +562,7 @@ export const HOST_FILES = {
     system: [ `/api/system`, normalize_system ],
     files: [ `/api/files`, normalize_stored_files ],
     launch_queue: [ `/api/launch-queue`, normalize_launch_queue ],
+    voice: [ `/api/voice`, normalize_voice ],
 }
 
 // Which load of host files each document on screen came from

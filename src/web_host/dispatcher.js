@@ -15,7 +15,7 @@ import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from 
 import { thread_id_of } from '../threads/identity.js'
 import { read_thread_meta, thread_dir, update_thread_meta } from '../threads/journal.js'
 import { apply_queue_op, edit_queue, mutate_queue, read_queue } from '../threads/queue.js'
-import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, VOICE_DIR, WEB_HOST_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { LAUNCH_SWITCHES, PROTOCOL, RESTART_SWITCHES, queued_requests, validate_host_request } from '../web_bridge/protocol.js'
@@ -40,6 +40,8 @@ import { count_running_launches, disable_effects } from '../users/sessions.js'
 import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, users_path } from '../users/store.js'
 import { SETTINGS, apply_settings, settings_path, write_setting } from '../settings/store.js'
 import { log } from '../utils/log.js'
+import { create_voice } from '../voice/service.js'
+import { without_mark } from '../voice/store.js'
 import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
 
 /**
@@ -95,6 +97,9 @@ const pick = ( request, keys ) => Object.fromEntries( keys.filter( key => reques
 
 const FENCED = [ `fork`, `close`, `restart`, `account`, `freeze`, `archive` ]
 const LIFECYCLE = [ `launch`, `fork`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
+
+// How long a voice message waits for a launch that a restart left behind
+const ADOPT_MS = 10 * 60_000
 
 const INTERRUPTED_MESSAGE = `Interrupted by a dispatcher restart; check the result before retrying`
 const NOT_STARTED_MESSAGE = `Interrupted by a dispatcher restart before it started; try again`
@@ -171,6 +176,10 @@ export const create_dispatcher = ( {
     // Queued launches. `thread_facts` must throw, or say `problem`, rather than leave a thread out
     thread_facts = async () => ( { records: sessions(), live: await live_tmux(), problem: null } ),
     publish_launch_queue = () => {},
+    // Voice messages: the store, the speech engine (null = this host's own) and what the web shows
+    voice_root = VOICE_DIR,
+    voice_engine = undefined,
+    publish_voice = () => {},
     slug_of = github_slug,
     list_pulls = open_pulls,
     confirm_closed = closed_pulls,
@@ -236,9 +245,14 @@ export const create_dispatcher = ( {
     const queue_first = ( thread_id, text, id = `wake-${ randomUUID() }` ) => mutate_queue( thread_id, queue => {
         if( ( queue.items || [] ).some( item => item.id === id ) ) return queue
         apply_queue_op( queue, { op: `add`, item: { id, text, trigger: `idle` } }, { source: `web`, now } )
-        queue.items.unshift( queue.items.pop() )
+        // First, but after an earlier message that is waking the same thread
+        const added = queue.items.pop()
+        const ahead = queue.items.findLastIndex( item => item.id.startsWith( `wake-` ) && item.state === `pending` ) + 1
+        queue.items.splice( ahead, 0, added )
         return queue
     }, { root: threads_root } )
+
+    const is_archived = thread_id => read_archived( thread_id, { root: threads_root } ) || thread_launches( thread_id, sessions() ).some( launch => launch.archived_at )
 
     /**
      * Wake a thread now: un-archive, un-pause, optional first message, resume.
@@ -249,8 +263,7 @@ export const create_dispatcher = ( {
      */
     const wake_now = async ( thread_id, text, request_id ) => {
         // A late or repeated wake must not un-pause a live thread's queue the person paused
-        const marked = read_archived( thread_id, { root: threads_root } ) || thread_launches( thread_id, sessions() ).some( launch => launch.archived_at )
-        if( !marked ) refuse( `That thread is not archived` )
+        if( !is_archived( thread_id ) ) refuse( `That thread is not archived` )
         const latest = latest_launch( thread_id )
         const running_now = latest.tmux_session && ( await live_tmux() ).has( latest.tmux_session )
         if( !running_now ) authorized( session_original_workspace( latest ) )
@@ -422,6 +435,7 @@ export const create_dispatcher = ( {
         }
         if( request.kind === `public_link` ) return link_target( request.public_id )
         if( request.kind === `queued_launch` ) return queued_entry( request.id )
+        if( request.kind === `voice_clip` ) return voice.clip( request.id )
         return null
     }
 
@@ -913,6 +927,7 @@ export const create_dispatcher = ( {
             const babysit_id = claimed_id || generate_id()
             // Its item id follows the launch: a queued launch picked up again queues the words once
             if( request.message ) queue_first( babysit_id, request.message, `launch-${ babysit_id }` )
+            voice.link( request.message, babysit_id, request.user )
 
             // An unnamed thread is titled from exactly this text, never from the transcript
             // (which can surface Babysit's own launch prompt as the "first" user turn).
@@ -920,7 +935,7 @@ export const create_dispatcher = ( {
             // prompt even when named (the group's "Add an agent" reuses it; the titler
             // never titles a named thread)
             const meta = {
-                ...request.message && ( !request.name || request.group ) ? { first_message: request.message } : {},
+                ...request.message && ( !request.name || request.group ) ? { first_message: without_mark( request.message ) } : {},
                 ...request.group ? { group: request.group } : {},
                 // Who owns the thread until its first launch record says so
                 ...user ? { owner: user.id } : {},
@@ -1226,6 +1241,25 @@ export const create_dispatcher = ( {
             } ) }
         }
 
+        // ── Voice messages ──────────────────────────────────────────
+
+        case `voice`: {
+            // Refused now, not after minutes of transcribing (each is checked again when it runs)
+            for( const send of request.sends ) authorize( { ...send, user: request.user } )
+            const threads = request.sends.map( send => send.kind === `ask` ? find_ask( send.ask_id ).ask.thread_id : send.thread_id )
+            await voice.take( request, [ ...new Set( threads.filter( Boolean ) ) ] )
+            return { message: `Transcribing…`, ref: { clip_id: request.clip.id } }
+        }
+
+        case `voice_clip`:
+            if( request.op === `retry` ) voice.retry( request.id )
+            else voice.remove( request.id )
+            return { message: request.op === `retry` ? `Trying again…` : `Recording deleted` }
+
+        case `voice_setup`:
+            voice.setup()
+            return { message: `Downloading the speech model…` }
+
         default:
             return refuse( `Unsupported request kind` )
 
@@ -1328,6 +1362,38 @@ export const create_dispatcher = ( {
             finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )
         }
     }
+
+    // A voice message's own requests, once its transcript is in. The receipt makes each run
+    // once, also when the dispatcher restarts halfway
+    const voice = create_voice( {
+        root: voice_root, bridge_dir, threads_root, now,
+        ...voice_engine && { engine: voice_engine },
+        submit: async asked => {
+            const { request_id, thread_id, text, user } = asked
+            // Two in a row to an archived thread: the first one woke it, the second is just a message
+            const awake = asked.kind === `wake` && known_thread( thread_id ) && !is_archived( thread_id )
+            const request = awake ? { protocol: asked.protocol, request_id, kind: `queue`, ...user && { user }, thread_id, op: `add`, item: { id: `wake-${ request_id }`, text, trigger: `idle` } } : asked
+            const { fresh } = begin_receipt( request_id, request, receipt_options )
+            if( fresh ) await run_request( request_id, request )
+            results_dirty = true
+            const receipt = () => read_receipt( request_id, { root: host_root } )
+            // Everything else is in the thread's queue by now, also when a restart lost the answer: safe there
+            if( request.kind !== `launch` ) {
+                const queued = existsSync( op_paths( request_id ).log_path )
+                    || read_launch_queue( queue_store ).some( entry => entry.asked_by === request_id )
+                    || thread_id && ( read_queue( thread_id, { root: threads_root } ).items || [] ).some( ( { id } ) => [ `wake-${ request_id }`, request.item?.id ].includes( id ) )
+                return { settled: receipt().state === `claimed` && !fresh ? { state: queued ? `done` : `failed`, message: INTERRUPTED_MESSAGE } : receipt() }
+            }
+            // Started before a dispatcher restart: that child goes on, and adopt_results hears it finish
+            const outcome = async () => {
+                await running.get( request_id )
+                const started = fresh || existsSync( op_paths( request_id ).log_path )
+                while( started && receipt().state === `claimed` && Date.now() - Date.parse( receipt().claimed_at ) < ADOPT_MS ) await new Promise( done => setTimeout( done, 1_000 ) )
+                return receipt().state === `claimed` ? { state: `failed`, message: started ? INTERRUPTED_MESSAGE : NOT_STARTED_MESSAGE } : receipt()
+            }
+            return { settled: outcome() }
+        },
+    } )
 
     const process_claim = async ( { request_id, path } ) => {
 
@@ -1445,6 +1511,7 @@ export const create_dispatcher = ( {
         handle,
         // Questions to GitHub still out (tests await them)
         jobs,
+        voice,
 
         /**
          * One pass: adopt orphaned results, claim a bounded batch, publish results.
@@ -1484,6 +1551,12 @@ export const create_dispatcher = ( {
             } catch ( error ) {
                 log.info( `Queued launches skipped: ${ error.message }` )
             }
+            try {
+                voice.tick()
+                publish_voice( voice.document() )
+            } catch ( error ) {
+                log.info( `Voice messages skipped: ${ error.message }` )
+            }
 
             // Rebuild results only when receipts/children changed (or on periodic refresh),
             // avoiding 50+ receipt stat/read/parse calls every idle 1s tick.
@@ -1499,6 +1572,9 @@ export const create_dispatcher = ( {
 
         /** Prune op logs older than the receipts they explain. */
         prune() {
+            // A queued launch names its recording in its first message
+            const queued = JSON.stringify( read_launch_queue( queue_store ) )
+            voice.sweep( id => queued.includes( id ) )
             if( !existsSync( ops_dir ) ) return
             for( const name of readdirSync( ops_dir ) ) {
                 const path = join( ops_dir, name )

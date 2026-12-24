@@ -87,7 +87,8 @@ export const disable_effects = async ( id, {
 
     for( const thread_id of threads ) {
         if( !existsSync( thread_dir( thread_id, threads_root ) ) ) continue
-        mutate_queue( thread_id, queue => ( { ...queue, paused: true } ), { root: threads_root } )
+        // A voice message sent with Send passes a pause: here it must wait like the rest
+        mutate_queue( thread_id, queue => ( { ...queue, paused: true, items: ( queue.items || [] ).map( ( { busy, ...item } ) => busy && busy !== `now` ? { ...item, busy } : item ) } ), { root: threads_root } )
         if( read_archived( thread_id, { root: threads_root } ) ) schedule_wake( thread_id, null, { root: threads_root } )
     }
 

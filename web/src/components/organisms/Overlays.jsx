@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CircleAlert, CircleCheck, CircleDashed, CornerDownLeft, Delete, Keyboard, Plus, StickyNote, TextCursorInput, TriangleAlert, X } from 'lucide-react'
 import styled from 'styled-components'
+import { use_voice_failures } from '../molecules/VoiceMessage.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
@@ -609,6 +610,7 @@ export function Overlays() {
     const protect_id = use_store( state => state.ui.protect )
     const confirm = use_store( state => state.ui.confirm )
     use_artifact_links()
+    use_voice_failures()
 
     const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id || protect_id )
 

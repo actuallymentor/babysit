@@ -591,3 +591,7 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Slice test from a babysit container:** `BABYSIT_E2E_SLICE_IMAGE=<own tag> npm run test:slice` works here when `babysit:e2e-fake` exists (~2 min); remove the tag after.
 - **Web bridge claims (2.70.0):** an `inflight` claim means "not typed or refused yet"; close when safe reads it. Every path that ends a request, also one held behind a file copy (`staged_sends`, `held_sends`, freeze, failed copy), must add its `claimed_path` to `handled_claims`.
 - **Overlapping host file loads:** go through `load_host_files`, which drops an older round's answer once a newer one landed. A direct fetch of a host document brings the stale-page race back.
+- **Speech container has no capabilities:** root in it can't read a 0600 file of another uid, so `docker cp` of a recording gives "Permission denied". Files go in over stdin.
+- **Codex app-server lists hidden threads:** the title maker is a loaded, root, `vscode`-source thread and the newest one; skip `ephemeral`. `thread/turns/list` and `thread/resume` fail before the first message; `thread/read` already names the model.
+- **Voice e2e:** `Page.crash` over CDP never answers; don't await it. Chrome's fake microphone needs `--use-fake-ui-for-media-stream`; `--use-file-for-fake-audio-capture=<16 kHz wav>%noloop` speaks real words.
+- Browser tests: `waitForSelector` in a background tab never resolves reliably (no frames drawn); poll with `evaluate`. Reproduce CI slowness with `taskset -c 2,3 node web/test/<name>.e2e.js`.

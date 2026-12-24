@@ -246,7 +246,7 @@ const file_type = ( path, force_download ) => {
  * One `Range` header against a size: null = serve whole, `unsatisfiable`, or {start,end}.
  * Multiple ranges are ignored (whole file), which RFC 9110 allows.
  */
-const parse_range = ( header, size ) => {
+export const parse_range = ( header, size ) => {
     const match = typeof header === `string` && header.match( /^bytes=(\d*)-(\d*)$/ )
     if( !match || match[ 1 ] === `` && match[ 2 ] === `` ) return null
 
