@@ -14,12 +14,13 @@ import { merge_ref_of } from './users.js'
 // ── Confirm dialog ──────────────────────────────────────────────────
 
 /**
- * Ask before acting. Resolves true on confirm, false on cancel.
+ * Ask before acting. Resolves true on confirm, false on cancel, `other` on the second choice.
  * @param {Object} options
  * @param {string} options.title - Question
  * @param {string} [options.body] - Consequence, in one sentence
  * @param {string} options.action - Confirm button label
  * @param {boolean} [options.danger=false] - Destructive styling
+ * @param {string} [options.other] - Label of a second, quieter choice
  */
 export const confirm = options => new Promise( resolve => set_ui( { confirm: { ...options, resolve } } ) )
 
@@ -101,8 +102,22 @@ export const toggle_freeze = session => {
     return monitor_action( session, frozen ? `unfreeze` : `freeze`, frozen ? `Unfreeze` : `Freeze` )
 }
 
+// Both sides must know the mark: the monitor shows it, the dispatcher acts on it
+const can_wait_until_safe = session => can( session, `close_when_safe` ) && Boolean( select_model( get_state() ).fleet?.host_kinds?.includes( `close_when_safe` ) )
+
+// Mark (or unmark) a session to close itself once the safe-to-close check says so
+const set_close_when_safe = ( session, on ) => {
+    override_session( session.session_id, { close_when_safe: on } )
+    return host( `close_when_safe`, { babysit_id: session.babysit_id, on }, on ? `Close ${ session.name } when safe` : `Keep ${ session.name } open` ).catch( error => {
+        // Refused or never sent: the badge must not claim otherwise
+        override_session( session.session_id, { close_when_safe: !on } )
+        report( error )
+    } )
+}
+
 /**
- * Close ALWAYS confirms, from any entry point.
+ * Close ALWAYS confirms, from any entry point: now, or once the safe-to-close
+ * check says nothing would be lost. Sessions already waiting offer Keep open.
  * @param {Object|Object[]} sessions - Live session(s)
  * @param {Object} [options]
  * @param {boolean} [options.verdict=false] - Lead with the safe-to-close verdict (thread header and its ⋯ menu)
@@ -114,8 +129,18 @@ export const close = async ( sessions, { verdict = false } = {} ) => {
     if( !has_dispatcher() ) return toast( `Closing needs the host dispatcher: run babysit web init`, { error: true } )
     // Asked for (the thread header and its ⋯ menu), one thread, a monitor that checks: its live verdict leads
     const close_check = verdict && list.length === 1 && can( list[ 0 ], `close_check` ) ? list[ 0 ].session_id : null
-    const ok = await confirm( { title: `Close ${ names }?`, body: `The agent stops and its container is removed. History stays and the thread can be resumed.`, action: `Close`, danger: true, close_check } )
-    if( !ok ) return false
+    const can_wait = list.every( can_wait_until_safe )
+    const waiting = can_wait && list.every( session => session.close_when_safe )
+    const body = [
+        `The agent stops and its container is removed. History stays and the thread can be resumed.`,
+        waiting ? `Set to close by itself once nothing would be lost.` : can_wait && `“When safe” waits until the agent is done and nothing would be lost.`,
+    ].filter( Boolean ).join( ` ` )
+    const answer = await confirm( { title: `Close ${ names }?`, body, action: can_wait ? `Close now` : `Close`, danger: true, close_check, ...can_wait && { other: waiting ? `Keep open` : `When safe` } } )
+    if( !answer ) return false
+    if( answer === `other` ) {
+        list.filter( session => session.close_when_safe === waiting ).forEach( session => set_close_when_safe( session, !waiting ) )
+        return true
+    }
     list.forEach( session => host( `close`, launch_ref( session ), `Close ${ session.name }` ).catch( report ) )
     return true
 }

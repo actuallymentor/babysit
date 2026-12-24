@@ -148,6 +148,7 @@ function CloseVerdict( { session_id } ) {
  * Yes/no sheet. `confirm.close_check` (a session id) leads with its live safe-to-close verdict. `confirm.code` shows a preformatted block (what gets sent).
  * With `confirm.note` (a string, maybe empty) it also offers a
  * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
+ * `confirm.other` adds a second choice between Cancel and the action, resolving `other`.
  * `confirm.prompts` (`[{ label, text }]`) shows what will be sent, verbatim.
  */
 function Confirm( { confirm } ) {
@@ -180,6 +181,7 @@ function Confirm( { confirm } ) {
         </NoteField> }
         <Actions>
             <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
+            { confirm.other && <Button $quiet data-confirm-other onClick={ () => finish( `other` ) } type="button">{ confirm.other }</Button> }
             <Primary data-autofocus data-confirm disabled={ too_long } onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
         </Actions>
     </Sheet>

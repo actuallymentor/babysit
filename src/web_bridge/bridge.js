@@ -225,7 +225,8 @@ const read_claimed_request = ( path, now_ms ) => {
 // item's idle_s and the `run_loop` op (Run now) (2.35.0). `loop_move` = the
 // `move_loop` op: the loop's next run at a chosen time (repeat item next_at) (2.52.0).
 // `close_check` = state publishes the safe-to-close verdict (null while busy) (2.60.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
+// `close_when_safe` = state publishes the mark of a close that waits for that verdict (2.69.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
@@ -494,7 +495,7 @@ export const create_web_bridge = ( {
     let container = null
     let container_read_at = -Infinity
     let usage_checked_at = -Infinity
-    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session?.claude_account || null, ready_to_merge: session?.ready_to_merge === true }
+    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session?.claude_account || null, ready_to_merge: session?.ready_to_merge === true, close_when_safe: Boolean( session?.close_when_safe ) }
     let listing_read_at = -Infinity
     let swept_at = -Infinity
     // Text with attachments waits for its docker cp; later requests wait behind it
@@ -546,6 +547,8 @@ export const create_web_bridge = ( {
                 account: stored.claude_account || null,
                 // A colleague's clone flagged for the admin to merge (the `ready` host kind)
                 ready_to_merge: stored.ready_to_merge === true,
+                // The dispatcher closes it once close_check reads safe
+                close_when_safe: Boolean( stored.close_when_safe ),
             }
         } catch ( error ) {
             log.debug( `Web bridge listing failed for ${ session_id }: ${ error.message }` )
@@ -623,6 +626,7 @@ export const create_web_bridge = ( {
         // Who owns this launch (missing on the record = admin); the web filters on it
         owner: owner_of( session ),
         ready_to_merge: listing.ready_to_merge,
+        close_when_safe: listing.close_when_safe,
         ...launch_facts,
         // What the screen says beats the launch flag; a `babysit model` / `babysit effort` switch beats both
         ...screen_model && { model: screen_model },
@@ -1015,6 +1019,9 @@ export const create_web_bridge = ( {
                     // Its Enter would answer the dialog (trust defaults to "No, exit").
                     // Keys pass on purpose: they are how a person answers it from the web.
                     if( submit_blocked && request.kind !== `keys` ) throw new RejectedRequest( `The agent is showing a startup dialog or taking its launch prompt; answer it with keys, then send again` )
+
+                    // Input is about to land: the state written after it must not still say "safe to close"
+                    thread?.on_user_input?.()
 
                     if( request.kind === `keys` ) {
                         let { keys } = request

@@ -314,6 +314,7 @@ const state_summary = state => ( {
     updated_at: state.updated_at,
     owner: state.owner,
     ready_to_merge: state.ready_to_merge,
+    close_when_safe: state.close_when_safe,
 } )
 
 const normalize_state = parsed => {
@@ -396,6 +397,7 @@ const normalize_state = parsed => {
         owner: typeof parsed.owner === `string` && OWNER.test( parsed.owner ) ? parsed.owner : `admin`,
         // A colleague's clone flagged ready for the admin to merge
         ready_to_merge: parsed.ready_to_merge === true,
+        close_when_safe: parsed.close_when_safe === true,
     }
 }
 

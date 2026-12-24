@@ -1,4 +1,4 @@
-import { GitMerge, UserRound } from 'lucide-react'
+import { GitMerge, Power, UserRound } from 'lucide-react'
 import { Badge } from './Badge.jsx'
 
 /**
@@ -15,4 +15,9 @@ export function OwnerPill( { name, ...props } ) {
 /** A colleague's clone flagged ready to merge. */
 export function ReadyBadge( props ) {
     return <Badge $color="var(--success)" data-merge-ready="" { ...props }><GitMerge aria-hidden="true" strokeWidth={ 1.5 } />Ready to merge</Badge>
+}
+
+/** A thread that closes itself once nothing would be lost. */
+export function ClosingBadge( props ) {
+    return <Badge data-close-when-safe="" title="Closes by itself once nothing would be lost; Close offers Keep open" { ...props }><Power aria-hidden="true" strokeWidth={ 1.5 } />Closes when safe</Badge>
 }

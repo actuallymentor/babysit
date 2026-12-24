@@ -21,7 +21,8 @@ import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
 import { build_catalog, resolve_preset_path } from './catalog.js'
-import { assert_live_launch, load_exact, read_live_epoch } from './fence.js'
+import { safe_epoch } from './close_when_safe.js'
+import { REPLACED_MESSAGE, assert_live_launch, load_exact, read_live_epoch } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
@@ -48,7 +49,8 @@ import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js
  * host-only result file, so a dispatcher restart finishes the receipt from
  * that file instead of losing it. Archive = close + keep (an `archive` op);
  * a wake un-archives in-process, then resumes through the `resume` op.
- * Scheduled wakes (`archived.wake_at`) run from the tick, once each.
+ * Scheduled wakes (`archived.wake_at`) run from the tick, once each; so do
+ * closes waiting for a green safe-to-close check (`close_when_safe`).
  *
  * Multi-user: every request names its `user` (missing = admin). Before a
  * kind acts, the grant rules (src/users/grants.js) check it against the
@@ -63,6 +65,9 @@ const CATALOG_TTL_MS = 60_000
 const OP_FILE_TTL_MS = 7 * 24 * 60 * 60_000
 // Scheduled wakes need minute precision, not a meta scan every second
 const WAKE_SCAN_MS = 30_000
+// Launches waiting to close: how often to look, and how long one that still had a doubt rests
+const SAFE_CLOSE_SCAN_MS = 5_000
+const SAFE_CLOSE_RETRY_MS = 5 * 60_000
 
 // Defined keys of a request, in list order
 const pick = ( request, keys ) => Object.fromEntries( keys.filter( key => request[ key ] !== undefined ).map( key => [ key, request[ key ] ] ) )
@@ -147,6 +152,9 @@ export const create_dispatcher = ( {
     const ops_dir = join( host_root, `ops` )
     const running = new Map()
     let wakes_scanned_at = -Infinity
+    let safe_closes_scanned_at = -Infinity
+    // Launch → when its close when safe was last tried
+    const safe_closes_tried = new Map()
     const receipt_options = { root: host_root, now }
     const fence = { load, bridge_dir }
     let claimer = null
@@ -579,6 +587,15 @@ export const create_dispatcher = ( {
         case `close`:
             return { op: { kind: `close`, ...target }, message: `Closing…`, ref: target }
 
+        case `close_when_safe`: {
+            // Record only, so it works however busy the host is; the tick does the closing
+            const { babysit_id, on } = request
+            const marked = load_exact( babysit_id, load ) && update( babysit_id, record => record.superseded_by || record.expected_open === false ? null : { close_when_safe: on } )
+            if( !marked ) refuse( REPLACED_MESSAGE )
+            safe_closes_tried.delete( babysit_id )
+            return { message: on ? `Closes when safe` : `Stays open`, ref: { babysit_id } }
+        }
+
         case `restart`:
         case `account`: {
             const session = load_exact( request.babysit_id, load )
@@ -898,6 +915,33 @@ export const create_dispatcher = ( {
     }
 
     /**
+     * Marked launches whose check just went green. The child re-checks
+     * everything and may well leave one open, so there is no receipt: the web
+     * would list a result nobody asked for every few minutes.
+     */
+    const run_safe_closes = () => {
+        if( now() - safe_closes_scanned_at < SAFE_CLOSE_SCAN_MS ) return
+        safe_closes_scanned_at = now()
+        const waiting = sessions().filter( session => session.close_when_safe && !session.superseded_by && session.expected_open !== false )
+        for( const { babysit_id, ...session } of waiting ) {
+            if( running.size >= MAX_CHILDREN ) return
+            if( now() - ( safe_closes_tried.get( babysit_id ) ?? -Infinity ) < SAFE_CLOSE_RETRY_MS ) continue
+            const epoch = safe_epoch( babysit_id, { bridge_dir, now } )
+            if( !epoch ) continue
+            safe_closes_tried.set( babysit_id, now() )
+            // As its owner: a disabled colleague's thread stays as it is, like their requests
+            const user = owner_of( session )
+            try {
+                authorize( { kind: `close_when_safe`, babysit_id, user } )
+            } catch ( error ) {
+                log.debug( `Close when safe refused for ${ babysit_id }: ${ error.message }` )
+                continue
+            }
+            start_child( randomUUID(), { kind: `close_when_safe`, babysit_id, epoch }, user )
+        }
+    }
+
+    /**
      * Startup: settle claims a previous dispatcher died holding. A receipt
      * means the operation began, so its outcome stands and nothing re-runs:
      * a quick kind still `claimed` died mid-run (uncertain), a lifecycle kind
@@ -960,6 +1004,11 @@ export const create_dispatcher = ( {
                 await run_due_wakes()
             } catch ( error ) {
                 log.info( `Scheduled wakes skipped: ${ error.message }` )
+            }
+            try {
+                run_safe_closes()
+            } catch ( error ) {
+                log.info( `Closes when safe skipped: ${ error.message }` )
             }
 
             // Rebuild results only when receipts/children changed (or on periodic refresh),

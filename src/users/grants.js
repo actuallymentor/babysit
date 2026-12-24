@@ -19,6 +19,7 @@ export const KIND_POLICY = Object.freeze( {
     launch: `self`,
     fork: `owner`,
     close: `owner`,
+    close_when_safe: `owner`,
     resume: `owner`,
     recover: `owner`,
     dismiss: `owner`,

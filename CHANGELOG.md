@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.69.0 — 2026-12-24
+
+Close a thread when it is safe to. Web 0.94.0.
+
+### Added
+- Web: Close offers **Cancel · When safe · Close now**, for one thread, a selection or a whole group. "When safe" lets the agent finish: the thread closes itself once the safe-to-close check is green. Until then it wears a "Closes when safe" badge, and Close offers **Keep open**. Follow-up messages keep the mark; a restart or resume drops it. Loops and sandboxes never read as safe, so they stay open. Sessions started before 2.69 need a restart to offer it
+- Dispatcher: `close_when_safe` host request. Right before closing it re-reads git, the queue, open asks and messages still on their way; any doubt leaves the thread open and it looks again five minutes later. The thread's history says when it closed itself, or why that failed
+
+### Fixed
+- Web: a message, key press or image sent from the web clears the safe-to-close verdict before it is typed, not a moment after
+
 ## 2.68.0 — 2026-12-24
 
 Phones open on the full board; swiping is gone. Web 0.93.0.

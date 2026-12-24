@@ -637,7 +637,7 @@ describe( `per-session web bridge`, () => {
             `modifiers`, `name`, `protocol`, `raw_screen`, `results`, `revision`, `session_id`, `updated_at`,
             `last_opened`, `unread`, `parked`, `status`, `title`, `capabilities`, `thread_id`, `babysit_id`,
             `repo_key`, `model`, `effort`, `account`, `started_at`, `forked_from`, `preview`, `last_activity_at`, `launch`,
-            `owner`, `ready_to_merge`,
+            `owner`, `ready_to_merge`, `close_when_safe`,
         ].sort() )
         // Multi-user: a record without an owner is the admin's
         expect( state ).toMatchObject( { owner: `admin`, ready_to_merge: false } )
