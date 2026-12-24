@@ -73,10 +73,13 @@ export const arrival_doubt = ( session, { epoch, bridge_dir, threads_root, asks_
     if( queued ) return `A message is queued`
 
     const { asks = [] } = read_asks( repo_key_for( session_original_workspace( session ) ), { root: asks_root, strict: true } )
-    const own = asks.filter( ask => ask.thread_id === thread_id )
-    if( own.some( ask => ask.status === `open` ) ) return `Waiting on your answer`
-    if( own.some( ask => ask.delivery?.state === `pending` ) ) return `Your answer is on its way`
+    if( asks.some( ask => ask.thread_id === thread_id && ask.status === `open` ) ) return `Waiting on your answer`
 
-    return safe_epoch( babysit_id, { bridge_dir, now } ) ? null : `No longer reads as safe to close`
+    // Not claimed yet, or claimed by this thread and not in its queue file yet
+    const answered = asks.some( ( { delivery, ...ask } ) => delivery?.state === `pending` && ask.thread_id === thread_id
+        || delivery?.state === `queued` && delivery.thread_id === thread_id )
+    if( answered ) return `Your answer is on its way`
+
+    return safe_epoch( babysit_id, { bridge_dir, now } ) === epoch ? null : `No longer reads as safe to close`
 
 }

@@ -285,23 +285,38 @@ export const run_web_op = async ( op, {
         if( doubt ) return wait( doubt )
 
         return fenced( async session => {
-            const arrived = arrival_doubt( session, { epoch: op.epoch, bridge_dir, threads_root, asks_root, now } )
-            if( arrived ) return wait( arrived )
+            const { babysit_id } = session
 
             // Claim the mark and the close in one write: a "Keep open" lands before it, or is told it's too late
-            const claimed = update( session.babysit_id, record => record.close_when_safe && record.expected_open !== false
-                ? { close_when_safe: false, expected_open: false }
+            const claimed = update( babysit_id, record => record.close_when_safe && record.expected_open !== false
+                ? { close_when_safe: false, expected_open: false, close_reason: `user`, closed_at: new Date( now() ).toISOString() }
                 : null )
             if( !claimed ) return wait( `no longer asked to close` )
+            const reopen = close_when_safe => update( babysit_id, { close_when_safe, expected_open: true, close_reason: null, closed_at: null } )
+
+            // Claimed first, looked second: from here the monitor refuses input, so nothing slips in between
+            let arrived = `could not look for new work`
+            try {
+                arrived = arrival_doubt( session, { epoch: op.epoch, bridge_dir, threads_root, asks_root, now } )
+            } finally {
+                if( arrived ) reopen( true )
+            }
+            if( arrived ) return wait( arrived )
 
             // Nobody watches this receipt-less op: the thread's own history says what happened
             const note = text => append_journal( thread_id_of( session ), [ { kind: `event`, text, meta: { type: `close`, babysit_id: session.babysit_id } } ], { root: threads_root } )
+            let stopped = false
+            const stop_and_tell = async container => {
+                await stop( container )
+                stopped = true
+            }
             try {
                 note( `Safe to close: closing as you asked` )
-                await close( session, {}, { lock: held, stop } )
+                await close( session, {}, { lock: held, stop: stop_and_tell } )
             } catch ( error ) {
-                // Open again, unmarked: closed on paper only, the web could neither close nor restart it
-                update( session.babysit_id, { expected_open: true, close_reason: null, closed_at: null } )
+                // Still running: open again, unmarked, or the web could neither close nor restart it.
+                // Stopped and only the cleanup failed: closed is the truth, recovery must not revive it
+                if( !stopped ) reopen( false )
                 note( `Closing when safe failed: ${ error.message }`.slice( 0, 300 ) )
                 throw error
             }

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-import { add_ask, repo_key_for, respond_ask } from '../src/asks/store.js'
+import { add_ask, claim_deliveries, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { update_session } from '../src/sessions/store.js'
 import { session_probe } from '../src/threads/close_check.js'
 import { read_journal } from '../src/threads/journal.js'
@@ -246,6 +246,11 @@ describe( `close when safe: the last look`, () => {
                 const ask = add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } )
                 respond_ask( repo_key_for( world.source ), ask.id, `This one`, { deliver: `idle`, root: world.asks_root } )
             },
+            'answer claimed, not in the queue file yet': world => {
+                const ask = add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } )
+                respond_ask( repo_key_for( world.source ), ask.id, `This one`, { deliver: `idle`, root: world.asks_root } )
+                claim_deliveries( repo_key_for( world.source ), `t1`, { live_threads: new Set( [ `t1` ] ), root: world.asks_root } )
+            },
             'verdict gone': world => world.publish( { verdict: null } ),
             'frozen': world => world.update( ID, { frozen_at: `2026-12-24T10:00:00Z` } ),
         }
@@ -270,10 +275,28 @@ describe( `close when safe: the last look`, () => {
     it( `never reads an unreadable queue as an empty one`, async () => {
         const world = make_world( { record: marked } )
         mkdirSync( join( world.threads_root, `t1` ), { recursive: true } )
-        writeFileSync( join( world.threads_root, `t1`, `queue.json` ), `{ broken` )
-        await expect( world.op() ).rejects.toThrow()
+        for( const broken of [ `{ broken`, `[]`, `null` ] ) {
+            writeFileSync( join( world.threads_root, `t1`, `queue.json` ), broken )
+            await expect( world.op() ).rejects.toThrow()
+            expect( world.closed ).toEqual( [] )
+            expect( world.load( ID ) ).toMatchObject( { close_when_safe: true, expected_open: true, closed_at: null } )
+        }
+    } )
+
+    it( `a message that lands with the claim still holds it open: claimed first, looked second`, async () => {
+        const world = make_world( { record: marked } )
+        let claim = null
+        const update = ( id, fields ) => {
+            const written = world.update( id, fields )
+            claim ||= world.load( ID )
+            writeFileSync( join( world.paths.inflight, `${ ID }--e1--${ UUID( 9 ) }.json` ), `{}` )
+            return written
+        }
+        expect( ( await world.op( { update } ) ).message ).toBe( `Still open: A message is on its way` )
+        // What the monitor reads to refuse input from here on
+        expect( claim ).toMatchObject( { expected_open: false, close_reason: `user`, closed_at: expect.any( String ) } )
         expect( world.closed ).toEqual( [] )
-        expect( world.load( ID ) ).toMatchObject( { close_when_safe: true } )
+        expect( world.load( ID ) ).toMatchObject( { close_when_safe: true, expected_open: true, close_reason: null, closed_at: null } )
     } )
 
     it( `a request a dead monitor left behind does not hold it open`, async () => {
@@ -307,6 +330,16 @@ describe( `close when safe: the last look`, () => {
         expect( read_journal( `t1`, { root: world.threads_root } ).at( -1 ).text ).toBe( `Closing when safe failed: Docker is away` )
         // Not retried forever, and not closed on paper only
         expect( world.load( ID ) ).toMatchObject( { close_when_safe: false, expected_open: true } )
+    } )
+
+    it( `stays closed when it stopped and only the cleanup failed`, async () => {
+        const world = make_world( { record: marked } )
+        const close = async ( session, options, { stop } ) => {
+            await stop( `box` )
+            throw new Error( `No credential state` )
+        }
+        await expect( world.op( { close, stop_container: async () => {} } ) ).rejects.toThrow( `No credential state` )
+        expect( world.load( ID ) ).toMatchObject( { close_when_safe: false, expected_open: false } )
     } )
 
 } )

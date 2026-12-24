@@ -107,14 +107,8 @@ const can_wait_until_safe = session => can( session, `close_when_safe` ) && Bool
 
 // Mark (or unmark) a session to close itself once the safe-to-close check says so.
 // Never parked in the outbox: an old "When safe" sent later would undo a newer Keep open
-const set_close_when_safe = ( session, on ) => {
-    override_session( session.session_id, { close_when_safe: on } )
-    return host( `close_when_safe`, { babysit_id: session.babysit_id, on }, on ? `Close ${ session.name } when safe` : `Keep ${ session.name } open`, { queue: false } ).catch( error => {
-        // Never reached the host: the badge must not claim otherwise
-        override_session( session.session_id, { close_when_safe: !on } )
-        report( error )
-    } )
-}
+// The badge waits for the host's word (about 2 s): it promises an unattended close
+const set_close_when_safe = ( session, on ) => host( `close_when_safe`, { babysit_id: session.babysit_id, on }, on ? `Close ${ session.name } when safe` : `Keep ${ session.name } open`, { queue: false } ).catch( report )
 
 /**
  * Close ALWAYS confirms, from any entry point: now, or once the safe-to-close

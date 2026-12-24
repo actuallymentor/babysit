@@ -835,15 +835,23 @@ export const create_web_bridge = ( {
             } )
     }
 
+    // A close under way would swallow it: say so instead of "sent"
+    const refuse_while_closing = () => {
+        const { expected_open, closed_at } = load_session_fn( session_id ) || {}
+        if( expected_open === false && now_fn() - Date.parse( closed_at ) < CLOSING_MS ) throw new RejectedRequest( `This thread is closing; resume it to go on` )
+    }
+
     const deliver_staged = async () => {
         const { request_id, text } = staged_sends.shift()
         try {
+            refuse_while_closing()
+            thread?.on_user_input?.()
             await send_text_fn( tmux_target, text, { redact: true } )
             add_result( request_id, `accepted`, `Message sent` )
             if( session.tmux_session ) await mark_read_fn( session.tmux_session )
             return true
-        } catch {
-            add_result( request_id, `failed`, `Could not send message` )
+        } catch ( error ) {
+            add_result( request_id, `failed`, error instanceof RejectedRequest ? error.message : `Could not send message` )
             return false
         } finally {
             try {
@@ -998,6 +1006,7 @@ export const create_web_bridge = ( {
                     // Queue edits touch only the host store: fine while frozen
                     if( request.kind === `queue` ) {
                         let message
+                        if( request.op === `add` ) refuse_while_closing()
                         try {
                             message = await thread.queue( request )
                         } catch ( error ) {
@@ -1022,9 +1031,7 @@ export const create_web_bridge = ( {
                     // Keys pass on purpose: they are how a person answers it from the web.
                     if( submit_blocked && request.kind !== `keys` ) throw new RejectedRequest( `The agent is showing a startup dialog or taking its launch prompt; answer it with keys, then send again` )
 
-                    // A close under way would swallow it: say so instead of "sent"
-                    const { expected_open, closed_at } = load_session_fn( session_id ) || {}
-                    if( expected_open === false && now_fn() - Date.parse( closed_at ) < CLOSING_MS ) throw new RejectedRequest( `This thread is closing; resume it to go on` )
+                    refuse_while_closing()
 
                     // Input is about to land: the state written after it must not still say "safe to close"
                     thread?.on_user_input?.()
@@ -1067,15 +1074,16 @@ export const create_web_bridge = ( {
                         rejected || error instanceof ProtocolError ? error.message : action ? `Could not ${ action } the session` : `Could not send message`
                     )
                 } finally {
-                    // State first: a close when safe sees either the claim or the cleared verdict, never neither
+                    // State first: a close when safe sees either the claim or the cleared verdict, never neither.
+                    // An unpublished state keeps the claim, which keeps the thread open
                     try {
                         write_state()
+                        rmSync( claimed_path, { recursive: true, force: true } )
                     } catch {
                         // Delivery already happened. A state write failure must
                         // not hide `sent: true` and let a rule submit again.
                         log.debug( `Could not publish web bridge request result for ${ session_id }` )
                     }
-                    rmSync( claimed_path, { recursive: true, force: true } )
                 }
 
                 // One submitted message changes the agent state. Leave later
