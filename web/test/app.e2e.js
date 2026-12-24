@@ -223,7 +223,7 @@ try {
         assert.ok( await page.$( `${ live }[data-turn][data-live="true"]` ), `Live state merged into the latest card` )
         // A multi-step plan draws as a rail at the card's bottom: done, the current step with what's happening, pending
         assert.deepEqual( await page.$$eval( `${ live } [aria-label="Plan"] li`, items => items.map( item => item.dataset.status ) ), [ `done`, `active`, `pending` ] )
-        assert.match( await text_of( page, `${ live } [aria-label="Plan"] li[data-status="active"]` ), /Current: Swipe deck\s*Building the Board swipe deck/ )
+        assert.match( await text_of( page, `${ live } [aria-label="Plan"] li[data-status="active"]` ), /Current: Stacked board\s*Stacking the Board's columns/ )
         assert.ok( await page.$eval( live, card => card.lastElementChild.textContent.startsWith( `Working` ) ), `Working line closes the card` )
         assert.doesNotMatch( await text_of( page, live ), /Step 2 of 3/ )
         assert.doesNotMatch( await text_of( page, `[aria-label="Timeline"]` ), /is working…/ )
@@ -255,7 +255,7 @@ try {
         assert.equal( await page.$( `aside[aria-label="Where we're at"]` ), null )
         await open_where( page )
         await page.waitForSelector( `dialog[open][aria-label="Where we're at"] [aria-label="Plan"] li` )
-        assert.match( await text_of( page, `dialog[open][aria-label="Where we're at"]` ), /Building the Board swipe deck[\s\S]*Updated (?:\w{3} \d{1,2},? )?\d{1,2}:\d{2}.* · 4m ago/ )
+        assert.match( await text_of( page, `dialog[open][aria-label="Where we're at"]` ), /Stacking the Board's columns[\s\S]*Updated (?:\w{3} \d{1,2},? )?\d{1,2}:\d{2}.* · 4m ago/ )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
         // Queue is a chip that opens the list
@@ -3407,15 +3407,25 @@ try {
 
         // Long-press = menu sheet, labels before acting
         const run = await ( await phone.$( `[data-thread="th-run"] a` ) ).boundingBox()
+        await phone.evaluate( () => {
+            window.release_clicks = 0
+            window.addEventListener( `click`, () => window.release_clicks++, true )
+        } )
         await phone.touchscreen.touchStart( run.x + 40, run.y + 20 )
-        await wait( 700 )
+        await phone.waitForSelector( `dialog[open] [role="menu"]` )
+        await animations_done( phone )
+        const labels = await ( await phone.$( `dialog[open] [data-item="labels"]` ) ).boundingBox()
         await phone.touchscreen.touchEnd()
-        // The release never presses the menu item that opened under the finger
-        await wait( 200 )
-        await phone.waitForSelector( `dialog[open] [role="menu"]`, { timeout: 2_000 } )
+        // Lifting the finger fires a click over the open menu: it presses nothing
+        await phone.waitForFunction( () => window.release_clicks === 1 )
+        assert.ok( await phone.$( `dialog[open] [role="menu"]` ), `the menu survives the release` )
         const items = await phone.$$eval( `dialog[open] [role="menuitem"]`, elements => elements.map( element => element.dataset.item ) )
         assert.ok( items.indexOf( `labels` ) < items.indexOf( `restart` ) )
+        // A tap right after the release is the user's own
+        await phone.touchscreen.tap( labels.x + labels.width / 2, labels.y + labels.height / 2 )
+        await phone.waitForFunction( () => document.querySelector( `dialog[open]` ) && !document.querySelector( `dialog[open] [role="menu"]` ), { timeout: 3_000 } )
         await phone.keyboard.press( `Escape` )
+        await phone.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 
         // Thread stack with back
         await phone.click( `[data-thread="th-run"] a` )

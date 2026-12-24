@@ -106,10 +106,11 @@ const DRAG_TYPE = `application/x-babysit-thread`
  * in (+ Loops). An empty column stays empty.
  * Thread groups show as one card holding their agents' cards.
  * Drag a Needs you or Working thread card onto Idle to snooze it for 24 hours
- * (when the host stores snoozes); its ⋯ menu offers the same and more.
+ * (desktop, when the host stores snoozes); its ⋯ menu offers the same and more.
  */
 export function BoardColumns() {
     const model = use_model()
+    const desktop = use_desktop()
     const columns = Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) )
 
     // Thread groups become one card, then Working and Idle share one repo order.
@@ -117,12 +118,13 @@ export function BoardColumns() {
     const grouped = board_items( columns, BOARD_COLUMNS )
     const items = { ...grouped, working: order_by_repo( grouped.working ), idle: order_by_repo( grouped.idle ) }
 
+    // Desktop only: on a phone a drag is a hold gone astray.
     // What can go to Idle: lone cards in Needs you or Working that Idle will then show
     // (an escalated loop sits in Needs you with + Loops off, and would vanish instead).
     // Keyed by column too: a card that changes column mid-drag is a new card
     const on_board = new Set( model.board.map( row => row.thread_id ) )
     const spot = ( column, thread_id ) => `${ column }:${ thread_id }`
-    const movable = new Set( !can_snooze() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
+    const movable = new Set( !desktop || !can_snooze() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
         .filter( item => !item.group && !item.pending && on_board.has( item.thread_id ) )
         .map( item => spot( column, item.thread_id ) ) ) )
 
@@ -232,7 +234,7 @@ export function BoardPage() {
                 <h1>Board</h1>
                 <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
-            { /* Phones have New in the tab bar */ }
+            { /* Phones have New in the tab bar, All users on the Threads page */ }
             { desktop && <div className="actions">
                 { /* Admin, once colleagues exist: everyone's threads (default) or only yours */ }
                 { all_users_shown && <Chip icon={ Users } label="All users" on={ all_users } title={ all_users ? `Showing every user's threads: show only yours` : `Showing only your threads: show every user's` } toggle={ () => set_all_users( !all_users ) } /> }

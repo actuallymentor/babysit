@@ -1,22 +1,26 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 
 const HOLD_MS = 500
 
 // A finger wobbles this much while holding still
 const SLOP_PX = 8
 
-// The click a release fires comes right after it; later clicks are the user's own
+// A release fires its click right away, when it fires one at all
 const RELEASE_MS = 300
 
 // The release after a hold clicks whatever is under the finger by then, often
-// an item of the menu the hold just opened: catch it before anything hears it
+// an item of the menu the hold just opened: catch it before anything hears it.
+// The next touch ends the watch, so a quick tap on the menu always counts
 const swallow_release_click = () => {
-    const swallow = event => {
+    const watch = new AbortController()
+    const options = { capture: true, signal: watch.signal }
+    window.addEventListener( `click`, event => {
         event.preventDefault()
         event.stopPropagation()
-    }
-    window.addEventListener( `click`, swallow, { capture: true, once: true } )
-    setTimeout( () => window.removeEventListener( `click`, swallow, { capture: true } ), RELEASE_MS )
+        watch.abort()
+    }, options )
+    window.addEventListener( `pointerdown`, () => watch.abort(), options )
+    setTimeout( () => watch.abort(), RELEASE_MS )
 }
 
 /**
@@ -27,13 +31,19 @@ const swallow_release_click = () => {
  */
 export const use_long_press = hold => {
 
+    // The press under way: null once it is released, moved or taken by the browser
     const gesture = useRef( null )
 
-    const cancel = () => clearTimeout( gesture.current?.timer )
+    const end = () => {
+        clearTimeout( gesture.current?.timer )
+        gesture.current = null
+    }
+
+    // A live update can remove the row mid-press
+    useEffect( () => end, [] )
 
     const down = event => {
-        cancel()
-        gesture.current = null
+        end()
         if( !hold || event.pointerType === `mouse` ) return
 
         const current = { x: event.clientX, y: event.clientY, held: false }
@@ -46,24 +56,20 @@ export const use_long_press = hold => {
     }
 
     const move = event => {
-        const current = gesture.current
-        if( !current ) return
-        if( Math.abs( event.clientX - current.x ) >= SLOP_PX || Math.abs( event.clientY - current.y ) >= SLOP_PX ) cancel()
+        const { current } = gesture
+        if( !current || current.held ) return
+        if( Math.abs( event.clientX - current.x ) >= SLOP_PX || Math.abs( event.clientY - current.y ) >= SLOP_PX ) end()
     }
 
     const up = () => {
-        cancel()
         if( gesture.current?.held ) swallow_release_click()
+        end()
     }
 
     return {
-        // A plain tap is over
-        onClickCapture: () => {
-            gesture.current = null
-        },
         // The browser's own long-press menu; a mouse right-click has no gesture
         onContextMenu: event => gesture.current && event.preventDefault(),
-        onPointerCancel: cancel,
+        onPointerCancel: end,
         onPointerDown: down,
         onPointerMove: move,
         onPointerUp: up,

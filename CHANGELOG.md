@@ -11,7 +11,7 @@ Phones open on the full board; swiping is gone. Web 0.93.0.
 - Web: swipe gestures, both on the phone Board and on Threads rows (right = mark read, left = archive). Mark read and Archive are in the thread menu: ⋯ on a card, long-press on a row
 
 ### Fixed
-- Web: lifting your finger after a long-press on a Threads row no longer presses the menu item that opened under it
+- Web: lifting your finger after a long-press on a Threads row no longer presses the menu item that opened under it, and iOS no longer opens its link preview over the menu
 
 ## 2.67.0 — 2026-12-23
 

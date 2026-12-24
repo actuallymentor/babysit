@@ -77,6 +77,9 @@ const Row = styled( Link )`
     text-decoration: none;
     /* The loop chip hides on narrow rows */
     container: row / inline-size;
+    /* A long-press is the row's own menu: no iOS link preview, no text selection */
+    -webkit-touch-callout: none;
+    @media (pointer: coarse) { user-select: none; -webkit-user-select: none; }
 
     &:focus-visible { border-radius: 0 0.5rem 0.5rem 0; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
 `

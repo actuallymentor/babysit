@@ -285,13 +285,13 @@ const SEEDS = [
         id: `bs-run`, thread: `th-run`, name: `thread-view-phone`, title: `Phone layout for thread view`, repo: `babysit`,
         agent: `claude`, model: `opus`, effort: `medium`, account: `work`, modifiers: [ `yolo` ], forked_from: `th-ask`,
         activity: `running`, opened: 8, active: 3, mixed: true,
-        last_message: `Started on the bottom tab bar; swipe deck next.`, preview: `Bottom tabs in; working on the Inbox swipe deck`,
-        summary: `Forked from thread-view to build the phone layout: bottom tabs done, swipe deck in progress.`,
-        plan: [ [ `Bottom tabs`, true ], [ `Swipe deck`, false ], [ `Long-press menu`, false ] ],
+        last_message: `Started on the bottom tab bar; stacked board next.`, preview: `Bottom tabs in; working on the stacked board`,
+        summary: `Forked from thread-view to build the phone layout: bottom tabs done, stacked board in progress.`,
+        plan: [ [ `Bottom tabs`, true ], [ `Stacked board`, false ], [ `Long-press menu`, false ] ],
         queue: [
             { id: `q-run-1`, text: `Run the e2e suite at 390px and fix anything that overflows`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` },
             { id: `q-run-2`, text: `Write the changelog entry`, trigger: `idle`, busy: `wait`, state: `pending`, source: `ask` },
-            { id: `q-run-3`, text: `Check the swipe deck on light theme`, trigger: `idle`, busy: `wait`, state: `uncertain`, source: `web` },
+            { id: `q-run-3`, text: `Check the stacked board on light theme`, trigger: `idle`, busy: `wait`, state: `uncertain`, source: `web` },
         ],
     },
     {
@@ -323,7 +323,7 @@ const SEEDS = [
 
 // Structured "where we're at" on a few sessions; the rest fall back to `summary`
 const WHERE = {
-    'bs-run': { now: `Building the Board swipe deck: right marks read, left archives. Nothing needed from you.`, needs: ``, next: `Long-press opens the thread menu.`, minutes: 4 },
+    'bs-run': { now: `Stacking the Board's columns on phones, Needs you first. Nothing needed from you.`, needs: ``, next: `Long-press opens the thread menu.`, minutes: 4 },
     'bs-ask': { now: `Header, summary card, timeline and composer are in.`, needs: `Your call: compact or comfortable as the desktop default?`, next: `Phone pass after prefs are stored on the host.`, minutes: 6 },
     'bs-wait': { now: `Run 3 done: three minor bumps, tests green. React 20 left for you (major).`, needs: ``, next: `Next run once the background audit finishes.`, minutes: 2 },
 }
