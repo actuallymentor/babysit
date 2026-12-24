@@ -10,8 +10,6 @@ import { lock_owner_is_stale } from '../sessions/lock.js'
  * restarting or is still starting counts as open, and a launch behind it waits.
  */
 
-// A pull request answer older than this no longer proves anything
-const PULLS_FRESH_MS = 2 * 60_000
 const MAX_CHAIN = 64
 
 /**
@@ -30,8 +28,8 @@ export const is_unfinished_restart = ( session, load ) => {
         if( current.status !== `failed` || !current.resumed_from ) return false
         current = load( current.resumed_from )
     }
-    // Longer than anyone looks: not known to be closed
-    return Boolean( current )
+    // The cause is out of sight (no record, or further back than anyone looks): not known to be closed
+    return Boolean( session )
 }
 
 /** The launch that speaks for a thread: the newest one nothing replaced. */
@@ -53,14 +51,14 @@ export const thread_state = ( launches, { live, starting = false, load, host = h
     if( starting ) return `starting`
 
     const leaf = leaf_of( launches )
-    // Another machine's record says nothing here; an archived thread is put away
-    if( !leaf || leaf.host && leaf.host !== host || leaf.archived_at ) return null
+    // Another machine's record says nothing here
+    if( !leaf || leaf.host && leaf.host !== host ) return null
 
     if( leaf.expected_open === true ) {
         const booting = leaf.status === `preparing` && leaf.launch_owner && !lock_owner_is_stale( leaf.launch_owner )
         return booting ? `starting` : `crashed`
     }
-    return is_unfinished_restart( leaf, load ) ? `restarting` : null
+    return !leaf.archived_at && is_unfinished_restart( leaf, load ) ? `restarting` : null
 
 }
 
@@ -85,14 +83,16 @@ const waits = {
             ...entries.filter( other => when.entry_ids?.includes( other.id ) ).map( other => ( { kind: `entry`, id: other.id } ) ),
         ],
         // Closed threads keep their record: without one there is nothing to say it closed
-        unknown: when.thread_ids?.some( id => !known.has( id ) ) ? `A thread it waits for has no record on the host; edit it or launch it now` : null,
+        unknown: !when.thread_ids?.length && !when.entry_ids?.length ? `What it waited for is gone; edit it or launch it now`
+            : when.thread_ids?.some( id => !known.has( id ) ) ? `A thread it waits for has no record on the host; edit it or launch it now` : null,
     } ),
 
-    pulls: ( { when, slug, updated_at }, { polls, now } ) => {
+    pulls: ( { when, slug, updated_at }, { polls } ) => {
         const poll = polls.get( slug )
         const open = ( poll?.pulls || [] ).filter( pull => !when.numbers || when.numbers.includes( pull.number ) )
-        // Only an answer asked for after this was queued counts, and only while it is recent
-        const usable = poll?.pulls && !poll.error && poll.started_at >= Date.parse( updated_at ) && now - poll.finished_at < PULLS_FRESH_MS
+        // Only an answer asked for after this was queued counts. How old it may be is the dispatcher's
+        // to say: it asks again right before a start
+        const usable = poll?.pulls && !poll.error && poll.started_at >= Date.parse( updated_at )
         // A picked one missing from the list proves nothing: GitHub has to say it is closed
         const unsure = usable && !open.length && when.numbers?.find( number => !poll.closed.has( number ) )
         return { waiting_on: open.map( ( { number, title } ) => ( { kind: `pull`, number, title } ) ), unknown: !usable ? poll?.error || `Checking GitHub` : unsure ? poll.doubts.get( unsure ) || `Checking GitHub` : null }

@@ -36,7 +36,7 @@ export const remove_queued = async entry => {
 export const queue_launch = async fields => {
     const { request_id } = await host( `queue_launch`, fields, `Queue`, { queue: false, follow: false } )
     const result = await wait_for_result( request_id )
-    if( !result ) throw new Error( `the host has not answered yet; trying again is safe` )
+    if( !result ) throw new Error( `the host has not answered yet. Pressing again is safe; to change it, edit it once it shows under Queued` )
     if( result.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
     return result.message
 }

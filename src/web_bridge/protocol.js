@@ -784,7 +784,7 @@ export const validate_host_request = request => {
     }
     if( kind === `launch` ) checked_launch_target( request )
     if( kind === `queue_launch` ) validate_queue_launch( request )
-    if( kind === `queued_launch` && ( !is_identifier( request.id ) || !is_one_of( request.op, QUEUED_LAUNCH_OPS ) ) ) fail( `Unsupported queued launch operation` )
+    if( kind === `queued_launch` && ( !is_identifier( request.id ) || !is_one_of( request.op, QUEUED_LAUNCH_OPS ) || !Number.isSafeInteger( request.rev ) ) ) fail( `Unsupported queued launch operation` )
     // Sandbox mounts no conversation storage: the resumed agent would start blank
     if( kind === `restart` && request.mode === `sandbox` ) fail( `Sandbox has no conversation storage; a restart would lose the conversation` )
     if( kind === `wake` ) {

@@ -973,19 +973,20 @@ describe( `__web-op`, () => {
         const seen = {}
         await run_web_op( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, account: `work` }, {
             bridge_dir: bridge, fence,
-            close: async session => seen.closed = session.babysit_id,
+            close: async ( session, options ) => Object.assign( seen, { closed: session.babysit_id, reason: options?.reason } ),
             restart: async ( cmd, seams ) => {
                 seen.flags = cmd.flags
                 seen.selected = ( await seams.select( `b1` ) ).babysit_id
                 seen.asked = await seams.ask()
                 seen.menu = seams.choose()
-                await seams.close()
+                // As restart_session does: the reason is what tells a restart from a person's close
+                await seams.close( { babysit_id: `b1` }, { reason: `restart` } )
                 seams.print( `Restarted b1.` )
             },
         } )
         expect( seen ).toEqual( {
             flags: { force: false, detach: true, batch: true, account: `work`, continue_prompt: false, no_continue: true, web_user: `admin` },
-            selected: `b1`, asked: false, menu: undefined, closed: `b1`,
+            selected: `b1`, asked: false, menu: undefined, closed: `b1`, reason: `restart`,
         } )
     } )
 

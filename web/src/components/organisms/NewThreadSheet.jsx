@@ -1212,7 +1212,10 @@ export function NewThreadSheet( { prefill } ) {
         if( !when || !repo || repo.key === last_repo_ref.current ) return
         const no_place = makes_new || is_workspace( repo )
         if( when.kind === `threads` && when.all ) set_when( { ...when, everywhere: makes_new || Boolean( when.everywhere && last_repo_ref.current && !fresh ) } )
-        if( when.kind === `pulls` && ( no_place || !when.all ) ) set_when( { ...when, all: false, numbers: [] } )
+        if( when.kind === `pulls` && no_place ) {
+            set_when( null )
+            toast( `No pull requests to wait for there: it launches now unless you pick something else` )
+        } else if( when.kind === `pulls` && !when.all ) set_when( { ...when, numbers: [] } )
     }
 
     // A pick fills the message (appended below anything typed); Launch starts it
