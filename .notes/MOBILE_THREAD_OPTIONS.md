@@ -16,3 +16,8 @@
 
 ## Verified on the test iPhone (iOS 16.7, Safari, fixture build over a cloudflared tunnel)
 - Fold, typing, full screen, Done, saved prompts, send from the resting row, note editing. Not tested: installed PWA, Android phone
+
+## Changed 2026-12-24 (2.72.0, web 0.97.0): collapsed by default
+- User changed their mind on the **shrink** pick: the phone header is one line from the start, the top of the thread included; only a tap on the name opens it
+- Closing (name again, conversation, message box) was my choice, so the open header never stays over the text. The chevron too: Terminal has no ⋯ item inside a thread, so the full header is its only door
+- A note to self shows only in the open header; no mark on the small one (not asked)

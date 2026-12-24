@@ -87,7 +87,7 @@ export const toggled = ( list, value ) => list.includes( value ) ? list.filter( 
  * @returns {string}
  */
 export const when_label = ( when, { name_of = () => null, now = Date.now() } = {} ) => {
-    if( when.kind === `all_closed` ) return when.scope === `everywhere` ? `When all repos are quiet` : `When all closed`
+    if( when.kind === `all_closed` ) return when.scope === `everywhere` ? `When all closed in every repo` : `When all closed`
     if( when.kind === `at` ) return when.at === RIGHT_AWAY.at ? `Right away` : until_label( Date.parse( when.at ), now )
     if( when.kind === `pulls` ) {
         if( !when.numbers ) return `When no PRs are open`

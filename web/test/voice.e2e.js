@@ -243,7 +243,7 @@ const scenarios = {
         await shot( page, `recording-dark` )
     },
 
-    'fits a phone': async ( { open } ) => {
+    'fits a phone': async ( { open, fixture } ) => {
         const page = await open( undefined, { width: 390, height: 844, mobile: true } )
         await page.waitForSelector( MIC )
         await wait( 400 )
@@ -258,14 +258,26 @@ const scenarios = {
         await wait( 400 )
         await shot( page, `phone-held` )
 
-        // New thread: prompts, microphone and agents share one line
+        // New thread, with a saved prompt: its buttons, the recorder and the clip each keep to one line
+        fixture.remote_prefs( { prompts: [ { id: `p-long`, name: `monstermerge`, body: `Merge all` } ], last_prompt: `p-long`, last_launch_prompt: `p-long` } )
         await click( page, `button[aria-label="Remove voice message"]` )
         await page.goto( new URL( `/`, page.url() ).href, { waitUntil: `domcontentloaded` } )
         await page.waitForSelector( `[data-thread]` )
         await page.keyboard.press( `c` )
         await page.waitForSelector( `dialog ${ MIC }` )
-        assert.ok( await page.$eval( `dialog [aria-label="Agents"]`, agents => agents.offsetHeight < 40 ), `agents stay on one line` )
+        await page.waitForSelector( `dialog [aria-label="Saved prompts"]` )
+        await wait( 700 )
+        const box = () => page.$eval( `#first-message`, field => field.parentElement.offsetHeight )
+        const at_rest = await box()
         await shot( page, `phone-new-thread` )
+        await page.tap( `dialog ${ MIC }` )
+        await page.waitForSelector( `dialog [data-recording] canvas` )
+        await wait( 1_200 )
+        assert.equal( await box(), at_rest, `recording keeps the box as it was` )
+        await press( page, `Stop`, `dialog [data-recording]` )
+        await page.waitForSelector( `dialog [data-voice-held]` )
+        assert.equal( await box(), at_rest, `so does the clip` )
+        await shot( page, `phone-new-thread-held` )
     },
 
 }
