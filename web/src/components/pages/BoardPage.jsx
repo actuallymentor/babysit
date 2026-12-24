@@ -9,7 +9,7 @@ import { can_snooze, snooze } from '../../modules/actions.js'
 import { order_by_repo } from '../../modules/repos.js'
 import { set_all_users, set_ui, use_store } from '../../modules/store.js'
 import { board_items, column_of, use_model } from '../../modules/triage.js'
-import { use_coarse, use_desktop } from '../../hooks/use_media.js'
+import { use_desktop } from '../../hooks/use_media.js'
 
 // Wide: one viewport tall, header then the columns, each column scrolls on its
 // own so moving cards never resize the board. Below 64rem: a normal scrolling page.
@@ -106,11 +106,11 @@ const DRAG_TYPE = `application/x-babysit-thread`
  * in (+ Loops). An empty column stays empty.
  * Thread groups show as one card holding their agents' cards.
  * Drag a Needs you or Working thread card onto Idle to snooze it for 24 hours
- * (with a mouse, when the host stores snoozes); its ⋯ menu offers the same and more.
+ * (not on phones; when the host stores snoozes); its ⋯ menu offers the same and more.
  */
 export function BoardColumns() {
     const model = use_model()
-    const coarse = use_coarse()
+    const desktop = use_desktop()
     const columns = Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) )
 
     // Thread groups become one card, then Working and Idle share one repo order.
@@ -118,13 +118,13 @@ export function BoardColumns() {
     const grouped = board_items( columns, BOARD_COLUMNS )
     const items = { ...grouped, working: order_by_repo( grouped.working ), idle: order_by_repo( grouped.idle ) }
 
-    // Mouse only: on touch a drag is a hold gone astray.
+    // Not on phones, as ever: there a drag is a hold gone astray.
     // What can go to Idle: lone cards in Needs you or Working that Idle will then show
     // (an escalated loop sits in Needs you with + Loops off, and would vanish instead).
     // Keyed by column too: a card that changes column mid-drag is a new card
     const on_board = new Set( model.board.map( row => row.thread_id ) )
     const spot = ( column, thread_id ) => `${ column }:${ thread_id }`
-    const movable = new Set( coarse || !can_snooze() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
+    const movable = new Set( !desktop || !can_snooze() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
         .filter( item => !item.group && !item.pending && on_board.has( item.thread_id ) )
         .map( item => spot( column, item.thread_id ) ) ) )
 

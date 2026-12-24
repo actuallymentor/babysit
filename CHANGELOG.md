@@ -12,8 +12,7 @@ Phones open on the full board; swiping is gone. Web 0.93.0.
 
 ### Fixed
 - Web: phone pages open at their top; Board and Threads used to inherit each other's scroll position
-- Web: board cards drag to Idle with a mouse only, so a touch hold can't snooze a thread by accident
-- Web: lifting your finger after a long-press on a Threads row no longer presses the menu item that opened under it, and iOS no longer opens its link preview over the menu
+- Web: lifting your finger after a long-press on a row or card no longer presses the menu item that opened under it, and rows ask iOS not to open its link preview over the menu
 
 ## 2.67.0 — 2026-12-23
 

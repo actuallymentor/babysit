@@ -14,6 +14,7 @@ import { effective_muted, muted_for } from '../../modules/muted.js'
 import { note_of } from '../../modules/notes.js'
 import { set_ui } from '../../modules/store.js'
 import { AGENT_NAMES, ago } from '../../modules/format.js'
+import { swallow_release_click } from '../../hooks/use_long_press.js'
 
 // The card is a link, so its ⋯ menu sits beside it in this wrapper, over the time corner
 const Wrap = styled.div`
@@ -131,6 +132,8 @@ export function ThreadCard( { row, member = false, ...props } ) {
     const context_menu = event => {
         if( !menu || !event.currentTarget.contains( event.target ) || event.shiftKey || event.metaKey ) return
         event.preventDefault()
+        // Held by touch: lifting the finger must not press what the menu put under it
+        swallow_release_click()
         const trigger = event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` )
         if( trigger?.offsetParent ) trigger.click()
         else set_ui( { menu: row.thread_id } )

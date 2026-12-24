@@ -3383,6 +3383,18 @@ try {
         await phone.waitForSelector( `section[aria-label="Working"] [data-thread="th-run"]` )
         await shot( phone, `phone-board` )
 
+        // Holding a card (Android fires contextmenu mid-hold) opens its menu; lifting neither opens the thread nor closes the menu
+        const held = await ( await phone.$( `section[aria-label="Needs you"] [data-thread="th-question"] a` ) ).boundingBox()
+        await phone.touchscreen.touchStart( held.x + 60, held.y + 60 )
+        await phone.$eval( `section[aria-label="Needs you"] [data-thread="th-question"] a`, card => card.dispatchEvent( new PointerEvent( `contextmenu`, { bubbles: true, cancelable: true, pointerType: `touch` } ) ) )
+        await phone.waitForSelector( `[role="menu"] [data-item="read"]`, { visible: true } )
+        await phone.touchscreen.touchEnd()
+        await wait( 200 )
+        assert.equal( await phone.evaluate( () => location.pathname ), `/` )
+        assert.ok( await phone.$( `[role="menu"] [data-item="read"]` ), `the card's menu survives the release` )
+        await phone.keyboard.press( `Escape` )
+        await phone.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
+
         // Mark read moved to the card's always-visible ⋯
         await phone.click( `section[aria-label="Needs you"] [data-thread="th-question"] [aria-haspopup="menu"]` )
         await phone.click( `[role="menu"] [data-item="read"]` )

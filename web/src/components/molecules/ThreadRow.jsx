@@ -12,7 +12,7 @@ import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, countdown, day_time } from '../../modules/format.js'
 import { select_prefs, set_ui, use_store } from '../../modules/store.js'
-import { use_long_press } from '../../hooks/use_long_press.js'
+import { swallow_release_click, use_long_press } from '../../hooks/use_long_press.js'
 
 // State edge: 3px in the row's state color, dashed while waiting. The glyph
 // and the state word carry the meaning; the edge only makes it scannable
@@ -283,6 +283,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         bind.onContextMenu?.( event )
         if( selecting || event.defaultPrevented ) return
         event.preventDefault()
+        swallow_release_click()
         const trigger = event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` )
         if( trigger?.offsetParent ) trigger.click()
         else set_ui( { menu: row.thread_id } )

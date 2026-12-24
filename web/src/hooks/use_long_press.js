@@ -11,21 +11,26 @@ const RELEASE_MS = 300
 // The release after a hold clicks whatever is under the finger by then, often
 // an item of the menu the hold just opened: catch it before anything hears it.
 // Listens on the window, as a live update can remove the row under the finger.
-// The next touch ends the watch, so a quick tap on the menu always counts
-const swallow_release_click = () => {
+// The next press ends the watch, so a quick tap on the menu always counts; a
+// second finger landing meanwhile does not
+export const swallow_release_click = () => {
     const watch = new AbortController()
     const options = { capture: true, signal: watch.signal }
-    const released = () => setTimeout( () => watch.abort(), RELEASE_MS )
+    const pressed = event => event.isPrimary && watch.abort()
+    const released = event => event.isPrimary && setTimeout( () => watch.abort(), RELEASE_MS )
     window.addEventListener( `pointerup`, released, options )
     window.addEventListener( `pointercancel`, released, options )
-    window.addEventListener( `pointerdown`, () => watch.abort(), options )
-    window.addEventListener( `click`, event => {
+    window.addEventListener( `pointerdown`, pressed, options )
+    const swallow = event => {
         // Keyboard and assistive clicks have no detail: never the finger's
         if( !event.detail ) return
         event.preventDefault()
         event.stopPropagation()
-        watch.abort()
-    }, options )
+        if( event.type === `click` ) watch.abort()
+    }
+    // The mousedown before that click would move focus, which closes the menu
+    window.addEventListener( `mousedown`, swallow, options )
+    window.addEventListener( `click`, swallow, options )
 }
 
 /**
