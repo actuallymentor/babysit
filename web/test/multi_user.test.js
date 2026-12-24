@@ -784,6 +784,22 @@ test( `uploaded files: everyone sees and re-sends only their own, the admin incl
             assert.equal( ( await send( `b` ) ).status, 400 )
             assert.equal( ( await send( own ) ).status, 202 )
         }
+        // Someone else's new file moves nothing on Ada's stream
+        const ada_stream = await open_stream( env.origin, await env.login( `Ada-key` ) )
+        const marker = event_data( await ada_stream.wait_for( is_event( `snapshot` ) ) ).host.files
+        ada_stream.close()
+        write_json( join( env.state_dir, `host`, `files.json` ), { protocol: 1, files: [ file( `d`, BOB ), file( `a`, ADA ) ].map( entry => ( { ...entry, used_at: `2026-12-24T00:00:00.000Z` } ) ) } )
+        const read_marker = async () => {
+            const stream = await open_stream( env.origin, await env.login( `Ada-key` ) )
+            const { host } = event_data( await stream.wait_for( is_event( `snapshot` ) ) )
+            stream.close()
+            return host.files
+        }
+        const mine = await read_marker()
+        assert.notEqual( mine, marker, `her own row changed` )
+        write_json( join( env.state_dir, `host`, `files.json` ), { protocol: 1, files: [ file( `e`, BOB ), file( `d`, BOB ), file( `a`, ADA ) ].map( entry => ( { ...entry, used_at: `2026-12-24T00:00:00.000Z` } ) ) } )
+        assert.equal( await read_marker(), mine )
+
         // The host learns who sends, so it checks the owner too
         const requests = request_files( env.request_dir ).map( name => read_request( env.request_dir, name ) )
         assert.deepEqual( requests.map( ( { session_id, user = null } ) => [ session_id, user ] ).sort(), [ [ `ada-1`, ADA ], [ `admin-1`, null ] ] )

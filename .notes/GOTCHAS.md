@@ -573,3 +573,4 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **`create_publisher` in a test needs `files_root`** (like `artifacts_root`): publishing prunes the store, so a missing one runs against the real `~/.babysit/files`.
 - **Flaky on main too (2026-12-24):** app.e2e step `sidebar server load` fails about 1 run in 3; app.e2e stops at the first failure, so rerun the later steps with `ONLY=`.
 - **Web restarts go through the dispatcher** (`POST /api/host`), not the monitor's `restart` action: a guard in one needs the other too.
+- **Host file stream markers are `mtime:size:inode` of the whole file:** a document filtered per person needs its own marker in `scope.js` `host_markers`, or everyone sees when others write.

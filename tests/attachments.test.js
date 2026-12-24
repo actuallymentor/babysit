@@ -208,6 +208,31 @@ describe( `file store`, () => {
         expect( Object.fromEntries( stored_files( { root } ).map( ( { owner, name } ) => [ owner, name ] ) ) ).toEqual( { admin: safe_file_name( `secret plan.txt` ), [ ADA ]: `notes.txt` } )
         expect( readdirSync( root ).filter( name => name.length === 64 ) ).toEqual( [ sha256 ] )
         expect( reuse_file( sha256, `again.txt`, { user: ADA, root } ).name ).toBe( `again.txt` )
+
+        // Ada's later use shows on her row only
+        const before = stored_files( { root } ).find( ( { owner } ) => owner === `admin` ).used_at
+        reuse_file( sha256, `again.txt`, { user: ADA, root, now: Date.now() + DAY } )
+        expect( stored_files( { root } ).find( ( { owner } ) => owner === `admin` ).used_at ).toBe( before )
+    } )
+
+    it( `a full store refuses a file someone else stored just like an unknown one`, async () => {
+        const full = { ...limits, store_gb: 8 / 1_024 ** 3 }
+        const add = ( text, user ) => store_file( Readable.from( [ Buffer.from( text ) ] ), `x.txt`, { limits: full, user, root } )
+        await add( `aaaa` )
+        await add( `bbbb` )
+        for( const text of [ `aaaa`, `cccc` ] ) await expect( add( text, `u_aaaaaaaaaaaa` ) ).rejects.toThrow( `File storage is full` )
+        await add( `aaaa` )
+    } )
+
+    it( `one busy person never pushes another's files off their list`, () => {
+        const sha = index => index.toString( 16 ).padStart( 64, `0` )
+        const row = ( owner, used_at ) => ( { size: 1, used_at, people: { [ owner ]: { name: `x`, used_at } } } )
+        const files = Object.fromEntries( Array.from( { length: 600 }, ( _, index ) => [ sha( index ), row( `admin`, new Date().toISOString() ) ] ) )
+        files[ sha( 999 ) ] = row( `u_aaaaaaaaaaaa`, OLD.toISOString() )
+        mkdirSync( root, { recursive: true } )
+        writeFileSync( join( root, `index.json` ), JSON.stringify( { files } ) )
+        const owners = stored_files( { root } ).map( ( { owner } ) => owner )
+        expect( [ owners.length, owners.includes( `u_aaaaaaaaaaaa` ) ] ).toEqual( [ 501, true ] )
     } )
 
     it( `a lowered size limit holds for stored files too`, async () => {

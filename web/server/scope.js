@@ -13,6 +13,7 @@
  * dispatchers from before multi-user refuse keys they don't know.
  */
 
+import { createHash } from 'node:crypto'
 import { ADMIN_ID } from './auth.js'
 import { compute_views } from './views.js'
 
@@ -223,7 +224,12 @@ export const scope = ( bridge, identity ) => {
 
         sessions_marker: ( base = bridge.session_files_marker() ) => `${ base }|prefs@${ bridge.host_marker( prefs_name ) }`,
 
-        host_markers: ( base = bridge.host_markers() ) => ( { ...base, prefs: bridge.host_marker( prefs_name ) } ),
+        host_markers: ( base = bridge.host_markers() ) => ( {
+            ...base,
+            prefs: bridge.host_marker( prefs_name ),
+            // The file's own marker moves (and grows) when anyone stores something: use one of just their list
+            files: base.files && createHash( `sha256` ).update( JSON.stringify( view.host_file( `files` )?.files || [] ) ).digest( `hex` ).slice( 0, 16 ),
+        } ),
 
         thread_markers( base = bridge.thread_markers() ) {
             if( admin ) return base

@@ -13,7 +13,7 @@ import { FILE_SHA256 } from '../web_bridge/protocol.js'
  * Uploaded files, stored once per content for every thread:
  *
  *   files/<sha256>      the bytes (0644 in a 0700 dir: the agent reads a root-owned copy)
- *   files/index.json    sha256 → { size, used_at, names: { <user id>: name } }
+ *   files/index.json    sha256 → { size, used_at, people: { <user id>: { name, used_at } } }
  *
  * Host only: no session mounts it, and the web container can't write to it. A
  * thread gets a copy of exactly the files sent to it. A file sent by two people
@@ -30,12 +30,13 @@ const IN_USE_MS = 30 * 60_000
 const ORPHAN_MS = 60 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const GIB = 1_024 ** 3
+// Per person, so one busy sender can't push another's files off their list
 const MAX_PUBLISHED = 500
 const MAX_NAME_BYTES = 200
 
 const empty_index = () => ( { files: {} } )
 const index_path = root => join( root, `index.json` )
-const is_entry = ( [ sha256, entry ] ) => FILE_SHA256.test( sha256 ) && entry?.size > 0 && Boolean( entry.names ) && typeof entry.names === `object`
+const is_entry = ( [ sha256, entry ] ) => FILE_SHA256.test( sha256 ) && entry?.size > 0 && Boolean( entry.people ) && typeof entry.people === `object`
 const entries_of = index => Object.entries( index.files || {} ).filter( is_entry )
 const read_index = root => entries_of( read_json_store( index_path( root ), empty_index ) )
 const mutate_index = ( root, mutate ) => mutate_json_store( index_path( root ), mutate, { fallback: empty_index } )
@@ -92,13 +93,16 @@ export const store_file = async ( source, name, { limits, user = ADMIN_ID, root 
         mutate_index( root, index => {
             const stored = entries_of( index )
             const known = stored.find( ( [ other ] ) => other === sha256 )?.[ 1 ]
-            const files = { ...Object.fromEntries( stored ), [ sha256 ]: { names: { ...known?.names, [ user ]: stored_name }, size, used_at: new Date( now ).toISOString() } }
+            const used_at = new Date( now ).toISOString()
+            const files = { ...Object.fromEntries( stored ), [ sha256 ]: { people: { ...known?.people, [ user ]: { name: stored_name, used_at } }, size, used_at } }
 
             // Make room first; what is left can only be in use, so a full store refuses
             const dropped = expired_files( Object.entries( files ), limits, now )
             dropped.forEach( other => delete files[ other ] )
             const total = Object.values( files ).reduce( ( sum, file ) => sum + file.size, 0 )
-            if( !known && total > limits.store_gb * GIB ) throw new FileError( `File storage is full of recently sent files. Try again in half an hour, or raise the limit in Settings › Files` )
+            // Counted as new unless this person sent it before: a free pass would tell them someone else has it
+            const own = Object.hasOwn( known?.people || {}, user )
+            if( !own && total + ( known ? size : 0 ) > limits.store_gb * GIB ) throw new FileError( `File storage is full of recently sent files. Try again in half an hour, or raise the limit in Settings › Files` )
 
             dropped.forEach( other => rmSync( join( root, other ), { force: true } ) )
             renameSync( temporary, path )
@@ -127,15 +131,19 @@ export const reuse_file = ( sha256, name, { limits, user = ADMIN_ID, root = FILE
     if( !FILE_SHA256.test( sha256 ) || !existsSync( root ) ) throw gone()
 
     const stored_name = safe_file_name( name )
+    const too_large = bytes => limits && bytes > limits.max_mb * 1_024 ** 2
     let size = null
     mutate_index( root, index => {
         const files = Object.fromEntries( entries_of( index ) )
         // Someone else's: the same answer as a file nobody stored
-        if( files[ sha256 ] && !Object.hasOwn( files[ sha256 ].names, user ) ) return
+        if( files[ sha256 ] && !Object.hasOwn( files[ sha256 ].people, user ) ) return
         const details = lstatSync( path, { throwIfNoEntry: false } )
         if( files[ sha256 ] && details?.isFile() && details.size === files[ sha256 ].size ) {
             ( { size } = details )
-            files[ sha256 ] = { names: { ...files[ sha256 ].names, [ user ]: stored_name }, size, used_at: new Date( now ).toISOString() }
+            // Refused below: not a use, so it must not keep the file from expiring
+            if( too_large( size ) ) return
+            const used_at = new Date( now ).toISOString()
+            files[ sha256 ] = { people: { ...files[ sha256 ].people, [ user ]: { name: stored_name, used_at } }, size, used_at }
         } else {
             delete files[ sha256 ]
             rmSync( path, { force: true } )
@@ -143,22 +151,28 @@ export const reuse_file = ( sha256, name, { limits, user = ADMIN_ID, root = FILE
         index.files = files
     } )
     if( size === null ) throw gone()
-    if( limits && size > limits.max_mb * 1_024 ** 2 ) throw new FileError( `File is larger than ${ limits.max_mb } MB` )
+    if( too_large( size ) ) throw new FileError( `File is larger than ${ limits.max_mb } MB` )
     return { sha256, name: stored_name, size, path }
+}
+
+// Fresh per call: lets each owner's first MAX_PUBLISHED rows through
+const keep_newest = ( counts = new Map() ) => ( { owner } ) => {
+    counts.set( owner, ( counts.get( owner ) || 0 ) + 1 )
+    return counts.get( owner ) <= MAX_PUBLISHED
 }
 
 /**
  * Stored files for the web's recent list and duplicate check, last used first:
- * one row per person who sent the file.
+ * one row per person who sent the file, with their own name and last use.
  * @param {Object} [options] - `{ root }`
  * @returns {{ sha256: string, name: string, size: number, used_at: string, owner: string }[]}
  */
 export const stored_files = ( { root = FILES_DIR } = {} ) => read_index( root )
-    .flatMap( ( [ sha256, { names, size, used_at } ] ) => Object.entries( names )
+    .flatMap( ( [ sha256, { people, size } ] ) => Object.entries( people )
         .filter( ( [ owner ] ) => ANY_USER_ID.test( owner ) )
-        .map( ( [ owner, name ] ) => ( { sha256, name, size, used_at, owner } ) ) )
+        .map( ( [ owner, { name, used_at } ] ) => ( { sha256, name, size, used_at, owner } ) ) )
     .sort( ( first, second ) => Date.parse( second.used_at ) - Date.parse( first.used_at ) )
-    .slice( 0, MAX_PUBLISHED )
+    .filter( keep_newest() )
 
 // What the limits no longer allow: unused too long, then least recently used until the rest fits
 const expired_files = ( entries, { keep_days, store_gb }, now ) => {
