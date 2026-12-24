@@ -199,7 +199,7 @@ export const restart_session = async ( session, { force = false, detach = false,
     // switches picked in the menu change.
     const restore_environment = launch_environment( session )
     try {
-        await close( session )
+        await close( session, { reason: `restart` } )
         await resume( {
             verb: `resume`, agent: null, session_id: session.babysit_id,
             // --account switches the Claude subscription; --continue nudges the agent once it is back

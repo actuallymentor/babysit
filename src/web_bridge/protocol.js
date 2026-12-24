@@ -102,7 +102,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, ...USER_KINDS ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -123,6 +123,13 @@ export const MAX_MOUNTS = 16
 export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
+// A queued launch (fleet `host_features` has `launch_queue`): what it waits for, and what a person may do to it
+export const LAUNCH_WHEN = [ `all_closed`, `threads`, `pulls`, `at` ]
+export const LAUNCH_SCOPES = [ `repo`, `everywhere` ]
+export const QUEUED_LAUNCH_OPS = [ `run`, `remove` ]
+// Threads or pull requests one launch can wait for, and agents it can start
+export const MAX_WAIT_FOR = 50
+export const MAX_QUEUED_AGENTS = 6
 export const DELIVER = [ `idle`, `now` ]
 export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
 // Artifact and public link ids: 128 random bits as lowercase hex
@@ -562,6 +569,13 @@ const HOST_SHAPES = {
     login_add: [ [ `name`, `token` ], [ `host` ] ],
     // Admin: set a Babysit setting, or clear it (no `value`). The value is never published
     setting: [ [ `name` ], [ `value` ] ],
+    // Launch later: `launch` holds the fields every agent shares, `agents` one `{ agent, model?, effort? }`
+    // each. `replaces` = Edit: that queued launch, with its place in line, gets this content
+    queue_launch: [ [ `when`, `launch`, `agents` ], [ `replaces` ] ],
+    // A queued launch: `run` it now (also: retry a failed one) or `remove` it
+    queued_launch: [ [ `id`, `op` ], [] ],
+    // A repo's open pull requests, answered in the receipt's `ref.pulls`
+    pulls: [ [ `repo_key` ], [] ],
 }
 
 const is_lock = value => typeof value === `string` && LINK_LOCK.test( value )
@@ -636,6 +650,63 @@ const checked_launch_target = ( { repo_key, project, root, preset_id, clone } ) 
     if( clone ) fail( `A new project cannot be cloned` )
 }
 
+// One to MAX_WAIT_FOR distinct values. An empty list never means "all": it is refused
+const is_wait_list = ( value, valid ) => Array.isArray( value ) && value.length > 0 && value.length <= MAX_WAIT_FOR
+    && new Set( value ).size === value.length && value.every( valid )
+
+/**
+ * What a queued launch waits for. Four shapes, each with exactly its own keys:
+ *   { kind: `all_closed`, scope }                  no thread runs in its repo, or anywhere
+ *   { kind: `threads`, thread_ids?, entry_ids? }   these threads and queued launches closed
+ *   { kind: `pulls`, numbers }                     these pull requests closed; null = every one
+ *   { kind: `at`, at }                             a moment
+ * @param {Object} when - Condition
+ */
+export const validate_launch_when = when => {
+
+    if( !is_object( when ) || !is_one_of( when.kind, LAUNCH_WHEN ) ) fail( `Unsupported launch condition` )
+    const [ required, optional ] = {
+        all_closed: [ [ `scope` ], [] ],
+        threads: [ [], [ `thread_ids`, `entry_ids` ] ],
+        pulls: [ [ `numbers` ], [] ],
+        at: [ [ `at` ], [] ],
+    }[ when.kind ]
+    exact_keys( when, [ `kind`, ...required ], optional, `launch condition` )
+
+    if( when.kind === `all_closed` && !is_one_of( when.scope, LAUNCH_SCOPES ) ) fail( `Unsupported thread scope` )
+    if( when.kind === `threads` ) {
+        const { thread_ids, entry_ids } = when
+        if( thread_ids === undefined && entry_ids === undefined ) fail( `Pick a thread to wait for` )
+        for( const ids of [ thread_ids, entry_ids ] ) if( ids !== undefined && !is_wait_list( ids, is_identifier ) ) fail( `Invalid threads to wait for` )
+        if( ( thread_ids?.length || 0 ) + ( entry_ids?.length || 0 ) > MAX_WAIT_FOR ) fail( `Too many threads to wait for` )
+    }
+    if( when.kind === `pulls` && when.numbers !== null && !is_wait_list( when.numbers, number => Number.isSafeInteger( number ) && number > 0 ) ) fail( `Invalid pull requests to wait for` )
+    if( when.kind === `at` ) checked_time( when.at )
+
+}
+
+/**
+ * The ordinary launch requests a queued launch stands for, one per agent.
+ * @param {Object} entry - `{ launch, agents }`
+ * @returns {Object[]} Launch fields without request id
+ */
+export const queued_requests = ( { launch, agents } ) => agents.map( ( { agent, model, effort } ) => ( { ...launch, agent, ...model && { model }, ...effort && { effort } } ) )
+
+const validate_queue_launch = request => {
+    const { when, launch, agents, replaces } = request
+    validate_launch_when( when )
+    if( replaces !== undefined && !is_identifier( replaces ) ) fail( `Invalid queued launch` )
+    if( !is_object( launch ) || [ `agent`, `model`, `effort`, `user`, `request_id`, `protocol`, `kind`, `created_at` ].some( key => key in launch ) ) fail( `Invalid launch` )
+    if( !Array.isArray( agents ) || !agents.length || agents.length > MAX_QUEUED_AGENTS ) fail( `A queued launch starts one to ${ MAX_QUEUED_AGENTS } agents` )
+    for( const agent of agents ) exact_keys( agent, [ `agent` ], [ `model`, `effort` ], `agent` )
+    // Each agent must be a launch this host would take right now
+    for( const fields of queued_requests( request ) ) validate_host_request( { protocol: PROTOCOL, request_id: request.request_id, kind: `launch`, ...fields } )
+    // Fixed host ports bind once: a second container on the same port would fail to start
+    if( agents.length > 1 && launch.ports?.length ) fail( `Several agents cannot share ports` )
+    // Threads of one submit belong together, as on a direct launch
+    if( agents.length > 1 && !launch.group ) fail( `Several agents launch as one group` )
+}
+
 /**
  * Validate a dispatcher request body.
  * @param {Object} request - Parsed request
@@ -672,6 +743,8 @@ export const validate_host_request = request => {
         if( request.message !== undefined ) checked_text( request.message )
     }
     if( kind === `launch` ) checked_launch_target( request )
+    if( kind === `queue_launch` ) validate_queue_launch( request )
+    if( kind === `queued_launch` && ( !is_identifier( request.id ) || !is_one_of( request.op, QUEUED_LAUNCH_OPS ) ) ) fail( `Unsupported queued launch operation` )
     // Sandbox mounts no conversation storage: the resumed agent would start blank
     if( kind === `restart` && request.mode === `sandbox` ) fail( `Sandbox has no conversation storage; a restart would lose the conversation` )
     if( kind === `wake` ) {

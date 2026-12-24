@@ -19,6 +19,7 @@ import { read_prefs } from './prefs.js'
 import { prefs_path_for } from '../users/files.js'
 import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
+import { leaf_of, thread_state } from './launch_when.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 
 /**
@@ -97,6 +98,27 @@ export const group_threads = sessions => {
         threads.get( thread_id ).push( session )
     }
     return threads
+}
+
+// Between a restart's close and its next launch lies a moment, not minutes
+const RESTART_GRACE_MS = 2 * 60_000
+
+/**
+ * Threads a restart closed and never brought back. They count as open for a
+ * queued launch, so they must be visible: Resume or Dismiss settles each.
+ * @param {Map<string, Object[]>} threads - Launches per thread, newest first
+ * @param {Set<string>} live - Live tmux names
+ * @param {number} now_ms - Epoch ms
+ * @returns {Object[]} Rows for the web's Recover list
+ */
+export const failed_restarts = ( threads, live, now_ms ) => {
+    const by_id = new Map( [ ...threads.values() ].flat().map( session => [ session.babysit_id, session ] ) )
+    return [ ...threads ].flatMap( ( [ thread_id, launches ] ) => {
+        const leaf = leaf_of( launches )
+        if( thread_state( launches, { live, load: id => by_id.get( id ) || null } ) !== `restarting` ) return []
+        if( leaf.status !== `failed` && now_ms - Date.parse( leaf.closed_at ) < RESTART_GRACE_MS ) return []
+        return [ { id: leaf.babysit_id, thread_id, name: leaf.name || null, owner: owner_of( leaf ), status: `restart_failed`, blockers: [] } ]
+    } )
 }
 
 /**
@@ -622,7 +644,7 @@ export const create_publisher = ( {
                 repos: current.repos.map( ( { key, path, name, recent_at, kind, repo_count } ) => ( { key, path, name, recent_at: recent_at || null, kind: kind || `repo`, ...kind === `workspace` ? { repo_count } : {} } ) ),
                 presets: current.presets.map( ( { id, repo_key, label } ) => ( { id, repo_key, label } ) ),
                 history,
-                recover: recover.filter( candidate => !settled.has( candidate.id ) ),
+                recover: [ ...recover.filter( candidate => !settled.has( candidate.id ) ), ...failed_restarts( threads, live, now() ) ],
                 version,
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
@@ -630,7 +652,7 @@ export const create_publisher = ( {
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
                 // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `launch_queue` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {
@@ -725,6 +747,11 @@ export const create_publisher = ( {
         /** @param {Object} body - From results_body */
         publish_results( body ) {
             publish_if_changed( `results`, body )
+        },
+
+        /** Publish the queued launches (the dispatcher knows what each waits for). */
+        publish_launch_queue( body ) {
+            publish_if_changed( `launch_queue`, body )
         },
 
         /** Background work still in flight (tests await it). */

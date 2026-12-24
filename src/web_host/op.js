@@ -70,7 +70,7 @@ const LIVE_CONTAINER = new Set( [ `running`, `paused`, `restarting` ] )
  */
 export const closed_anyway = async ( babysit_id, { load = load_exact, inspect = inspect_docker_container_state, wait_ms = CLOSE_SETTLE_MS, poll_ms = 1_000 } = {} ) => {
     const session = load( babysit_id )
-    if( session?.expected_open !== false || session.close_reason !== `user` ) return false
+    if( session?.expected_open !== false || ![ `user`, `restart` ].includes( session.close_reason ) ) return false
     const deadline = Date.now() + wait_ms
     for( ;; ) {
         const state = await inspect( session.container_id || session.container_name ).catch( () => `unknown` )
@@ -219,7 +219,8 @@ export const run_web_op = async ( op, {
             throw error
         }
     }
-    const fenced_close = () => fenced( session => close( session, {}, { lock: held, stop } ) )
+    // A restart passes its options (`reason`), a plain close none
+    const fenced_close = ( _session, options = {} ) => fenced( session => close( session, options, { lock: held, stop } ) )
 
     switch ( op.kind ) {
 

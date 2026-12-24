@@ -22,22 +22,27 @@ export const REPLACED_MESSAGE = `This session was replaced or closed since the p
 export class StaleTargetError extends Error {}
 
 /**
- * The epoch the live monitor publishes for a launch, or null.
+ * The state document a launch's monitor publishes, or null.
  * @param {string} babysit_id - Launch
  * @param {Object} [options]
  * @param {string} [options.bridge_dir=WEB_BRIDGE_DIR] - Bridge root
- * @returns {string|null}
+ * @returns {Object|null}
  */
-export const read_live_epoch = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
+export const read_live_state = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
 
     try {
         const state = JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).state, `${ babysit_id }.json` ), `utf8` ) )
-        const id = state?.babysit_id || state?.session_id
-        return id === babysit_id && typeof state.epoch === `string` ? state.epoch : null
+        return ( state?.babysit_id || state?.session_id ) === babysit_id ? state : null
     } catch {
         return null
     }
 
+}
+
+/** The epoch the live monitor publishes for a launch, or null. */
+export const read_live_epoch = ( babysit_id, options ) => {
+    const epoch = read_live_state( babysit_id, options )?.epoch
+    return typeof epoch === `string` ? epoch : null
 }
 
 /**
