@@ -9,7 +9,7 @@ Threads on a phone have room to read and type. Web 0.94.0.
 - Web, phones: the message box rests as one row: saved prompts, message, queue, Send. Tap it to type; the tools then sit on one row under the text
 - Web, phones: a button in the open box fills the screen for long messages, and the same button or Esc shrinks it again
 - Web, phones: cards in a thread run to both screen edges, so lines are about 10% longer
-- Web, phones: picking a saved prompt puts it in the message box, below anything typed. Nothing goes out until you press Send
+- Web, phones: picking a saved prompt puts it in the message box, below anything typed, and opens the box to show it. Nothing goes out until you press Send
 
 ### Fixed
 - Web: on an iPhone the thread's header no longer slides off the screen while the keyboard is up

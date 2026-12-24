@@ -571,3 +571,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Phone thread header overlays the stream (2.69.0):** the stream's top padding is `--header`, the FULL header's height, also while the one-line header shows. Folding must never change layout, or the text being read jumps. The hidden full header stays mounted: render ⋯ in one of the two only, tests and people find the first.
 - **Phone composer keeps ONE textarea element across rest / open / full screen:** remounting it closes the phone keyboard. Modes are CSS on `data-mode`.
 - **iPhone fixture builds:** delete `sw.js` from the served copy, or the service worker keeps serving the first build.
+- **iOS: tapping a button blurs the textarea and focuses nothing.** The phone composer rests 300 ms later, also while a photo picker or menu is open: anything that must outlive that (the file input) stays mounted at rest.
+- **Touch swipes in e2e coast after `touchEnd`:** hold the finger still first (`swipe` in `web/test/app.e2e.js`), or the thread sometimes flings to the top and the full header rightly returns.

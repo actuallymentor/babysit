@@ -3583,6 +3583,11 @@ try {
     const swipe = async ( tab, by ) => {
         await tab.touchscreen.touchStart( 200, 420 )
         for( let moved = 1; moved <= 6; moved++ ) await tab.touchscreen.touchMove( 200, 420 - by * moved / 6 )
+        // Held still before lifting, or it coasts on, sometimes all the way to the top
+        for( let held = 0; held < 4; held++ ) {
+            await wait( 40 )
+            await tab.touchscreen.touchMove( 200, 420 - by + held % 2 )
+        }
         await tab.touchscreen.touchEnd()
         await wait( 250 )
     }
@@ -3657,8 +3662,12 @@ try {
         await phone.keyboard.type( ` on wifi` )
         await wait( 400 )
         await shot( phone, `phone-full` )
+        // Nothing behind the full screen can be reached
+        assert.deepEqual( await phone.$$eval( `[data-slim], [data-transcript]`, parts => parts.map( part => part.inert ) ), [ true, true ] )
         await phone.keyboard.press( `Escape` )
-        await in_mode( phone, `open` )
+        await wait( 500 ) // past the box's settle time: it must stay open, caret included
+        assert.equal( await box_mode( phone ), `open` )
+        assert.equal( await phone.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Message` )
         // The queue opens over the thread, never hidden behind the full screen
         await phone.tap( `[aria-label="Write on the full screen"]` )
         await in_mode( phone, `full` )
@@ -3697,11 +3706,46 @@ try {
         await phone.close()
     } )
 
+    await step( `phone: a prompt picked at rest opens the box; a photo survives the box resting; the header returns at the top`, async () => {
+        fixture.state.prefs.prompts = [ { id: `p1`, name: `Ship it`, body: `Run the tests, then ship.` } ]
+        const phone = await phone_thread( `th-run` )
+        await phone.tap( MESSAGE )
+        await phone.type( MESSAGE, `First this.` )
+        await phone.evaluate( () => document.activeElement.blur() )
+        await in_mode( phone, `rest` )
+        await phone.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
+        await click_menu( phone, `[role="menu"] [data-item="prompt-p1"]` )
+        await wait( 500 )
+        assert.equal( await box_mode( phone ), `open`, `all of it shows before Send` )
+        const shown = await phone.$eval( MESSAGE, field => field.scrollHeight <= field.clientHeight + 1 )
+        assert.ok( shown, `the whole draft is visible` )
+
+        // iOS: Attach takes focus off the box, it rests while the photo picker is up, then the photo lands
+        const picker = await phone.$( `form[aria-label="Composer"] input[type="file"]` )
+        await phone.touchscreen.tap( 200, 250 )
+        await phone.evaluate( () => document.activeElement?.blur() )
+        await in_mode( phone, `rest` )
+        await picker.uploadFile( write_temp( `photo.png`, Buffer.from( `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==`, `base64` ) ) )
+        await phone.waitForSelector( `[aria-label="Remove photo.png"]` )
+        await in_mode( phone, `open` )
+
+        // At the top, done typing: the full header is back without a scroll
+        await phone.tap( `[aria-label="Remove photo.png"]` )
+        await phone.$eval( `[data-transcript]`, pane => pane.scrollTop = 0 )
+        await phone.tap( MESSAGE )
+        await phone.waitForSelector( `[data-slim]` )
+        await phone.evaluate( () => document.activeElement.blur() )
+        await phone.waitForFunction( () => !document.querySelector( `[data-slim]` ) )
+        await phone.close()
+    } )
+
     await step( `phone: cards run to both screen edges, nothing scrolls sideways`, async () => {
         for( const thread of [ `th-run`, `th-ask`, `th-question`, `th-done` ] ) {
             const phone = await phone_thread( thread )
             const cards = await phone.$$eval( `[aria-label="Timeline"] > li:has(article), section[aria-label="Note from the agent"], [role="group"][aria-label="Question from the agent"]`, boxes => boxes.map( box => box.getBoundingClientRect() ).map( ( { left, right } ) => [ left, right ] ) )
             assert.ok( cards.length && cards.every( ( [ left, right ] ) => left === 0 && right === 390 ), `${ thread }: ${ JSON.stringify( cards ) }` )
+            // The stream fills everything above the message box
+            assert.ok( await phone.evaluate( () => document.querySelector( `[data-transcript]` ).clientHeight + document.querySelector( `form[aria-label="Composer"]` ).parentElement.offsetHeight >= innerHeight - 1 ), thread )
             assert.equal( await phone.$eval( `[data-transcript]`, pane => pane.scrollWidth <= pane.clientWidth ), true, thread )
             await shot( phone, `phone-cards-${ thread }` )
             await phone.close()

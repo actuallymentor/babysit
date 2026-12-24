@@ -34,9 +34,12 @@ export const use_keyboard_fit = active => useEffect( () => {
     measure()
     viewport.addEventListener( `resize`, measure )
     viewport.addEventListener( `scroll`, measure )
+    // Focus moving into a dialog keeps the keyboard up, so the viewport says nothing
+    document.addEventListener( `focusin`, measure )
     return () => {
         viewport.removeEventListener( `resize`, measure )
         viewport.removeEventListener( `scroll`, measure )
+        document.removeEventListener( `focusin`, measure )
         clear()
     }
 

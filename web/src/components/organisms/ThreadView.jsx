@@ -72,6 +72,9 @@ const Header = styled.header`
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
 
+    /* Focused by code only, as a place to go on from */
+    &:focus { box-shadow: none; outline: none; }
+
     /* Phones: it covers the stream instead of pushing it, so folding it away never
        moves the words being read. Away, it is out of reach for taps and Tab too */
     @media (max-width: 47.99rem) {
@@ -728,7 +731,9 @@ export function ThreadView( { thread_id } ) {
     // Phones: the header shrinks to one line once you scroll or type, whichever way you
     // scroll (up is how older replies are read), and opens again on a tap or at the top
     const [ slim, set_slim ] = useState( false )
-    const [ typing, set_typing ] = useState( false )
+    // The message box: `open`, `full` (covers the thread), or null at rest
+    const [ typing, set_typing ] = useState( null )
+    const writing = typing === `full`
     // `swiped`: the reader moved it, not a new reply pinning the view; `from`: where that started
     const swipe_ref = useRef( { swiped: false, from: 0 } )
     const touch = () => swipe_ref.current = { swiped: false, from: scroll_element?.scrollTop || 0 }
@@ -741,11 +746,17 @@ export function ThreadView( { thread_id } ) {
     const open_header = () => {
         touch()
         set_slim( false )
+        // The name that was tapped is gone: keyboard and screen readers go on from the full header
+        requestAnimationFrame( () => header?.focus( { preventScroll: true } ) )
     }
     const typing_changed = useCallback( now => {
         set_typing( now )
         if( now ) set_slim( true )
     }, [] )
+    // Done typing at the very top (or in a thread too short to scroll): no scroll will bring it back
+    useEffect( () => {
+        if( !typing && scroll_element && scroll_element.scrollTop < 8 ) set_slim( false )
+    }, [ typing ] )
     // Editing the name or the note happens in the full header
     const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
     const slim_header = !desktop && slim && !header_field
@@ -758,7 +769,11 @@ export function ThreadView( { thread_id } ) {
         if( resuming_ref.current ) {
             scroll_element.scrollTop = resume_at
             if( Math.abs( scroll_element.scrollTop - resume_at ) <= 1 ) resuming_ref.current = false
-        } else if( stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
+        } else if( stick_ref.current ) {
+            scroll_element.scrollTop = scroll_element.scrollHeight
+            // Moved by a reply, not by a finger: it must not fold the header
+            touch()
+        }
     }
     // The person's own scroll or tap ends that hold
     const let_go = () => resuming_ref.current = false
@@ -774,6 +789,8 @@ export function ThreadView( { thread_id } ) {
     useLayoutEffect( () => {
         if( !header ) return
         const column = header.parentElement
+        // Folded away it can still rewrap: only a header on screen may move the stream
+        if( slim_header ) return
         const measure = () => {
             column.style.setProperty( `--header`, `${ header.offsetHeight }px` )
             pin()
@@ -782,7 +799,7 @@ export function ThreadView( { thread_id } ) {
         const observer = new ResizeObserver( measure )
         observer.observe( header, { box: `border-box` } )
         return () => observer.disconnect()
-    }, [ header, scroll_element ] )
+    }, [ header, scroll_element, slim_header ] )
     useLayoutEffect( pin, [ scroll_element, entries?.length, sends.length, working ] )
     // An update reload asks where this transcript is read right then (null while following the latest reply)
     useEffect( () => scroll_element ? remember_scroll( thread_id, () => stick_ref.current ? null : scroll_element.scrollTop ) : undefined, [ scroll_element, thread_id ] )
@@ -850,7 +867,8 @@ export function ThreadView( { thread_id } ) {
         typing: live_typing,
     } : null, [ working, agent_name, active_index, plan.length, active_text, live_started_at, live_session_id, live_typing ] )
     const muted_patterns = useMemo( () => effective_muted( model.prefs, model.fleet ), [ model.prefs, model.fleet ] )
-    const toggle_queue = useCallback( () => set_queue_open( open => !open ), [ set_queue_open ] )
+    // From the full screen it always shows: an open list was only covered
+    const toggle_queue = useCallback( () => set_queue_open( open => writing || !open ), [ set_queue_open, writing ] )
     const queue_chip = useMemo( () => queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ toggle_queue } />, [ queue_known, queue_open, queued, queue, session, toggle_queue ] )
 
     if( !row && !closed && !doc ) {
@@ -906,7 +924,7 @@ export function ThreadView( { thread_id } ) {
         <Column style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
-            <Header $accent={ accent } data-away={ slim_header || undefined } ref={ set_header }>
+            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing } ref={ set_header } tabIndex={ -1 }>
                 <TitleRow>
                     { back }
                     <Name heading={ heading } thread_id={ thread_id } />
@@ -944,7 +962,7 @@ export function ThreadView( { thread_id } ) {
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />
             </Header>
-            { slim_header && <SlimHeader $accent={ accent } data-slim>
+            { slim_header && <SlimHeader $accent={ accent } data-slim inert={ writing }>
                 { back }
                 <h1><button aria-label={ `${ heading }: show the full header` } onClick={ open_header } type="button">{ heading }</button></h1>
                 <StatusGlyph state={ state } />
@@ -979,11 +997,12 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll data-transcript onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ let_go } onScroll={ follow } onTouchMove={ swipe } onTouchStart={ () => {
+            <Scroll data-transcript inert={ writing } onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ let_go } onScroll={ follow } onTouchMove={ swipe } onTouchStart={ () => {
                 let_go()
                 touch()
             } } onWheel={ () => {
                 let_go()
+                if( !swipe_ref.current.swiped ) touch()
                 swipe()
             } } ref={ set_scroll_element }>
                 <Body>
@@ -1030,7 +1049,7 @@ export function ThreadView( { thread_id } ) {
             { /* Composer */ }
             <Dock>
                 <div ref={ set_jump_slot } />
-                { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
+                { queue_open && queued && !writing && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
                 <Composer
                     answer={ answer }
                     chip={ queue_chip }

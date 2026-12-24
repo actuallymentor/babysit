@@ -20,6 +20,20 @@ const NO_SKILLS = []
 const byte_length = text => text.length * 4 <= MAX_TEXT_BYTES ? text.length : UTF8.encode( text ).length
 
 
+const Bar = styled.div`
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+
+    > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
+    > small:empty { display: none; }
+    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; min-width: 0; }
+
+    /* Phones: the status line takes its own row above the actions */
+    @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
+`
+
 const Form = styled.form`
     background: var(--surface);
     border: 1px solid var(--line);
@@ -48,42 +62,18 @@ const Form = styled.form`
     }
     /* The form draws the one focus halo; the global one would box the textarea inside it */
     textarea:focus-visible { box-shadow: none; }
-`
 
-const Bar = styled.div`
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+    /*
+     * Phones set a mode: "rest" is one row, "open" (typing) has the tools under
+     * the text, "full" is a writing screen. Only styles differ: the textarea
+     * stays the same element, or the keyboard would close on every change.
+     */
+    &[data-mode] {
+        gap: 0.25rem;
+        padding: 0.375rem 0.5rem;
 
-    > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
-    > small:empty { display: none; }
-    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; min-width: 0; }
-
-    /* Phones: the status line takes its own row above the actions */
-    @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
-`
-
-// The writing screen's title row
-const Top = styled.div`
-    align-items: center;
-    display: flex;
-    justify-content: space-between;
-    padding-left: 0.5rem;
-
-    b { font-weight: 600; }
-`
-
-/*
- * The phone's message box: `rest` is one row, `open` (typing) has the tools
- * under the text, `full` is a writing screen. Only styles differ: the textarea
- * stays the same element, or the keyboard would close on every change.
- */
-const PhoneForm = styled( Form )`
-    gap: 0.25rem;
-    padding: 0.375rem 0.5rem;
-
-    textarea { max-height: calc(var(--screen, 100dvh) * 0.4); }
+        textarea { max-height: calc(var(--screen, 100dvh) * 0.4); }
+    }
 
     /* Everything on one line: prompts · message · queue · send */
     &[data-mode='rest'] {
@@ -94,9 +84,6 @@ const PhoneForm = styled( Form )`
 
         textarea { flex: 1; height: 2.25rem; min-height: 0; overflow: hidden; padding: 0.375rem 0.25rem; white-space: pre; }
         ${ Bar }, ${ Bar } > div:last-child { display: contents; }
-        > textarea { order: 1; }
-        ${ Bar } > button { order: 2; }
-        ${ Bar } [data-send] { order: 3; }
         [data-send] button { height: 2.25rem; width: 2.25rem; }
     }
 
@@ -119,6 +106,16 @@ const PhoneForm = styled( Form )`
         /* The / menu has no room above a full-height box: it sits on the tools instead */
         > #slash-menu { bottom: 3.75rem; max-height: 45%; }
     }
+`
+
+// The writing screen's title row
+const Top = styled.div`
+    align-items: center;
+    display: flex;
+    justify-content: space-between;
+    padding-left: 0.5rem;
+
+    b { font-weight: 600; }
 `
 
 // Leaving the box waits this long: a tap's own click lands before the row moves (ms)
@@ -207,7 +204,7 @@ const QueueMenu = styled.fieldset`
  * @param {string} [props.title] - The thread's display name, for the placeholder
  * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
  * @param {Object[]} [props.history] - Sent messages `{ text, at }`, any order, for ↑/↓ recall
- * @param {Function} [props.on_typing] - Phones: told `true` when the box opens for typing, `false` when it rests
+ * @param {Function} [props.on_typing] - Phones: told `open` or `full` while the box is used for typing, null when it rests
  * @param {Object[]} [props.skills] - What the thread's agent can run (modules/skills.js)
  */
 export const Composer = memo( function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [], skills = NO_SKILLS, on_typing } ) {
@@ -285,10 +282,10 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const live = Boolean( session?.live )
     const running = live && session.activity !== `idle`
     const can_queue = !live || can( session, `queue` )
-    const over = bytes > MAX_TEXT_BYTES
+    const problem = unsafe ? `Unsupported control characters` : bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : ``
 
     // Phones: one row at rest; anything that needs attention keeps the box open
-    const busy_box = Boolean( answer ) || attachments.length > 0 || queueing || unsafe || over
+    const busy_box = Boolean( answer ) || attachments.length > 0 || queueing || Boolean( problem )
     const mode = !phone ? undefined : full ? `full` : typing || busy_box ? `open` : `rest`
 
     // Grow with the text up to the CSS cap; at rest and full screen the CSS sizes it.
@@ -315,13 +312,13 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         }, SETTLE_MS )
     }
     useEffect( () => {
-        if( !typing ) return
+        if( !phone || !typing ) return
         const outside = event => !form_ref.current?.contains( event.target ) && settle()
         document.addEventListener( `pointerdown`, outside )
         return () => document.removeEventListener( `pointerdown`, outside )
-    }, [ typing ] )
+    }, [ phone, typing ] )
     useEffect( () => () => clearTimeout( settle_ref.current ), [] )
-    useEffect( () => on_typing?.( phone && ( typing || full ) ), [ phone, typing, full ] )
+    useEffect( () => on_typing?.( !phone ? null : full ? `full` : typing ? `open` : null ), [ phone, typing, full ] )
 
     // The keyboard stays up through the switch: the caret goes straight back
     const resize_box = next => {
@@ -338,12 +335,13 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             const draft = history_draft( browse_ref.current, `` )
             browse_ref.current = fresh_history()
             set_text( draft )
+            // Not while the next message is already being written there
+            set_full( false )
             // Now, not in the effect a render later: an update reload in between would bring the sent text back
             write_draft( thread_id, draft )
         }
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
-        set_full( false )
         request_ref.current = null
         remember_own( sent_text, sent_at )
     }
@@ -424,7 +422,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     const keydown = event => {
         if( slash_keys( event ) ) return
-        if( event.key === `Escape` && full ) return resize_box( false )
         // Plain ↑/↓ walk the history; modifiers keep their selection meaning
         const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing
         if( plain && [ `ArrowUp`, `ArrowDown` ].includes( event.key ) ) return recall( event )
@@ -512,7 +509,13 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const fill_prompt = prompt => {
         patch_prefs( { last_prompt: prompt.id } )
         request_ref.current = null
+        // What is in the box is the draft now, also when ↑ put it there
+        browse_ref.current = fresh_history()
         set_slash_open( false )
+        // Open, so all of it shows before Send; the keyboard only when it was up already
+        clearTimeout( settle_ref.current )
+        if( mode !== `rest` ) editor.current?.focus()
+        set_typing( true )
         set_text( [ text.trimEnd(), prompt.body.trim() ].filter( Boolean ).join( `\n\n` ) )
     }
 
@@ -538,16 +541,22 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
                 : wakes ? phone ? `Message to wake it…` : `Message wakes the thread and sends when it's ready…`
                     : phone ? `Queue a message…` : `Queue a message for when it resumes…`
 
-    const problem = unsafe ? `Unsupported control characters` : bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : ``
     // The one round button of a resting row does what the full Send would
     const [ send_label, SendIcon ] = live ? [ `Send`, Send ] : wakes ? [ `Wake and send`, Sun ] : can_queue ? [ `Queue`, ListPlus ] : []
 
-    const Box = phone ? PhoneForm : Form
+    // At rest it leads the row, so it comes first for Tab and screen readers too
+    const quick_menu = can_quick && phone && <Popover items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
 
-    return <Box aria-label="Composer" data-mode={ mode } onBlur={ phone ? settle : undefined } onFocus={ event => {
-        if( event.target !== editor.current ) return
+    return <Form aria-label="Composer" data-mode={ mode } onBlur={ phone ? settle : undefined } onFocus={ event => {
+        if( !phone || event.target !== editor.current ) return
         clearTimeout( settle_ref.current )
         set_typing( true )
+    } } onKeyDown={ event => {
+        // From any of the full screen's controls; kept from the app's own Escape, which would blur the box
+        if( event.key !== `Escape` || mode !== `full` ) return
+        event.preventDefault()
+        event.stopPropagation()
+        resize_box( false )
     } } onSubmit={ event => {
         event.preventDefault()
         if( answer ) answer_on_idle()
@@ -578,6 +587,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
         { slash_shown && <SlashMenu active={ slash_at } highlight={ highlight_skill } pick={ pick_skill } skills={ slash_skills } /> }
 
+        { mode === `rest` && quick_menu }
         <textarea
             aria-activedescendant={ slash_shown ? slash_option_id( slash_at ) : undefined }
             aria-autocomplete={ slash_shown ? `list` : undefined }
@@ -620,17 +630,16 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </small>
             <div>
                 { mode === `open` && <Button $bare $icon aria-label="Write on the full screen" onClick={ () => resize_box( true ) } onMouseDown={ event => event.preventDefault() } type="button"><Maximize2 aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-                { can_quick && phone && <Popover items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover> }
+                { mode !== `rest` && quick_menu }
                 { can_quick && !phone && ( current_prompt
                     ? <Quick>
                         <Button $quiet disabled={ quick_busy } onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy ? `Sending…` : current_prompt.name }</span></Button>
                         <Popover button={ { $bare: false, $quiet: true, disabled: quick_busy } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
                     </Quick>
                     : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> ) }
-                { can_attach && mode !== `rest` && <>
-                    <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" />
-                    <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-                </> }
+                { /* The input stays while the photo picker is open: iOS rests the box meanwhile, and a pick needs it */ }
+                { can_attach && <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" /> }
+                { can_attach && mode !== `rest` && <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                 { mode === `rest` ? send_label && <span data-send><Button $icon aria-label={ send_label } disabled={ !valid } type="submit"><SendIcon aria-hidden="true" strokeWidth={ 1.5 } /></Button></span> : answer
                     ? <>
                         <Button $quiet disabled={ !valid } onClick={ send_now } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />Send now</Button>
@@ -653,6 +662,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </div>
         </Bar>
 
-    </Box>
+    </Form>
 
 } )
