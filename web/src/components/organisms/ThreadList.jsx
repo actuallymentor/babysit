@@ -1,7 +1,7 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
 import { Archive, ChevronDown, FolderGit2, Folders, History, LifeBuoy, ListChecks, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
-import styled, { css } from 'styled-components'
+import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
@@ -44,6 +44,7 @@ const ViewPanel = styled.div`
     box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: 0.75rem;
     position: absolute;
     /* Out to the section's edge (past Corner's inset), so an 18rem sidebar fits it whole */
@@ -94,12 +95,11 @@ const Section = styled.section`
     ul { display: grid; gap: 0.125rem; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
 `
 
-// Below this list width, the section holding that toggle (NeedsToggles data-chips) puts its tools under the heading
-const tools_below = ( toggle, width ) => css`
-    @container thread-list (max-width: ${ width }) {
-        &:has(> div:last-child [data-chips='${ toggle }']) > details > summary { padding-bottom: 2rem; }
-        &:has(> div:last-child [data-chips='${ toggle }']) > div:last-child { top: 2rem; }
-    }
+// Tools on a line of their own under the heading, which grows to hold them
+const tools_below = `
+    > details > summary { min-height: 4.25rem; padding-bottom: 2.25rem; }
+    && > details > summary > :nth-last-child(2) { margin-right: 0; }
+    > div:last-child { top: 2.25rem; }
 `
 
 // Sections with view tools keep their heading right above the list; tools sit in the corner
@@ -107,24 +107,18 @@ const CornerSection = styled( Section )`
     position: relative;
 
     /* Loops' next-run time stays by the title, clear of the corner tools */
-    > details > summary > small { margin-left: 0.25rem; }
-    /* Counts, sizes and times give way before they run under the tools */
-    &:not([aria-labelledby='needs-heading']) > details > summary > :is(span, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    &:not([aria-labelledby='needs-heading']) > details > summary > :is(span, small):nth-last-child(2) { margin-right: 4rem; }
-    > details > summary > span:has(+ small) { flex-shrink: 0; }
+    > details > summary > small { margin-left: 0.25rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    > details > summary > small + svg:last-child { margin-left: auto; }
+    > details > summary > span { flex-shrink: 0; }
+    /* What comes last before the chevron stops short of the tools */
+    > details > summary > :is(small, span):nth-last-child(2) { margin-right: 4rem; }
+
     /* An 18rem sidebar: the next run's time needs the icon's room */
     @container thread-list (max-width: 18rem) { > details > summary:has(> small) > svg:first-child { display: none; } }
-    > details > summary > small + svg:last-child { margin-left: auto; }
 
-    /* Enlarged text in a tablet's sidebar: headings keep word and count (each loop row shows its own time) */
-    @container thread-list (max-width: 16.5rem) {
-        > details > summary > :is(svg:first-child, small) { display: none; }
-        > details > summary > span:has(+ small) { margin-right: 4rem; }
-    }
-
-    /* A section with a text toggle runs out of room first: its tools take a line of their own */
-    ${ tools_below( `loops`, `16.5rem` ) }
-    ${ tools_below( `users`, `18rem` ) }
+    /* No room beside the heading: enlarged text in a tablet's sidebar, or the wide All users toggle */
+    @container thread-list (max-width: 16.5rem) { ${ tools_below } }
+    @container thread-list (max-width: 18rem) { &:has([data-chips='users']) { ${ tools_below } } }
 `
 
 const Corner = styled.div`
@@ -191,7 +185,7 @@ const Empty = styled.p`
     svg { height: 1rem; width: 1rem; }
 `
 
-// Names need the room in a tablet's sidebar: there the action shows its icon only
+// Names need the room in a narrow list (tablet sidebar, flyout, small phone): there the action shows its icon only
 const HistoryRow = styled.li`
     align-items: center;
     border-radius: 0.5rem;
@@ -209,7 +203,10 @@ const HistoryRow = styled.li`
     small[data-note] svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
     small[data-note] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     button { grid-row: 1 / 3; grid-column: 3; }
-    @container history-row (max-width: 18rem) { button > span { display: none; } }
+    @container history-row (max-width: 18rem) {
+        button { padding: 0; width: 2rem; }
+        button > span { display: none; }
+    }
 `
 
 // One line, like the History row links

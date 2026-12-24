@@ -3297,7 +3297,7 @@ try {
         await click_menu( page, `[aria-label="Thread actions"]` )
         const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
         // th-ask published artifacts: their list sits up front, right after where we're at
-        assert.deepEqual( top, [ `where`, `artifacts`, `Organise`, `Session`, `archive`, `close` ] )
+        assert.deepEqual( top, [ `where`, `search`, `artifacts`, `Organise`, `Session`, `archive`, `close` ] )
         await page.click( `[role="menu"] [data-group="Organise"]` )
         await page.waitForSelector( `[role="menu"] [data-item="pin"]` )
         assert.ok( await page.$( `[role="menu"] [data-item="read"]` ) )
@@ -3396,12 +3396,16 @@ try {
             const squashed = [ ...document.querySelectorAll( `main section` ) ]
                 .filter( node => getComputedStyle( node ).overflowY === `visible` && node.scrollHeight > node.clientHeight + 12 )
                 .map( node => `squashed ${ node.textContent.slice( 0, 30 ) }` )
+            // Scrollers hide a spill from the document: ask them, and the tables, directly
+            const sideways = [ ...document.querySelectorAll( `[data-sidebar] > div, main, main table:not([data-transcript] *), [role="dialog"][aria-label$="view options"]` ) ]
+                .filter( node => node.checkVisibility() && ( node.scrollWidth > node.clientWidth + 1 || node.tagName === `TABLE` && node.offsetWidth > node.parentElement.clientWidth + 1 ) )
+                .map( node => `sideways ${ node.tagName } ${ node.scrollWidth }>${ node.clientWidth } "${ node.textContent.slice( 0, 30 ) }"` )
             const { scrollWidth, scrollHeight } = document.documentElement
             const document_scrolls = scrollWidth > innerWidth || scrollHeight > innerHeight ? [ `document ${ scrollWidth }x${ scrollHeight }` ] : []
-            return [ ...outside, ...squashed, ...document_scrolls ]
+            return [ ...outside, ...squashed, ...sideways, ...document_scrolls ]
         } )
 
-        const sizes = [ [ 320, 568 ], [ 390, 844 ], [ 768, 1024 ], [ 820, 1180 ], [ 1024, 768 ], [ 1280, 820 ], [ 768, 1024, 150 ], [ 390, 844, 150 ] ]
+        const sizes = [ [ 320, 568 ], [ 390, 844 ], [ 768, 1024 ], [ 820, 1180 ], [ 1024, 768 ], [ 1280, 820 ], [ 768, 1024, 130 ], [ 768, 1024, 150 ], [ 1024, 768, 150 ], [ 1280, 820, 150 ], [ 390, 844, 150 ], [ 320, 568, 150 ] ]
         for( const [ width, height, text_size = 100 ] of sizes ) {
 
             const at = `${ width }x${ height } at ${ text_size }%`
@@ -3441,6 +3445,20 @@ try {
             assert.equal( panel, true, `view panel, ${ at }` )
             await tab.keyboard.press( `Escape` )
 
+            // Three sort orders, the widest panel
+            await tab.click( `[aria-label="Archive view options"]` )
+            await tab.waitForSelector( `[role="dialog"][aria-label="Archive view options"]` )
+            assert.deepEqual( await spills( tab ), [], `archive panel, ${ at }` )
+            await tab.keyboard.press( `Escape` )
+
+            // Tools never cover the first row
+            const under = await tab.$$eval( `section > details[open]`, all => all.filter( details => {
+                const tools = details.nextElementSibling?.getBoundingClientRect()
+                const summary = details.querySelector( `summary` ).getBoundingClientRect()
+                return tools && tools.bottom > summary.bottom + 1
+            } ).map( details => details.textContent.slice( 0, 30 ) ) )
+            assert.deepEqual( under, [], `tools over rows, ${ at }` )
+
             // The thread's title keeps a readable width beside its actions
             await go( tab, `/t/th-ask` )
             await tab.waitForSelector( `[aria-label="Thread actions"]` )
@@ -3448,10 +3466,35 @@ try {
             const title_width = await tab.$eval( `h1`, node => node.getBoundingClientRect().width )
             assert.ok( title_width >= 72, `title is ${ title_width }px, ${ at }` )
 
-            // The Usage tables fit the page beside the sidebar, not the window
+            // Send can be brought on screen, sideways and down
+            const send = await tab.$eval( `main form button[type="submit"]`, node => {
+                node.scrollIntoView( { block: `nearest` } )
+                const { bottom, right } = node.getBoundingClientRect()
+                return bottom <= innerHeight + 1 && right <= innerWidth + 1
+            } )
+            assert.equal( send, true, `Send on screen, ${ at }` )
+
+            // A narrow header drops its Search pill: ⋯ still has it. Settle first: a scroll closes menus
+            await tab.$eval( `[aria-label="Thread actions"]`, node => node.scrollIntoView( { block: `nearest` } ) )
+            await wait( 150 )
+            await tab.click( `[aria-label="Thread actions"]` )
+            await tab.waitForSelector( `[role="menu"] [data-item="search"]`, { visible: true, timeout: 10_000 } ).catch( error => assert.fail( `Search in ⋯, ${ at }: ${ error.message }` ) )
+            await tab.keyboard.press( `Escape` )
+
+            // The Usage tables fit the page beside the sidebar, not the window, and names stay readable
             await go( tab, `/usage` )
             await tab.waitForSelector( `main li time` )
+            await tab.waitForSelector( `main table .name span` )
             assert.deepEqual( await spills( tab ), [], `usage, ${ at }` )
+            const name_width = await tab.$eval( `main table .name span`, node => node.getBoundingClientRect().width )
+            assert.ok( name_width >= 30, `ranking name is ${ name_width }px, ${ at }` )
+
+            // Phones: the stacked board
+            if( !wide ) {
+                await go( tab, `/` )
+                await tab.waitForSelector( `main section [data-thread]` )
+                assert.deepEqual( await spills( tab ), [], `board, ${ at }` )
+            }
             await tab.close()
 
         }
@@ -3483,6 +3526,9 @@ try {
         await tab.click( `[data-rail] [aria-label="Threads"]` )
         await tab.waitForSelector( `#rail-flyout [data-thread]` )
         assert.deepEqual( await spills( tab ), [], `rail flyout` )
+        // Later steps start from default storage
+        await tab.evaluate( () => localStorage.removeItem( `babysit.sections` ) )
+        await tab.evaluate( () => localStorage.removeItem( `babysit-reading-preferences` ) )
         await tab.close()
 
     } )

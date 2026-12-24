@@ -72,7 +72,7 @@ const Card = styled( Link )`
     &[data-member] { --stripe-width: 3px; background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem 0.5rem calc(0.625rem + var(--stripe-width)); }
     /* Enlarged text on a phone: the state takes its own line before the agent's name is cut */
     &[data-member] > div { flex-wrap: wrap; }
-    &[data-member] > div > :last-child { flex-shrink: 0; margin-left: auto; }
+    &[data-member] > div > :last-child { margin-left: auto; min-width: 0; }
 
     /* Room for the snooze chip at the repo pill's end; with no pill, room below the content */
     ${ ( { $snoozed } ) => $snoozed && `> [data-repo-pill] { max-width: calc(100% - 9rem); }` }

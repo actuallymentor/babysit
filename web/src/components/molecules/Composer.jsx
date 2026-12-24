@@ -62,8 +62,8 @@ const Bar = styled.div`
     > small:empty { display: none; }
     > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; min-width: 0; }
 
-    /* Phones: the status line takes its own row above the actions */
-    @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
+    /* Narrow: the status line takes its own row above the actions */
+    @container composer-bar (max-width: 26rem) { > small { flex-basis: 100%; order: -1; } }
     /* Enlarged text: a second row of buttons beats Send off screen */
     @container composer-bar (max-width: 16.5rem) { > div:last-child { flex-wrap: wrap; justify-content: flex-end; } }
 `

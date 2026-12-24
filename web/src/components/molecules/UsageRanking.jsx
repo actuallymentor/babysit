@@ -27,11 +27,14 @@ const Table = styled.table`
     /* Narrow: the bar goes, the numbers stay, and long names wrap */
     @container usage-ranking (max-width: 36rem) {
         .trend { width: 4.5rem; }
-        th:nth-child(3) { width: 3.25rem; }
+        th:nth-child(3) { width: 3.5rem; }
         td:last-child, th:last-child { width: 4rem; }
         .name span { overflow-wrap: anywhere; white-space: normal; }
         .share i { display: none; }
     }
+    /* Narrower still: the name beats the trend line, then the share */
+    @container usage-ranking (max-width: 18rem) { .trend { display: none; } }
+    @container usage-ranking (max-width: 12rem) { th:nth-child(3), td:nth-child(3) { display: none; } }
 `
 
 const TREND = { width: 128, height: 28 }

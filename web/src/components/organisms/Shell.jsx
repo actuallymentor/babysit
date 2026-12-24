@@ -82,6 +82,8 @@ const SideFoot = styled.div`
     border-top: 1px solid var(--line);
     display: flex;
     flex-direction: ${ ( { $rail } ) => $rail ? `column` : `row` };
+    /* Enlarged text: the usage line moves up to its own row */
+    flex-wrap: ${ ( { $rail } ) => $rail ? `nowrap` : `wrap` };
     gap: 0.5rem;
     justify-content: ${ ( { $rail } ) => $rail ? `center` : `flex-end` };
     padding: 0.375rem 0.5rem;
@@ -369,7 +371,7 @@ export function Shell( { menu, children } ) {
     return <Phone $tabs={ !in_thread }>
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
-            { threads_tab && search_open ? <SearchField /> : <Brand to="/"><img alt="" src="/icon.svg" /><span>Babysit</span>{ who_label }</Brand> }
+            { threads_tab && search_open ? <SearchField /> : <Brand aria-label={ who ? `Babysit, signed in as ${ who }` : `Babysit` } to="/"><img alt="" src="/icon.svg" /><span>Babysit</span>{ who_label }</Brand> }
             <span style={ { display: `flex`, gap: `0.5rem` } }>{ threads_tab && !search_open && <SearchButton /> }{ usage_link }<PhoneGear open_settings={ open_settings } /></span>
         </TopBar> }
         <StaleBar />

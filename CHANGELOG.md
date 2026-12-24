@@ -8,9 +8,10 @@ The sidebar fits on tablets, and so does the rest of the app on tablets, phones 
 - Web: sidebar rows, headings and tools no longer run past the sidebar and over the page. 2.63.1 fixed the list, but the sidebar around it could still grow with a long account or thread name
 - Web: the app no longer scrolls past its own end into empty space
 - Web, tablet: Recent threads and the ranking on the Usage page fit beside the sidebar; the API page fits too
-- Web, tablet: a thread's title keeps its room. Search, Artifacts and Close move to ⋯ when the header is narrow, and Resume and Recover in the sidebar show as icons
+- Web, tablet: a thread's title keeps its room. Search, Artifacts and Close are in ⋯ when the header is narrow, and Resume and Recover in the sidebar show as icons
 - Web: a section's view options open fully inside the sidebar
-- Web, larger text (up to 150%): Send stays on screen, the sidebar stays under 40% of the window, and names keep their space before bars and icons do
+- Web: the Board stacks its columns when it is itself too narrow, so larger text or an open sidebar no longer squeezes three columns
+- Web, larger text (up to 150%): Send can always be reached, the sidebar stays under 40% of the window with its tools on their own line, and names keep their space before bars and icons do
 
 ## 2.68.0 — 2026-12-24
 

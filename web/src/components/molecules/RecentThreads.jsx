@@ -33,7 +33,7 @@ const List = styled.ul`
 
     /* Phone, or beside a tablet's sidebar: name and age, then who and where */
     @container recent-threads (max-width: 44rem) {
-        a { grid-template-columns: minmax(0, 1fr) auto; }
+        a { grid-template-columns: minmax(0, 1fr) fit-content(45%); }
         .agent { display: none; }
         .name { order: 1; }
         time { order: 2; }

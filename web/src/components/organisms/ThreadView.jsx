@@ -50,12 +50,16 @@ const Page = styled.div`
     min-height: 0;
 `
 
+// The conversation keeps a few lines; where header and composer leave less
+// (small phone, enlarged text) the column itself scrolls, so Send stays reachable
 const Column = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(min(6rem, 25dvh), 1fr) auto;
     min-height: 0;
     min-width: 0;
+    overflow-y: auto;
+    position: relative;
 `
 
 const Header = styled.header`
@@ -96,9 +100,12 @@ const TitleRow = styled.div`
         [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
     }
 
-    /* Enlarged text beside a tablet's sidebar: the actions drop to their own row, or the title shrinks to nothing */
+    /* Beside a tablet's sidebar: Outdated is a dot here too; with enlarged text the actions take their own row */
+    @container thread-header (max-width: 32rem) {
+        [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
+    }
     @media (min-width: 48rem) {
-        @container thread-header (max-width: 20rem) {
+        @container thread-header (max-width: 26rem) {
             flex-wrap: wrap;
             h1 { flex: 1 1 0; }
             > div:last-child { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-end; }
@@ -858,7 +865,7 @@ export function ThreadView( { thread_id } ) {
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
                         { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } data-roomy aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
+                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
                 <Meta>

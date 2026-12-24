@@ -46,7 +46,7 @@ export function NeedsToggles() {
     const { view } = use_model().prefs
     const toggle = key => patch_prefs( { view: { ...view, [ key ]: !view[ key ] } } )
 
-    return <Chips data-chips="loops">
+    return <Chips>
         { /* State shows as icon and fill, not color alone */ }
         { TOGGLES.map( ( [ key, label, hint ] ) => <Chip aria-pressed={ view[ key ] } key={ key } onClick={ () => toggle( key ) } title={ hint } type="button">
             { view[ key ] ? <Check aria-hidden="true" strokeWidth={ 2.5 } /> : <Plus aria-hidden="true" strokeWidth={ 2.5 } /> }{ label }
