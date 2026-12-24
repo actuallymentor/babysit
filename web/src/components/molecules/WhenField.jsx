@@ -60,13 +60,14 @@ const make_reader = ( text, picking, picked, max_ms ) => {
  * @param {Function} props.set_read - ( read ) => void, on every edit
  * @param {number} [props.max_ms=MAX_SNOOZE_MS] - The furthest ahead it takes
  * @param {string} [props.too_far] - Read-back past max_ms
+ * @param {number|null} [props.initial] - A time to start from (Edit), on the calendar
  */
-export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far = `Too far ahead` } ) {
+export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far = `Too far ahead`, initial = null } ) {
     const [ text, set_text ] = useState( `` )
     // Calendar fallback: a datetime-local value instead of typed text
-    const [ picking, set_picking ] = useState( false )
-    const [ picked, set_picked ] = useState( null )
-    const [ read, set_local_read ] = useState( () => () => null )
+    const [ picking, set_picking ] = useState( Boolean( initial ) )
+    const [ picked, set_picked ] = useState( initial )
+    const [ read, set_local_read ] = useState( () => make_reader( ``, Boolean( initial ), initial, max_ms ) )
     const input_ref = useRef( null )
     const toggled = useRef( false )
     const now = Date.now()
@@ -99,7 +100,7 @@ export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far
     return <Wrap>
         <Field>
             { picking
-                ? <input aria-label={ verb } data-autofocus id={ `${ id }-date` } key="date" max={ local_input_time( now + max_ms ) } min={ local_input_time( now ) } onChange={ event => edit( text, true, Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
+                ? <input aria-label={ verb } data-autofocus defaultValue={ picked ? local_input_time( picked ) : undefined } id={ `${ id }-date` } key="date" max={ local_input_time( now + max_ms ) } min={ local_input_time( now ) } onChange={ event => edit( text, true, Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
                 : <input aria-label="For how long, or until when" autoComplete="off" data-autofocus key="text" enterKeyHint="done" id={ id } onChange={ event => edit( event.target.value, false, null ) } placeholder="2h, tomorrow, fri 14:00" ref={ input_ref } spellCheck="false" value={ text } /> }
             <Button $bare $icon aria-label={ picking ? `Type it instead` : `Pick on a calendar` } aria-pressed={ picking } onClick={ () => {
                 toggled.current = true

@@ -415,6 +415,25 @@ export const normalize_prefs = raw => {
 
 export const normalize_results = raw => list( raw?.results ?? raw )
 
+/** launch_queue.json: launches waiting for their moment, oldest first (`launch_queue` host feature). */
+export const normalize_launch_queue = raw => list( raw?.entries )
+    .filter( entry => typeof entry?.id === `string` && typeof entry.when?.kind === `string` && list( entry.agents ).length )
+    .map( entry => ( {
+        id: entry.id,
+        owner: entry.owner,
+        state: [ `launching`, `failed` ].includes( entry.state ) ? entry.state : `waiting`,
+        when: entry.when,
+        launch: object( entry.launch ),
+        agents: entry.agents,
+        // Null for a new project: its folder is made when it starts
+        repo: entry.repo?.key ? entry.repo : null,
+        created_at: time( entry.created_at ),
+        waiting_on: list( entry.waiting_on ),
+        waiting_count: Number( entry.waiting_count ) || 0,
+        note: text( entry.note ),
+        error: text( entry.error ),
+    } ) )
+
 const finite_number = value => typeof value === `number` && Number.isFinite( value ) ? value : null
 const non_negative = value => typeof value === `number` && Number.isFinite( value ) && value >= 0 ? value : null
 const percent_value = value => {
@@ -515,6 +534,7 @@ export const HOST_FILES = {
     results: [ `/api/results`, normalize_results ],
     artifacts: [ `/api/artifacts`, normalize_artifacts ],
     system: [ `/api/system`, normalize_system ],
+    launch_queue: [ `/api/launch-queue`, normalize_launch_queue ],
 }
 
 /**

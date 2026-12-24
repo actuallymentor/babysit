@@ -1,6 +1,6 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
-import { Archive, ChevronDown, FolderGit2, Folders, History, LifeBuoy, ListChecks, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
+import { Archive, ChevronDown, FolderGit2, Folders, History, LifeBuoy, ListChecks, ListEnd, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -9,6 +9,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { ClosedRow, ThreadRow } from '../molecules/ThreadRow.jsx'
 import { GroupRow } from '../molecules/GroupRow.jsx'
+import { QueuedRows } from '../molecules/QueuedThread.jsx'
 import { AllUsersToggle, NeedsToggles } from '../molecules/NeedsToggles.jsx'
 import { cluster_groups, flat_items, group_of, group_rows, is_loop, nest_forks, row_matcher, row_tier, sort_rows } from '../../modules/triage.js'
 import { closed_facts, compile_query } from '../../modules/query.js'
@@ -341,6 +342,12 @@ const open_closed = thread_id => event => {
 /** Note to self for a thread id, from host prefs ('' when none). */
 export const note_for = ( prefs, thread_id ) => prefs.notes?.[ thread_id ]?.text || ``
 
+// Plain words only: a queued launch has none of the facts the search tokens ask for
+const match_queued = ( entries, query ) => {
+    const words = query.toLowerCase().split( /\s+/ ).filter( Boolean )
+    return entries.filter( entry => words.every( word => `${ entry.title } ${ entry.repo?.name || `` } ${ entry.launch.message || `` }`.toLowerCase().includes( word ) ) )
+}
+
 /**
  * The sidebar's sections as plain lists in each section's sort, without
  * calm ordering: shared by the collapsed rail's flyouts. Every list honours
@@ -369,6 +376,9 @@ export const section_lists = ( model, query = `` ) => {
         archive: sort_archive( model.archive.filter( closed_match ), section_view( prefs, `archive` ).sort ),
         history: model.history.filter( thread => !thread.archived && closed_match( thread ) ),
         recover: model.recover,
+        // In the order they start; one that could not start sits under Needs you instead
+        queued: match_queued( model.queued.filter( entry => entry.state !== `failed` ), query ),
+        queued_failed: match_queued( model.queued_failed, query ),
     }
 }
 
@@ -432,9 +442,9 @@ export function RecoverRows( { candidates } ) {
         { candidates.map( candidate => <HistoryRow key={ candidate.id }>
             <StatusGlyph state="closed" />
             <RecoverName>{ candidate.name || candidate.id }</RecoverName>
-            <small>{ candidate.blockers?.length ? candidate.blockers.join( ` · ` ) : `Interrupted; can continue where it stopped` }</small>
+            <small>{ candidate.blockers?.length ? candidate.blockers.join( ` · ` ) : candidate.status === `restart_failed` ? `A restart closed it and it did not come back` : `Interrupted; can continue where it stopped` }</small>
             <RowActions>
-                <Button $quiet disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } />Recover</Button>
+                { candidate.status === `restart_failed` ? <Button $quiet onClick={ () => resume( candidate ) } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button> : <Button $quiet disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } />Recover</Button> }
                 { can_dismiss && <Button $bare $icon aria-label={ `Dismiss ${ candidate.name || `session` }` } disabled={ dismissing.has( candidate.id ) } onClick={ () => on_dismiss( candidate ) } title="Dismiss: never recover" type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
             </RowActions>
         </HistoryRow> ) }
@@ -473,6 +483,7 @@ export function ThreadList( { new_thread } ) {
     const needs_open = use_section_open( `needs` )
     const threads_open = use_section_open( `threads` )
     const loops_open = use_section_open( `loops` )
+    const queued_open = use_section_open( `queued` )
     const recover_open = use_section_open( `recover` )
     const archive_open = use_section_open( `archive`, false )
     const history_open = use_section_open( `history`, false )
@@ -548,9 +559,10 @@ export function ThreadList( { new_thread } ) {
         { /* Phone: the Threads tab has no sidebar header, so search sits on top */ }
 
         { /* Needs you: only when something does; Priority = the server's rank (ask > stuck > auth > finished > dry) */ }
-        { needs.length > 0 && <CornerSection aria-labelledby="needs-heading">
+        { needs.length + lists.queued_failed.length > 0 && <CornerSection aria-labelledby="needs-heading">
             <details { ...needs_open }>
-                <summary id="needs-heading">Needs you <Count>{ /* Needy threads only: a group's calm siblings ride along uncounted (fallback: rows without a needs reason) */ needs.filter( row => row.needs ).length || needs.length }</Count><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                <summary id="needs-heading">Needs you <Count>{ /* Needy threads only: a group's calm siblings ride along uncounted (fallback: rows without a needs reason) */ ( needs.filter( row => row.needs ).length || needs.length ) + lists.queued_failed.length }</Count><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                { lists.queued_failed.length > 0 && <QueuedRows entries={ lists.queued_failed } /> }
                 <RepoGroups { ...groups_of( `needs` ) } groups={ needs_groups } render={ live_rows( `needs`, `needs` ) } />
             </details>
             <Corner><NeedsToggles />{ tools( `needs` ) }</Corner>
@@ -565,6 +577,14 @@ export function ThreadList( { new_thread } ) {
             </details>
             <Corner><AllUsersToggle />{ tools( `threads` ) }</Corner>
         </CornerSection>
+
+        { /* Queued: launches waiting for threads, pull requests or a time */ }
+        { lists.queued.length > 0 && <Section>
+            <details { ...queued_open }>
+                <summary><ListEnd aria-hidden="true" strokeWidth={ 1.5 } />Queued <span>· { lists.queued.length }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                <QueuedRows entries={ lists.queued } />
+            </details>
+        </Section> }
 
         { /* Loops: repeat-queue sessions, out of the Threads groups */ }
         { loops.length > 0 && <CornerSection aria-labelledby="loops-heading">

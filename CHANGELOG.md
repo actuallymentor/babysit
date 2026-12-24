@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.70.0 — 2026-12-24
+
+Queue a thread instead of launching it. Web 0.95.0.
+
+### Added
+- Web: ▾ beside **Launch** in New thread starts it later: when no threads are running in the repo, after the threads you pick (queued ones too), after pull requests are merged or closed, or at a date or time
+- Web: a **Queued** section in the sidebar, and dashed cards at the end of Idle on the board, say what each one waits for. Click to edit; ⋯ launches it now or removes it
+- Web: a queued thread that could not start shows under Needs you with the reason
+
+### Changed
+- A thread that a restart closed and that did not come back is listed under Recover, with Resume
+
+### Fixed
+- Web: board columns with more cards than fit keep their heading
+
+### Notes
+- Idle threads count as running: they have to be closed. Loops don't count for "no threads are running"
+- A crashed thread holds the queue until you recover or dismiss it. Anything the host cannot check, GitHub included, also waits
+- Pull requests are read with the host's GitHub login (`gh auth login`)
+- The queue lives on the host: it runs with the browser closed and survives a restart of the dispatcher
+
 ## 2.68.0 — 2026-12-24
 
 Phones open on the full board; swiping is gone. Web 0.93.0.

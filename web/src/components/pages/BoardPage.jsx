@@ -4,11 +4,12 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Chip } from '../atoms/Chip.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
+import { QueuedThread } from '../molecules/QueuedThread.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
 import { can_snooze, snooze } from '../../modules/actions.js'
 import { order_by_repo } from '../../modules/repos.js'
 import { set_all_users, set_ui, use_store } from '../../modules/store.js'
-import { board_items, column_of, use_model } from '../../modules/triage.js'
+import { board_items, column_of, needs_count, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
 // Wide: one viewport tall, header then the columns, each column scrolls on its
@@ -49,6 +50,8 @@ const Column = styled.section`
     border-radius: 0.75rem;
     display: grid;
     gap: 0.5rem;
+    /* Full height for every row: in an overflowing column the clipped heading would shrink to its padding */
+    grid-auto-rows: max-content;
     min-height: 0;
     overflow-y: auto;
     padding: 0 0.75rem 0.75rem;
@@ -198,6 +201,9 @@ export function BoardColumns() {
     return <Columns>
         { BOARD_COLUMNS.map( column => {
             const target = column === `idle` && armed
+            // Queued launches rest at the end of Idle; one that could not start leads Needs you
+            const queued = column === `needs` ? model.queued_failed : column === `idle` ? model.queued.filter( entry => entry.state !== `failed` ) : []
+            const queued_cards = queued.map( entry => <QueuedThread card entry={ entry } key={ entry.id } /> )
             return <Column
                 aria-label={ COLUMN_TITLES[ column ] }
                 data-drop={ target ? over ? `over` : `ready` : undefined }
@@ -205,10 +211,12 @@ export function BoardColumns() {
                 { ...column === `idle` && drop_zone }
             >
                 { /* Needs you counts what needs you; the others count the threads they show (a group's siblings sit with it). Armed, Idle says what a drop does */ }
-                <h2>{ COLUMN_TITLES[ column ] } · { target ? `drop to snooze 24h` : column === `needs` ? columns.needs.length : items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
+                <h2>{ COLUMN_TITLES[ column ] } · { target ? `drop to snooze 24h` : column === `needs` ? columns.needs.length + queued.length : queued.length + items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
+                { column === `needs` && queued_cards }
                 { items[ column ].map( item => item.group
                     ? <GroupCard group={ item.group } key={ item.key } rows={ item.rows } />
                     : <ThreadCard key={ item.thread_id } onDragStart={ movable.has( spot( column, item.thread_id ) ) ? start( item, column ) : undefined } row={ item } /> ) }
+                { column === `idle` && queued_cards }
             </Column>
         } ) }
     </Columns>
@@ -222,7 +230,7 @@ export function BoardColumns() {
 export function BoardPage() {
     const model = use_model()
     const desktop = use_desktop()
-    const count = model.needs.length
+    const count = needs_count( model )
     const loops = model.loops.length
     const all_users_shown = use_store( state => Boolean( state.me?.admin && state.users.length ) )
     const all_users = use_store( state => state.all_users )

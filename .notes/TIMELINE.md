@@ -512,3 +512,4 @@
 - 2026-12-23: 2.67.0 released and live on chonki (estimated API cost on the Usage page)
 - 2026-12-24: 2.68.0 / web 0.93.0 (#93): phone home is the full stacked Board; swipe deck and Threads row swipes removed at the user's request ("not actually helpful"). Council 4 rounds: 7.5, 7.3, 7.3, 8.0. It caught the shared phone scroller (Board opened part-way down) and release clicks after a long-press. Left as is: Back from a thread opens the list at its top; iOS link preview on held board cards (⋯ is always there)
 - 2026-12-24: Launch queue planned (LAUNCH_QUEUE_PLAN.md) on 2.68.0; decision page published. Council 4 rounds (5.8, 6.7, 6.8, 6.7; cap reached): restarts read as closes, groups blocked themselves, retries reused ids; plan rewritten around them.
+- 2026-12-24: Launch queue built (2.70.0 / web 0.95.0, after #97's 2.69.0) from the owner's picks. Real-Docker slice test covers waiting, order and a dispatcher killed mid-launch.

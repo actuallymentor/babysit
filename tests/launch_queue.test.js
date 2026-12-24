@@ -436,7 +436,7 @@ describe( `starting a queued launch`, () => {
         const claimed = make_world()
         await claimed.queue( { kind: `at`, at: new Date( claimed.clock + 3_600_000 ).toISOString() }, { message: `Once` } )
         const path = join( claimed.host_root, `launch_queue.json` )
-        const document = JSON.parse( await Bun.file( path ).text() )
+        const document = JSON.parse( await globalThis.Bun.file( path ).text() )
         Object.assign( document.entries[ 0 ], { state: `launching`, agents: [ { agent: `claude`, babysit_id: `20261224-120000-abcabcabcabc`, request_id: ID( 900 ) } ] } )
         writeFileSync( path, JSON.stringify( document ) )
         claimed.boot()

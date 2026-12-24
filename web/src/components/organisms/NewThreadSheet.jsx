@@ -6,13 +6,16 @@ import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
+import { LaunchButton, waitable_threads } from '../molecules/LaunchButton.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_session, request_fields } from '../../modules/launch_options.js'
+import { queue_launch } from '../../modules/actions.js'
+import { draft_of, draft_when, missing_from, when_of } from '../../modules/launch_when.js'
+import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
-import { grants_of, granted_repos } from '../../modules/users.js'
+import { ADMIN_ID, grants_of, granted_repos, owner_of } from '../../modules/users.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
 const Field = styled.div`
@@ -223,10 +226,11 @@ const Footer = styled.div`
     position: sticky;
     z-index: 1;
 
-    > div { display: grid; min-width: 0; }
-    > div > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* The note on the left; the buttons bring their own layout */
+    > div:first-child { display: grid; min-width: 0; }
+    > div:first-child > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* A message problem wraps on phones: it says why Launch is off */
-    > div > span[role='status'] { white-space: normal; }
+    > div:first-child > span[role='status'] { white-space: normal; }
     kbd { font: inherit; font-size: 0.75rem; }
     i { font-style: normal; }
 
@@ -902,6 +906,9 @@ function AgentChip( { entry, change, remove, tune, isolated = false } ) {
 }
 
 /** A fresh agent entry; ids keep React keys and field ids apart. */
+// As the protocol: the host starts a queued launch's agents together, or not yet
+const MAX_QUEUED_AGENTS = 6
+
 const agent_entry = agent => ( { id: new_request_id(), agent, model: ``, effort: `` } )
 
 /**
@@ -967,7 +974,7 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
     useEffect( () => set_active( -1 ), [ items_key ] )
 
     // Inline: always mounted at its fixed height, even with no match, so nothing below it moves
-    const list_open = inline || ( open && items.length > 0 )
+    const list_open = inline ||  open && items.length > 0 
 
     // Keep the keyboard-highlighted option visible inside the scrollable list
     useEffect( () => {
@@ -1095,13 +1102,16 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
  * and Agent ▾ in its bar. Mode and switch chips (YOLO, Clone, Loop, Docker, Devices)
  * stay in view; Advanced holds name, preset, AGENTS.md, host, ports, env, account, DNS. Launch sits
  * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request;
+ * ▾ beside Launch queues it instead (after threads or pull requests close, or at a time);
  * the page stays put and the thread appears in the sidebar and board right away.
  * @param {Object} props
- * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+"
+ * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+", or `{ queued }`, a queued launch to edit
  */
 export function NewThreadSheet( { prefill } ) {
 
-    const { fleet, usage, rows, history, prefs, me } = use_model()
+    const { fleet, usage, rows, history, prefs, me, queued } = use_model()
+    // Edit: the queued launch as it was when the sheet opened
+    const [ editing ] = useState( () => prefill?.queued || null )
     const { pathname } = useLocation()
     // A colleague launches only in the folders they were granted, and never makes new projects
     const grants = grants_of( me )
@@ -1110,22 +1120,25 @@ export function NewThreadSheet( { prefill } ) {
     // Likely repo: explicit prefill, else the open thread's, else the most recent
     const open_thread = pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ]
     const open_repo = [ ...rows || [], ...history || [] ].find( thread => thread.thread_id === open_thread )?.repo_key
-    const likely = prefill?.repo_key || open_repo || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
+    const likely = editing?.launch.repo_key || prefill?.repo_key || open_repo || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
 
-    const [ repo_key, set_repo_key ] = useState( likely )
+    const [ repo_key, set_repo_key ] = useState( editing?.launch.project ? null : likely )
     // A "Create new project" pick: made on the host at Launch, so it is not in the fleet yet
-    const [ fresh, set_fresh ] = useState( null )
+    const [ fresh, set_fresh ] = useState( () => editing?.launch.project ? new_project( editing.launch.root, editing.launch.project ) : null )
     // "Add an agent" to a group: the next agent is one the group doesn't run yet
     const [ group ] = useState( () => prefill?.group || null )
     const group_rows = group ? group_members( rows || [], group ) : []
     const [ agents, set_agents ] = useState( () => {
+        if( editing ) return editing.agents.map( ( { agent, model, effort } ) => ( { ...agent_entry( agent ), model: model || ``, effort: effort || `` } ) )
         const taken = group_rows.map( row => row.session?.agent )
         return [ agent_entry( group ? AGENTS.find( value => !taken.includes( value ) ) || `claude` : `claude` ) ]
     } )
-    const [ message, set_message ] = useState( () => prefill?.message || `` )
-    const [ options, set_options ] = useState( launch_defaults )
-    const [ name, set_name ] = useState( `` )
-    const [ preset_id, set_preset_id ] = useState( null )
+    const [ message, set_message ] = useState( () => editing?.launch.message || prefill?.message || `` )
+    const [ options, set_options ] = useState( () => editing ? options_of_fields( editing.launch ) : launch_defaults() )
+    const [ name, set_name ] = useState( () => editing?.launch.name || `` )
+    const [ preset_id, set_preset_id ] = useState( () => editing?.launch.preset_id || null )
+    // What it waits for (modules/launch_when.js); null launches now
+    const [ when, set_when ] = useState( () => editing ? draft_of( editing.when ) : null )
     const [ busy, set_busy ] = useState( false )
 
     const close = () => set_ui( { sheet: null } )
@@ -1134,7 +1147,7 @@ export function NewThreadSheet( { prefill } ) {
 
     // A repo header "+" names a known repo: start on its chip, typing the message.
     // Decided once at open; a stale or not-yet-loaded key falls back to the search
-    const [ prefilled ] = useState( () => Boolean( prefill?.repo_key && known_repo ) )
+    const [ prefilled ] = useState( () => Boolean( ( prefill?.repo_key || editing ) && known_repo ) )
     useEffect( () => {
         if( !prefilled ) return
         const frame = requestAnimationFrame( () => message_ref.current?.focus() )
@@ -1221,10 +1234,10 @@ export function NewThreadSheet( { prefill } ) {
 
     // One request per agent; a group id ties them together (Add an agent reuses the group's).
     // Built once: the size check measures exactly what Launch sends
-    const group_id = useMemo( () => group || new_request_id(), [ group ] )
+    const group_id = useMemo( () => editing?.launch.group || group || new_request_id(), [ group ] )
     // Agents already launched from this sheet (a refusal mid-group): the rest still join their group
     const [ launched, set_launched ] = useState( [] )
-    const grouped = can_group && ( several || Boolean( group ) || launched.length > 0 )
+    const grouped = can_group && ( several || Boolean( group || editing?.launch.group ) || launched.length > 0 )
     const base = known_repo && {
         // A new project goes by name and root: the host makes it (every agent of a group lands in it)
         ...fresh ? { project: fresh.name, root: fresh.root } : { repo_key: known_repo.key },
@@ -1250,7 +1263,13 @@ export function NewThreadSheet( { prefill } ) {
     // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
     // JSON-escaped: measure the exact body Launch would send
     const bytes = encode( message )
-    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
+    // Queued, one request carries every agent: `launch` holds what they share
+    const queue_fields = stored => ( { when: stored, launch: base, agents: requests.map( ( { agent: name_of_agent, model, effort } ) => ( { agent: name_of_agent, ...model && { model }, ...effort && { effort } } ) ), ...editing && { replaces: editing.id } } )
+    const now = Date.now()
+    const stored_when = when && when_of( when, now )
+    // Edited to start now: due at once, through the same queue
+    const sized = when || editing ? queue_fields( stored_when || { kind: `at`, at: new Date( now ).toISOString() } ) : fields
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( when || editing ? `queue_launch` : `launch`, { ...sized, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     // Launch is off for the message, a bad model id, or a bad port (Advanced may be folded): the footer says which
@@ -1258,7 +1277,8 @@ export function NewThreadSheet( { prefill } ) {
     const ports_invalid = options.ports_invalid && !options.host
     // Fixed host ports bind once: a second container on the same port would fail to start
     const ports_shared = ( several || Boolean( group ) ) && !options.host && ( options.ports || [] ).length > 0
-    const invalid = message_invalid || ports_invalid || !models_ok || ports_shared
+    const crowded = Boolean( when || editing ) && agents.length > MAX_QUEUED_AGENTS
+    const invalid = message_invalid || ports_invalid || !models_ok || ports_shared || crowded || Boolean( when && !stored_when )
     const size = `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
     // Blocking reasons first; the near-cap count is only a heads-up
     const problem = unsafe ? `Unsupported control characters`
@@ -1266,7 +1286,20 @@ export function NewThreadSheet( { prefill } ) {
             : ports_invalid ? `Fix the ports under Advanced`
                 : !models_ok ? `One model id per agent, no spaces`
                     : ports_shared ? `Ports bind once: a group's agents can't share them; clear the ports under Advanced`
-                        : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
+                        : crowded ? `A queued thread starts at most ${ MAX_QUEUED_AGENTS } agents`
+                            : when && !stored_when ? missing_from( when )
+                                : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
+
+    // Launch later: what there is to wait for. An edited one also keeps threads that are open
+    // but not live (crashed, restarting), so saving it never lets one go unseen
+    const can_queue = Boolean( fleet?.host_features?.includes( `launch_queue` ) )
+    const owner = editing ? owner_of( editing ) : me?.admin === false ? me.id : ADMIN_ID
+    const live_threads = waitable_threads( rows || [], session => owner_of( session ) === owner )
+    const open_threads = [
+        ...live_threads,
+        ...( editing?.waiting_on || [] ).filter( blocker => blocker.kind === `thread` && !live_threads.some( thread => thread.thread_id === blocker.thread_id ) )
+            .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: ``, repo_key: known_repo?.key, mine: true } ) ),
+    ]
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
     const prompt_control = can_prompt && ( current_prompt
@@ -1299,6 +1332,19 @@ export function NewThreadSheet( { prefill } ) {
         event.preventDefault()
         if( !known_repo || busy || invalid ) return
         set_busy( true )
+        // Later, or an edit of something queued: one request, and the sheet stays until the host took it
+        if( when || editing ) {
+            try {
+                const sent_at = Date.now()
+                toast( await queue_launch( queue_fields( when ? when_of( when, sent_at ) : { kind: `at`, at: new Date( sent_at ).toISOString() } ) ) )
+                close()
+            } catch ( error ) {
+                toast( `Queue: ${ error.message }`, { error: true } )
+            } finally {
+                set_busy( false )
+            }
+            return
+        }
         try {
             // Stays on this page: the threads show up in the sidebar and board as Starting…
             // One at a time, so a refusal stops the rest instead of half a group failing silently.
@@ -1341,7 +1387,7 @@ export function NewThreadSheet( { prefill } ) {
         <Notice>No folders are shared with you yet. Ask the admin to grant you one.</Notice>
     </Sheet>
 
-    return <Sheet close={ close } max_height="60rem" title={ group ? `Add an agent` : `New thread` } width="54rem">
+    return <Sheet close={ close } max_height="60rem" title={ editing ? `Edit queued thread` : group ? `Add an agent` : `New thread` } width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes (pwa.js can_swap) */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
@@ -1352,6 +1398,8 @@ export function NewThreadSheet( { prefill } ) {
                     set_fresh( is_new( repo ) ? repo : null )
                     set_repo_key( is_new( repo ) ? null : repo?.key || null )
                     set_preset_id( null )
+                    // What it waits for was picked in the other repo: back to all of it
+                    if( when && when.kind !== `at` && ( repo?.key || null ) !== known_repo?.key ) set_when( { ...draft_when( when.kind === `pulls` && is_new( repo ) ? `threads` : when.kind ), ...when.everywhere !== undefined && { everywhere: when.everywhere || is_new( repo ) } } )
                     if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
                 } } repos={ repos } roots={ fleet.roots } can_create={ can_create } start_on_chip={ prefilled } value={ known_repo }
                 />
@@ -1379,7 +1427,12 @@ export function NewThreadSheet( { prefill } ) {
                     <span id="first-message-problem" role="status">{ problem }</span>
                     { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? `One group · ` : `` }{ fresh ? `New git repo at ` : `In ` }{ known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
                 </div>
-                <Button disabled={ !known_repo || busy || invalid } type="submit">{ several ? <Layers aria-hidden="true" strokeWidth={ 1.5 } /> : <Rocket aria-hidden="true" strokeWidth={ 1.5 } /> }{ busy ? `Launching…` : several ? `Launch ${ agents.length }` : `Launch` }</Button>
+                <LaunchButton
+                    busy={ busy } change={ set_when } count={ agents.length } disabled={ !known_repo || invalid } draft={ when } editing={ Boolean( editing ) }
+                    no_pulls={ fresh ? `Not for a new project` : workspace ? `Not for a folder of repos` : grants && !grants.env ? `Needs the env grant` : null }
+                    offered={ can_queue } queued={ queued.filter( entry => entry.id !== editing?.id && entry.state !== `launching` ) }
+                    repo={ known_repo && { key: fresh ? null : known_repo.key, name: known_repo.name } } threads={ open_threads }
+                />
             </Footer>
 
         </form>

@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { mark_read } from '../modules/actions.js'
 import { get_state, set_state, set_ui, start_live, use_store } from '../modules/store.js'
-import { select_model } from '../modules/triage.js'
+import { needs_count, select_model } from '../modules/triage.js'
 import { MAC } from '../modules/format.js'
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
@@ -125,7 +125,7 @@ export const use_shortcuts = () => {
  */
 export const use_app_signals = ( title = null ) => {
 
-    const count = use_store( state => select_model( state ).needs.length )
+    const count = use_store( state => needs_count( select_model( state ) ) )
 
     useEffect( () => {
         start_live()

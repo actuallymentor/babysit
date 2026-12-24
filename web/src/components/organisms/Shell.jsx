@@ -11,7 +11,7 @@ import { Overlays } from './Overlays.jsx'
 import { SectionRail } from './SectionRail.jsx'
 import { Settings } from './Settings.jsx'
 import { ThreadList } from './ThreadList.jsx'
-import { select_model } from '../../modules/triage.js'
+import { needs_count, select_model } from '../../modules/triage.js'
 import { is_system_stale, server_load_summary } from '../../modules/usage.js'
 import { get_state, patch_prefs, select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_clock } from '../../hooks/use_clock.js'
@@ -276,7 +276,7 @@ export function Shell( { menu, children } ) {
     const desktop = use_desktop()
     // Narrow primitive selectors keep Shell from re-rendering on every snapshot tick
     const rail = use_store( state => select_prefs( state ).view.rail )
-    const needs = use_store( state => select_model( state ).needs.length )
+    const needs = use_store( state => needs_count( select_model( state ) ) )
     const search_open = use_search_open()
     const who = use_who()
     const who_label = who && <Who data-who title={ `Signed in as ${ who }` }>{ who }</Who>
