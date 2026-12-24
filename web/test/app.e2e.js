@@ -3567,6 +3567,169 @@ try {
         await tab.close()
     } )
 
+    // ── Phone thread: room to read and type (2.69.0) ────────────────────
+
+    const MESSAGE = `textarea[aria-label="Message"]`
+    const box_mode = tab => tab.$eval( `form[aria-label="Composer"]`, form => form.dataset.mode )
+    const in_mode = ( tab, mode ) => tab.waitForFunction( wanted => document.querySelector( `form[aria-label="Composer"]` )?.dataset.mode === wanted, {}, mode )
+    const phone_thread = async ( thread, options = {} ) => {
+        const tab = await open_page( { width: 390, height: 844, mobile: true, ...options } )
+        await go( tab, `/t/${ thread }` )
+        await tab.waitForSelector( `[aria-label="Timeline"] li` )
+        await wait( 300 )
+        return tab
+    }
+    // A finger drag over the stream; `by` > 0 reads on, < 0 reads back
+    const swipe = async ( tab, by ) => {
+        await tab.touchscreen.touchStart( 200, 420 )
+        for( let moved = 1; moved <= 6; moved++ ) await tab.touchscreen.touchMove( 200, 420 - by * moved / 6 )
+        await tab.touchscreen.touchEnd()
+        await wait( 250 )
+    }
+
+    await step( `phone: the thread header folds to one line as you read, without moving the text`, async () => {
+        const phone = await phone_thread( `th-done` )
+        const stream = () => phone.$eval( `[data-transcript]`, pane => ( { top: pane.scrollTop, height: pane.clientHeight, first: pane.querySelector( `[aria-label="Timeline"]` ).getBoundingClientRect().top } ) )
+        await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
+        assert.equal( await phone.$( `[data-slim]` ), null, `opens with the full header` )
+
+        // Reading back folds it, and scrolling up more never brings it back
+        const before = await stream()
+        await swipe( phone, -150 )
+        await phone.waitForSelector( `[data-slim]` )
+        const after = await stream()
+        assert.equal( after.height, before.height )
+        // The text moved exactly as far as it was scrolled: the fold itself shifted nothing
+        assert.ok( Math.abs( after.first - before.first - ( before.top - after.top ) ) <= 1, JSON.stringify( { before, after } ) )
+        const slim = await phone.$eval( `[data-slim]`, bar => ( { height: bar.offsetHeight, name: bar.querySelector( `h1` ).textContent, state: Boolean( bar.querySelector( `[data-state]` ) ) } ) )
+        assert.ok( slim.height <= 46 && slim.name && slim.state, JSON.stringify( slim ) )
+        await phone.waitForSelector( `[aria-label="Rename thread"]`, { hidden: true } )
+        await shot( phone, `phone-reading` )
+        await swipe( phone, -60 )
+        assert.ok( await phone.$( `[data-slim]` ), `still folded while reading back` )
+
+        // A tap on the name opens it; so does Rename from the small header's own menu
+        await phone.tap( `[data-slim] h1 button` )
+        await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
+        await swipe( phone, 60 )
+        await phone.tap( `[data-slim] [aria-label="Thread actions"]` )
+        await click_menu( phone, `[role="menu"] [data-group="Organise"]` )
+        await click_menu( phone, `[role="menu"] [data-item="rename"]` )
+        await phone.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Thread name` )
+        await phone.keyboard.press( `Escape` )
+
+        // The very top is the start of the thread: full header, no gap above the first card
+        await phone.$eval( `[data-transcript]`, pane => pane.scrollTop = 0 )
+        await phone.waitForFunction( () => !document.querySelector( `[data-slim]` ) )
+        await wait( 300 ) // the header's slide
+        const gap = await phone.evaluate( () => document.querySelector( `[data-transcript] > div > *` ).getBoundingClientRect().top - document.querySelector( `[aria-label="Rename thread"]` ).closest( `header` ).getBoundingClientRect().bottom )
+        assert.ok( gap >= 8 && gap <= 24, `gap under the header: ${ gap }` )
+        await phone.close()
+    } )
+
+    await step( `phone: the message box is one row, opens for typing, and fills the screen on request`, async () => {
+        const phone = await phone_thread( `th-run` )
+        const height = () => phone.$eval( `form[aria-label="Composer"]`, form => form.offsetHeight )
+        assert.equal( await box_mode( phone ), `rest` )
+        assert.ok( await height() <= 52, `resting height ${ await height() }` )
+        await shot( phone, `phone-rest` )
+
+        // The queue chip works without opening the box
+        await phone.tap( `form[aria-label="Composer"] [aria-controls="queue-panel"]` )
+        await phone.waitForSelector( `#queue-panel` )
+        assert.equal( await box_mode( phone ), `rest` )
+        await phone.tap( `[aria-label="Close queue"]` )
+
+        // Typing: tools on one row, header folded, caret in the same field throughout
+        await phone.tap( MESSAGE )
+        await in_mode( phone, `open` )
+        await phone.$eval( MESSAGE, field => field.dataset.same = `yes` )
+        await phone.waitForSelector( `[data-slim]` )
+        await phone.type( MESSAGE, `Check the retry path` )
+        const tools = await phone.$$eval( `form[aria-label="Composer"] button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top + button.offsetHeight / 2 ) ) )
+        assert.ok( Math.max( ...tools ) - Math.min( ...tools ) <= 3, `one row of tools: ${ tools }` )
+        await shot( phone, `phone-typing` )
+
+        await phone.tap( `[aria-label="Write on the full screen"]` )
+        await in_mode( phone, `full` )
+        const full = await phone.$eval( `form[aria-label="Composer"]`, form => ( { ...form.getBoundingClientRect().toJSON(), focused: document.activeElement === form.querySelector( `textarea` ), same: form.querySelector( `textarea` ).dataset.same } ) )
+        assert.deepEqual( [ full.top, full.height, full.width, full.focused, full.same ], [ 0, 844, 390, true, `yes` ] )
+        await phone.keyboard.type( ` on wifi` )
+        await wait( 400 )
+        await shot( phone, `phone-full` )
+        await phone.keyboard.press( `Escape` )
+        await in_mode( phone, `open` )
+        // The queue opens over the thread, never hidden behind the full screen
+        await phone.tap( `[aria-label="Write on the full screen"]` )
+        await in_mode( phone, `full` )
+        await phone.tap( `form[aria-label="Composer"] [aria-controls="queue-panel"]` )
+        await phone.waitForSelector( `#queue-panel` )
+        await in_mode( phone, `open` )
+        await phone.tap( `[aria-label="Close queue"]` )
+
+        // Leaving it: one row again, the draft still there and still sendable
+        await phone.touchscreen.tap( 200, 300 )
+        await phone.evaluate( () => document.activeElement?.blur() )
+        await in_mode( phone, `rest` )
+        assert.equal( await phone.$eval( MESSAGE, field => field.value ), `Check the retry path on wifi` )
+        assert.ok( await height() <= 52 )
+        await phone.tap( `form[aria-label="Composer"] [data-send] button` )
+        await posted( request => request.path.endsWith( `/messages` ) && request.body?.text === `Check the retry path on wifi` )
+        await phone.waitForFunction( css => document.querySelector( css ).value === ``, {}, MESSAGE )
+        await phone.close()
+    } )
+
+    await step( `phone: a saved prompt lands in the message box, and only Send sends it`, async () => {
+        fixture.state.prefs.prompts = [ { id: `p1`, name: `Ship it`, body: `Run the tests, then ship.` } ]
+        const phone = await phone_thread( `th-run` )
+        // At rest ⚡ sits in the left corner: its menu still opens on screen
+        await phone.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
+        await phone.waitForSelector( `[role="menu"] [data-item="prompt-p1"]`, { visible: true } )
+        const menu = await phone.$eval( `[role="menu"]`, list => list.getBoundingClientRect().toJSON() )
+        assert.ok( menu.left >= 0 && menu.right <= 390, JSON.stringify( menu ) )
+        await phone.keyboard.press( `Escape` )
+        await phone.tap( MESSAGE )
+        await phone.type( MESSAGE, `First this.` )
+        await phone.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
+        await click_menu( phone, `[role="menu"] [data-item="prompt-p1"]` )
+        await phone.waitForFunction( css => document.querySelector( css ).value === `First this.\n\nRun the tests, then ship.`, {}, MESSAGE )
+        assert.equal( fixture.requests.filter( request => request.path.endsWith( `/messages` ) ).length, 0 )
+        await phone.close()
+    } )
+
+    await step( `phone: cards run to both screen edges, nothing scrolls sideways`, async () => {
+        for( const thread of [ `th-run`, `th-ask`, `th-question`, `th-done` ] ) {
+            const phone = await phone_thread( thread )
+            const cards = await phone.$$eval( `[aria-label="Timeline"] > li:has(article), section[aria-label="Note from the agent"], [role="group"][aria-label="Question from the agent"]`, boxes => boxes.map( box => box.getBoundingClientRect() ).map( ( { left, right } ) => [ left, right ] ) )
+            assert.ok( cards.length && cards.every( ( [ left, right ] ) => left === 0 && right === 390 ), `${ thread }: ${ JSON.stringify( cards ) }` )
+            assert.equal( await phone.$eval( `[data-transcript]`, pane => pane.scrollWidth <= pane.clientWidth ), true, thread )
+            await shot( phone, `phone-cards-${ thread }` )
+            await phone.close()
+        }
+    } )
+
+    await step( `phone: an overlaid keyboard (iOS) leaves the thread above it, a pinch-zoom does not`, async () => {
+        const phone = await phone_thread( `th-run`, { init: () => {
+            const viewport = new EventTarget()
+            Object.assign( viewport, { height: innerHeight, offsetTop: 0, scale: 1 } )
+            Object.defineProperty( window, `visualViewport`, { value: viewport } )
+            window.__viewport = patch => {
+                Object.assign( viewport, patch )
+                viewport.dispatchEvent( new Event( `resize` ) )
+            }
+        } } )
+        const place = () => phone.evaluate( () => [ document.querySelector( `[data-slim]` )?.getBoundingClientRect().top, Math.round( document.querySelector( `form[aria-label="Composer"]` ).getBoundingClientRect().bottom ) ] )
+        await phone.tap( MESSAGE )
+        await phone.evaluate( () => window.__viewport( { height: 508, offsetTop: 200 } ) )
+        await wait( 100 )
+        const [ top, bottom ] = await place()
+        // Visible is 200…708: header at its top, box right at its bottom
+        assert.ok( top === 200 && bottom <= 708 && bottom >= 690, JSON.stringify( [ top, bottom ] ) )
+        await phone.evaluate( () => window.__viewport( { height: 422, offsetTop: 0, scale: 2 } ) )
+        assert.equal( await phone.evaluate( () => document.documentElement.style.getPropertyValue( `--screen` ) ), `` )
+        await phone.close()
+    } )
+
     await step( `phone: new thread repo list stays inside the sheet (keyboard up)`, async () => {
         // 360 px tall ≈ a phone with the soft keyboard open
         const phone = await open_page( { width: 375, height: 360, mobile: true } )

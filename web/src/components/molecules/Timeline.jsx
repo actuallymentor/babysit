@@ -4,6 +4,7 @@ import { ArrowDown, Check, CheckCheck, ChevronDown, CircleAlert, Clock3, Dot, Ey
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ArtifactCard } from './ArtifactCard.jsx'
+import { edge_to_edge } from '../atoms/Layout.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { ThreadSearch } from './ThreadSearch.jsx'
 import { PlanRail } from './WhereSteps.jsx'
@@ -55,6 +56,10 @@ const Card = styled.li`
         border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
         box-shadow: 0 0 0 3px var(--halo);
     }
+
+    ${ edge_to_edge }
+    /* No room for a halo at the screen's edge: the running card gets a stripe */
+    @media (max-width: 47.99rem) { &[data-live='true'] { box-shadow: inset 3px 0 0 var(--accent); } }
 `
 
 // Card header row: the toggle, and on the running card the terminal button beside it
@@ -271,6 +276,7 @@ const Fallback = styled.li`
     border: 1px solid var(--line);
     border-radius: 0.25rem 0.875rem 0.875rem 0.875rem;
     padding: 0.75rem 1rem;
+    ${ edge_to_edge }
 `
 
 // Your messages: tinted bubbles on the right
@@ -366,6 +372,7 @@ const Unseen = styled( Divider )`
     color: var(--primary);
     font-weight: 700;
     scroll-margin-top: 5rem;
+    @media (max-width: 47.99rem) { scroll-margin-top: 1rem; }
 
     &::before, &::after { background: color-mix(in srgb, var(--accent) 70%, transparent); }
 `

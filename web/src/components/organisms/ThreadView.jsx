@@ -5,6 +5,7 @@ import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { Button } from '../atoms/Button.jsx'
+import { edge_to_edge } from '../atoms/Layout.jsx'
 import { AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
@@ -56,6 +57,8 @@ const Column = styled.div`
     grid-template-rows: auto minmax(0, 1fr) auto;
     min-height: 0;
     min-width: 0;
+    /* Phones lay the header over the stream (--header: its full height) */
+    position: relative;
 `
 
 const Header = styled.header`
@@ -68,6 +71,31 @@ const Header = styled.header`
     grid-template-columns: minmax(0, 1fr);
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
+
+    /* Phones: it covers the stream instead of pushing it, so folding it away never
+       moves the words being read. Away, it is out of reach for taps and Tab too */
+    @media (max-width: 47.99rem) {
+        /* Solid: older iOS draws no blur, and the stream runs right under it */
+        background: var(--background);
+        inset: 0 0 auto;
+        position: absolute;
+        transition: transform 200ms ease;
+
+        &[data-away] { transform: translateY(-100%); transition: transform 200ms ease, visibility 0s 200ms; visibility: hidden; }
+    }
+`
+
+// What stays of the phone header while you scroll or type: back, name, state, ⋯
+const SlimHeader = styled( Header )`
+    align-items: center;
+    display: flex;
+    gap: 0.25rem;
+    padding: env(safe-area-inset-top) 0.5rem 0;
+
+    /* Its 44px are a whole touch target */
+    h1 { flex: 1; font-size: 1rem; margin: 0; min-width: 0; }
+    h1 button { background: none; border: 0; color: var(--text); cursor: pointer; display: block; font: 600 0.9375rem 'Nunito Variable', system-ui, sans-serif; height: 2.5625rem; overflow: hidden; padding: 0; text-align: left; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
+    > a { height: 2.5625rem; margin: 0; width: 2.25rem; }
 `
 
 const TitleRow = styled.div`
@@ -212,8 +240,12 @@ const Scroll = styled.div`
     min-height: 0;
     overflow-y: auto;
 
+    /* Phones: landing on something puts it below the header, not under it */
+    @media (max-width: 47.99rem) { scroll-padding-top: var(--header, 0px); }
+
     /* Pinned to the bottom, the last card (the live one's working line, its halo) ends clear of the fade */
     > div { padding-bottom: calc(${ FADE } + 1.25rem); }
+    @media (max-width: 47.99rem) { > div { padding-bottom: calc(${ FADE } + 0.5rem); } }
 `
 
 // The where-we're-at modal's footer: when it was rebuilt, Refresh, and the way to the report
@@ -253,6 +285,7 @@ const Body = styled.div`
     margin: 0 auto;
     max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
     padding: 1rem 1rem 2rem;
+    @media (max-width: 47.99rem) { padding-top: calc(var(--header, 0px) + 1rem); }
 `
 
 const Card = styled.section`
@@ -266,6 +299,7 @@ const Card = styled.section`
 
     > h2 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; margin: 0; text-transform: uppercase; }
     > p { margin: 0; max-width: 65ch; }
+    ${ edge_to_edge }
 `
 
 const Ask = styled( Card )`
@@ -358,6 +392,7 @@ const Dock = styled.div`
     max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
     padding: 0.5rem 1rem max(0.75rem, env(safe-area-inset-bottom));
     width: 100%;
+    @media (max-width: 47.99rem) { padding: 0.375rem 0.5rem max(0.5rem, env(safe-area-inset-bottom)); }
 `
 
 const Skeleton = styled.div`
@@ -374,6 +409,9 @@ const BLOCKED = {
     dialog: `A dialog is waiting on screen. Open the terminal from the ⋯ menu to answer it.`,
     continuation: `A continuation is pending; recover it on the host.`,
 }
+
+// A phone's header folds after this much scrolling (px)
+const HEADER_SCROLL = 24
 
 // A sent answer locks the buttons until the pane moves on (or a few ticks pass)
 const ANSWER_LOCK_MS = 5_000
@@ -686,6 +724,34 @@ export function ThreadView( { thread_id } ) {
     // reading back, so it stops following until you scroll down again.
     const working = summary_session?.activity === `running`
     const [ scroll_element, set_scroll_element ] = useState( null )
+
+    // Phones: the header shrinks to one line once you scroll or type, whichever way you
+    // scroll (up is how older replies are read), and opens again on a tap or at the top
+    const [ slim, set_slim ] = useState( false )
+    const [ typing, set_typing ] = useState( false )
+    // `swiped`: the reader moved it, not a new reply pinning the view; `from`: where that started
+    const swipe_ref = useRef( { swiped: false, from: 0 } )
+    const touch = () => swipe_ref.current = { swiped: false, from: scroll_element?.scrollTop || 0 }
+    const swipe = () => swipe_ref.current.swiped = true
+    const fold_header = top => {
+        if( desktop || typing ) return
+        if( top < 8 ) return set_slim( false )
+        if( swipe_ref.current.swiped && Math.abs( top - swipe_ref.current.from ) > HEADER_SCROLL ) set_slim( true )
+    }
+    const open_header = () => {
+        touch()
+        set_slim( false )
+    }
+    const typing_changed = useCallback( now => {
+        set_typing( now )
+        if( now ) set_slim( true )
+    }, [] )
+    // Editing the name or the note happens in the full header
+    const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
+    const slim_header = !desktop && slim && !header_field
+
+    // The stream starts below the full header, also while only the small one shows
+    const [ header, set_header ] = useState( null )
     const pin = () => {
         if( !scroll_element ) return
         // Back where they were reading, refined as the timeline loads until it fits
@@ -705,6 +771,18 @@ export function ThreadView( { thread_id } ) {
         }
         sends_ref.current = sends.length
     }, [ sends.length ] )
+    useLayoutEffect( () => {
+        if( !header ) return
+        const column = header.parentElement
+        const measure = () => {
+            column.style.setProperty( `--header`, `${ header.offsetHeight }px` )
+            pin()
+        }
+        measure()
+        const observer = new ResizeObserver( measure )
+        observer.observe( header, { box: `border-box` } )
+        return () => observer.disconnect()
+    }, [ header, scroll_element ] )
     useLayoutEffect( pin, [ scroll_element, entries?.length, sends.length, working ] )
     // An update reload asks where this transcript is read right then (null while following the latest reply)
     useEffect( () => scroll_element ? remember_scroll( thread_id, () => stick_ref.current ? null : scroll_element.scrollTop ) : undefined, [ scroll_element, thread_id ] )
@@ -724,6 +802,7 @@ export function ThreadView( { thread_id } ) {
         else if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
         else if( scrollTop < last_top_ref.current - 1 ) stick_ref.current = false
         last_top_ref.current = scrollTop
+        fold_header( scrollTop )
     }
     // Opening an entry is reading back: stop following until you scroll down again
     const release_follow = event => {
@@ -815,6 +894,11 @@ export function ThreadView( { thread_id } ) {
     // Opening asks nothing: the chat starts on an editable default question
     const open_report = () => set_modal( `report` )
 
+    const back = !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back>
+    const state = row ? glyph_state( row ) : closed?.archived ? `archived` : `closed`
+    const menu = <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
+    const accent = AGENT_ACCENTS[ agent ] || `var(--line)`
+
     // A report being written is polled by this page: updates wait for it to land
     return <Page data-unsaved={ report.status === `pending` || undefined }>
         { /* A custom width is a desktop thing: phones and narrow windows keep the default.
@@ -822,9 +906,9 @@ export function ThreadView( { thread_id } ) {
         <Column style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
-            <Header $accent={ AGENT_ACCENTS[ agent ] || `var(--line)` }>
+            <Header $accent={ accent } data-away={ slim_header || undefined } ref={ set_header }>
                 <TitleRow>
-                    { !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back> }
+                    { back }
                     <Name heading={ heading } thread_id={ thread_id } />
                     { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
                     <Actions>
@@ -845,20 +929,27 @@ export function ThreadView( { thread_id } ) {
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
                         { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
+                        { /* One ⋯ at a time: the small header has its own while it shows */ }
+                        { !slim_header && menu }
                     </Actions>
                 </TitleRow>
                 <Meta>
                     { /* "Claude Opus" + effort chip; both follow mid-session switches (summary refreshes every second) */ }
                     { agent && <span data-agent>{ [ AGENT_NAMES[ agent ] || agent, model_label( session?.model ) ].filter( Boolean ).join( ` ` ) }{ session?.effort && <Effort title="Reasoning effort">{ session.effort }</Effort> }</span> }
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
-                    <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
+                    <span><StatusGlyph labelled state={ state } /></span>
                     { row?.owner_name && <span><OwnerPill name={ row.owner_name } /></span> }
                     { session?.ready_to_merge && <span><ReadyBadge /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />
             </Header>
+            { slim_header && <SlimHeader $accent={ accent } data-slim>
+                { back }
+                <h1><button aria-label={ `${ heading }: show the full header` } onClick={ open_header } type="button">{ heading }</button></h1>
+                <StatusGlyph state={ state } />
+                { menu }
+            </SlimHeader> }
             { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="30rem">
                 <Facts>
                     { heading !== name && <><dt><Hash aria-hidden="true" strokeWidth={ 1.5 } />Name</dt><dd>{ name }</dd></> }
@@ -888,7 +979,13 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll data-transcript onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ let_go } onScroll={ follow } onTouchStart={ let_go } onWheel={ let_go } ref={ set_scroll_element }>
+            <Scroll data-transcript onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ let_go } onScroll={ follow } onTouchMove={ swipe } onTouchStart={ () => {
+                let_go()
+                touch()
+            } } onWheel={ () => {
+                let_go()
+                swipe()
+            } } ref={ set_scroll_element }>
                 <Body>
 
                     { /* State notices */ }
@@ -940,6 +1037,7 @@ export function ThreadView( { thread_id } ) {
                     clear_answer={ clear_answer }
                     history={ history }
                     key={ thread_id }
+                    on_typing={ typing_changed }
                     session={ session }
                     skills={ skills }
                     textarea_ref={ composer_ref }

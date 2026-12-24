@@ -51,4 +51,4 @@
 | [PILL_PALETTE.md](PILL_PALETTE.md) | Repo pill palette decision: page URL, how to read picks, options | Before recoloring repo pills (RepoPill / REPO_HUES) |
 | [UX_FIXES_DEC22.md](UX_FIXES_DEC22.md) | New thread size, repo list, `/` skills menu, phone header and Settings tabs: options page id, final picks, skill call syntax per agent | Before changing any of those |
 | [USAGE_STATS.md](USAGE_STATS.md) | Usage page: owner picks, how counting and attribution work, data findings | Before changing the Usage page or `src/usage_stats/` |
-| [MOBILE_THREAD_OPTIONS.md](MOBILE_THREAD_OPTIONS.md) | Roomier mobile thread view options round: artifact id, recs, measurements, build warnings | Before changing the phone thread header, composer or card spacing |
+| [MOBILE_THREAD_OPTIONS.md](MOBILE_THREAD_OPTIONS.md) | Roomier phone thread view (2.69.0): picks, measurements, what was checked on a real iPhone | Before changing the phone thread header, composer or card spacing |

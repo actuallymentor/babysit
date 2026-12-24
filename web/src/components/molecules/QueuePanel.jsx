@@ -64,8 +64,10 @@ const Chip = styled.button`
     &[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
 
     > span small { font-size: inherit; }
-    /* Phones: just the count, so the chip and Send share a row */
-    @media (max-width: 30rem) { > span small { display: none; } }
+    /* Phones: just the number, so the chip, the tools and Send share a row */
+    @media (max-width: 47.99rem) {
+        > span span, > span small, > svg:last-child { display: none; }
+    }
 `
 
 const Item = styled.li`
@@ -208,9 +210,9 @@ export function QueueChip( { queue, session, open, toggle } ) {
     const next = TRIGGER[ items[ 0 ].trigger ]
     const held = !queue.paused && has_due_items( items ) && hold_reason( session )
     const when = uncertain ? `delivery uncertain` : queue.paused ? `paused` : held ? `on hold: ${ held.short }` : `next ${ next.label( items[ 0 ] ) }`
-    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } onClick={ toggle } title={ held?.long } type="button">
+    return <Chip $uncertain={ uncertain } aria-controls="queue-panel" aria-expanded={ open } aria-label={ `${ items.length } queued · ${ when }` } onClick={ toggle } title={ held?.long || `${ items.length } queued · ${ when }` } type="button">
         { uncertain ? <TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } /> : <ListOrdered aria-hidden="true" strokeWidth={ 1.5 } /> }
-        <span>{ items.length } queued<small> · { when }</small></span>
+        <span>{ items.length }<span> queued</span><small> · { when }</small></span>
         <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
     </Chip>
 }

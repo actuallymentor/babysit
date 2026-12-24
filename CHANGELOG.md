@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.69.0 — 2026-12-24
+
+Threads on a phone have room to read and type. Web 0.94.0.
+
+### Changed
+- Web, phones: a thread's header shrinks to one line (back, name, state, ⋯) once you scroll or type. Tap the name for the full header; it also returns at the top of the thread. The text you are reading doesn't move when it shrinks
+- Web, phones: the message box rests as one row: saved prompts, message, queue, Send. Tap it to type; the tools then sit on one row under the text
+- Web, phones: a button in the open box fills the screen for long messages, and the same button or Esc shrinks it again
+- Web, phones: cards in a thread run to both screen edges, so lines are about 10% longer
+- Web, phones: picking a saved prompt puts it in the message box, below anything typed. Nothing goes out until you press Send
+
+### Fixed
+- Web: on an iPhone the thread's header no longer slides off the screen while the keyboard is up
+- Web: a menu opened from a button near the left edge stays on the screen
+
 ## 2.68.0 — 2026-12-24
 
 Phones open on the full board; swiping is gone. Web 0.93.0.

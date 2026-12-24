@@ -299,7 +299,7 @@ export function Popover( { label, items, children, button = {}, nested = false, 
     // scrolling containers like the sidebar cannot clip it
     useLayoutEffect( () => {
         if( !open ) return set_position( null )
-        const update = () => trigger_ref.current && menu_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), menu_ref.current.scrollHeight ) )
+        const update = () => trigger_ref.current && menu_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), menu_ref.current.scrollHeight, menu_ref.current.offsetWidth ) )
         update()
         // Only a scroll that moves the trigger closes it: a pane auto-following
         // new messages elsewhere must not shut the menu under the cursor
