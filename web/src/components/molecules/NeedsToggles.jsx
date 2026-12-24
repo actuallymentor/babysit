@@ -46,7 +46,7 @@ export function NeedsToggles() {
     const { view } = use_model().prefs
     const toggle = key => patch_prefs( { view: { ...view, [ key ]: !view[ key ] } } )
 
-    return <Chips>
+    return <Chips data-chips="loops">
         { /* State shows as icon and fill, not color alone */ }
         { TOGGLES.map( ( [ key, label, hint ] ) => <Chip aria-pressed={ view[ key ] } key={ key } onClick={ () => toggle( key ) } title={ hint } type="button">
             { view[ key ] ? <Check aria-hidden="true" strokeWidth={ 2.5 } /> : <Plus aria-hidden="true" strokeWidth={ 2.5 } /> }{ label }
@@ -62,7 +62,7 @@ export function AllUsersToggle() {
     const shown = use_store( state => Boolean( state.me?.admin && state.users.length ) )
     const on = use_store( state => state.all_users )
     if( !shown ) return null
-    return <Chips>
+    return <Chips data-chips="users">
         <Chip aria-pressed={ on } onClick={ () => set_all_users( !on ) } title={ on ? `Showing every user's threads: show only yours` : `Showing only your threads: show every user's` } type="button">
             { on ? <Check aria-hidden="true" strokeWidth={ 2.5 } /> : <Plus aria-hidden="true" strokeWidth={ 2.5 } /> }All users
         </Chip>

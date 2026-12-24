@@ -126,6 +126,7 @@ const Pane = styled.div`
     align-content: start;
     display: grid;
     gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr);
     min-height: 0;
     overflow-y: auto;
     padding: 1.25rem 1.5rem max(1.5rem, env(safe-area-inset-bottom));

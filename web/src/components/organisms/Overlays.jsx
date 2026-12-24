@@ -309,6 +309,7 @@ const KeyTray = styled.div`
     display: grid;
     flex-shrink: 0;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
 
     > small { color: var(--muted); font-size: 0.8125rem; }
 `

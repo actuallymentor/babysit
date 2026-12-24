@@ -4,6 +4,16 @@ import { ChevronLeft } from 'lucide-react'
 import { MarkdownMessage } from '../molecules/MarkdownMessage.jsx'
 import { PageHeading } from '../atoms/Layout.jsx'
 
+// One block in the shell's page row, with the board's gutters
+const Page = styled.article`
+    height: max-content;
+    margin: 0 auto;
+    max-width: 60rem;
+    min-width: 0;
+    padding: 1rem;
+    width: 100%;
+`
+
 const Back = styled( Link )`
     align-items: center;
     border-radius: 0.5rem;
@@ -100,12 +110,12 @@ Usage refreshes every 5 minutes on the host; container figures every 30 seconds.
 
 /** How to read Babysit's JSON API with a read-only key. */
 export function ApiDocsPage() {
-    return <>
+    return <Page>
         <Back to="/"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } />Back</Back>
         <PageHeading>
             <h1>API</h1>
             <p>Read sessions and usage as JSON from scripts and dashboards.</p>
         </PageHeading>
         <MarkdownMessage>{ reference( window.location.origin ) }</MarkdownMessage>
-    </>
+    </Page>
 }

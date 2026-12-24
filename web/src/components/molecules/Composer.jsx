@@ -27,6 +27,7 @@ const Form = styled.form`
     box-shadow: 0 -4px 18px rgb(0 0 0 / 6%);
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: 0.5rem;
     /* The / menu hangs from it */
     position: relative;
@@ -52,6 +53,7 @@ const Form = styled.form`
 
 const Bar = styled.div`
     align-items: center;
+    container: composer-bar / inline-size;
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
@@ -62,6 +64,8 @@ const Bar = styled.div`
 
     /* Phones: the status line takes its own row above the actions */
     @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
+    /* Enlarged text: a second row of buttons beats Send off screen */
+    @container composer-bar (max-width: 16.5rem) { > div:last-child { flex-wrap: wrap; justify-content: flex-end; } }
 `
 
 // Send with its queue options on an attached ▾: one pill, two segments

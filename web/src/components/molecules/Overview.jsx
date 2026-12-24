@@ -49,6 +49,7 @@ const Agent = styled.div`
     border-top: 1px solid var(--line);
     display: grid;
     gap: 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
     margin-top: -1px;
     padding: 1rem;
 
@@ -62,7 +63,7 @@ const Limit = styled.div`
     display: grid;
     font-size: 0.9375rem;
     gap: 0.25rem 0.75rem;
-    grid-template-columns: 5.5rem minmax(3rem, 1fr) 3rem;
+    grid-template-columns: minmax(3rem, 5.5rem) minmax(2rem, 1fr) 3rem;
 
     > span:nth-child(3) { font-variant-numeric: tabular-nums; text-align: right; }
     > small { color: var(--muted); font-size: 0.8125rem; grid-column: 1 / -1; }

@@ -6,6 +6,9 @@ import { share_label } from '../../modules/usage_stats.js'
 
 const FOLDED = 8
 
+// The table answers to its panel, not the window: a tablet's sidebar takes a third of that
+const Fit = styled.div`container: usage-ranking / inline-size;`
+
 const Table = styled.table`
     border-collapse: collapse;
     font-size: 0.9375rem;
@@ -21,8 +24,8 @@ const Table = styled.table`
     .share { align-items: center; display: flex; font-variant-numeric: tabular-nums; gap: 0.5rem; }
     .share i { border-radius: 0 3px 3px 0; flex-shrink: 0; height: 0.625rem; min-width: 2px; }
 
-    /* Phone: the bar goes, the numbers stay, and long names wrap */
-    @media (max-width: 40rem) {
+    /* Narrow: the bar goes, the numbers stay, and long names wrap */
+    @container usage-ranking (max-width: 36rem) {
         .trend { width: 4.5rem; }
         th:nth-child(3) { width: 3.25rem; }
         td:last-child, th:last-child { width: 4rem; }
@@ -50,7 +53,7 @@ export function UsageRanking( { ranking, text } ) {
     const top = Math.max( ...ranking.map( ( { share } ) => share ) ) || 1
 
     return <>
-        <Table>
+        <Fit><Table>
             <thead><tr><th>Name</th><th className="trend">Last 30 days</th><th>Share</th><th>{ text.column }</th></tr></thead>
             <tbody>{ rows.map( ( { name, id, total, share, trend } ) => <tr key={ `${ id }-${ name }` }>
                 <td><div className="name"><Swatch $color={ series_color( id ) } /><span title={ name }>{ name }</span></div></td>
@@ -58,7 +61,7 @@ export function UsageRanking( { ranking, text } ) {
                 <td><div className="share"><i style={ { background: series_color( id ), width: `${ share / top * 60 }%` } } />{ share_label( share ) }</div></td>
                 <td>{ text.format( total ) }</td>
             </tr> ) }</tbody>
-        </Table>
+        </Table></Fit>
         { ranking.length > FOLDED && <Button $quiet aria-expanded={ open } onClick={ () => set_open( !open ) } style={ { marginTop: `0.75rem` } } type="button">{ open ? `Show less` : `Show all ${ ranking.length }` }</Button> }
     </>
 

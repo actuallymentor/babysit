@@ -1,7 +1,7 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
 import { Archive, ChevronDown, FolderGit2, Folders, History, LifeBuoy, ListChecks, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
@@ -21,6 +21,7 @@ import { bulk, dismiss, recover, resume } from '../../modules/actions.js'
 import { ago, clock, day_time, disk_size } from '../../modules/format.js'
 
 const Panel = styled.div`
+    container: thread-list / inline-size;
     display: grid;
     gap: 0.75rem;
     grid-template-columns: minmax(0, 1fr);
@@ -45,9 +46,13 @@ const ViewPanel = styled.div`
     gap: 0.5rem;
     padding: 0.75rem;
     position: absolute;
-    right: 0;
+    /* Out to the section's edge (past Corner's inset), so an 18rem sidebar fits it whole */
+    right: -1.75rem;
     top: calc(100% + 0.375rem);
+    max-width: calc(100vw - 2rem);
     width: 16.5rem;
+    /* Enlarged text: stay inside the sidebar, which stops growing at 40vw */
+    @media (min-width: 48rem) { max-width: calc(40vw - 1.5rem); }
 
     /* Low in the sidebar: open upward so the scroller doesn't clip it */
     &[data-up] { bottom: calc(100% + 0.375rem); top: auto; }
@@ -76,16 +81,25 @@ const Section = styled.section`
         margin: 0.25rem 0 0.125rem;
         padding: 0 0.5rem;
         text-transform: uppercase;
+        white-space: nowrap;
     }
     > h2 svg, > details > summary svg { height: 0.875rem; width: 0.875rem; }
     > details > summary > span { font-weight: 600; letter-spacing: 0; }
     > details > summary { cursor: pointer; list-style: none; min-height: 2rem; }
     > details > summary::-webkit-details-marker { display: none; }
-    > details > summary > svg:last-child { margin-left: auto; transform: rotate(-90deg); transition: transform 160ms ease; }
+    > details > summary > svg:last-child { flex-shrink: 0; margin-left: auto; transform: rotate(-90deg); transition: transform 160ms ease; }
     > details > summary > small { color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0; margin-left: auto; text-transform: none; }
     > details > summary > small + svg:last-child { margin-left: 0.25rem; }
     > details[open] > summary > svg:last-child { transform: none; }
     ul { display: grid; gap: 0.125rem; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
+`
+
+// Below this list width, the section holding that toggle (NeedsToggles data-chips) puts its tools under the heading
+const tools_below = ( toggle, width ) => css`
+    @container thread-list (max-width: ${ width }) {
+        &:has(> div:last-child [data-chips='${ toggle }']) > details > summary { padding-bottom: 2rem; }
+        &:has(> div:last-child [data-chips='${ toggle }']) > div:last-child { top: 2rem; }
+    }
 `
 
 // Sections with view tools keep their heading right above the list; tools sit in the corner
@@ -94,7 +108,23 @@ const CornerSection = styled( Section )`
 
     /* Loops' next-run time stays by the title, clear of the corner tools */
     > details > summary > small { margin-left: 0.25rem; }
+    /* Counts, sizes and times give way before they run under the tools */
+    &:not([aria-labelledby='needs-heading']) > details > summary > :is(span, small) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    &:not([aria-labelledby='needs-heading']) > details > summary > :is(span, small):nth-last-child(2) { margin-right: 4rem; }
+    > details > summary > span:has(+ small) { flex-shrink: 0; }
+    /* An 18rem sidebar: the next run's time needs the icon's room */
+    @container thread-list (max-width: 18rem) { > details > summary:has(> small) > svg:first-child { display: none; } }
     > details > summary > small + svg:last-child { margin-left: auto; }
+
+    /* Enlarged text in a tablet's sidebar: headings keep word and count (each loop row shows its own time) */
+    @container thread-list (max-width: 16.5rem) {
+        > details > summary > :is(svg:first-child, small) { display: none; }
+        > details > summary > span:has(+ small) { margin-right: 4rem; }
+    }
+
+    /* A section with a text toggle runs out of room first: its tools take a line of their own */
+    ${ tools_below( `loops`, `16.5rem` ) }
+    ${ tools_below( `users`, `18rem` ) }
 `
 
 const Corner = styled.div`
@@ -161,9 +191,11 @@ const Empty = styled.p`
     svg { height: 1rem; width: 1rem; }
 `
 
+// Names need the room in a tablet's sidebar: there the action shows its icon only
 const HistoryRow = styled.li`
     align-items: center;
     border-radius: 0.5rem;
+    container: history-row / inline-size;
     display: grid;
     gap: 0.125rem 0.625rem;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -175,7 +207,9 @@ const HistoryRow = styled.li`
     small { color: var(--muted); font-size: 0.75rem; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     small[data-note] { align-items: center; color: var(--note-text, var(--warning-text)); display: flex; gap: 0.3rem; }
     small[data-note] svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
+    small[data-note] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     button { grid-row: 1 / 3; grid-column: 3; }
+    @container history-row (max-width: 18rem) { button > span { display: none; } }
 `
 
 // One line, like the History row links
@@ -409,9 +443,9 @@ export function HistoryRows( { threads, prefs } ) {
                 <StatusGlyph state="closed" />
                 <a href={ `/t/${ thread.thread_id }` } onClick={ open_closed( thread.thread_id ) }>{ thread.name || thread.thread_id }</a>
                 { note
-                    ? <small data-note title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.5 } />{ note }</small>
+                    ? <small data-note title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.5 } /><span>{ note }</span></small>
                     : <small>{ [ thread.directory, thread.closed_at && `closed ${ ago( thread.closed_at ) } ago` ].filter( Boolean ).join( ` · ` ) }</small> }
-                <Button $quiet onClick={ () => resume( thread ) } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
+                <Button $quiet aria-label={ `Resume ${ thread.name || thread.thread_id }` } onClick={ () => resume( thread ) } title="Resume" type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } /><span>Resume</span></Button>
             </HistoryRow>
         } ) }
     </ul>
@@ -434,7 +468,7 @@ export function RecoverRows( { candidates } ) {
             <RecoverName>{ candidate.name || candidate.id }</RecoverName>
             <small>{ candidate.blockers?.length ? candidate.blockers.join( ` · ` ) : `Interrupted; can continue where it stopped` }</small>
             <RowActions>
-                <Button $quiet disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } />Recover</Button>
+                <Button $quiet aria-label={ `Recover ${ candidate.name || candidate.id }` } disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } title="Recover" type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } /><span>Recover</span></Button>
                 { can_dismiss && <Button $bare $icon aria-label={ `Dismiss ${ candidate.name || `session` }` } disabled={ dismissing.has( candidate.id ) } onClick={ () => on_dismiss( candidate ) } title="Dismiss: never recover" type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
             </RowActions>
         </HistoryRow> ) }

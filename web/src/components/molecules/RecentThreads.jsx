@@ -5,7 +5,9 @@ import { use_clock } from '../../hooks/use_clock.js'
 import { AGENT_NAMES, ago } from '../../modules/format.js'
 
 const List = styled.ul`
+    container: recent-threads / inline-size;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     list-style: none;
     margin: 0 -0.75rem;
     padding: 0;
@@ -29,8 +31,8 @@ const List = styled.ul`
     .soft { color: var(--muted); font-size: 0.875rem; }
     time { font-variant-numeric: tabular-nums; text-align: right; }
 
-    /* Phone: name and age, then who and where */
-    @media (max-width: 48rem) {
+    /* Phone, or beside a tablet's sidebar: name and age, then who and where */
+    @container recent-threads (max-width: 44rem) {
         a { grid-template-columns: minmax(0, 1fr) auto; }
         .agent { display: none; }
         .name { order: 1; }

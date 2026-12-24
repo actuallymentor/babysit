@@ -9,6 +9,7 @@ const Line = styled.button`
     border: 0;
     border-radius: 0.5rem;
     color: var(--muted);
+    container: usage-line / inline-size;
     cursor: pointer;
     display: flex;
     flex: 1;
@@ -24,6 +25,8 @@ const Line = styled.button`
     &:hover { background: var(--hover); color: var(--text); }
     &:focus-visible { box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
     > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* No room for even a few letters: the percent alone, the button's label says whose */
+    @container usage-line (max-width: 5rem) { > span:first-child { display: none; } }
     > span:last-child { flex-shrink: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 `
 
@@ -35,6 +38,9 @@ const Bar = styled.span`
     max-width: 4rem;
     min-width: 2rem;
     overflow: hidden;
+
+    /* Enlarged text in a tablet's sidebar: the name beats the drawing, the percent still says it */
+    @container usage-line (max-width: 8rem) { display: none; }
 
     &::after {
         background: ${ ( { $tone } ) => $tone };

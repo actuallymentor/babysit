@@ -511,3 +511,4 @@
 - 2026-12-23: Usage page gets an estimated API cost (2.67.0): own dated price table, tokens stay the default view
 - 2026-12-23: 2.67.0 released and live on chonki (estimated API cost on the Usage page)
 - 2026-12-24: 2.68.0 / web 0.93.0 (#93): phone home is the full stacked Board; swipe deck and Threads row swipes removed at the user's request ("not actually helpful"). Council 4 rounds: 7.5, 7.3, 7.3, 8.0. It caught the shared phone scroller (Board opened part-way down) and release clicks after a long-press. Left as is: Back from a thread opens the list at its top; iOS link preview on held board cards (⋯ is always there)
+- 2026-12-24: 2.68.1 / web 0.93.1: responsive audit of the whole web app after the user still saw sidebar rows wider than the sidebar on a tablet. 2.63.1 had fixed the list grid, not the Sidebar grid around it. Started on a clone at 2.59.1: always `git fetch` and compare with origin/main before starting

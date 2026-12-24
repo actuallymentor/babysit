@@ -70,6 +70,8 @@ const Card = styled( Link )`
     /* A group member: one header line (agent, state), one line of what it is doing */
     /* Its stripe stays no heavier than the group card's own 3px one */
     &[data-member] { --stripe-width: 3px; background: var(--background); border-radius: 0.5rem; gap: 0.25rem; padding: 0.5rem 0.625rem 0.5rem calc(0.625rem + var(--stripe-width)); }
+    /* Enlarged text on a phone: the state takes its own line before the agent's name is cut */
+    &[data-member] > div { flex-wrap: wrap; }
     &[data-member] > div > :last-child { flex-shrink: 0; margin-left: auto; }
 
     /* Room for the snooze chip at the repo pill's end; with no pill, room below the content */
