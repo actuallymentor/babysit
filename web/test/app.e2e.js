@@ -4503,6 +4503,76 @@ try {
         await phone.close()
     } )
 
+    await step( `phone: Fork's agent menu fits, the pencil ends a rename, a tap past Devices lands, Settings survives a turn`, async () => {
+        const phone = await phone_thread( `th-run`, { width: 360, height: 688 } )
+        // A finger rests ~100 ms: long enough for a list closed on the press to move the target
+        const press = async target => {
+            const box = await phone.evaluate( node => {
+                const { x, y, width, height } = node.getBoundingClientRect()
+                return { x: x + width / 2, y: y + height / 2 }
+            }, target )
+            await phone.touchscreen.touchStart( box.x, box.y )
+            await wait( 100 )
+            await phone.touchscreen.touchEnd()
+            await wait( 150 )
+        }
+
+        // The pencil pressed while editing ends the edit, and does not start it again
+        await phone.tap( `[data-slim] h1 button` )
+        await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
+        await press( await phone.$( `[aria-label="Rename thread"]` ) )
+        await phone.waitForSelector( `header h1 input, header input[aria-label*="ame"]`, { visible: true } )
+        await press( await phone.$( `[aria-label="Rename thread"]` ) )
+        await wait( 300 )
+        assert.equal( await phone.$( `header h1 input, header input[aria-label*="ame"]` ), null, `the pencil reopened the rename` )
+
+        // Fork: every agent in the menu is on screen
+        await click_menu( phone, `[aria-label="Thread actions"]` )
+        await click_text( phone, `[role="menuitem"]`, `Session` )
+        await click_text( phone, `[role="menuitem"]`, `Fork…` )
+        await phone.waitForSelector( `dialog[open] button[aria-label="Agent: Claude"]` )
+        await animations_done( phone )
+        await phone.click( `dialog[open] button[aria-label="Agent: Claude"]` )
+        const menu = await phone.$eval( `dialog[open] [role="menu"][aria-label="Agent"]`, node => {
+            const { left, right } = node.getBoundingClientRect()
+            return { left, right, width: innerWidth }
+        } )
+        assert.ok( menu.left >= 0 && menu.right <= menu.width, `agent menu off screen: ${ JSON.stringify( menu ) }` )
+        await phone.close()
+
+        // New thread: with Devices open, a tap on Loop reaches Loop
+        const sheet = await open_page( { width: 360, height: 688, mobile: true } )
+        await sheet.keyboard.press( `c` )
+        await sheet.waitForSelector( `dialog[open] [aria-label="Switches"]` )
+        await animations_done( sheet )
+        const chip = label => sheet.evaluateHandle( wanted => [ ...document.querySelectorAll( `dialog[open] [aria-label="Switches"] button` ) ].find( button => button.textContent.trim().startsWith( wanted ) ), label )
+        await ( await chip( `Devices` ) ).click()
+        await sheet.waitForSelector( `dialog[open] [role="menu"][aria-label="Devices"]` )
+        await wait( 200 )
+        const loop = await chip( `Loop` )
+        const spot = await loop.evaluate( node => {
+            node.scrollIntoView( { block: `nearest`, inline: `center` } )
+            const { x, y, width, height } = node.getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        } )
+        await sheet.touchscreen.touchStart( spot.x, spot.y )
+        await wait( 100 )
+        await sheet.touchscreen.touchEnd()
+        await sheet.waitForFunction( () => !document.querySelector( `dialog[open] [role="menu"][aria-label="Devices"]` ) )
+        assert.equal( await loop.evaluate( node => node.getAttribute( `aria-pressed` ) || node.getAttribute( `aria-checked` ) ), `true`, `the tap missed Loop` )
+        await sheet.close()
+
+        // Settings keeps its very dialog when the phone turns past the breakpoint
+        const turned = await open_page( { width: 390, height: 844, mobile: true } )
+        await turned.click( `[aria-label="Settings"]` )
+        await turned.waitForSelector( `dialog[open]` )
+        await turned.$eval( `dialog[open]`, dialog => dialog.dataset.same = `yes` )
+        await turned.setViewport( { width: 844, height: 390, isMobile: true, hasTouch: true, deviceScaleFactor: 1 } )
+        await wait( 300 )
+        assert.equal( await turned.$eval( `dialog[open]`, dialog => dialog.dataset.same ), `yes`, `Settings was rebuilt` )
+        await turned.close()
+    } )
+
     await step( `phone: sheet lifts above an overlaid keyboard, not above a pinch-zoom`, async () => {
         // iOS-style keyboard: the layout viewport keeps its height, the visual viewport shrinks
         const fake_viewport = () => {

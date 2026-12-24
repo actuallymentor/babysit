@@ -342,7 +342,7 @@ export function Shell( { menu, children } ) {
         <Overlays />
     </>
 
-    // Overlays sit beside every layout, at the same place: turning a phone (or resizing across
+    // Settings and Overlays sit beside every layout, at the same place: turning a phone (or resizing across
     // the breakpoint) swaps the layout but keeps an open sheet and what was typed in it
     if( desktop ) return <><Desktop $rail={ rail }>
         <Sidebar aria-label="Threads" data-sidebar>
@@ -376,8 +376,7 @@ export function Shell( { menu, children } ) {
                 { children }
             </div>
         </Main>
-        <Settings { ...menu } />
-    </Desktop><Overlays /></>
+    </Desktop><Settings { ...menu } /><Overlays /></>
 
     // Phone: a chat-app stack; inside a thread the thread header replaces the top bar and tabs
     const in_thread = Boolean( thread_match )
@@ -395,7 +394,6 @@ export function Shell( { menu, children } ) {
             <NavLink aria-label="Threads" to="/threads"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>
             <button aria-label="New thread" onClick={ () => new_thread() } type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></button>
         </Tabs> }
-        <Settings { ...menu } />
-    </Phone><Overlays /></>
+    </Phone><Settings { ...menu } /><Overlays /></>
 
 }

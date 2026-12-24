@@ -577,7 +577,22 @@ const merge_session = ( summary, detail ) => {
 }
 
 /** The pencil: beside the name, or first of the icons on phones. */
-const RenameButton = ( { thread_id } ) => <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+const RenameButton = ( { thread_id } ) => {
+
+    // Pressing the pencil while editing ends the edit (blur saves): that same tap must not start it again
+    const ends_edit = useRef( false )
+    const press = () => {
+        ends_edit.current = get_state().ui.rename === thread_id
+    }
+    const start = event => {
+        // detail 0: Enter or Space, no press came before it
+        if( event.detail && ends_edit.current ) return
+        set_ui( { rename: thread_id } )
+    }
+
+    return <Button $bare $icon aria-label="Rename thread" onClick={ start } onPointerDown={ press } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+
+}
 
 /**
  * Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves.

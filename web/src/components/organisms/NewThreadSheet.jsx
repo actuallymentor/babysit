@@ -12,6 +12,7 @@ import { LaunchButton, waitable_threads } from '../molecules/LaunchButton.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { use_desktop } from '../../hooks/use_media.js'
+import { use_outside } from '../../hooks/use_outside.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
@@ -207,8 +208,8 @@ const MessageBox = styled.div`
     > div > :last-child { margin-left: auto; }
     > div:empty { display: none; }
     @media (max-width: 47.99rem) {
-        /* ⚡ alone (no voice here) stays left, where its list has room */
-        > div > :only-child:not([aria-label='Record a voice message']) { margin-left: 0; }
+        /* ⚡ alone (no voice here) stays left. Only ⚡: Fork's lone agent menu opens leftwards from the right edge */
+        > div > :is(button[aria-label='Prompts'], :has(> button[aria-label='Saved prompts'])):only-child { margin-left: 0; }
         /* A clip fills the one line; recording never changes the box's height */
         > div > [data-voice-held] { flex: 1; }
         > div > [data-recording] { min-height: 2rem; }
@@ -396,38 +397,6 @@ const REQUEST_ID_SIZED = `00000000-0000-0000-0000-000000000000`
 
 // Recents first, then alphabetical
 const by_recency = ( first, second ) => ( second.recent_at || 0 ) - ( first.recent_at || 0 ) || first.name.localeCompare( second.name )
-
-/**
- * Close a list on a click outside it; Escape is handled by its owner.
- * On the click, not the press: a phone's list is part of the sheet, and folding it
- * mid-tap would move the tapped button out from under the finger. Only when the press
- * began outside too: selecting text past the edge leaves it open.
- */
-const use_outside = ( open, ref, close ) => {
-
-    // Latest close in a ref: it reads the render's state, the listener lives across renders
-    const close_ref = useRef( close )
-    close_ref.current = close
-
-    useEffect( () => {
-        if( !open ) return
-        let pressed = false
-        const press = event => {
-            pressed = !ref.current?.contains( event.target )
-        }
-        const outside = event => {
-            if( pressed && !ref.current?.contains( event.target ) ) close_ref.current()
-            pressed = false
-        }
-        document.addEventListener( `pointerdown`, press, true )
-        document.addEventListener( `click`, outside, true )
-        return () => {
-            document.removeEventListener( `pointerdown`, press, true )
-            document.removeEventListener( `click`, outside, true )
-        }
-    }, [ open ] )
-
-}
 
 /** A fleet repo that is really a folder of repos. */
 const is_workspace = repo => repo?.kind === `workspace`
@@ -912,11 +881,14 @@ const use_panel = focus => {
         ref.current?.querySelector( `[role='dialog']` )?.scrollIntoView( { block: `nearest` } )
         document.addEventListener( `pointerdown`, press, true )
         document.addEventListener( `click`, release, true )
+        // A press that turns into a scroll never clicks
+        document.addEventListener( `pointercancel`, release, true )
         document.addEventListener( `keydown`, escape, true )
         document.addEventListener( `focusin`, away )
         return () => {
             document.removeEventListener( `pointerdown`, press, true )
             document.removeEventListener( `click`, release, true )
+            document.removeEventListener( `pointercancel`, release, true )
             document.removeEventListener( `keydown`, escape, true )
             document.removeEventListener( `focusin`, away )
         }

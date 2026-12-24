@@ -16,7 +16,7 @@ Calmer phones: threads open with a one-line header, and New thread keeps to one 
 - Web, phones: the full header's icons sit in one evenly spaced group; Rename floated alone in the middle. Back and ⋯ stay in place when the header opens, and a wrapped status no longer starts its line with a loose dot
 - Web, phones: a tap on a switch could miss, because its hint line moved it away mid-tap
 - Web, phones: tapping elsewhere in New thread with the repo list open could close the whole sheet
-- Web: turning a phone, or resizing past the phone layout, no longer resets an open sheet and what you typed in it
+- Web: turning a phone, or resizing past the phone layout, no longer resets New thread, Settings or another app-wide dialog and what you typed in it
 
 ## 2.71.0 — 2026-12-24
 

@@ -3,6 +3,7 @@ import { Box, Check, ChevronDown, Copy, FileX, HardDrive, History, Laptop, Monit
 import styled from 'styled-components'
 import { Chip } from '../atoms/Chip.jsx'
 import { use_desktop } from '../../hooks/use_media.js'
+import { use_outside } from '../../hooks/use_outside.js'
 import { Meter } from '../atoms/Meter.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import {
@@ -292,11 +293,12 @@ function DevicesMenu( { options, change, disabled, hint, kinds } ) {
     const all = all_devices( options, kinds )
     const count = device_count( options, kinds )
 
-    // Outside pointer-down closes. Escape closes the list without closing the sheet, wherever
+    use_outside( open, ref, () => set_open( false ) )
+
+    // Escape closes the list without closing the sheet, wherever
     // focus is (captured before the dialog sees it: a tapped item may not hold focus)
     useEffect( () => {
         if( !open ) return
-        const outside = event => !ref.current?.contains( event.target ) && set_open( false )
         const escape = event => {
             if( event.key !== `Escape` ) return
             event.preventDefault()
@@ -306,12 +308,8 @@ function DevicesMenu( { options, change, disabled, hint, kinds } ) {
         }
         // Phones: the whole list on screen, clear of the sticky footer
         if( !desktop ) ref.current?.querySelector( `[role='menu']` )?.scrollIntoView( { block: `nearest` } )
-        document.addEventListener( `pointerdown`, outside )
         document.addEventListener( `keydown`, escape, true )
-        return () => {
-            document.removeEventListener( `pointerdown`, outside )
-            document.removeEventListener( `keydown`, escape, true )
-        }
+        return () => document.removeEventListener( `keydown`, escape, true )
     }, [ open ] )
 
     const flip = key => change( { ...options, [ key ]: !options[ key ] } )
