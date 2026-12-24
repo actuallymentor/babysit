@@ -14,3 +14,8 @@
 ## Phone sheets: taps that miss
 - The sheet hangs from the bottom, so anything that changes its height between press and click moves the button away; the click then lands on the backdrop or a neighbour. Never fold, unfold or show a line on `pointerdown` or on a finger's focus; do it on the click
 - Scripted `element.click()` hides this. Test with `page.touchscreen.tap` / `handle.tap()`
+
+## Council and tests (PR #104)
+- R1 avg 6.2 (Sol 6, Astra 6, Sonnet 6, Hydrogen 6, Neon 7), R2 avg 7.8 (7, 7, 9, 8, 8); R2's solid finds fixed after scoring, not re-scored
+- Declined: Tab from the repo search stops at the agent (goes to the message, as before), panel stays open after picking an agent, ⚡ hidden beside a finished clip, naming which agent has the bad model id
+- `Overlays` sits beside every Shell layout at one tree position: move it into a layout and a turned phone loses its open sheet

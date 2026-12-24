@@ -595,3 +595,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Codex app-server lists hidden threads:** the title maker is a loaded, root, `vscode`-source thread and the newest one; skip `ephemeral`. `thread/turns/list` and `thread/resume` fail before the first message; `thread/read` already names the model.
 - **Voice e2e:** `Page.crash` over CDP never answers; don't await it. Chrome's fake microphone needs `--use-fake-ui-for-media-stream`; `--use-file-for-fake-audio-capture=<16 kHz wav>%noloop` speaks real words.
 - Browser tests: `waitForSelector` in a background tab never resolves reliably (no frames drawn); poll with `evaluate`. Reproduce CI slowness with `taskset -c 2,3 node web/test/<name>.e2e.js`.
+- `web/test/app.e2e.js` steps are not all independent: `responsive: long names…` fails when run with `ONLY=` (on `main` too), it needs an earlier step's leftovers. Splitting the suite by step gives false failures.
+- `tests/config.test.js` "config --transcripts saves the path or off" fails inside a babysit container on `main` too (2026-12-25).
