@@ -51,3 +51,4 @@
 | [PILL_PALETTE.md](PILL_PALETTE.md) | Repo pill palette decision: page URL, how to read picks, options | Before recoloring repo pills (RepoPill / REPO_HUES) |
 | [UX_FIXES_DEC22.md](UX_FIXES_DEC22.md) | New thread size, repo list, `/` skills menu, phone header and Settings tabs: options page id, final picks, skill call syntax per agent | Before changing any of those |
 | [USAGE_STATS.md](USAGE_STATS.md) | Usage page: owner picks, how counting and attribution work, data findings | Before changing the Usage page or `src/usage_stats/` |
+| [LAUNCH_QUEUE_PLAN.md](LAUNCH_QUEUE_PLAN.md) | Launch queue (launch when threads close / PRs close / at a time): rules, architecture, decision page | Before building or changing queued launches |
