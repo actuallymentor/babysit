@@ -895,8 +895,11 @@ describe( `keys and attachments`, () => {
         write( directory, request( { kind: `text`, text: `see screenshot`, attachments: [ good ] } ) )
         await bridge.process_requests()
         expect( results().at( -1 ).message ).toBe( `Attaching…` )
+        // Its claim stays until the message is in: a close when safe waits for it
+        expect( readdirSync( join( directory, `inflight` ) ) ).toHaveLength( 1 )
         await Bun.sleep( 10 )
         expect( ( await bridge.process_requests() ).sent ).toBe( true )
+        expect( readdirSync( join( directory, `inflight` ) ) ).toEqual( [] )
         expect( calls.text ).toEqual( [ `see screenshot\n\n[Attached image: /tmp/babysit-attachments/${ good }.png]` ] )
         expect( readdirSync( join( directory, `requests`, `uploads` ) ) ).toEqual( [] )
 

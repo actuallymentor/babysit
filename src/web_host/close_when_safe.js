@@ -70,6 +70,7 @@ export const arrival_doubt = ( session, { epoch, bridge_dir, threads_root, asks_
     if( pending ) return `A message is on its way`
 
     if( session.frozen_at ) return `Frozen`
+    if( session.stuck_at ) return `Marked stuck`
 
     const { items } = read_queue( thread_id, { root: threads_root, strict: true } )
     const { asks } = read_asks( repo_key_for( session_original_workspace( session ) ), { root: asks_root, strict: true } )

@@ -865,6 +865,12 @@ export const create_thread_runtime = ( {
             mark_dirty()
         },
 
+        /** Babysit itself types a rule or a nudge: the safe-to-close verdict is out of date */
+        on_rule_input() {
+            close_moved()
+            mark_dirty()
+        },
+
         /** `babysit freeze` mark changed */
         on_frozen( mark ) {
             const was = frozen

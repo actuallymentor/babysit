@@ -5,8 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { add_ask, claim_deliveries, repo_key_for, respond_ask } from '../src/asks/store.js'
-import { input_allowed } from '../src/cli/monitor.js'
-import { update_session } from '../src/sessions/store.js'
+import { is_closing, update_session } from '../src/sessions/store.js'
 import { session_probe } from '../src/threads/close_check.js'
 import { read_journal } from '../src/threads/journal.js'
 import { mutate_queue } from '../src/threads/queue.js'
@@ -252,6 +251,7 @@ describe( `close when safe: the last look`, () => {
                 respond_ask( repo_key_for( world.source ), ask.id, `This one`, { deliver: `idle`, root: world.asks_root } )
                 claim_deliveries( repo_key_for( world.source ), `t1`, { live_threads: new Set( [ `t1` ] ), root: world.asks_root } )
             },
+            'marked stuck': world => world.update( ID, { stuck_at: new Date().toISOString() } ),
             'verdict gone': world => world.publish( { verdict: null } ),
             'frozen': world => world.update( ID, { frozen_at: `2026-12-24T10:00:00Z` } ),
         }
@@ -301,12 +301,12 @@ describe( `close when safe: the last look`, () => {
         expect( world.load( ID ) ).toMatchObject( { expected_open: false, close_reason: `agent` } )
     } )
 
-    it( `nothing babysit types itself (queue, answers, rules) lands in a closing session`, () => {
+    it( `a close counts as under way for two minutes; one that failed gives the session back`, () => {
         const closing = { expected_open: false, close_reason: `user`, closed_at: new Date().toISOString() }
-        expect( input_allowed( {} ) ).toBe( true )
-        expect( input_allowed( closing ) ).toBe( false )
-        // The close failed and left it running
-        expect( input_allowed( { ...closing, closed_at: new Date( Date.now() - 121_000 ).toISOString() } ) ).toBe( true )
+        expect( is_closing( {} ) ).toBe( false )
+        expect( is_closing( closing ) ).toBe( true )
+        expect( is_closing( { ...closing, close_reason: `agent_exit` } ) ).toBe( false )
+        expect( is_closing( { ...closing, closed_at: new Date( Date.now() - 121_000 ).toISOString() } ) ).toBe( false )
     } )
 
     it( `a message that lands with the claim still holds it open: claimed first, looked second`, async () => {

@@ -129,7 +129,7 @@ describe.skipIf( !binary )( `installed Claude dialog contract`, () => {
 
 describe( `YOLO monitor approval`, () => {
 
-    const run = async ( { approve = true, input_allowed = () => true, ticks = 4, flash = false, settle = 0, rules = [] } = {} ) => {
+    const run = async ( { approve = true, input_allowed = () => true, closing = () => false, ticks = 4, flash = false, settle = 0, rules = [] } = {} ) => {
         let screen = glob
         let alive = 0
         const sent = []
@@ -137,7 +137,7 @@ describe( `YOLO monitor approval`, () => {
             session_name: `babysit_yolo`, config: { idle_timeout_s: 300 },
             rules,
             execute_action_fn: async ( target, action ) => sent.push( [ target, action.text ] ),
-            agent: claude, tmux_target: `%7`, approve_dialogs: approve, approval_settle_ms: settle, input_allowed,
+            agent: claude, tmux_target: `%7`, approve_dialogs: approve, approval_settle_ms: settle, input_allowed, closing,
             has_session_fn: async () => ++alive <= ticks,
             capture_pane_fn: async () => {
                 const shown = screen
@@ -179,6 +179,13 @@ describe( `YOLO monitor approval`, () => {
 
     test( `leaves the prompt for Claude to auto-deny when disabled`, async () => {
         expect( await run( { approve: false } ) ).toEqual( [] )
+    } )
+
+    test( `types nothing into a session that is being closed, neither a key nor a rule`, async () => {
+        const rules = () => [ { on: { type: `regex`, value: /Do you want to proceed/ }, do: { text: `rule text` }, timeout_s: null, last_fired_at: 0 } ]
+        expect( await run( { closing: () => true } ) ).toEqual( [] )
+        expect( await run( { approve: false, rules: rules() } ) ).toEqual( [ [ `%7`, `rule text` ] ] )
+        expect( await run( { approve: false, rules: rules(), closing: () => true } ) ).toEqual( [] )
     } )
 
     test( `does not type while recovery owns the pane`, async () => {

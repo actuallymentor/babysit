@@ -97,9 +97,8 @@ export const create_session_logout_handler = ( session, {
 // While frozen, how often the monitor asks Docker whether the container is still paused
 const FROZEN_RECHECK_MS = 30_000
 
-// Recovery owns the pane until its continuation settles, and a close in progress until it is done:
-// a queued message typed now would be cut off and still count as delivered
-export const input_allowed = session => ![ `pending`, `sending`, `blocked` ].includes( session?.continuation ) && !is_closing( session )
+// Recovery owns the pane until its continuation settles
+const input_allowed = session => ![ `pending`, `sending`, `blocked` ].includes( session?.continuation )
 
 const log_shutdown_timing = message => process.env.BABYSIT_DEBUG === `1`
     ? log.info( message )
@@ -705,6 +704,7 @@ export const cmd_monitor = async ( cmd ) => {
                 }
             },
             input_allowed: () => input_allowed( load_session( session.babysit_id ) ),
+            closing: () => is_closing( load_session( session.babysit_id ) ),
             initial_prompt: {
                 state: () => load_session( session.babysit_id )?.initial_prompt_state,
                 ready: screen => is_initial_prompt_ready( agent, screen ),

@@ -816,7 +816,7 @@ export const create_web_bridge = ( {
     }
 
     // Claim uploads now (fast, local), copy them into the container in the background
-    const begin_attachment_send = ( request_id, request ) => {
+    const begin_attachment_send = ( request_id, request, claimed_path ) => {
         const staged = []
         try {
             for( const id of request.attachments ) staged.push( claim_attachment( paths.uploads, id, { staging: staging_dir } ) )
@@ -827,10 +827,11 @@ export const create_web_bridge = ( {
         add_result( request_id, `accepted`, `Attaching…` )
         staging = Promise.resolve()
             .then( () => stage_fn( staged ) )
-            .then( container_paths => staged_sends.push( { request_id, text: with_attachments( request.text, container_paths ) } ) )
+            .then( container_paths => staged_sends.push( { request_id, claimed_path, text: with_attachments( request.text, container_paths ) } ) )
             .catch( error => {
                 staged.forEach( file => rmSync( file.path, { force: true } ) )
                 add_result( request_id, `failed`, `Could not attach images` )
+                handled_claims.add( claimed_path )
                 log.debug( `Attachment copy failed for ${ session_id }: ${ error.message }` )
             } )
             .finally( () => {
@@ -844,7 +845,7 @@ export const create_web_bridge = ( {
     }
 
     const deliver_staged = async () => {
-        const { request_id, text } = staged_sends.shift()
+        const { request_id, claimed_path, text } = staged_sends.shift()
         try {
             // Publish the cleared verdict, then look: a close either sees it or is seen here
             thread?.on_user_input?.()
@@ -858,6 +859,7 @@ export const create_web_bridge = ( {
             add_result( request_id, `failed`, error instanceof RejectedRequest ? error.message : `Could not send message` )
             return false
         } finally {
+            handled_claims.add( claimed_path )
             try {
                 write_state()
             } catch {
@@ -1010,7 +1012,6 @@ export const create_web_bridge = ( {
                     // Queue edits touch only the host store: fine while frozen
                     if( request.kind === `queue` ) {
                         let message
-                        if( request.op === `add` ) refuse_while_closing()
                         try {
                             message = await thread.queue( request )
                         } catch ( error ) {
@@ -1059,7 +1060,7 @@ export const create_web_bridge = ( {
                         sent = true
                     } else if( request.attachments?.length ) {
                         // Later requests wait for this message's copy
-                        begin_attachment_send( request_id, request )
+                        begin_attachment_send( request_id, request, claimed_path )
                         stop = true
                     } else {
 
@@ -1079,9 +1080,9 @@ export const create_web_bridge = ( {
                     )
                 } finally {
                     // State first: a close when safe sees either the claim or the cleared verdict, never neither.
-                    // An unpublished state keeps the claim, which keeps the thread open
+                    // An unpublished state keeps the claim, which keeps the thread open; so does an image still copying
                     try {
-                        handled_claims.add( claimed_path )
+                        if( !stop ) handled_claims.add( claimed_path )
                         write_state()
                     } catch {
                         // Delivery already happened. A state write failure must

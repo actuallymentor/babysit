@@ -41,5 +41,8 @@ Tests: close_check unit (probe parse, verdict combine, prompt/parse, scheduler: 
 - Own host kind `close_when_safe { babysit_id, on }` + own op kind, not a flag on `close`: Keep open must work with all child slots busy, and a mix-up can never read as "close now" (plan council, avg 6.6, 6 reviewers).
 - Mark = `close_when_safe` on the launch record; not copied by start.js, so restart, resume and account switch drop it (safe direction).
 - Dispatcher scan every 5 s; the op probes the files before the lock, re-reads arrivals (queue, asks, bridge requests/inflight, frozen, verdict) under it, then claims mark + `expected_open: false` in one record write.
+- Order that matters: the op claims (`expected_open: false`, `closed_at`) and only then looks for new work; the monitor stops typing on `is_closing` and drops an inflight claim only after publishing the cleared verdict. So each side always sees the other. `closing` is separate from `input_allowed`, which would show the recovery banner.
+- A failed close reopens the record unless the container already stopped. Queue adds are never refused while closing: the composer clears at once, the queue survives a close.
+- Code council, 4 rounds of 6 reviewers: avg 6.9 → 6.8 → 7.5 → 7.9; round 4 findings fixed without a fifth round.
 - Decided: follow-ups keep the mark; an attached terminal does not block (a typed draft already makes the thread not ready); the verdict box stays header-only (2026-12-18 pick).
 - Verified with the real dispatcher, op child, tmux and git clone, isolated home; monitor verdict written by hand. The Docker close path was not run live (no Docker socket in that session).
