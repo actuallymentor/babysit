@@ -38,7 +38,10 @@ import { WEB_HOST_DIR } from '../utils/paths.js'
 import { thread_id_of } from '../threads/identity.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
-import { STAGING_DIR, claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
+import { claim_attachment, copy_attachments, sweep_expired, with_attachments } from '../threads/attachments.js'
+import { FileError } from '../threads/files.js'
+import { read_prefs } from '../web_host/prefs.js'
+import { FILES_DIR } from '../utils/paths.js'
 
 // A string list published only when complete; otherwise null (unknown)
 const whole = ( list, max ) => Array.isArray( list ) && list.length <= max && list.every( item => typeof item === `string` ) ? list : null
@@ -222,7 +225,7 @@ const read_claimed_request = ( path, now_ms ) => {
 // `loop_timer` = the queue publishes loop_at/loop_idle_s and takes a repeat
 // item's idle_s and the `run_loop` op (Run now) (2.35.0). `loop_move` = the
 // `move_loop` op: the loop's next run at a chosen time (repeat item next_at) (2.52.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move` ]
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
@@ -417,7 +420,8 @@ const standalone_completion_reader = session => {
  * @param {Function} [options.send_keys_fn=send_keys] - Key sender seam
  * @param {Object|null} [options.thread=null] - Thread runtime: `{ state(listing), queue(request) }` adds queue, readiness and thread fields
  * @param {Function|null} [options.stage_fn] - async ( staged ) => container paths; enables attachments
- * @param {string} [options.staging_dir=STAGING_DIR] - Host staging for claimed uploads
+ * @param {string} [options.files_dir=FILES_DIR] - Host store for claimed uploads
+ * @param {Function} [options.file_limits_fn] - Current file limits (web prefs `files`)
  * @param {string} [options.receipts_root] - Per-launch request receipts (dedupe of retried request ids)
  * @param {Function} [options.roots_fn] - Realpaths of `web.roots`; restart actions must pass authorize_workspace
  * @returns {Object} Monitor bridge controller
@@ -440,7 +444,8 @@ export const create_web_bridge = ( {
     send_keys_fn = send_keys,
     thread = null,
     stage_fn = session?.container_id ? staged => copy_attachments( session.container_id, staged ) : null,
-    staging_dir = STAGING_DIR,
+    files_dir = FILES_DIR,
+    file_limits_fn = () => read_prefs().files,
     receipts_root = null,
     roots_fn = () => read_web_roots().roots,
     settings_fn = () => ( {} ),
@@ -487,7 +492,7 @@ export const create_web_bridge = ( {
     let staging = null
     const staged_sends = []
     const capabilities = thread
-        ? MONITOR_CAPABILITIES.filter( kind => ( kind !== `attachments` || stage_fn ) && ( ![ `report`, `report_prompt` ].includes( kind ) || thread.can_report ) )
+        ? MONITOR_CAPABILITIES.filter( kind => ( ![ `attachments`, `files` ].includes( kind ) || stage_fn ) && ( ![ `report`, `report_prompt` ].includes( kind ) || thread.can_report ) )
         : BASIC_CAPABILITIES
 
     // The monitor's sampler caches docker stats on the session record; reuse it.
@@ -784,23 +789,28 @@ export const create_web_bridge = ( {
 
     }
 
-    // Claim uploads now (fast, local), copy them into the container in the background
+    // Claim uploads into the host store and copy them into the container, both in
+    // the background: a big file must not hold up the monitor's own tick
     const begin_attachment_send = ( request_id, request ) => {
-        const staged = []
-        try {
-            for( const id of request.attachments ) staged.push( claim_attachment( paths.uploads, id, { staging: staging_dir } ) )
-        } catch ( error ) {
-            staged.forEach( file => rmSync( file.path, { force: true } ) )
-            throw new RejectedRequest( error.message )
-        }
         add_result( request_id, `accepted`, `Attaching…` )
-        staging = Promise.resolve()
-            .then( () => stage_fn( staged ) )
-            .then( container_paths => staged_sends.push( { request_id, text: with_attachments( request.text, container_paths ) } ) )
+        const claim_all = async () => {
+            const limits = file_limits_fn()
+            const files = []
+            for( const attachment of request.attachments ) files.push( await claim_attachment( paths.uploads, attachment, { root: files_dir, limits } ) )
+            const container_paths = await stage_fn( files )
+            return files.map( ( file, index ) => ( { ...file, path: container_paths[ index ] } ) )
+        }
+        staging = claim_all()
+            .then( files => staged_sends.push( { request_id, text: with_attachments( request.text, files ) } ) )
             .catch( error => {
-                staged.forEach( file => rmSync( file.path, { force: true } ) )
-                add_result( request_id, `failed`, `Could not attach images` )
+                const refused = error instanceof FileError
+                add_result( request_id, refused ? `rejected` : `failed`, refused ? error.message : `Could not attach files` )
                 log.debug( `Attachment copy failed for ${ session_id }: ${ error.message }` )
+                try {
+                    write_state()
+                } catch {
+                    log.debug( `Could not publish the attachment result for ${ session_id }` )
+                }
             } )
             .finally( () => {
                 staging = null
@@ -874,7 +884,7 @@ export const create_web_bridge = ( {
             offer_account_usage()
             if( now_fn() - swept_at >= UPLOAD_SWEEP_MS ) {
                 swept_at = now_fn()
-                sweep_expired( [ paths.uploads, staging_dir ], now_fn() )
+                sweep_expired( paths.uploads, now_fn() )
             }
 
             try {

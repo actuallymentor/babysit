@@ -12,6 +12,7 @@ import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { prune_receipts } from './receipts.js'
+import { sweep_orphans } from '../threads/files.js'
 import { detect_scope, spawn_owned } from './spawn.js'
 import { AUTO_UPDATE_LOG, maybe_auto_update } from '../cli/update.js'
 import { create_system_sampler } from './system.js'
@@ -145,6 +146,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                 if( Date.now() - pruned_at >= PRUNE_MS ) {
                     pruned_at = Date.now()
                     prune_receipts()
+                    sweep_orphans()
                     dispatcher.prune()
                 }
                 // Hourly `babysit update` on an idle host too: asked every few minutes (the shared

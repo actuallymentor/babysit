@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 
 import { control_store } from '../src/docker/assets/effort/control-store.mjs'
 import { run_ask, ASK_ACKNOWLEDGEMENT } from '../src/docker/assets/effort/command.mjs'
@@ -22,7 +22,7 @@ import { create_web_bridge, legacy_answer_keys } from '../src/web_bridge/bridge.
 import { question_of } from '../src/threads/readiness.js'
 import { screen_view } from '../src/agents/screen_view.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
-import { claim_attachment, magic_matches, with_attachments } from '../src/threads/attachments.js'
+import { magic_matches, with_attachments } from '../src/threads/attachments.js'
 import { parse_queue_args } from '../src/cli/queue_args.js'
 import { cmd_queue } from '../src/cli/queue.js'
 import { parse_args } from '../src/cli/parse.js'
@@ -764,7 +764,7 @@ describe( `keys and attachments`, () => {
             send_text_fn: async ( target, text ) => calls.text.push( text ),
             send_keys_fn: async ( target, ...keys ) => calls.keys.push( keys ),
             thread: { state: () => ( { ready: false } ), queue: async () => `Queued` },
-            staging_dir: join( dir, `staging` ),
+            files_dir: join( dir, `files` ), file_limits_fn: () => ( { max_mb: 1, keep_days: 30, store_gb: 5 } ),
             // The live re-read sees what the runtime saw unless a test captures a real pane
             live_question_fn: async () => options?.thread?.current_question?.() ?? null,
             ...options,
@@ -880,31 +880,48 @@ describe( `keys and attachments`, () => {
         expect( second.result.message ).toMatch( /question changed/ )
     } )
 
-    it( `claims uploads, checks magic bytes, appends container paths in order`, async () => {
-        const staged_dirs = []
+    it( `stores uploads, hands over container paths in order, reuses a stored file`, async () => {
         const { bridge, directory, calls, results } = setup( {
-            stage_fn: async staged => {
-                staged_dirs.push( ...staged.map( file => file.path ) )
-                return staged.map( file => `/tmp/babysit-attachments/${ file.name }` )
-            },
+            stage_fn: async files => files.map( file => `/tmp/babysit-attachments/${ file.sha256.slice( 0, 12 ) }/${ file.name }` ),
         } )
-        const good = randomUUID()
-        writeFileSync( join( directory, `requests`, `uploads`, `${ good }.png` ), PNG, { mode: 0o600 } )
+        const settle = async () => {
+            await bridge.process_requests()
+            expect( results().at( -1 ).message ).toBe( `Attaching…` )
+            for( let round = 0; round < 100 && results().at( -1 ).message === `Attaching…`; round++ ) {
+                await Bun.sleep( 10 )
+                await bridge.process_requests()
+            }
+        }
+        const uploads = join( directory, `requests`, `uploads` )
+        const upload = ( extension, bytes ) => {
+            const id = randomUUID()
+            writeFileSync( join( uploads, `${ id }.${ extension }` ), bytes, { mode: 0o600 } )
+            return id
+        }
+        const folder = bytes => `/tmp/babysit-attachments/${ createHash( `sha256` ).update( bytes ).digest( `hex` ).slice( 0, 12 ) }`
 
-        write( directory, request( { kind: `text`, text: `see screenshot`, attachments: [ good ] } ) )
-        await bridge.process_requests()
-        expect( results().at( -1 ).message ).toBe( `Attaching…` )
-        await Bun.sleep( 10 )
-        expect( ( await bridge.process_requests() ).sent ).toBe( true )
-        expect( calls.text ).toEqual( [ `see screenshot\n\n[Attached image: /tmp/babysit-attachments/${ good }.png]` ] )
-        expect( readdirSync( join( directory, `requests`, `uploads` ) ) ).toEqual( [] )
+        // A web server from before 2.60 sends bare ids; a new one names each file
+        const old = upload( `png`, PNG )
+        write( directory, request( { kind: `text`, text: `see`, attachments: [ old, { id: upload( `bin`, `a,b` ), name: `my data.csv` } ] } ) )
+        await settle()
+        expect( calls.text ).toEqual( [ `see\n\n[Attached image: ${ folder( PNG ) }/${ old }.png]\n[Attached file: ${ folder( `a,b` ) }/my_data.csv (1 KB)]` ] )
+        expect( readdirSync( uploads ) ).toEqual( [] )
 
-        // A fake PNG is refused (the spool sweep expires it)
-        const bad = randomUUID()
-        writeFileSync( join( directory, `requests`, `uploads`, `${ bad }.png` ), `not an image`, { mode: 0o600 } )
-        write( directory, request( { kind: `text`, text: `hi`, attachments: [ bad ] } ) )
-        await bridge.process_requests()
-        expect( results().at( -1 ) ).toMatchObject( { status: `rejected`, message: `Attachment is not a png image` } )
+        // The same bytes again, by hash: nothing uploaded
+        const sha256 = createHash( `sha256` ).update( `a,b` ).digest( `hex` )
+        write( directory, request( { kind: `text`, text: `again`, attachments: [ { sha256, name: `other.csv` } ] } ) )
+        await settle()
+        expect( calls.text.at( -1 ) ).toBe( `again\n\n[Attached file: ${ folder( `a,b` ) }/other.csv (1 KB)]` )
+
+        // Refusals say why, and the message is not sent without its file
+        const sent = calls.text.length
+        write( directory, request( { kind: `text`, text: `gone`, attachments: [ { sha256: `0`.repeat( 64 ), name: `x` } ] } ) )
+        await settle()
+        expect( results().at( -1 ) ).toMatchObject( { status: `rejected`, message: `This file is no longer stored. Attach it again.` } )
+        write( directory, request( { kind: `text`, text: `big`, attachments: [ { id: upload( `bin`, Buffer.alloc( 1_024 ** 2 + 1 ) ), name: `x` } ] } ) )
+        await settle()
+        expect( results().at( -1 ) ).toMatchObject( { status: `rejected`, message: `File is larger than 1 MB` } )
+        expect( calls.text.length ).toBe( sent )
     } )
 
     it( `validates magic bytes per type`, () => {
@@ -914,7 +931,6 @@ describe( `keys and attachments`, () => {
         expect( magic_matches( Buffer.from( `RIFF....WEBP` ), `webp` ) ).toBe( true )
         expect( magic_matches( PNG, `gif` ) ).toBe( false )
         expect( with_attachments( `x`, [] ) ).toBe( `x` )
-        expect( () => claim_attachment( dir, randomUUID(), { staging: join( dir, `s` ) } ) ).toThrow( `Attachment not found or expired` )
     } )
 
 } )
@@ -1029,7 +1045,7 @@ describe( `where-we're-at refresh action`, () => {
             refresh_usage_fn: async () => false, list_sessions_fn: async () => [],
             send_text_fn: async () => {}, send_keys_fn: async () => {},
             thread: { state: () => ( { ready: false } ), queue: async () => `Queued`, ...thread },
-            staging_dir: join( dir, `staging` ),
+            files_dir: join( dir, `files` ), file_limits_fn: () => ( { max_mb: 1, keep_days: 30, store_gb: 5 } ),
         } )
         const state = () => JSON.parse( readFileSync( join( directory, `state`, `${ session.babysit_id }.json` ), `utf8` ) )
         return { bridge, directory, state }

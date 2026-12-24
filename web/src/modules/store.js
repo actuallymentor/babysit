@@ -132,7 +132,7 @@ const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.en
 let save_timer = null
 
 const accept = partial => {
-    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), system: null, ...state.snapshot, ...partial }
+    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), system: null, files: [], ...state.snapshot, ...partial }
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
@@ -609,6 +609,11 @@ const for_host = patch => {
     if( `last_launch_prompt` in next && !features.includes( `launch_prompt` ) ) {
         const rest = { ...next }
         delete rest.last_launch_prompt
+        next = rest
+    }
+    if( `files` in next && !features.includes( `files` ) ) {
+        const rest = { ...next }
+        delete rest.files
         next = rest
     }
     return next

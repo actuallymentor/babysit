@@ -1,8 +1,10 @@
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
+import { closeSync, createWriteStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync, fsyncSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 // ACTIONS: monitor actions (watch shortcuts + summarize), one list shared with the monitor
-import { ACTIONS, ATTACHMENT_MAX_BYTES, HOST_REQUEST_FILE, IDENTIFIER, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_MAX_TOTAL_BYTES, UPLOAD_TTL_MS, host_request_name, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ACTIONS, HOST_REQUEST_FILE, IDENTIFIER, LEGACY_IMAGE_MAX_BYTES, MAX_ATTACHMENTS, MAX_TEXT_BYTES, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_TTL_MS, file_limits, host_request_name, is_attachment, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 
@@ -30,7 +32,7 @@ const SYSTEM_MAX_AGE_MS = 10 * 60_000
 const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
-const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system` ]
+const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files` ]
 const BLOCKED_REASONS = [ `dialog`, `auth`, `limit`, `continuation`, `background`, `unknown` ]
 const NEEDS = [ `question`, `ask`, `stuck`, `auth`, `done`, `dry` ]
 // Keys every monitor since the key pad accepts; anything else needs `typing`
@@ -59,7 +61,7 @@ const UPLOADS_DIR = `uploads`
 // Host-readable note of this app's public origin. Request scanners match
 // strict filename patterns, so this file is never taken for a request.
 const ORIGIN_FILE = `origin.json`
-// Magic bytes decide what an upload really is; the Content-Type must agree
+// Magic bytes decide whether an upload is an image; anything else is spooled as `.bin`
 const IMAGE_SIGNATURES = [
     { extension: `png`, mime: `image/png`, matches: bytes => bytes.subarray( 0, 8 ).equals( Buffer.from( [ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a ] ) ) },
     { extension: `jpg`, mime: `image/jpeg`, matches: bytes => bytes.subarray( 0, 3 ).equals( Buffer.from( [ 0xff, 0xd8, 0xff ] ) ) },
@@ -401,6 +403,8 @@ export class BridgeStore {
         this.request_ttl_ms = request_ttl_ms
         this.state_dir = state_dir
         this.pending = new Map()
+        // Uploads arriving now: id → reserved bytes
+        this.receiving = new Map()
         this.state_cache = new Map()
         this.published_cache = new Map()
         this.usage_cache = null
@@ -535,12 +539,13 @@ export class BridgeStore {
     }
 
     /**
-     * Queue a message. Attachments are upload ids; they need a monitor that
-     * advertises `attachments` and a file still in the spool.
+     * Queue a message. Attachments are fresh uploads (`{ id, name }`, still in
+     * the spool) or files the host stores (`{ sha256, name }`). Monitors without
+     * `files` get bare upload ids, small images only.
      * @param {Object} options
      * @param {Object} options.session - Normalized session state
      * @param {string} options.text - Message text
-     * @param {string[]} [options.attachments] - Upload ids from `store_upload`
+     * @param {(Object|string)[]} [options.attachments] - See protocol is_attachment; ids from `receive_upload`
      * @param {string} [options.request_id] - Client operation id, reused on retry
      * @returns {{ request_id: string, status: string }}
      */
@@ -548,15 +553,38 @@ export class BridgeStore {
         const body = { kind: `text`, text: valid_message( text ) }
 
         if( attachments !== undefined ) {
-            if( !Array.isArray( attachments ) || !attachments.every( id => REQUEST_ID.test( id ) ) ) throw http_error( `Invalid attachments`, 400 )
+            if( !Array.isArray( attachments ) || !attachments.every( is_attachment ) ) throw http_error( `Invalid attachments`, 400 )
             if( attachments.length ) {
                 this.require_capability( session, `attachments` )
-                if( !attachments.every( id => this.upload_path( id ) ) ) throw http_error( `Attachment expired or unknown. Attach it again.`, 400 )
-                body.attachments = attachments
+                body.attachments = attachments.map( attachment => this.checked_attachment( session, attachment ) )
             }
         }
 
         return this.queue( session, body, { request_id } )
+    }
+
+    /**
+     * One attachment as this session's monitor takes it. Refuses what is already
+     * gone, so the person hears it now and not after the message left the composer.
+     * @param {Object} session - Normalized session state
+     * @param {Object|string} attachment - See protocol is_attachment
+     * @returns {Object|string}
+     */
+    checked_attachment( session, attachment ) {
+        const files = session.capabilities.includes( `files` )
+
+        if( attachment.sha256 ) {
+            if( !files ) throw http_error( restart_notice( `file attachments` ), 409 )
+            if( !this.host_file( `files` )?.files?.some( file => file.sha256 === attachment.sha256 ) ) throw http_error( `${ attachment.name } is no longer stored. Attach it again.`, 400 )
+            return attachment
+        }
+
+        const id = attachment.id || attachment
+        const upload = this.upload( id )
+        if( !upload ) throw http_error( `Attachment expired or unknown. Attach it again.`, 400 )
+        if( files ) return attachment
+        if( upload.name.endsWith( `.bin` ) || upload.size > LEGACY_IMAGE_MAX_BYTES ) throw http_error( restart_notice( `files and images over 5 MB` ), 409 )
+        return id
     }
 
     /**
@@ -735,7 +763,7 @@ export class BridgeStore {
     }
 
     /**
-     * Read a global host file: fleet, prefs, asks, results or artifacts.
+     * Read a global host file: fleet, prefs, asks, results, artifacts, system or files.
      * @param {string} name - File name without extension
      * @returns {Object|null} Document
      */
@@ -844,48 +872,66 @@ export class BridgeStore {
         } )
     }
 
-    /** Spool path of an upload id, or null when expired, claimed or never there. */
-    upload_path( id ) {
-        if( !REQUEST_ID.test( id ) ) return null
-        return this.upload_files().find( file => UPLOAD_FILE.exec( file.name )?.[ 1 ] === id )?.path || null
+    /** Spool file of an upload id, or null when expired, claimed or never there. */
+    upload( id ) {
+        return this.upload_files().find( file => UPLOAD_FILE.exec( file.name )?.[ 1 ] === id ) || null
     }
 
     /**
-     * Validate and spool one image. Atomic: a monitor never sees a partial file.
-     * @param {Buffer} bytes - Raw image
-     * @param {string} content_type - Declared type; must agree with the magic bytes
-     * @returns {{ id: string, bytes: number, type: string }}
+     * Stream one file into the spool, never holding it in memory. Atomic: a
+     * monitor never sees a partial file. The size limit is the host's setting
+     * (prefs `files.max_mb`); the spool holds one full message of files that big.
+     * @param {import('node:http').IncomingMessage} request - Raw file body
+     * @returns {Promise<{ id: string, bytes: number, type: string }>}
      */
-    store_upload( bytes, content_type ) {
-        if( !bytes.length ) throw http_error( `Image is empty`, 400 )
-        if( bytes.length > ATTACHMENT_MAX_BYTES ) throw http_error( `Image exceeds ${ ATTACHMENT_MAX_BYTES / 1_048_576 } MiB`, 413 )
+    async receive_upload( request ) {
+        const { max_mb } = file_limits( this.host_file( `prefs` )?.files )
+        const maximum_bytes = max_mb * 1_048_576
+        const too_large = () => http_error( `File is larger than ${ max_mb } MB`, 413 )
 
-        const declared = String( content_type ).split( `;` )[ 0 ].trim().toLowerCase()
-        const detected = IMAGE_SIGNATURES.find( signature => signature.matches( bytes ) )
-        if( !IMAGE_SIGNATURES.some( signature => signature.mime === declared ) ) throw http_error( `Unsupported image type`, 415 )
-        if( detected?.mime !== declared ) throw http_error( `File content does not match its type`, 415 )
+        // Without a declared length, reserve the most it can be
+        const declared = request.headers[ `content-length` ]
+        const reserved = declared === undefined ? maximum_bytes : Number( declared )
+        if( !reserved ) throw http_error( `File is empty`, 400 )
+        if( reserved > maximum_bytes ) throw too_large()
 
+        // Uploads still arriving count at their full size, or parallel ones would overshoot
         this.sweep_uploads()
-        const existing = this.upload_files().filter( file => UPLOAD_FILE.test( file.name ) )
-        if( existing.length >= UPLOAD_MAX_FILES ) throw http_error( `Too many pending uploads. Send or wait a moment.`, 429 )
-        if( existing.reduce( ( total, file ) => total + file.size, bytes.length ) > UPLOAD_MAX_TOTAL_BYTES ) throw http_error( `Pending uploads are too large. Send or wait a moment.`, 413 )
-
-        mkdirSync( this.uploads_dir, { recursive: true, mode: 0o700 } )
+        const waiting = this.upload_files().filter( file => UPLOAD_FILE.test( file.name ) ).map( file => file.size )
+        const pending = [ ...waiting, ...this.receiving.values() ]
+        if( pending.length >= UPLOAD_MAX_FILES ) throw http_error( `Too many pending uploads. Send or wait a moment.`, 429 )
+        if( pending.reduce( ( total, size ) => total + size, reserved ) > maximum_bytes * MAX_ATTACHMENTS ) throw http_error( `Pending uploads are too large. Send or wait a moment.`, 413 )
 
         const id = randomUUID()
-        const path = join( this.uploads_dir, `${ id }.${ detected.extension }` )
         const temporary_path = join( this.uploads_dir, `.tmp-${ id }` )
-        try {
-            writeFileSync( temporary_path, bytes, { flag: `wx`, mode: 0o600 } )
-            renameSync( temporary_path, path )
-        } finally {
-            if( existsSync( temporary_path ) ) unlinkSync( temporary_path )
-        }
+        let bytes = 0
+        let head = Buffer.alloc( 0 )
+        const measure = new Transform( { transform( chunk, _, done ) {
+            bytes += chunk.length
+            if( bytes > maximum_bytes ) return done( too_large() )
+            if( head.length < 12 ) head = Buffer.concat( [ head, chunk.subarray( 0, 12 ) ] )
+            done( null, chunk )
+        } } )
 
-        return { bytes: bytes.length, id, type: detected.mime }
+        this.receiving.set( id, reserved )
+        try {
+            mkdirSync( this.uploads_dir, { recursive: true, mode: 0o700 } )
+            await pipeline( request, measure, createWriteStream( temporary_path, { flags: `wx`, mode: 0o600 } ) )
+            if( !bytes ) throw http_error( `File is empty`, 400 )
+            const image = IMAGE_SIGNATURES.find( signature => signature.matches( head ) )
+            renameSync( temporary_path, join( this.uploads_dir, `${ id }.${ image?.extension || `bin` }` ) )
+            return { bytes, id, type: image?.mime || `application/octet-stream` }
+        } catch ( error ) {
+            // The person left or cancelled: nothing went wrong here
+            if( error.code === `ERR_STREAM_PREMATURE_CLOSE` || error.code === `ECONNRESET` ) throw http_error( `Upload interrupted`, 400 )
+            throw error
+        } finally {
+            this.receiving.delete( id )
+            rmSync( temporary_path, { force: true } )
+        }
     }
 
-    /** Drop spool files past their TTL (and stray temporaries). The monitor claims by rename, so a missing file is normal. */
+    /** Drop spool files past their TTL (and stray temporaries). A monitor may claim one meanwhile, so a missing file is normal. */
     sweep_uploads() {
         const now = Date.now()
 

@@ -320,6 +320,30 @@ test( `queue, keys and messages: shapes, client request ids and capability 409s`
         assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ message_id }.json` ).attachments, [ id ] )
         assert.equal( ( await post( `messages`, { attachments: [ randomUUID() ], text: `look` } ) ).status, 400 )
         assert.equal( ( await post( `messages`, { attachments: `x`, text: `look` } ) ).status, 400 )
+
+        // This monitor predates `files`: images go as bare ids, anything else needs a restart
+        const upload = body => fetch( `${ env.origin }/api/uploads`, { body, headers: { Cookie: cookie, Origin: env.origin }, method: `POST` } ).then( response => response.json() )
+        const [ image, pdf ] = [ await upload( PNG ), await upload( `%PDF` ) ]
+        const legacy_id = randomUUID()
+        assert.equal( ( await post( `messages`, { attachments: [ { id: image.id, name: `a.png` } ], request_id: legacy_id, text: `look` } ) ).status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ legacy_id }.json` ).attachments, [ image.id ] )
+        assert.equal( ( await post( `messages`, { attachments: [ { id: pdf.id, name: `a.pdf` } ], text: `look` } ) ).status, 409 )
+
+        // One with `files` gets names, and stored files by hash
+        const sha256 = `a`.repeat( 64 )
+        write_json( join( env.state_dir, `session-1.json` ), session_document( { capabilities: [ `text`, `keys`, `queue`, `attachments`, `files` ] } ) )
+        mkdirSync( join( env.state_dir, `host` ), { recursive: true } )
+        write_json( join( env.state_dir, `host`, `files.json` ), { protocol: 1, files: [ { sha256, name: `b.csv`, size: 3, used_at: new Date().toISOString() } ] } )
+        const files_id = randomUUID()
+        const attachments = [ { id: pdf.id, name: `a.pdf` }, { sha256, name: `b.csv` } ]
+        assert.equal( ( await post( `messages`, { attachments, request_id: files_id, text: `look` } ) ).status, 202 )
+        assert.deepEqual( read_request( env.request_dir, `session-1--epoch-1--${ files_id }.json` ).attachments, attachments )
+        for( const bad of [ { sha256: `b`.repeat( 64 ), name: `gone` }, { sha256: `../x`, name: `x` }, { id: pdf.id }, { id: pdf.id, name: `a\u202eb` }, { id: pdf.id, name: `x`, path: `/etc` } ] ) {
+            assert.equal( ( await post( `messages`, { attachments: [ bad ], text: `look` } ) ).status, 400, JSON.stringify( bad ) )
+        }
+        // A full-length message still fits with four long names
+        const full = await post( `messages`, { attachments: Array( 4 ).fill( { sha256, name: `x`.repeat( 255 ) } ), text: `y`.repeat( 16_384 ) } )
+        assert.equal( full.status, 202 )
         assert.equal( ( await post( `messages`, { attachments: [], text: `plain` } ) ).status, 202 )
 
         // An older monitor lists neither keys, queue nor attachments
@@ -406,43 +430,36 @@ test( `read-only keys cannot ask for a status report`, async () => {
 
 // ── Uploads ─────────────────────────────────────────────────────────
 
-test( `uploads: types, magic bytes, limits, atomic spool, expiry sweep`, async () => {
+test( `uploads: any file, image detection, atomic spool, quota, expiry sweep`, async () => {
     const env = await start_server()
     try {
         const cookie = await env.login()
-        const upload = ( body, type ) => fetch( `${ env.origin }/api/uploads`, { body, headers: { ... type ? { 'Content-Type': type } : {} , Cookie: cookie, Origin: env.origin }, method: `POST` } )
+        const upload = body => fetch( `${ env.origin }/api/uploads`, { body, headers: { Cookie: cookie, Origin: env.origin }, method: `POST` } )
         const uploads_dir = join( env.request_dir, `uploads` )
 
         assert.equal( existsSync( uploads_dir ), false, `spool is created lazily` )
 
-        for( const [ bytes, type, extension ] of [ [ PNG, `image/png`, `png` ], [ JPEG, `image/jpeg`, `jpg` ], [ WEBP, `image/webp`, `webp` ], [ GIF, `image/gif`, `gif` ] ] ) {
-            const response = await upload( bytes, `${ type }; charset=binary` )
+        // The bytes decide, whatever a client claims
+        const pdf = Buffer.from( `%PDF-1.7 not an image` )
+        for( const [ bytes, type, extension ] of [ [ PNG, `image/png`, `png` ], [ JPEG, `image/jpeg`, `jpg` ], [ WEBP, `image/webp`, `webp` ], [ GIF, `image/gif`, `gif` ], [ pdf, `application/octet-stream`, `bin` ] ] ) {
+            const response = await upload( bytes )
             assert.equal( response.status, 201, type )
-            const { id } = await response.json()
-            assert.match( id, /^[0-9a-f-]{36}$/ )
-            assert.deepEqual( readFileSync( join( uploads_dir, `${ id }.${ extension }` ) ), bytes )
+            const body = await response.json()
+            assert.match( body.id, /^[0-9a-f-]{36}$/ )
+            assert.deepEqual( body, { id: body.id, bytes: bytes.length, type } )
+            assert.deepEqual( readFileSync( join( uploads_dir, `${ body.id }.${ extension }` ) ), bytes )
         }
         assert.equal( statSync( uploads_dir ).mode & 0o777, 0o700 )
         assert.deepEqual( readdirSync( uploads_dir ).filter( name => name.startsWith( `.` ) ), [], `no temporaries left` )
+        assert.equal( ( await upload( Buffer.alloc( 0 ) ) ).status, 400 )
 
-        // Declared type must match the bytes, and be an image type at all
-        assert.equal( ( await upload( PNG, `image/jpeg` ) ).status, 415 )
-        assert.equal( ( await upload( Buffer.from( `<svg onload=alert(1)>` ), `image/png` ) ).status, 415 )
-        assert.equal( ( await upload( Buffer.from( `<svg/>` ), `image/svg+xml` ) ).status, 415 )
-        assert.equal( ( await upload( PNG, undefined ) ).status, 415 )
-        assert.equal( ( await upload( Buffer.alloc( 0 ), `image/png` ) ).status, 400 )
-
-        // 5 MiB per file
-        const huge = Buffer.concat( [ PNG, Buffer.alloc( 5 * 1_024 * 1_024 ) ] )
-        assert.equal( ( await upload( huge, `image/png` ) ).status, 413 )
-
-        // The 20 file quota (4 stored above)
-        for( let index = 0; index < 16; index++ ) assert.equal( ( await upload( PNG, `image/png` ) ).status, 201 )
-        assert.equal( ( await upload( PNG, `image/png` ) ).status, 429 )
+        // The 20 file quota (5 stored above)
+        for( let index = 0; index < 15; index++ ) assert.equal( ( await upload( PNG ) ).status, 201 )
+        assert.equal( ( await upload( PNG ) ).status, 429 )
 
         // Expired files are swept and free the quota
         for( const name of readdirSync( uploads_dir ) ) utimesSync( join( uploads_dir, name ), new Date( 0 ), new Date( 0 ) )
-        assert.equal( ( await upload( PNG, `image/png` ) ).status, 201 )
+        assert.equal( ( await upload( PNG ) ).status, 201 )
         assert.equal( readdirSync( uploads_dir ).length, 1 )
 
         // JSON bodies still cap at 17 KB
@@ -453,18 +470,39 @@ test( `uploads: types, magic bytes, limits, atomic spool, expiry sweep`, async (
     }
 } )
 
-test( `total upload size is capped`, async () => {
+test( `uploads: the host's size limit applies, declared or not, and parallel uploads share the quota`, async () => {
     const env = await start_server()
     try {
         const cookie = await env.login()
-        const image = Buffer.concat( [ PNG, Buffer.alloc( 4_900_000 ) ] )
-        const statuses = []
-        for( let index = 0; index < 11; index++ ) {
-            const response = await fetch( `${ env.origin }/api/uploads`, { body: image, headers: { 'Content-Type': `image/png`, Cookie: cookie, Origin: env.origin }, method: `POST` } )
-            statuses.push( response.status )
-        }
-        // 10 x 4.9 MB fits in 50 MiB (52.4 MB); the 11th would not
-        assert.deepEqual( statuses, [ ...Array( 10 ).fill( 201 ), 413 ] )
+        const headers = { Cookie: cookie, Origin: env.origin }
+        const upload = ( body, options ) => fetch( `${ env.origin }/api/uploads`, { body, headers, method: `POST`, ...options } )
+        const uploads_dir = join( env.request_dir, `uploads` )
+        const MB = 1_024 ** 2
+
+        // Default 100 MB: more than the old 5 MB cap goes through
+        assert.equal( ( await upload( Buffer.alloc( 6 * MB ) ) ).status, 201 )
+        for( const name of readdirSync( uploads_dir ) ) rmSync( join( uploads_dir, name ) )
+
+        mkdirSync( join( env.state_dir, `host` ), { recursive: true } )
+        write_json( join( env.state_dir, `host`, `prefs.json` ), { protocol: 1, files: { max_mb: 1 } } )
+        const refused = await upload( Buffer.alloc( MB + 1 ) )
+        assert.equal( refused.status, 413 )
+        assert.deepEqual( await refused.json(), { error: `File is larger than 1 MB` } )
+
+        // Chunked (no length): cut off at the limit, nothing left behind
+        const chunks = new ReadableStream( { start( controller ) {
+            for( let index = 0; index < 3; index++ ) controller.enqueue( new Uint8Array( MB / 2 ) )
+            controller.enqueue( new Uint8Array( 1 ) )
+            controller.close()
+        } } )
+        const status = await upload( chunks, { duplex: `half` } ).then( response => response.status, () => `cut off` )
+        assert.ok( [ 413, `cut off` ].includes( status ), String( status ) )
+        assert.deepEqual( readdirSync( uploads_dir ), [] )
+
+        // Room for one full message (4 files) however many start at once
+        const statuses = await Promise.all( Array.from( { length: 6 }, () => upload( Buffer.alloc( MB ) ).then( response => response.status ) ) )
+        assert.equal( statuses.filter( code => code === 201 ).length, 4, statuses.join() )
+        assert.equal( statuses.filter( code => code === 413 ).length, 2, statuses.join() )
     } finally {
         env.stop()
     }

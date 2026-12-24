@@ -11,11 +11,12 @@ import { thread_id_of } from '../threads/identity.js'
 import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
 import { read_queue } from '../threads/queue.js'
-import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { ARTIFACTS_DIR, ASKS_DIR, FILES_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
+import { prune_files, stored_files } from '../threads/files.js'
 import { log } from '../utils/log.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 
@@ -28,6 +29,7 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *   state/host/prefs.json   web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
  *   state/host/artifacts.json  every artifact (+ whether it is served) and live public links
+ *   state/host/files.json      uploaded files the host still stores, last used first
  *   state/host/system.json     whole-host CPU, memory, swap and disk usage
  *   state/threads/<id>.json closed threads (monitors publish live ones)
  *
@@ -330,6 +332,7 @@ export const create_publisher = ( {
     asks_root = ASKS_DIR,
     threads_root = THREADS_DIR,
     artifacts_root = ARTIFACTS_DIR,
+    files_root = FILES_DIR,
     prefs_path = WEB_PREFS_PATH,
     now = Date.now,
     roots = () => [],
@@ -460,6 +463,16 @@ export const create_publisher = ( {
         return publish_if_changed( `artifacts`, build_artifacts( index, thread_states( threads, live, threads_root, cache ), { now: now(), root: artifacts_root } ) )
     }
 
+    // Pruned first, so the web never offers a file that is gone. A failing store never stops the pass
+    const offer_files = limits => {
+        try {
+            prune_files( limits, { root: files_root, now: now() } )
+        } catch ( error ) {
+            log.debug( `Uploaded files not pruned: ${ error.message }` )
+        }
+        return publish_if_changed( `files`, { files: stored_files( { root: files_root } ) } )
+    }
+
     return {
 
         /**
@@ -497,7 +510,7 @@ export const create_publisher = ( {
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `files` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {
@@ -515,6 +528,7 @@ export const create_publisher = ( {
             offer( `prefs`, prefs )
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
+            if( offer_files( prefs.files ) ) written.push( `files` )
 
             // Whole-host CPU, RAM, swap and disk usage (sampled every 10s; republished on change or every 60s)
             if( now() - system_at >= SYSTEM_REFRESH_MS ) {

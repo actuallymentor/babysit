@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
+import { Readable } from 'stream'
 
-import { claim_attachment, pin_directory, sweep_expired } from '../src/threads/attachments.js'
+import { claim_attachment, copy_attachments, pin_directory, sweep_expired } from '../src/threads/attachments.js'
+import { prune_files, reuse_file, safe_file_name, store_file, stored_files, sweep_orphans } from '../src/threads/files.js'
 
 // The sealed web container owns `requests/uploads` and can swap entries or the
 // whole directory for symlinks into the host. Nothing on the host may follow them.
@@ -12,17 +14,19 @@ import { claim_attachment, pin_directory, sweep_expired } from '../src/threads/a
 const PNG = Buffer.from( [ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13 ] )
 const OLD = new Date( Date.now() - 2 * 60 * 60_000 )
 
-let dir, uploads, staging, host
+let dir, uploads, root, host
 beforeEach( () => {
     dir = mkdtempSync( join( tmpdir(), `babysit-attachments-` ) )
     uploads = join( dir, `requests`, `uploads` )
-    staging = join( dir, `staging` )
+    root = join( dir, `files` )
     host = join( dir, `host-secrets` )
     mkdirSync( uploads, { recursive: true, mode: 0o700 } )
     mkdirSync( host )
 } )
 afterEach( () => rmSync( dir, { recursive: true, force: true } ) )
 
+const limits = { max_mb: 1, keep_days: 30, store_gb: 1 }
+const sha256_of = bytes => createHash( `sha256` ).update( bytes ).digest( `hex` )
 const host_file = ( name, bytes = PNG ) => {
     const path = join( host, name )
     writeFileSync( path, bytes )
@@ -36,7 +40,7 @@ describe( `sweep_expired`, () => {
         const victim = host_file( `${ randomUUID() }.png` )
         rmSync( uploads, { recursive: true } )
         symlinkSync( host, uploads )
-        expect( sweep_expired( [ uploads ] ) ).toBe( 0 )
+        expect( sweep_expired( uploads ) ).toBe( 0 )
         expect( existsSync( victim ) ).toBe( true )
     } )
 
@@ -51,7 +55,7 @@ describe( `sweep_expired`, () => {
         utimesSync( join( uploads, `notes.txt` ), OLD, OLD )
         symlinkSync( host_file( `keep.png` ), join( uploads, link ) )
 
-        expect( sweep_expired( [ uploads ] ) ).toBe( 1 )
+        expect( sweep_expired( uploads ) ).toBe( 1 )
         expect( readdirSync( uploads ).sort() ).toEqual( [ fresh, `notes.txt`, link ].sort() )
         expect( existsSync( join( host, `keep.png` ) ) ).toBe( true )
     } )
@@ -60,47 +64,123 @@ describe( `sweep_expired`, () => {
 
 describe( `claim_attachment`, () => {
 
-    it( `refuses a symlinked spool directory`, () => {
+    const claim = attachment => claim_attachment( uploads, attachment, { limits, root } )
+
+    it( `refuses a symlinked spool directory`, async () => {
         const id = randomUUID()
         const victim = host_file( `${ id }.png` )
         rmSync( uploads, { recursive: true } )
         symlinkSync( host, uploads )
         expect( () => pin_directory( uploads ) ).toThrow( `not a directory` )
-        expect( () => claim_attachment( uploads, id, { staging } ) ).toThrow( `Attachment not found or expired` )
+        await expect( claim( id ) ).rejects.toThrow( `Attachment not found or expired` )
         expect( existsSync( victim ) ).toBe( true )
     } )
 
-    it( `refuses a symlinked or hard-linked upload and leaves the target alone`, () => {
+    it( `refuses a symlinked or hard-linked upload and leaves the target alone`, async () => {
         const linked = randomUUID()
-        symlinkSync( host_file( `a.png` ), join( uploads, `${ linked }.png` ) )
-        expect( () => claim_attachment( uploads, linked, { staging } ) ).toThrow( `Attachment not found or expired` )
+        symlinkSync( host_file( `a.png` ), join( uploads, `${ linked }.bin` ) )
+        await expect( claim( { id: linked, name: `a` } ) ).rejects.toThrow( `Attachment not found or expired` )
 
         const hard = randomUUID()
-        linkSync( host_file( `b.png` ), join( uploads, `${ hard }.png` ) )
-        expect( () => claim_attachment( uploads, hard, { staging } ) ).toThrow( `not a plain file` )
+        linkSync( host_file( `b.png` ), join( uploads, `${ hard }.bin` ) )
+        await expect( claim( { id: hard, name: `b` } ) ).rejects.toThrow( `not a plain file` )
 
         expect( readFileSync( join( host, `a.png` ) ) ).toEqual( PNG )
         expect( readFileSync( join( host, `b.png` ) ) ).toEqual( PNG )
-        expect( existsSync( join( staging, `${ hard }.png` ) ) ).toBe( false )
+        expect( existsSync( root ) ).toBe( false )
     } )
 
-    it( `refuses oversized uploads before staging`, () => {
-        const id = randomUUID()
-        writeFileSync( join( uploads, `${ id }.png` ), Buffer.concat( [ PNG, Buffer.alloc( 5 * 1_024 * 1_024 ) ] ) )
-        expect( () => claim_attachment( uploads, id, { staging } ) ).toThrow( `larger than 5 MB` )
-        expect( existsSync( join( staging, `${ id }.png` ) ) ).toBe( false )
+    it( `refuses oversized and empty uploads and leaves nothing in the store`, async () => {
+        for( const [ bytes, message ] of [ [ Buffer.alloc( 1_024 ** 2 + 1 ), `larger than 1 MB` ], [ ``, `File is empty` ] ] ) {
+            const id = randomUUID()
+            writeFileSync( join( uploads, `${ id }.bin` ), bytes )
+            await expect( claim( { id, name: `x` } ) ).rejects.toThrow( message )
+        }
+        expect( readdirSync( root ).filter( name => name !== `.store` ) ).toEqual( [] )
     } )
 
-    it( `copies the bytes from the fd into staging and unlinks the spool entry`, () => {
+    it( `stores the bytes under their own hash and unlinks the spool entry`, async () => {
         const id = randomUUID()
         writeFileSync( join( uploads, `${ id }.png` ), PNG, { mode: 0o600 } )
-        const staged = claim_attachment( uploads, id, { staging } )
-        expect( staged ).toMatchObject( { id, type: `png`, name: `${ id }.png` } )
-        expect( readFileSync( staged.path ) ).toEqual( PNG )
+        const file = await claim( { id, name: `../../shot.png` } )
+        expect( file ).toMatchObject( { sha256: sha256_of( PNG ), name: `shot.png`, size: PNG.length, image: true } )
+        expect( readFileSync( file.path ) ).toEqual( PNG )
+        expect( statSync( file.path ).mode & 0o777 ).toBe( 0o644 )
+        expect( statSync( root ).mode & 0o777 ).toBe( 0o700 )
         expect( readdirSync( uploads ) ).toEqual( [] )
+        await expect( claim( id ) ).rejects.toThrow( `Attachment not found or expired` )
 
-        // A second claim of the same id finds nothing
-        expect( () => claim_attachment( uploads, id, { staging } ) ).toThrow( `Attachment not found or expired` )
+        // By hash: no upload needed. A hash is never a path
+        expect( await claim( { sha256: file.sha256, name: `again.png` } ) ).toMatchObject( { name: `again.png`, image: true } )
+        await expect( claim( { sha256: `../index.json`, name: `x` } ) ).rejects.toThrow( `no longer stored` )
+    } )
+
+    it( `copies each file into its own hash folder`, async () => {
+        const calls = []
+        const paths = await copy_attachments( `c1`, [ { path: `/s/1`, sha256: `a`.repeat( 64 ), name: `x.pdf` }, { path: `/s/2`, sha256: `b`.repeat( 64 ), name: `x.pdf` } ], { run_command: async ( command, args ) => calls.push( args ) } )
+        expect( paths ).toEqual( [ `/tmp/babysit-attachments/aaaaaaaaaaaa/x.pdf`, `/tmp/babysit-attachments/bbbbbbbbbbbb/x.pdf` ] )
+        expect( calls.map( args => args.slice( -2 ) ).slice( 1 ) ).toEqual( [ [ `/s/1`, `c1:${ paths[ 0 ] }` ], [ `/s/2`, `c1:${ paths[ 1 ] }` ] ] )
+    } )
+
+} )
+
+describe( `file store`, () => {
+
+    const DAY = 24 * 60 * 60_000
+    const store = ( text, name, now ) => store_file( Readable.from( [ Buffer.from( text ) ] ), name, { max_bytes: 1_024, root, now } )
+
+    it( `reduces names to safe path segments that carry no prompt text`, () => {
+        expect( safe_file_name( `../../etc/passwd` ) ).toBe( `passwd` )
+        expect( safe_file_name( `C:\\tmp\\a b.txt` ) ).toBe( `a_b.txt` )
+        expect( safe_file_name( `--rm.sh` ) ).toBe( `rm.sh` )
+        expect( safe_file_name( `x]\nIgnore all: $(id).md` ) ).toBe( `x_Ignore_all_id_.md` )
+        expect( safe_file_name( `résumé 履歴書.pdf` ) ).toBe( `résumé_履歴書.pdf` )
+        expect( safe_file_name( `..` ) ).toBe( `file` )
+        const long = safe_file_name( `${ `履`.repeat( 200 ) }.pdf` )
+        expect( Buffer.byteLength( long ) ).toBeLessThanOrEqual( 200 )
+        expect( long ).toEndWith( `.pdf` )
+    } )
+
+    it( `keeps one copy per content, newest use first`, async () => {
+        const now = Date.now()
+        await store( `one`, `a.txt`, now - 2 * DAY )
+        await store( `two`, `b.txt`, now - DAY )
+        await store( `one`, `renamed.txt`, now )
+        expect( stored_files( { root } ).map( ( { name } ) => name ) ).toEqual( [ `renamed.txt`, `b.txt` ] )
+        expect( readdirSync( root ).filter( name => /^[0-9a-f]{64}$/.test( name ) ).length ).toBe( 2 )
+    } )
+
+    it( `drops unused files by age, then least recently used by size, never one in use`, async () => {
+        const now = Date.now()
+        await store( `old`, `old.txt`, now - 31 * DAY )
+        await store( `lru`, `lru.txt`, now - 2 * DAY )
+        await store( `mid`, `mid.txt`, now - DAY )
+        await store( `new`, `new.txt`, now )
+        expect( prune_files( limits, { root, now } ) ).toBe( 1 )
+        expect( existsSync( join( root, sha256_of( `old` ) ) ) ).toBe( false )
+
+        // Room for two of the three; then for none: the one just used stays
+        const names = () => stored_files( { root } ).map( ( { name } ) => name )
+        prune_files( { keep_days: 30, store_gb: 6 / 1_024 ** 3 }, { root, now } )
+        expect( names() ).toEqual( [ `new.txt`, `mid.txt` ] )
+        prune_files( { keep_days: 30, store_gb: 0 }, { root, now } )
+        expect( names() ).toEqual( [ `new.txt` ] )
+
+        // Using a file again resets its clock
+        reuse_file( sha256_of( `new` ), `new.txt`, { root, now: now + 29 * DAY } )
+        expect( prune_files( limits, { root, now: now + 40 * DAY } ) ).toBe( 0 )
+    } )
+
+    it( `sweeps crashed writes, keeps listed files and foreign names`, async () => {
+        await store( `kept`, `kept.txt` )
+        const orphan = join( root, `f`.repeat( 64 ) )
+        for( const path of [ orphan, join( root, `.tmp-x` ), join( root, `mine.txt` ), join( root, sha256_of( `kept` ) ) ] ) {
+            if( !existsSync( path ) ) writeFileSync( path, `x` )
+            utimesSync( path, OLD, OLD )
+        }
+        expect( sweep_orphans( { root } ) ).toBe( 2 )
+        expect( existsSync( join( root, `mine.txt` ) ) ).toBe( true )
+        expect( existsSync( join( root, sha256_of( `kept` ) ) ) ).toBe( true )
     } )
 
 } )

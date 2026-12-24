@@ -8,7 +8,7 @@ import * as web_protocol from '../web/server/protocol.js'
 import { publish_host_file, publish_thread, queue_snapshot, trim_entries } from '../src/web_bridge/publish.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
-import { BridgeStore } from '../web/server/bridge.js'
+import { BridgeStore, HOST_FILES as WEB_HOST_FILES } from '../web/server/bridge.js'
 import { thread_id_of } from '../src/threads/identity.js'
 
 const directories = []
@@ -47,10 +47,19 @@ describe( `web threads protocol`, () => {
         expect( Object.keys( web_protocol ).sort() ).toEqual( Object.keys( host_protocol ).sort() )
     } )
 
+    it( `the web server reads every host file the publisher writes`, () => {
+        const { root, store } = make_store()
+        for( const name of WEB_HOST_FILES ) {
+            publish_host_file( name, { marker: name }, { directory: root } )
+            expect( store.host_file( name ) ).toMatchObject( { marker: name } )
+        }
+    } )
+
     it( `round-trips every monitor request kind from the web writer to the host validator`, () => {
         const { paths, store } = make_store()
         const bodies = [
             { kind: `text`, text: `hello` },
+            { kind: `text`, text: `files`, attachments: [ { id: request_id, name: `a b.pdf` }, { sha256: `a`.repeat( 64 ), name: `c.csv` } ] },
             { kind: `action`, action: `read` },
             { kind: `keys`, keys: [ `esc`, `enter` ] },
             { kind: `queue`, op: `add`, item: { id: `item-1`, text: `run tests`, trigger: `idle` } },

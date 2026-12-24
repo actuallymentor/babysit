@@ -1,5 +1,5 @@
 import { WEB_PREFS_PATH } from '../utils/paths.js'
-import { MAX_MUTED, MAX_NOTES, MAX_SNOOZES, NOTIFY_LEVELS, SECTION_SORTS, muted_error, validate_prefs_patch } from '../web_bridge/protocol.js'
+import { MAX_MUTED, MAX_NOTES, MAX_SNOOZES, NOTIFY_LEVELS, SECTION_SORTS, file_limits, muted_error, validate_prefs_patch } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from './json_store.js'
 
 /**
@@ -30,6 +30,8 @@ export const default_prefs = () => ( {
     last_launch_prompt: null,
     // Agent replies hidden from the web timeline: plain text (whole reply) or /regex/flags
     muted: [ DEFAULT_MUTED ],
+    // Uploaded files: largest upload (MB), days kept since last use, store size (GB)
+    files: file_limits(),
 } )
 
 // Round 7 dropped the density switch (rows are always one line). Stores written
@@ -78,7 +80,7 @@ export const clean_snooze = snooze => is_plain( snooze )
 export const read_prefs = ( { path = WEB_PREFS_PATH } = {} ) => {
     const stored = shed_legacy( read_json_store( path, default_prefs ) )
     const defaults = default_prefs()
-    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view }, sections: known_sections( stored.sections ), muted: known_muted( stored.muted ), snooze: clean_snooze( stored.snooze ) }
+    return { ...defaults, ...stored, view: { ...defaults.view, ...stored.view }, sections: known_sections( stored.sections ), muted: known_muted( stored.muted ), snooze: clean_snooze( stored.snooze ), files: file_limits( stored.files ) }
 }
 
 
@@ -147,7 +149,7 @@ export const merge_snooze = ( snooze = {}, changes = {}, now = Date.now() ) => {
 }
 
 /**
- * Apply a validated patch: each top-level key replaces; `view`, `notes`, `snooze` and `sections` (per id) merge.
+ * Apply a validated patch: each top-level key replaces; `view`, `notes`, `snooze`, `files` and `sections` (per id) merge.
  * @param {Object} patch - See protocol.validate_prefs_patch
  * @param {Object} [options]
  * @param {string} [options.path=WEB_PREFS_PATH] - Store file
@@ -157,7 +159,7 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
     validate_prefs_patch( patch )
     return mutate_json_store( path, stored => {
         const prefs = shed_legacy( stored )
-        const { view, notes, sections, snooze, ...rest } = patch
+        const { view, notes, sections, snooze, files, ...rest } = patch
         Object.assign( prefs, rest )
 
         // Older clients still send `density`: accepted by the validator, never stored
@@ -168,6 +170,7 @@ export const patch_prefs = ( patch, { path = WEB_PREFS_PATH } = {} ) => {
             prefs.sections = { ...stored_sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...stored_sections[ id ], ...section } ] ) ) }
         }
         if( notes ) prefs.notes = merge_notes( prefs.notes, notes )
+        if( files ) prefs.files = file_limits( { ...prefs.files, ...files } )
         if( snooze ) prefs.snooze = merge_snooze( prefs.snooze, snooze )
         return prefs
     }, { fallback: default_prefs } )

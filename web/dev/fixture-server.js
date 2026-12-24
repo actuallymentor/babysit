@@ -39,7 +39,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer`, `loop_move` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `queue_now`, `loop_timer`, `loop_move` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -647,7 +647,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         fleet: {
             version: `2.9.0`,
             host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `files` ],
             models: { codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] },
             defaults: { claude: { model: `opus`, isolated_model: `opus`, effort: `medium` }, codex: { model: `gpt-6.3-astra`, isolated_model: `gpt-6.3-astra`, effort: `medium` } },
             env_groups: [
@@ -675,7 +675,13 @@ const seed_state = ( { no_roots = false } = {} ) => {
             notify: { 'th-wait': `mute` },
             // The host's default (src/web_host/prefs.js DEFAULT_MUTED) plus a nudge of yours
             muted: [ `idle`, `continue` ],
+            files: { max_mb: 100, keep_days: 30, store_gb: 5 },
         },
+        // Stored uploads; the second one's bytes are `stored before` (duplicate check)
+        files: [
+            { sha256: `a`.repeat( 64 ), name: `quarterly-report.pdf`, size: 2_411_724, used_at: iso( now, 30 ) },
+            { sha256: createHash( `sha256` ).update( `stored before` ).digest( `hex` ), name: `notes.txt`, size: 13, used_at: iso( now, 90 ) },
+        ],
         results: [],
         system: {
             hostname: `chonki`,
@@ -738,7 +744,7 @@ const status_doc = state => {
     }
 }
 
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -1069,8 +1075,9 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
         if( body.kind === `prefs` ) {
             // Notes and snoozes merge per thread (null deletes) and sections per id, as the host does
-            const { notes, sections, snooze, ...rest } = body.patch
+            const { notes, sections, snooze, files, ...rest } = body.patch
             Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
+            if( files ) state.prefs.files = { ...state.prefs.files, ...files }
             if( sections ) state.prefs.sections = { ...state.prefs.sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...state.prefs.sections?.[ id ], ...section } ] ) ) }
             if( notes ) {
                 state.prefs.notes = { ...state.prefs.notes, ...notes }
@@ -1245,6 +1252,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/results': () => ( { results: fixture.state.results } ),
         '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/system': () => fixture.state.system,
+        '/api/files': () => ( { files: fixture.state.files } ),
         '/api/sessions': () => overview_doc( fixture.state ),
     }
 
@@ -1288,9 +1296,8 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             const raw = await read_raw( request )
             const content_type = request.headers[ `content-type` ] || ``
             fixture.requests.push( { method: `POST`, path: pathname, body: { bytes: raw.length, content_type }, at: new Date().toISOString() } )
-            if( !content_type.startsWith( `image/` ) ) throw failure( 415, `Only images can be attached` )
-            if( raw.length > 5 * 1024 ** 2 ) throw failure( 413, `Image exceeds 5 MB` )
-            return json( response, 201, { id: randomUUID(), bytes: raw.length, type: content_type.split( `;` )[ 0 ].trim().replace( `image/`, `` ).replace( `jpeg`, `jpg` ) } )
+            if( raw.length > state.prefs.files.max_mb * 1024 ** 2 ) throw failure( 413, `File is larger than ${ state.prefs.files.max_mb } MB` )
+            return json( response, 201, { id: randomUUID(), bytes: raw.length, type: `application/octet-stream` } )
         }
 
         const body = parse_json( await read_raw( request ) )
@@ -1500,7 +1507,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         fixture.verdicts.clear()
         fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
-        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ] } )
+        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system`, `files` ] } )
     }
 
     const set_sse = enabled => {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, Link2, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, Link2, LogOut, Minus, Paperclip, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -24,6 +24,8 @@ export const SETTINGS_SECTIONS = [
     [ `appearance`, `Appearance`, PaletteIcon ],
     [ `lists`, `Lists`, LayoutList ],
     [ `muted`, `Muted`, EyeOff ],
+    // Only on dispatchers that store files, and for write keys (see Settings)
+    [ `files`, `Files`, Paperclip ],
     [ `system`, `System`, Gauge ],
     // Only on dispatchers that publish artifacts (see Settings)
     [ `public`, `Public links`, Link2 ],
@@ -211,6 +213,19 @@ function AppearancePane( { reading } ) {
     </>
 }
 
+// A short number field with its unit
+const Limit = styled.span`
+    align-items: center;
+    color: var(--muted);
+    display: inline-grid;
+    gap: 0.5rem;
+    grid-template-columns: 5.5rem 2.5rem;
+
+    input { background: var(--surface); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; min-height: 2.5rem; min-width: 0; padding: 0 0.75rem; text-align: right; }
+    input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); outline: none; }
+    input[aria-invalid='true'] { border-color: var(--danger); }
+`
+
 // Removable pattern chips, then the add field
 const Chips = styled.ul`
     display: flex;
@@ -364,6 +379,55 @@ function ListsPane() {
     </>
 }
 
+// Ranges mirror FILE_LIMITS in the bridge protocol; the host refuses anything else
+const FILE_FIELDS = [
+    [ `max_mb`, `Largest file`, `MB`, 1, 1_024 ],
+    [ `keep_days`, `Keep unused files`, `days`, 1, 365 ],
+    [ `store_gb`, `Total storage`, `GB`, 1, 500 ],
+]
+
+/**
+ * One whole-number limit. Saved when you leave the field or press Enter; a
+ * value out of range stays marked and unsaved, Escape puts the saved one back.
+ */
+function LimitField( { label, unit, min, max, value, save } ) {
+    const [ draft, set_draft ] = useState( null )
+    const shown = draft ?? String( value )
+    const number = Number( shown )
+    const invalid = !shown.trim() || !Number.isInteger( number ) || number < min || number > max
+
+    const commit = () => {
+        if( draft === null || invalid ) return
+        if( number !== value ) save( number )
+        set_draft( null )
+    }
+    const keydown = event => {
+        if( event.key === `Enter` ) commit()
+        if( event.key !== `Escape` || draft === null ) return
+        event.preventDefault()
+        set_draft( null )
+    }
+
+    return <>
+        <Row as="label">
+            <span>{ label }</span>
+            <Limit><input aria-invalid={ invalid } inputMode="numeric" onBlur={ commit } onChange={ event => set_draft( event.target.value ) } onKeyDown={ keydown } value={ shown } />{ unit }</Limit>
+        </Row>
+        { invalid && <Hint role="alert">{ label }: a whole number from { min } to { max.toLocaleString() }.</Hint> }
+    </>
+}
+
+/** Uploaded file limits, stored on the host for every device. */
+function FilesPane() {
+    const { prefs } = use_model()
+    const save = patch => patch_prefs( { files: { ...prefs.files, ...patch } } )
+
+    return <>
+        { FILE_FIELDS.map( ( [ field, label, unit, min, max ] ) => <LimitField key={ field } label={ label } max={ max } min={ min } save={ value => save( { [ field ]: value } ) } unit={ unit } value={ prefs.files[ field ] } /> ) }
+        <Hint>Files you attach are kept on the host, so you can send them to other threads without uploading again. Unused ones are deleted after this many days; when storage is full, the least recently used go first. Your reverse proxy may refuse large uploads sooner.</Hint>
+    </>
+}
+
 /** Usage and host (the old Overview), then versions (the old About page). */
 function SystemPane() {
     const model = use_model()
@@ -444,9 +508,12 @@ function SettingsModal( { section, ...props } ) {
     const dialog = useRef( null )
     const open = true
     const { fleet, system } = use_model()
+    const role = use_store( state => state.role )
     const system_stale = use_clock( at => is_system_stale( system, at ) )
     const server_load = server_load_summary( system, system_stale ? Infinity : 0 )
-    const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => id !== `public` || artifacts_on( fleet ) )
+    const sections = SETTINGS_SECTIONS
+        .filter( ( [ id ] ) => id !== `public` || artifacts_on( fleet ) )
+        .filter( ( [ id ] ) => id !== `files` || role === `write` && fleet?.host_features?.includes( `files` ) )
     const current = sections.find( ( [ id ] ) => id === section ) || sections[ 0 ]
     const close = () => set_ui( { settings: null } )
 
@@ -494,6 +561,7 @@ function SettingsModal( { section, ...props } ) {
             { id === `appearance` && <AppearancePane reading={ props.reading } /> }
             { id === `lists` && <ListsPane /> }
             { id === `muted` && <MutedPane /> }
+            { id === `files` && <FilesPane /> }
             { id === `system` && <SystemPane /> }
             { id === `public` && <PublicLinksPane /> }
             { id === `shortcuts` && <ShortcutsPane /> }

@@ -40,9 +40,17 @@ export const MAX_PROMPTS = 32
 // Muted reply patterns (web prefs `muted`): plain text or /regex/flags
 export const MAX_MUTED = 32
 export const MAX_MUTED_CHARACTERS = 200
-export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
+// Monitors without the `files` capability take images up to this size only
+export const LEGACY_IMAGE_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
-export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
+export const MAX_FILE_NAME_CHARACTERS = 255
+// Uploaded files (web prefs `files`, Settings › Files): largest upload, days a
+// file is kept after its last use, and the most the host store may hold
+export const FILE_LIMITS = {
+    max_mb: { min: 1, max: 1_024, fallback: 100 },
+    keep_days: { min: 1, max: 365, fallback: 30 },
+    store_gb: { min: 1, max: 500, fallback: 5 },
+}
 export const UPLOAD_TTL_MS = 60 * 60_000
 export const REQUEST_TTL_MS = 20_000
 // Artifacts: pages and files agents publish (src/artifacts, web/server/artifacts.js)
@@ -113,7 +121,8 @@ export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
 export const DELIVER = [ `idle`, `now` ]
-export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
+// A stored file is named by the sha256 of its bytes
+export const FILE_SHA256 = /^[0-9a-f]{64}$/
 // Artifact and public link ids: 128 random bits as lowercase hex
 export const ARTIFACT_ID = /^[0-9a-f]{32}$/
 // Artifact version: sha256 hex over its file manifest
@@ -358,16 +367,26 @@ export const muted_reply = ( patterns, text ) => {
     } )
 }
 
+const is_file_limit = ( field, value ) => Number.isInteger( value ) && value >= FILE_LIMITS[ field ].min && value <= FILE_LIMITS[ field ].max
+
+/**
+ * Stored file limits, cleaned: anything missing or out of range is its default.
+ * @param {*} stored - Prefs `files`
+ * @returns {{ max_mb: number, keep_days: number, store_gb: number }}
+ */
+export const file_limits = stored => Object.fromEntries( Object.entries( FILE_LIMITS )
+    .map( ( [ field, { fallback } ] ) => [ field, is_file_limit( field, stored?.[ field ] ) ? stored[ field ] : fallback ] ) )
+
 /**
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
  * `report_prompt`: custom status report instructions, `null` restores the default.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, last_launch_prompt, muted }`
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, last_launch_prompt, muted, files }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `last_launch_prompt`, `muted`, `snooze` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `last_launch_prompt`, `muted`, `snooze`, `files` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -422,6 +441,11 @@ export const validate_prefs_patch = patch => {
             if( patch.view[ flag ] !== undefined && typeof patch.view[ flag ] !== `boolean` ) fail( `Invalid ${ flag }` )
         }
     }
+    // File limits: whole numbers in range, merged per field by the host
+    if( patch.files !== undefined ) {
+        exact_keys( patch.files, [], Object.keys( FILE_LIMITS ), `files` )
+        for( const [ field, value ] of Object.entries( patch.files ) ) if( !is_file_limit( field, value ) ) fail( `Invalid ${ field }` )
+    }
     // Per-section sort and grouping, merged per id and field by the host (Threads stays in `view`)
     if( patch.sections !== undefined ) {
         exact_keys( patch.sections, [], Object.keys( SECTION_SORTS ), `sections` )
@@ -462,6 +486,20 @@ export const validate_prefs_patch = patch => {
 // ── Monitor requests ────────────────────────────────────────────────
 
 /**
+ * One message attachment: a fresh upload (`{ id, name }`), a file the host
+ * already stores (`{ sha256, name }`), or a bare upload id (monitors without `files`).
+ * @param {*} attachment - Request attachment
+ * @returns {boolean}
+ */
+export const is_attachment = attachment => {
+    if( typeof attachment === `string` ) return REQUEST_ID.test( attachment )
+    if( !is_object( attachment ) || Object.keys( attachment ).length !== 2 ) return false
+    const { id, sha256, name } = attachment
+    if( typeof name !== `string` || !name.trim() || name.length > MAX_FILE_NAME_CHARACTERS || UNSAFE_INPUT_TEXT.test( name ) ) return false
+    return typeof id === `string` ? REQUEST_ID.test( id ) : typeof sha256 === `string` && FILE_SHA256.test( sha256 )
+}
+
+/**
  * Validate a request body for one live launch. The caller still checks that
  * session_id, epoch and request_id match the claimed file name.
  * @param {Object} request - Parsed request
@@ -490,8 +528,8 @@ export const validate_monitor_request = request => {
     if( kind === `text` ) {
         checked_text( request.text )
         if( request.attachments !== undefined ) {
-            const ids = request.attachments
-            if( !Array.isArray( ids ) || ids.length > MAX_ATTACHMENTS || !ids.every( id => REQUEST_ID.test( id ) ) ) fail( `Invalid attachments` )
+            const { attachments } = request
+            if( !Array.isArray( attachments ) || attachments.length > MAX_ATTACHMENTS || !attachments.every( is_attachment ) ) fail( `Invalid attachments` )
         }
     }
     if( kind === `action` && !is_one_of( request.action, ACTIONS ) ) fail( `Unsupported action` )
@@ -722,7 +760,7 @@ export const normalize_question = raw => {
 
 export const HOST_REQUEST_FILE = /^host--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/
 export const MONITOR_REQUEST_FILE = /^([A-Za-z0-9][A-Za-z0-9-]{0,127})--([A-Za-z0-9][A-Za-z0-9-]{0,127})--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/
-export const UPLOAD_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(png|jpg|webp|gif)$/
+export const UPLOAD_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(png|jpg|webp|gif|bin)$/
 
 export const host_request_name = request_id => `host--${ request_id }.json`
 export const monitor_request_name = ( session_id, epoch, request_id ) => `${ session_id }--${ epoch }--${ request_id }.json`
