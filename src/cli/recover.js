@@ -337,8 +337,12 @@ async function recover_batch( cmd, { inspect = inspect_stored_sessions, recover 
 
 }
 
-/** Persist intentional closure before touching processes; shutdown preserves open intent. */
-export const close_session = async ( session, { shutdown = false } = {}, {
+/**
+ * Persist intentional closure before touching processes; shutdown preserves open intent.
+ * `reason: 'restart'` says the thread is about to come back: until its next launch
+ * exists it is not done, and a launch queued behind it keeps waiting (src/web_host/launch_when.js).
+ */
+export const close_session = async ( session, { shutdown = false, reason = `user` } = {}, {
     load = load_session, update = update_session, lock = acquire_session_lock,
     identity = docker_identity, sessions = list_sessions, pane = get_session_pane,
     inspect = inspect_docker_container_state,
@@ -366,7 +370,7 @@ export const close_session = async ( session, { shutdown = false } = {}, {
         restore_environment = use_launch_environment( latest )
         update( latest.babysit_id, shutdown
             ? { shutdown_boot_id: get_boot_id() }
-            : { expected_open: false, close_reason: `user`, closed_at: new Date().toISOString() } )
+            : { expected_open: false, close_reason: reason, closed_at: new Date().toISOString() } )
         const host = is_host_session( latest )
         const owner = host ? host_identity() : await identity()
         if( latest.docker_id ) await confirm_daemon( latest, owner, `Docker daemon differs from saved launch`, { inspect, update } )

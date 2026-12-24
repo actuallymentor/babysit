@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Queue a thread: decisions</title>
+<style>
+* { box-sizing:border-box }
+:root {
+    color-scheme:light; --page:#fafbfc; --surface:white; --side:#f3f5f7; --ink:#1a1a2e;
+    --quiet:#5f6672; --line:#dde3e8; --accent:#376675; --soft:#eaf4f7; --hot:#a4431f;
+}
+:root.dark {
+    color-scheme:dark; --page:#002b36; --surface:#073642; --side:#01313d; --ink:#e6ecf0;
+    --quiet:#aab6c1; --line:#134b58; --accent:#7ec0d0; --soft:#0e4553; --hot:#f2a487;
+}
+body { margin:auto; padding:clamp(12px,4vw,36px); max-width:1240px; background:var(--page); color:var(--ink); font:1rem/1.5 Nunito,system-ui,sans-serif }
+h1,h2,h3,p { margin:0 }
+h1,h2,h3 { font-family:Montserrat,system-ui,sans-serif; font-weight:500; line-height:1.25 }
+h1 { font-size:clamp(1.45rem,4vw,2rem); margin:.3rem 0 .6rem }
+h2 { font-size:1.2rem }
+h3 { font-size:.78rem; letter-spacing:.13em; text-transform:uppercase; color:var(--quiet); font-weight:650; margin:2.4rem 0 .2rem }
+p { max-width:68ch; color:var(--quiet) }
+code { font-size:.88em; background:var(--soft); padding:0 .25em; border-radius:.3em }
+button,textarea { font:inherit; color:inherit; background:none; border:none }
+button,summary,label { cursor:pointer }
+button { padding:0 }
+button:hover,summary:hover { color:var(--accent) }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px }
+.row { display:flex; align-items:center; justify-content:space-between; gap:.5rem }
+.eyebrow { color:var(--accent); letter-spacing:.13em; text-transform:uppercase; font-weight:650; font-size:.71rem }
+small { color:var(--quiet); font-size:.8rem }
+#theme { border:1px solid var(--line); background:var(--surface); border-radius:1.5rem; font-size:.83rem; padding:.35rem .8rem }
+#progress { position:sticky; top:0; z-index:2; background:var(--page); padding:.6rem 0; margin:1rem 0 0; border-bottom:1px solid var(--line) }
+.track { display:block; height:4px; background:var(--line); border-radius:1rem; overflow:hidden; margin-top:.35rem }
+.track i { display:block; height:100%; background:var(--accent); transition:width .2s }
+section { padding:1.6rem 0; border-bottom:1px solid var(--line) }
+section > p { margin-top:.35rem }
+.options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:.7rem; margin:1rem 0 .6rem }
+article { position:relative; border:1px solid var(--line); border-radius:.9rem; background:var(--surface) }
+article:has(:checked) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+article label { display:block; padding:.9rem 1rem; height:100% }
+.title { display:flex; align-items:baseline; gap:.5rem; padding-right:1.6rem; font-weight:600 }
+.title input { flex-shrink:0; transform:translateY(.15rem) }
+input { accent-color:var(--accent); margin:0; width:1rem; height:1rem }
+em { color:var(--accent); font-style:normal; font-size:.73rem; font-weight:650 }
+.info { position:absolute; right:0; top:.3rem; height:44px; width:44px; color:var(--quiet) }
+.trade { display:flex; gap:.5rem; color:var(--quiet); font-size:.88rem; margin-top:.4rem }
+.trade::before { content:'+'; color:var(--accent); font-weight:bold }
+.trade.minus::before { content:'−'; color:var(--hot) }
+details { font-size:.93rem; margin-top:.5rem }
+details p { margin-top:.5rem }
+.why { margin-top:.4rem; padding:.6rem .8rem; border-radius:.6rem; background:var(--soft); font-size:.9rem; color:var(--ink) }
+textarea { width:100%; display:block; border:1px solid var(--line); border-radius:.7rem; background:var(--surface); padding:.6rem .75rem; margin-top:.4rem; resize:vertical; font-size:.92rem }
+svg { width:1.15rem; stroke:currentColor; stroke-width:1.6; fill:none; stroke-linecap:round; stroke-linejoin:round }
+dialog { background:var(--surface); color:var(--ink); width:min(90%,28rem); padding:1.5rem; border:1px solid var(--line); border-radius:1rem }
+dialog::backdrop { background:#001b2880 }
+dialog p { margin-top:.6rem }
+dialog button { margin-top:1rem; padding:.45rem 1rem; border-radius:2rem; background:var(--accent); color:var(--page) }
+.settled { margin-top:1rem; padding:1rem; border:1px dashed var(--line); border-radius:.9rem }
+.settled li { color:var(--quiet); margin-top:.3rem }
+
+.stage { margin:1rem 0 .4rem; border:1px solid var(--line); border-radius:.9rem; overflow:hidden; background:var(--side) }
+.stage img { display:block; width:100%; height:auto; cursor:zoom-in }
+.tabs { display:flex; flex-wrap:wrap; gap:.4rem; padding:.6rem; border-bottom:1px solid var(--line); background:var(--surface) }
+.tabs button { min-height:44px; padding:.35rem .95rem; border-radius:2rem; border:1px solid var(--line); font-size:.9rem }
+.tabs [aria-selected=true] { background:var(--accent); border-color:var(--accent); color:var(--page) }
+#zoom { width:96vw; max-width:none; max-height:96vh; padding:.5rem; overflow:auto } #zoom img { width:100%; min-width:60rem; display:block }
+.story { margin-top:.6rem; color:var(--ink) }
+article .title { min-height:1.6rem }
+</style>
+
+<div class="row"><span class="eyebrow">Babysit Web / New thread</span><button id="theme" type="button"></button></div>
+<h1>Queue a thread to launch later</h1>
+<p>The Launch button gets an arrow with your four options. The host does the waiting, so your browser can be closed. Four things are yours to decide; my pick is marked on each, and nothing is selected for you.</p>
+
+<section>
+    <h2>What it looks like</h2>
+    <p>These are screenshots of the real app with the new parts drawn in. Thread and pull request names are examples.</p>
+    <div class="stage" id="tour"></div>
+</section>
+
+<div id="progress"><small id="count"></small><span class="track"><i></i></span></div>
+<div id="decisions"></div>
+
+<section>
+    <h2>How the rest will work</h2>
+    <p>I settled these myself. Write below if you want one changed.</p>
+    <div class="settled"><ul>
+        <li><strong>Closed means closed.</strong> Idle, frozen, snoozed and waiting threads all count as still open. A thread that is restarting counts as open too.</li>
+        <li><strong>Several threads or pull requests picked:</strong> all of them must be closed before it launches.</li>
+        <li><strong>Several threads queued for “no more threads are running”:</strong> they launch one at a time, oldest first. A launch with several agents counts as one.</li>
+        <li><strong>Pull requests</strong> are those of the repo you picked. Merged or closed both count as no longer open; drafts count as open. “All” also waits for pull requests opened after you queued.</li>
+        <li><strong>GitHub can’t be reached:</strong> it keeps waiting and says so. It never guesses.</li>
+        <li><strong>The host was off at the chosen time:</strong> it launches as soon as the host is back.</li>
+        <li><strong>The copy of your code is made at launch,</strong> not when you queue, so it starts from the latest version.</li>
+        <li><strong>A launch that fails</strong> stays in the list with the reason and shows under Needs you. It is not retried by itself.</li>
+        <li><strong>A queued thread’s menu:</strong> Launch now, Edit, Remove.</li>
+        <li><strong>You can only wait for threads that have started,</strong> not for another queued one.</li>
+    </ul></div>
+</section>
+
+<section>
+    <h2>Anything else?</h2>
+    <textarea aria-label="Anything else?" id="overall" rows="3" maxlength="4000" placeholder="Things to change, or that I missed"></textarea>
+    <p id="status" role="status" style="margin-top:.6rem">Your picks save as you go. Press Submit in Babysit when you’re done.</p>
+</section>
+
+<dialog id="info" aria-labelledby="heading"><h2 id="heading"></h2><div id="body"></div><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="zoom" aria-label="Full-size preview"><form method="dialog"><button aria-label="Close preview"><img alt=""></button></form></dialog>
+
+<script>
+const find = selector => document.querySelector( selector )
+
+const TOUR = [
+    [ `The menu`, `menu`, `Launch button with an arrow; its menu lists the four launch options` ],
+    [ `No more threads`, `strip-closed`, `Waiting until no more threads are running` ],
+    [ `Specific threads`, `strip-threads`, `Picking which threads must close first` ],
+    [ `Pull requests`, `strip-pulls`, `Picking all or some open pull requests` ],
+    [ `Date or time`, `strip-at`, `The typed time field that Snooze uses` ],
+]
+
+// Each option: id, title, recommended, plus, minus, info, image
+const DECISIONS = [
+    {
+        id: `picker`, title: `Where do you pick what to wait for?`,
+        story: `You choose “When specific threads are closed…” from the arrow menu. Something has to show the list of threads.`,
+        why: `You see your message, the options and what it waits for together before you press Queue, and there is room for a long list on a phone too.`,
+        more: `All three hold the same things: a searchable list of threads, the open pull requests of the repo, or the time field from Snooze. Only the place differs. The main button says Queue in all three, and Ctrl/⌘ Enter does whatever the button says.`,
+        options: [
+            { id: `sheet`, best: true, title: `In the sheet, above the button`, plus: `Everything about this launch in one view`, minus: `The sheet gets taller and may scroll`, info: `Your choice adds one box at the bottom of the New thread sheet. The × on the box goes back to launching right away.`, image: `strip-threads` },
+            { id: `panel`, title: `A small panel at the arrow`, plus: `The sheet itself does not change`, minus: `Cramped with many threads; covers your options`, info: `The menu turns into a small panel with the list. Click outside and it closes; the button still says Queue, and pressing the arrow shows the panel again.`, image: `pop-threads` },
+            { id: `dialog`, title: `Its own window on top`, plus: `Most focus on the list`, minus: `A window over a window; hides your message`, info: `A second window opens over New thread. Queue inside it finishes the job, so you never return to the first window.`, image: `dialog-threads` },
+        ],
+    },
+    {
+        id: `where`, title: `Where do queued threads show?`,
+        story: `You queued three threads: one waits for two others, one for pull request #94, one for Friday 14:00.`,
+        why: `One glance tells you what is still to come, and it is gone when nothing is queued, as Loops and Archive are. The board keeps its three columns.`,
+        more: `Queued threads have no conversation yet, so clicking one opens it for editing instead of a chat. A launch that failed also shows under Needs you, whichever you pick here.`,
+        options: [
+            { id: `section`, best: true, title: `Own list in the sidebar, Idle on the board`, plus: `Easy to find, board stays as it is`, minus: `Queued and idle cards share a column`, info: `A Queued list sits between Threads and Loops. On the board they come last in Idle, with a label that says what they wait for, like snoozed threads.`, image: `where-section` },
+            { id: `repo`, title: `Among the other threads of its repo`, plus: `You see what is coming per repo`, minus: `Threads that don’t run mix with ones that do`, info: `No separate list: a queued thread sits under its repo in Threads, greyed, with a label that says what it waits for. On the board it comes last in Idle.`, image: `where-inline` },
+            { id: `column`, title: `Own list and a fourth board column`, plus: `Queue fully apart from idle work`, minus: `All columns get narrower while something is queued`, info: `As the first option, plus a Queued column on the board. The column is only there while something is queued.`, image: `where-column` },
+        ],
+    },
+    {
+        id: `loops`, title: `Do loops count as running threads?`,
+        story: `Five threads and one nightly loop are running, and you queue “Update the README” for when no more threads are running. The five close. The loop never closes by itself.`,
+        why: `A loop runs until you stop it. If loops counted, one loop would keep everything in the queue waiting forever.`,
+        more: `This is only about “When no more threads are running”. If you pick a loop by name under “When specific threads are closed”, it waits for that loop whatever you choose here.`,
+        options: [
+            { id: `ignore`, best: true, title: `No: launch, even if loops are running`, plus: `Works while you keep loops running`, minus: `The new thread may run beside a busy loop`, info: `“Update the README” launches as soon as the five threads are closed.` },
+            { id: `count`, title: `Yes: wait for loops too`, plus: `Launches only when nothing at all is running`, minus: `Never launches while a loop is open`, info: `“Update the README” launches only after you close the nightly loop as well.` },
+        ],
+    },
+    {
+        id: `crash`, title: `A thread crashes. Does the queue go on without it?`,
+        story: `“Release notes” waits for “Build the queue”. At 02:00 “Build the queue” crashes, or the host reboots. It now sits under Recover, half finished, and you are asleep.`,
+        why: `The crashed thread’s work is not done, and the queued one usually builds on it. After a reboot it also keeps the whole queue from launching while your threads are still coming back.`,
+        more: `A crash is any stop that you or the agent did not ask for. Closing a thread, or an agent that quits normally, always counts as closed. This goes for both “no more threads” and “specific threads”.`,
+        options: [
+            { id: `wait`, best: true, title: `Wait until I recover or dismiss it`, plus: `Never builds on half-finished work`, minus: `One crash can hold up the queue all night`, info: `The queued thread’s label says which crashed thread it waits for. Dismiss that thread and the queue goes on; recover it and the queue waits until it closes.` },
+            { id: `go`, title: `Go on: ten minutes after a crash it counts as closed`, plus: `The queue keeps moving overnight`, minus: `May start on half-finished work`, info: `“Release notes” launches ten minutes after the crash if “Build the queue” has not come back by then. The same ten minutes apply after a reboot.` },
+        ],
+    },
+]
+
+const picks = Object.fromEntries( DECISIONS.map( ( { id } ) => [ id, { pick: null, comment: `` } ] ) )
+
+const save = () => {
+    const made = DECISIONS.filter( ( { id } ) => picks[ id ].pick ).length
+    find( `#count` ).textContent = `${ made } of ${ DECISIONS.length } decided`
+    find( `.track i` ).style.width = `${ made / DECISIONS.length * 100 }%`
+    return { picks, overall: find( `#overall` ).value }
+}
+const send = () => parent.postMessage( { type: `babysit:save`, state: save() }, `*` )
+
+// One large picture with a tab per option
+const stage = ( root, tabs, label ) => {
+    root.innerHTML = `<div class="tabs" role="tablist" aria-label="${ label }">${ tabs.map( ( [ name ] ) => `<button aria-selected="false" role="tab" type="button">${ name }</button>` ).join( `` ) }</div><img alt="" height="860" width="1280">`
+    const buttons = [ ...root.querySelectorAll( `[role=tab]` ) ]
+    const show = index => {
+        buttons.forEach( ( button, at ) => button.setAttribute( `aria-selected`, at === index ) )
+        const image = root.querySelector( `img` )
+        image.src = `${ tabs[ index ][ 1 ] }.webp`
+        image.alt = tabs[ index ][ 2 ]
+    }
+    buttons.forEach( ( button, index ) => button.addEventListener( `click`, () => show( index ) ) )
+    root.querySelector( `img` ).addEventListener( `click`, event => {
+        find( `#zoom img` ).src = event.target.src
+        find( `#zoom` ).showModal()
+    } )
+    show( 0 )
+    return show
+}
+
+stage( find( `#tour` ), TOUR, `Launch options` )
+
+for( const [ number, decision ] of DECISIONS.entries() ) {
+
+    const { id, title, story, why, more, options } = decision
+    const section = document.createElement( `section` )
+    section.id = id
+    section.innerHTML = `
+        <small>Decision ${ number + 1 }</small>
+        <h2>${ title }</h2>
+        <p class="story">${ story }</p>
+        ${ options[ 0 ].image ? `<div class="stage"></div>` : `` }
+        <div class="options" role="radiogroup" aria-label="${ title }">${ options.map( option => `
+            <article>
+                <label>
+                    <span class="title"><input name="${ id }" type="radio" value="${ option.id }"><span>${ option.title }${ option.best ? ` <em>My pick</em>` : `` }</span></span>
+                    <span class="trade">${ option.plus }</span>
+                    <span class="trade minus">${ option.minus }</span>
+                </label>
+                <button aria-label="More about: ${ option.title }" class="info" data-option="${ option.id }" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button>
+            </article>` ).join( `` ) }</div>
+        <p class="why"><strong>Why my pick:</strong> ${ why }</p>
+        <details><summary>More detail</summary><p>${ more }</p></details>
+        <textarea aria-label="Comment on: ${ title }" maxlength="2000" placeholder="Comment (optional)" rows="2"></textarea>`
+    find( `#decisions` ).append( section )
+
+    const show = options[ 0 ].image && stage( section.querySelector( `.stage` ), options.map( option => [ option.title, option.image, option.title ] ), title )
+
+    section.querySelectorAll( `input` ).forEach( ( input, index ) => input.addEventListener( `change`, () => {
+        picks[ id ].pick = input.value
+        if( show ) show( index )
+        send()
+    } ) )
+    section.querySelector( `textarea` ).addEventListener( `input`, event => {
+        picks[ id ].comment = event.target.value
+        send()
+    } )
+    section.querySelectorAll( `.info` ).forEach( button => button.addEventListener( `click`, () => {
+        const option = options.find( entry => entry.id === button.dataset.option )
+        find( `#heading` ).textContent = option.title
+        find( `#body` ).innerHTML = `<p>${ option.info }</p>`
+        find( `#info` ).showModal()
+    } ) )
+
+}
+
+find( `#overall` ).addEventListener( `input`, send )
+
+const root = document.documentElement
+const theme = dark => {
+    root.classList.toggle( `dark`, dark )
+    find( `#theme` ).textContent = dark ? `Light` : `Dark`
+}
+theme( matchMedia( `(prefers-color-scheme: dark)` ).matches )
+find( `#theme` ).addEventListener( `click`, () => theme( !root.classList.contains( `dark` ) ) )
+save()
+</script>
+</html>

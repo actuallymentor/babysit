@@ -11,6 +11,45 @@ import { note_of, set_note } from './notes.js'
 import { snooze_state, until_label } from './snooze.js'
 import { merge_ref_of } from './users.js'
 
+// ── Launch queue (host feature `launch_queue`) ──────────────────────
+
+/** Start a queued launch without waiting any longer; also retries one that failed. */
+export const run_queued = entry => host( `queued_launch`, { id: entry.id, op: `run` }, `Launch ${ entry.title }` ).catch( report )
+
+/** Open a queued launch in the New thread sheet. */
+export const edit_queued = entry => set_ui( { sheet: { queued: entry } } )
+
+/** Take a launch out of the queue; its message goes with it, so it asks first. */
+export const remove_queued = async entry => {
+    const waiters = select_model( get_state() ).queued.filter( other => other.when.entry_ids?.includes( entry.id ) ).length
+    const body = `It never starts, and its message is gone.${ waiters ? ` ${ waiters === 1 ? `A queued thread waits` : `${ waiters } queued threads wait` } for it and will need you.` : `` }`
+    if( !await confirm( { title: `Remove “${ entry.title }” from the queue?`, body, action: `Remove`, danger: true } ) ) return
+    return host( `queued_launch`, { id: entry.id, op: `remove` }, `Remove ${ entry.title }` ).catch( report )
+}
+
+/**
+ * Queue a launch (or edit one: `replaces`) and wait for the host's word, so a
+ * refusal still finds the sheet open.
+ * @param {Object} fields - `queue_launch` fields; the same `request_id` again never queues twice
+ * @returns {Promise<string>} The host's message; throws what it refused (`refused`: a definite no)
+ */
+export const queue_launch = async fields => {
+    const { request_id } = await host( `queue_launch`, fields, `Queue`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( !result ) throw new Error( `the host has not answered yet; trying again is safe` )
+    if( result.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
+    return result.message
+}
+
+/** A repo's open pull requests, asked of GitHub by the host; throws what went wrong. `total` can be more than it lists. */
+export const load_pulls = async repo_key => {
+    const { request_id } = await host( `pulls`, { repo_key }, `Pull requests`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
+    const pulls = result.ref?.pulls || []
+    return { pulls, total: result.ref?.total || pulls.length }
+}
+
 // ── Confirm dialog ──────────────────────────────────────────────────
 
 /**

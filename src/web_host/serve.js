@@ -1,8 +1,9 @@
 import { spawn } from 'child_process'
+import { basename } from 'path'
 
 import { resolve_checker_command } from '../cli/auth.js'
 import { list_sessions } from '../tmux/session.js'
-import { list_stored_sessions } from '../sessions/store.js'
+import { inspect_stored_sessions, list_stored_sessions } from '../sessions/store.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 import { log } from '../utils/log.js'
@@ -125,6 +126,19 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
         publish_fleet: () => publisher.publish_all(),
+        // Queued launches: a record or tmux that cannot be read is a reason to wait, never a closed thread
+        thread_facts: async () => {
+            // Terminals first: a launch writes its record before its terminal, so one that starts
+            // between the two reads is in the records
+            const live = new Set( ( await list_sessions( { strict: true } ) ).map( session => session.name ) )
+            const { records, invalid_files } = inspect_stored_sessions()
+            return {
+                records: records.map( ( { session } ) => session ),
+                live,
+                problem: invalid_files.length ? `A session record cannot be read: ${ basename( invalid_files[ 0 ] ) }` : null,
+            }
+        },
+        publish_launch_queue: body => publisher.publish_launch_queue( body ),
     } )
 
     let stopping = false

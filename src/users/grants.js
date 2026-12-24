@@ -44,6 +44,11 @@ export const KIND_POLICY = Object.freeze( {
     ready: `owner`,
     login_add: `self`,
     setting: `admin`,
+    // Its launch is checked like any launch, once when queued and again when it starts
+    queue_launch: `self`,
+    queued_launch: `owner`,
+    // The dispatcher also asks for the folder and the host env grant
+    pulls: `self`,
 
     // Monitor kinds (each launch's own consumer)
     text: `owner`,

@@ -925,7 +925,10 @@ export const cmd_start = async ( cmd, {
     const stored = cmd.stored_session || resolve_stored_agent_resume_session( cmd, get_agent( cmd.agent ) || {}, load_session_fn )
     const retired = retired_agent_message( cmd.agent ) || retired_agent_message( stored?.agent ) || retired_agent_message( stored?.agent_mismatch )
     if( retired ) throw new Error( retired )
-    const release = cmd.lifecycle_locked ? () => {} : acquire_lock( stored ? session_lock_key( stored ) : `launch:${ randomUUID() }` )
+    const release = cmd.lifecycle_locked ? () => {} : acquire_lock( stored ? session_lock_key( stored )
+        // A preset id is taken once: a retry of the same queued launch cannot slip in
+        // between the "never used before" check and the saved record
+        : `launch:${ cmd.babysit_id || randomUUID() }` )
     let released = false
     const handoff = () => {
         if( !released ) release()
@@ -1808,6 +1811,8 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     if( stored_resume_session ) update_session( stored_resume_session.babysit_id, {
         superseded_by: babysit_id,
         expected_open: false,
+        // It was still meant to be open (a crash): if this launch fails, the thread did not close
+        ...stored_resume_session.expected_open === true && { close_reason: `restart` },
     } )
 
     return {

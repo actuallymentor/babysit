@@ -428,6 +428,27 @@ export const normalize_stored_files = raw => list( raw?.files )
 
 export const normalize_results = raw => list( raw?.results ?? raw )
 
+/** launch_queue.json: launches waiting for their moment, oldest first (`launch_queue` host feature). */
+export const normalize_launch_queue = raw => list( raw?.entries )
+    .filter( entry => typeof entry?.id === `string` && typeof entry.when?.kind === `string` && list( entry.agents ).length )
+    .map( entry => ( {
+        id: entry.id,
+        // The version an edit is made from
+        rev: Number( entry.rev ) || 0,
+        owner: entry.owner,
+        state: [ `launching`, `failed` ].includes( entry.state ) ? entry.state : `waiting`,
+        when: entry.when,
+        launch: object( entry.launch ),
+        agents: entry.agents,
+        // Null for a new project: its folder is made when it starts
+        repo: entry.repo?.key ? entry.repo : null,
+        created_at: time( entry.created_at ),
+        waiting_on: list( entry.waiting_on ),
+        waiting_count: Number( entry.waiting_count ) || 0,
+        note: text( entry.note ),
+        error: text( entry.error ),
+    } ) )
+
 const finite_number = value => typeof value === `number` && Number.isFinite( value ) ? value : null
 const non_negative = value => typeof value === `number` && Number.isFinite( value ) && value >= 0 ? value : null
 const percent_value = value => {
@@ -529,7 +550,12 @@ export const HOST_FILES = {
     artifacts: [ `/api/artifacts`, normalize_artifacts ],
     system: [ `/api/system`, normalize_system ],
     files: [ `/api/files`, normalize_stored_files ],
+    launch_queue: [ `/api/launch-queue`, normalize_launch_queue ],
 }
+
+// Which load of host files each document on screen came from
+let host_rounds = 0
+const host_landed = {}
 
 /**
  * Fetch some host files in parallel.
@@ -537,9 +563,14 @@ export const HOST_FILES = {
  * @returns {Promise<Object>} `{ name: normalized }`
  */
 export const load_host_files = async names => {
+    const round = ++host_rounds
     const known = names.filter( name => HOST_FILES[ name ] )
     const values = await Promise.all( known.map( name => optional( ...HOST_FILES[ name ] ) ) )
-    return Object.fromEntries( known.map( ( name, index ) => [ name, values[ index ] ] ) )
+
+    // Two changes in a row: the first, slower answer must not land over the newer one
+    const current = known.map( ( name, index ) => [ name, values[ index ] ] ).filter( ( [ name ] ) => !( host_landed[ name ] > round ) )
+    current.forEach( ( [ name ] ) => host_landed[ name ] = round )
+    return Object.fromEntries( current )
 }
 
 /** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */

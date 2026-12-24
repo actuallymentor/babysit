@@ -1,4 +1,4 @@
-import { Activity, AlarmClockCheck, Archive, Rocket, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListChecks, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
+import { Activity, AlarmClockCheck, Archive, Rocket, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListChecks, ListEnd, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
 import styled, { css, keyframes } from 'styled-components'
 
 // Icon + color + words: the icon carries meaning, color only reinforces it
@@ -14,6 +14,9 @@ export const GLYPHS = {
     dry: { icon: ListX, label: `Queue ran dry`, color: `var(--warning)`, text: `var(--warning-text)` },
     // A web launch on its way: shown in place until its session goes live
     starting: { icon: Rocket, label: `Starting…`, color: `var(--accent)`, text: `var(--primary)` },
+    // A launch in line behind something (launch queue), and one that could not start
+    queued: { icon: ListEnd, label: `Queued`, color: `var(--muted)`, text: `var(--muted)` },
+    queue_failed: { icon: CircleAlert, label: `Did not start`, color: `var(--danger)`, text: `var(--danger)` },
     running: { icon: Activity, label: `Running`, color: `var(--accent)`, text: `var(--primary)` },
     waiting: { icon: Hourglass, label: `Waiting on background work`, color: `var(--warning)`, text: `var(--warning-text)` },
     idle: { icon: Moon, label: `Idle`, color: `var(--muted)`, text: `var(--muted)` },

@@ -66,16 +66,17 @@ export const finish_receipt = ( request_id, { status, message, ref }, { root = W
  * Attach a progress message and target to a claimed receipt (a long
  * operation still running). Finished receipts are left alone.
  * @param {string} request_id - Request id
- * @param {Object} fields - `{ message?, ref? }`
+ * @param {Object} fields - `{ message?, ref?, workspace? }`; `workspace` stays on the host
  * @param {Object} [options]
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @returns {Object} Receipt
  */
-export const note_receipt = ( request_id, { message, ref }, { root = WEB_HOST_DIR } = {} ) =>
+export const note_receipt = ( request_id, { message, ref, workspace }, { root = WEB_HOST_DIR } = {} ) =>
     mutate_json_store( receipt_path( request_id, root ), receipt => receipt.state !== `claimed` ? receipt : {
         ...receipt,
         ...message ? { message: String( message ).slice( 0, 500 ) } : {},
         ...ref ? { ref } : {},
+        ...workspace ? { workspace } : {},
     }, { fallback: () => ( { request_id } ) } )
 
 /**
@@ -93,10 +94,11 @@ export const read_receipt = ( request_id, { root = WEB_HOST_DIR } = {} ) => {
  * Newest receipts, for the published results file.
  * @param {Object} [options]
  * @param {number} [options.limit=50] - How many
+ * @param {number} [options.since] - Only ones written after this moment (epoch ms)
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @returns {Object[]} Receipts, newest first
  */
-export const recent_receipts = ( { limit = 50, root = WEB_HOST_DIR } = {} ) => {
+export const recent_receipts = ( { limit = 50, since = 0, root = WEB_HOST_DIR } = {} ) => {
 
     const directory = receipts_dir( root )
     if( !existsSync( directory ) ) return []
@@ -104,6 +106,7 @@ export const recent_receipts = ( { limit = 50, root = WEB_HOST_DIR } = {} ) => {
     return readdirSync( directory )
         .filter( name => name.endsWith( `.json` ) )
         .map( name => ( { name, mtime: statSync( join( directory, name ) ).mtimeMs } ) )
+        .filter( ( { mtime } ) => mtime >= since )
         .sort( ( a, b ) => b.mtime - a.mtime )
         .slice( 0, limit )
         .map( ( { name } ) => read_json_store( join( directory, name ), () => ( {} ) ) )
