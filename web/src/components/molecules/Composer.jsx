@@ -80,10 +80,15 @@ const Form = styled.form`
         align-items: center;
         border-radius: 999px;
         display: flex;
+        gap: 0.5rem;
         padding: 0.375rem;
 
-        textarea { flex: 1; height: 2.25rem; min-height: 0; overflow: hidden; padding: 0.375rem 0.25rem; white-space: pre; }
+        textarea { flex: 1; height: 2.25rem; min-height: 0; overflow: hidden; padding: 0.375rem 0; white-space: pre; }
         ${ Bar }, ${ Bar } > div:last-child { display: contents; }
+        /* Prompts keep 0, so they lead; moved by CSS only, or opening the box would drop their focus */
+        > textarea { order: 1; }
+        ${ Bar } > button { order: 2; }
+        ${ Bar } [data-send] { order: 3; }
         [data-send] button { height: 2.25rem; width: 2.25rem; }
     }
 
@@ -102,7 +107,10 @@ const Form = styled.form`
         /* Over the header, under menus and toasts */
         z-index: 30;
 
-        textarea { border-top: 1px solid var(--line); flex: 1; max-height: none; min-height: 0; padding-top: 0.75rem; }
+        textarea { border-top: 1px solid var(--line); flex: 1; max-height: none; min-height: 4rem; padding-top: 0.75rem; }
+        /* A long note being answered scrolls, it never pushes the text or Send off */
+        [data-answering] { flex-shrink: 0; max-height: 30%; overflow-y: auto; }
+        overflow-y: auto;
         /* The / menu has no room above a full-height box: it sits on the tools instead */
         > #slash-menu { bottom: 3.75rem; max-height: 45%; }
     }
@@ -318,6 +326,10 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         return () => document.removeEventListener( `pointerdown`, outside )
     }, [ phone, typing ] )
     useEffect( () => () => clearTimeout( settle_ref.current ), [] )
+    // Turned or widened into the desktop layout: don't come back to a full screen
+    useEffect( () => {
+        if( !phone && full ) set_full( false )
+    }, [ phone, full ] )
     useEffect( () => on_typing?.( !phone ? null : full ? `full` : typing ? `open` : null ), [ phone, typing, full ] )
 
     // The keyboard stays up through the switch: the caret goes straight back
@@ -509,14 +521,15 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const fill_prompt = prompt => {
         patch_prefs( { last_prompt: prompt.id } )
         request_ref.current = null
-        // What is in the box is the draft now, also when ↑ put it there
+        // Added to the draft itself, not to an old message ↑ is showing over it
+        const draft = history_draft( browse_ref.current, text )
         browse_ref.current = fresh_history()
         set_slash_open( false )
         // Open, so all of it shows before Send; the keyboard only when it was up already
         clearTimeout( settle_ref.current )
-        if( mode !== `rest` ) editor.current?.focus()
+        if( typing ) editor.current?.focus()
         set_typing( true )
-        set_text( [ text.trimEnd(), prompt.body.trim() ].filter( Boolean ).join( `\n\n` ) )
+        set_text( draft.trim() ? `${ draft }\n\n${ prompt.body.trim() }` : prompt.body.trim() )
     }
 
     // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it
@@ -544,9 +557,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     // The one round button of a resting row does what the full Send would
     const [ send_label, SendIcon ] = live ? [ `Send`, Send ] : wakes ? [ `Wake and send`, Sun ] : can_queue ? [ `Queue`, ListPlus ] : []
 
-    // At rest it leads the row, so it comes first for Tab and screen readers too
-    const quick_menu = can_quick && phone && <Popover items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
-
     return <Form aria-label="Composer" data-mode={ mode } onBlur={ phone ? settle : undefined } onFocus={ event => {
         if( !phone || event.target !== editor.current ) return
         clearTimeout( settle_ref.current )
@@ -571,7 +581,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             <Button $bare $icon aria-label="Shrink message box" onClick={ () => resize_box( false ) } onMouseDown={ event => event.preventDefault() } type="button"><Minimize2 aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Top> }
 
-        { answer && <Answering>
+        { answer && <Answering data-answering>
             <MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />
             <span><strong>Answering its note</strong>{ answer.text }</span>
             <Button $bare $icon aria-label="Stop answering" onClick={ clear_answer } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
@@ -587,7 +597,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
         { slash_shown && <SlashMenu active={ slash_at } highlight={ highlight_skill } pick={ pick_skill } skills={ slash_skills } /> }
 
-        { mode === `rest` && quick_menu }
         <textarea
             aria-activedescendant={ slash_shown ? slash_option_id( slash_at ) : undefined }
             aria-autocomplete={ slash_shown ? `list` : undefined }
@@ -630,7 +639,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </small>
             <div>
                 { mode === `open` && <Button $bare $icon aria-label="Write on the full screen" onClick={ () => resize_box( true ) } onMouseDown={ event => event.preventDefault() } type="button"><Maximize2 aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-                { mode !== `rest` && quick_menu }
+                { can_quick && phone && <Popover items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover> }
                 { can_quick && !phone && ( current_prompt
                     ? <Quick>
                         <Button $quiet disabled={ quick_busy } onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy ? `Sending…` : current_prompt.name }</span></Button>

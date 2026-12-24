@@ -3613,6 +3613,16 @@ try {
         await swipe( phone, -60 )
         assert.ok( await phone.$( `[data-slim]` ), `still folded while reading back` )
 
+        // Near the bottom it still follows new replies, but the header coming back is not one
+        await phone.$eval( `[data-transcript]`, pane => pane.scrollTop = pane.scrollHeight )
+        await wait( 100 )
+        await swipe( phone, -60 )
+        const reread = await stream()
+        await phone.tap( `[data-slim] h1 button` )
+        await wait( 300 )
+        assert.equal( ( await stream() ).top, reread.top, `opening the header moved the text` )
+        await swipe( phone, -60 )
+
         // A tap on the name opens it; so does Rename from the small header's own menu
         await phone.tap( `[data-slim] h1 button` )
         await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
@@ -3719,6 +3729,7 @@ try {
         assert.equal( await box_mode( phone ), `open`, `all of it shows before Send` )
         const shown = await phone.$eval( MESSAGE, field => field.scrollHeight <= field.clientHeight + 1 )
         assert.ok( shown, `the whole draft is visible` )
+        assert.equal( await phone.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Saved prompts`, `focus stays in the box` )
 
         // iOS: Attach takes focus off the box, it rests while the photo picker is up, then the photo lands
         const picker = await phone.$( `form[aria-label="Composer"] input[type="file"]` )
@@ -3736,6 +3747,38 @@ try {
         await phone.waitForSelector( `[data-slim]` )
         await phone.evaluate( () => document.activeElement.blur() )
         await phone.waitForFunction( () => !document.querySelector( `[data-slim]` ) )
+        await phone.close()
+    } )
+
+    await step( `phone: behind the full-screen box replies stay unread and a queue edit stays open`, async () => {
+        const phone = await phone_thread( `th-run` )
+        const stored = () => phone.evaluate( () => Number( localStorage.getItem( `babysit-read:th-run` ) ) )
+
+        // A queue edit, not saved yet
+        await phone.tap( `form[aria-label="Composer"] [aria-controls="queue-panel"]` )
+        await phone.waitForSelector( `#queue-panel` )
+        await phone.evaluate( () => document.querySelector( `#queue-panel [aria-label^="Edit"]` ).click() )
+        await phone.waitForSelector( `#queue-panel textarea` )
+        await phone.type( `#queue-panel textarea`, ` unsaved words` )
+
+        // A reply lands while the box covers the thread
+        await phone.tap( MESSAGE )
+        await phone.tap( `[aria-label="Write on the full screen"]` )
+        await in_mode( phone, `full` )
+        const later = Date.now() + 1_000
+        fixture.state.threads[ `th-run` ].entries.push( { id: `behind-1`, at: new Date( later ).toISOString(), kind: `reply`, text: `Landed behind the box`, turn_id: `reply:behind-1` } )
+        fixture.touch_thread( `th-run` )
+        await phone.waitForFunction( () => document.querySelector( `main [aria-label="Timeline"]` ).textContent.includes( `Landed behind the box` ), { timeout: 8_000 } )
+        await wait( 400 )
+        assert.ok( await stored() < later, `not read while covered` )
+
+        await phone.tap( `form[aria-label="Composer"] [aria-controls="queue-panel"]` )
+        await in_mode( phone, `open` )
+        await phone.waitForSelector( `#queue-panel textarea`, { visible: true } )
+        assert.match( await phone.$eval( `#queue-panel textarea`, field => field.value ), /unsaved words/ )
+        await phone.tap( `[aria-label="Close queue"]` )
+        await phone.$eval( `[data-transcript]`, pane => pane.scrollTop = pane.scrollHeight )
+        await phone.waitForFunction( at => Number( localStorage.getItem( `babysit-read:th-run` ) ) >= at, {}, later )
         await phone.close()
     } )
 

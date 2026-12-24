@@ -26,7 +26,7 @@ export const use_keyboard_fit = active => useEffect( () => {
         // The layout's own height: iOS Safari shrinks innerHeight along with the keyboard
         const covered = document.documentElement.clientHeight - viewport.height
         const zoomed = viewport.scale > 1.01
-        if( zoomed || covered < KEYBOARD_MIN || document.activeElement?.closest( `dialog` ) ) return clear()
+        if( zoomed || covered < KEYBOARD_MIN || document.querySelector( `dialog[open]` ) ) return clear()
         style.setProperty( `--screen`, `${ Math.round( viewport.height ) }px` )
         style.setProperty( `--pan`, `${ Math.max( 0, Math.round( viewport.offsetTop ) ) }px` )
     }
@@ -34,7 +34,7 @@ export const use_keyboard_fit = active => useEffect( () => {
     measure()
     viewport.addEventListener( `resize`, measure )
     viewport.addEventListener( `scroll`, measure )
-    // Focus moving into a dialog keeps the keyboard up, so the viewport says nothing
+    // A dialog opening or closing with the keyboard up: the viewport says nothing, focus does
     document.addEventListener( `focusin`, measure )
     return () => {
         viewport.removeEventListener( `resize`, measure )

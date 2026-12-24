@@ -573,3 +573,4 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **iPhone fixture builds:** delete `sw.js` from the served copy, or the service worker keeps serving the first build.
 - **iOS: tapping a button blurs the textarea and focuses nothing.** The phone composer rests 300 ms later, also while a photo picker or menu is open: anything that must outlive that (the file input) stays mounted at rest.
 - **Touch swipes in e2e coast after `touchEnd`:** hold the finger still first (`swipe` in `web/test/app.e2e.js`), or the thread sometimes flings to the top and the full header rightly returns.
+- **Phone full-screen message box covers the thread:** everything behind it is `inert` (that is also how `use_unseen` knows replies there are not read yet), and the queue panel is hidden, never unmounted (unmounting drops an unsaved edit).

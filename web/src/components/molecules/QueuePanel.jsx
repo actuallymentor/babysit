@@ -26,7 +26,7 @@ const Card = styled.section`
     display: grid;
     gap: 0.5rem;
     margin-bottom: 0.5rem;
-    max-height: min(45vh, 28rem);
+    max-height: min(calc(var(--screen, 100vh) * 0.45), 28rem);
     overflow-y: auto;
     /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */
     overscroll-behavior-y: contain;

@@ -738,9 +738,14 @@ export function ThreadView( { thread_id } ) {
     const swipe_ref = useRef( { swiped: false, from: 0 } )
     const touch = () => swipe_ref.current = { swiped: false, from: scroll_element?.scrollTop || 0 }
     const swipe = () => swipe_ref.current.swiped = true
+    // Its open ⋯ menu would go with the small header
+    const menu_open = () => Boolean( header?.parentElement.querySelector( `[data-slim] [aria-haspopup][aria-expanded='true']` ) )
     const fold_header = top => {
         if( desktop || typing ) return
-        if( top < 8 ) return set_slim( false )
+        if( top < 8 ) {
+            touch()
+            return menu_open() || set_slim( false )
+        }
         if( swipe_ref.current.swiped && Math.abs( top - swipe_ref.current.from ) > HEADER_SCROLL ) set_slim( true )
     }
     const open_header = () => {
@@ -755,11 +760,19 @@ export function ThreadView( { thread_id } ) {
     }, [] )
     // Done typing at the very top (or in a thread too short to scroll): no scroll will bring it back
     useEffect( () => {
-        if( !typing && scroll_element && scroll_element.scrollTop < 8 ) set_slim( false )
+        if( !typing && scroll_element && scroll_element.scrollTop < 8 && !menu_open() ) set_slim( false )
     }, [ typing ] )
     // Editing the name or the note happens in the full header
     const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
+    // It stays open after that: folding at once would drop the focus with it
+    useEffect( () => {
+        if( header_field ) set_slim( false )
+    }, [ header_field ] )
     const slim_header = !desktop && slim && !header_field
+    // What arrived behind the full screen counts as read only once it shows (use_unseen)
+    useEffect( () => {
+        if( !writing ) scroll_element?.dispatchEvent( new Event( `scroll` ) )
+    }, [ writing ] )
 
     // The stream starts below the full header, also while only the small one shows
     const [ header, set_header ] = useState( null )
@@ -792,7 +805,10 @@ export function ThreadView( { thread_id } ) {
         // Folded away it can still rewrap: only a header on screen may move the stream
         if( slim_header ) return
         const measure = () => {
-            column.style.setProperty( `--header`, `${ header.offsetHeight }px` )
+            const height = `${ header.offsetHeight }px`
+            // Only a changed height moves the stream: the header coming back must not
+            if( column.style.getPropertyValue( `--header` ) === height ) return
+            column.style.setProperty( `--header`, height )
             pin()
         }
         measure()
@@ -869,7 +885,7 @@ export function ThreadView( { thread_id } ) {
     const muted_patterns = useMemo( () => effective_muted( model.prefs, model.fleet ), [ model.prefs, model.fleet ] )
     // From the full screen it always shows: an open list was only covered
     const toggle_queue = useCallback( () => set_queue_open( open => writing || !open ), [ set_queue_open, writing ] )
-    const queue_chip = useMemo( () => queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ toggle_queue } />, [ queue_known, queue_open, queued, queue, session, toggle_queue ] )
+    const queue_chip = useMemo( () => queue_known && <QueueChip open={ queue_open && queued && !writing } queue={ queue } session={ session } toggle={ toggle_queue } />, [ queue_known, queue_open, queued, queue, session, toggle_queue, writing ] )
 
     if( !row && !closed && !doc ) {
         // Wait for live session status before concluding a thread is missing (eager fleet may arrive first)
@@ -924,7 +940,7 @@ export function ThreadView( { thread_id } ) {
         <Column style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
-            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing } ref={ set_header } tabIndex={ -1 }>
+            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing || slim_header } ref={ set_header } tabIndex={ -1 }>
                 <TitleRow>
                     { back }
                     <Name heading={ heading } thread_id={ thread_id } />
@@ -1048,8 +1064,9 @@ export function ThreadView( { thread_id } ) {
 
             { /* Composer */ }
             <Dock>
-                <div ref={ set_jump_slot } />
-                { queue_open && queued && !writing && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
+                <div inert={ writing } ref={ set_jump_slot } />
+                { /* Hidden, not closed, behind the full screen: an unsaved edit in it stays */ }
+                { queue_open && queued && <div hidden={ writing }><QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /></div> }
                 <Composer
                     answer={ answer }
                     chip={ queue_chip }
