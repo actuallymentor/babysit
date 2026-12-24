@@ -62,6 +62,8 @@ const make_world = async () => {
     const open = async ( path = `/t/${ session.thread_id }`, { width = 1280, height = 820, mobile = false, dark = false } = {} ) => {
         const page = await context.newPage()
         page.setDefaultTimeout( 10_000 )
+        // CI runs every scenario on a few slow cores
+        page.setDefaultNavigationTimeout( 30_000 )
         page.on( `pageerror`, error => errors.push( error.message ) )
         await page.setViewport( { width, height, isMobile: mobile, hasTouch: mobile } )
         await page.emulateMediaFeatures( [ { name: `prefers-color-scheme`, value: dark ? `dark` : `light` } ] )
@@ -140,7 +142,8 @@ const scenarios = {
         await press( page, `Send` )
         await page.waitForSelector( `[data-voice="sending"]` )
         await stale.evaluate( () => document.querySelector( `[data-voice-held] button[aria-label="Remove voice message"]` ).click() )
-        await stale.waitForSelector( `[data-voice-held]`, { hidden: true } )
+        // Read directly: a background tab draws no frames, and waitForSelector counts on them
+        await wait_until( () => stale.evaluate( () => !document.querySelector( `[data-voice-held]` ) ), `the stale tab lets go` )
         assert.equal( ( await stored( page ) ).clips[ 0 ].state, `sending` )
 
         await page.setOfflineMode( false )
@@ -154,8 +157,9 @@ const scenarios = {
         await record( page, 3_300 )
         // Not a close: nothing in the page gets to run. A crashed page never answers either
         const client = await page.createCDPSession()
+        const crashed = new Promise( done => page.once( `error`, done ) )
         client.send( `Page.crash` ).catch( () => {} )
-        await wait( 300 )
+        await crashed
 
         const after = await open()
         await after.waitForSelector( `[data-voice-held]` )
