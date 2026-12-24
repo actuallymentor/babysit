@@ -83,7 +83,7 @@ The host dispatcher owns it: it runs all day, no browser needed.
 - Recovery: kill the real child at each stage (before the record, `preparing`, live) and restart the dispatcher; never a mocked outcome.
 
 ## Council (4 rounds, 6 reviewers each: Claude, OpenAI, Gemini)
-Averages 6.0, 6.8, 6.8, 6.7. Target 8 not reached, cap reached. Round 4's findings are in the text above but not re-reviewed.
+Averages 5.8, 6.7, 6.8, 6.7. Target 8 not reached, cap reached. Round 4's findings are in the text above but not re-reviewed.
 - Weak spot in every round: telling "closed" from "restarting", and "never started" from "starting slowly". Review that code first.
 - Rejected: dropping Edit (part of managing a queue; one `replaces` field), two-pass timing guess instead of a restart reason, "snooze closes a thread" (it does not).
 - Known limit: a 6-agent entry needs all 6 child slots free at once.
