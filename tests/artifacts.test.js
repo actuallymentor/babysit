@@ -453,7 +453,7 @@ describe( `publisher artifacts`, () => {
 
         const files = {}
         const publisher = create_publisher( {
-            bridge_dir: world.bridge_dir, threads_root, asks_root: world.stores.asks.root, artifacts_root: world.stores.artifacts.root,
+            bridge_dir: world.bridge_dir, threads_root, asks_root: world.stores.asks.root, artifacts_root: world.stores.artifacts.root, files_root: join( dir, `files` ),
             prefs_path: join( dir, `prefs.json` ),
             now: () => Date.parse( `2026-11-30T12:00:00.000Z` ),
             sessions: () => [

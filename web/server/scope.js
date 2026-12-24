@@ -13,6 +13,7 @@
  * dispatchers from before multi-user refuse keys they don't know.
  */
 
+import { createHash } from 'node:crypto'
 import { ADMIN_ID } from './auth.js'
 import { compute_views } from './views.js'
 
@@ -140,6 +141,9 @@ export const scope_host_document = ( name, document, identity ) => {
 
     if( name === `recent_threads` ) return { protocol: document.protocol, threads: ( document.threads || [] ).filter( mine ) }
 
+    // Personal for the admin too: names people gave their files, and only their sender may reuse them
+    if( name === `files` ) return { ...document, files: ( document.files || [] ).filter( file => owner_of( file?.owner ) === ( identity.admin ? ADMIN_ID : identity.user ) ) }
+
     if( name === `usage_stats` ) return own_usage( document, identity )
 
     // system: whole-host metrics, fine for everyone; prefs: already per user
@@ -212,7 +216,7 @@ export const scope = ( bridge, identity ) => {
             if( name === `prefs` ) return bridge.host_file( prefs_name )
             const document = bridge.host_file( name )
             // The admin sees every document whole, but results only with invite links when they may use them
-            if( !document || admin && ( name !== `results` || sees_invites( identity ) ) ) return document
+            if( !document || admin && name !== `files` && ( name !== `results` || sees_invites( identity ) ) ) return document
             return bridge.scoped_host_file( name, document, identity )
         },
 
@@ -220,7 +224,12 @@ export const scope = ( bridge, identity ) => {
 
         sessions_marker: ( base = bridge.session_files_marker() ) => `${ base }|prefs@${ bridge.host_marker( prefs_name ) }`,
 
-        host_markers: ( base = bridge.host_markers() ) => ( { ...base, prefs: bridge.host_marker( prefs_name ) } ),
+        host_markers: ( base = bridge.host_markers() ) => ( {
+            ...base,
+            prefs: bridge.host_marker( prefs_name ),
+            // The file's own marker moves (and grows) when anyone stores something: use one of just their list
+            files: base.files && createHash( `sha256` ).update( JSON.stringify( view.host_file( `files` )?.files || [] ) ).digest( `hex` ).slice( 0, 16 ),
+        } ),
 
         thread_markers( base = bridge.thread_markers() ) {
             if( admin ) return base
@@ -231,9 +240,11 @@ export const scope = ( bridge, identity ) => {
         // ── Writes (colleagues stamped) ──────────────────────────────
 
         pending_for: state => bridge.pending_for( state ),
-        store_upload: ( bytes, content_type ) => bridge.store_upload( bytes, content_type ),
+        // Upload ids are random and told only to the uploader
+        receive_upload: request => bridge.receive_upload( request ),
+        discard_upload: id => bridge.discard_upload( id ),
         host_request: ( body, options = {} ) => bridge.host_request( body, { ...options, user: stamp } ),
-        send: options => bridge.send( { ...options, user: stamp } ),
+        send: options => bridge.send( { ...options, user: stamp, stored: view.host_file( `files` )?.files } ),
         send_keys: options => bridge.send_keys( { ...options, user: stamp } ),
         queue_op: options => bridge.queue_op( { ...options, user: stamp } ),
         report: options => bridge.report( { ...options, user: stamp } ),

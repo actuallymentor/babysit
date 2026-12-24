@@ -658,6 +658,9 @@ export function ThreadView( { thread_id } ) {
         const current_session = session_ref.current
         if( !current_session?.live ) return toast( `This thread is closed. Resume it to send.`, { error: true } )
 
+        // The first try used the uploads up, and the text alone would point at files that aren't there
+        if( send.files ) return toast( `Attach the ${ send.files === 1 ? `file` : `files` } again to resend this message.`, { error: true } )
+
         // One replacement per failed send: a second click while the first is in flight is ignored
         if( resending.current.has( send.request_id ) ) return
         resending.current.add( send.request_id )

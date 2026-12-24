@@ -176,7 +176,7 @@ const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.en
 let save_timer = null
 
 const accept = partial => {
-    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), system: null, ...state.snapshot, ...partial }
+    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), system: null, files: [], ...state.snapshot, ...partial }
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
@@ -304,6 +304,8 @@ const start_stream = () => {
         const present = host ? Object.keys( host ).filter( name => host[ name ] !== null ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ]
         const absent = host ? Object.keys( host ).filter( name => host[ name ] === null && name === `system` ) : []
         if( absent.length ) accept( { system: null } )
+        // An index from another host would skip uploads this one still needs
+        if( host && !host.files ) accept( { files: [] } )
         if( snapshots_seen === 1 ) initial_hosts = present
         // Skip refetching eager docs on the initial snapshot while the boot fetch succeeded or is in flight;
         // still fetch any extra advertised docs (such as `system`) and refetch all on failure or SSE reconnect.
@@ -449,14 +451,14 @@ export const watch_thread = thread_id => {
 const sent_previews = new Map()
 
 /** Remember a short preview of a text send, keyed by its request id. */
-export const remember_send = ( request_id, text, session_id ) => {
-    sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), text, session_id, at: Date.now() } )
+export const remember_send = ( request_id, text, session_id, files = 0 ) => {
+    sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), text, session_id, files, at: Date.now() } )
     if( sent_previews.size > 40 ) sent_previews.delete( sent_previews.keys().next().value )
 }
 
 export const sent_preview = request_id => sent_previews.get( request_id )?.preview
 
-/** A remembered send: `{ preview, text, session_id, at }`, for resending a failed one. */
+/** A remembered send: `{ preview, text, session_id, files, at }`, for resending a failed one. */
 export const sent_send = request_id => sent_previews.get( request_id )
 
 /** Drop a remembered send, so its message leaves the stream (callers re-render). */
@@ -488,7 +490,7 @@ export const refresh_detail = async session_id => {
 
 const refresh_details = ( sessions, { force = false } = {} ) => Object.entries( state.details ).forEach( ( [ session_id, detail ] ) => {
     const summary = sessions.find( session => session.session_id === session_id )
-    if( summary && ( force || summary.revision !== detail.session?.revision ) ) refresh_detail( session_id )
+    if( summary && ( force || summary.revision !== detail.session?.revision || summary.epoch !== detail.session?.epoch ) ) refresh_detail( session_id )
 } )
 
 /**
@@ -698,6 +700,11 @@ const for_host = patch => {
         delete rest.last_launch_prompt
         next = rest
     }
+    if( `files` in next && !features.includes( `files` ) ) {
+        const rest = { ...next }
+        delete rest.files
+        next = rest
+    }
     return next
 }
 
@@ -724,11 +731,13 @@ export const patch_prefs = patch => {
     const sections = wire.sections && merge_sections( carried.sections, wire.sections )
     // Snoozes merge per thread on the host: pending ones stack the same way
     const snooze = wire.snooze && { ...carried.snooze, ...wire.snooze }
+    // File limits merge per field on the host, too
+    const files = wire.files && { ...carried.files, ...wire.files }
     // The host rev that will carry this patch: one past the host's, or past our own
     // patches still on their way. Quick toggles then never drop each other: the echo
     // of the first no longer passes for the second
     const rev = Math.max( host_rev, in_flight ? previous.rev : 0 ) + 1
-    set_state( { prefs_patch: { ...carried, ...wire, ...notes && { notes }, ...sections && { sections }, ...snooze && { snooze }, at: Date.now(), rev } } )
+    set_state( { prefs_patch: { ...carried, ...wire, ...notes && { notes }, ...sections && { sections }, ...snooze && { snooze }, ...files && { files }, at: Date.now(), rev } } )
     // Resolves true once accepted (or queued offline), false after a refusal (toasted)
     return submit( host_op( `prefs`, { patch: wire } ), { label: `Preferences` } ).then( () => true, error => {
         // Refused by the web server (a bad value): drop the whole optimistic overlay and show the
@@ -774,7 +783,7 @@ export const select_prefs = current => {
     else if( !Object.keys( patch ).length ) result = base
     else {
         const notes = apply_notes( base.notes, unconfirmed )
-        result = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, sections: merge_sections( base.sections, patch.sections ), snooze: apply_snooze( base.snooze, patch.snooze ) } )
+        result = normalize_prefs( { ...base, ...patch, notes, view: { ...base.view, ...patch.view }, files: { ...base.files, ...patch.files }, sections: merge_sections( base.sections, patch.sections ), snooze: apply_snooze( base.snooze, patch.snooze ) } )
     }
 
     prefs_memo = { base, patch: raw_patch, expires_at: recent ? at + 30_000 : Infinity, result }

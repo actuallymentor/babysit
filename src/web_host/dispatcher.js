@@ -21,7 +21,7 @@ import { patch_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
 import { build_catalog, resolve_preset_path } from './catalog.js'
-import { assert_live_launch, load_exact, read_live_epoch } from './fence.js'
+import { assert_live_launch, is_attaching, load_exact, read_live_epoch } from './fence.js'
 import { rename_thread, thread_launches } from './rename.js'
 import { create_request_claimer, read_claimed_request } from './requests.js'
 import { create_project } from './new_project.js'
@@ -587,6 +587,8 @@ export const create_dispatcher = ( {
             authorized( session_original_workspace( session ) )
             refuse_account( user, request.account )
             if( request.kind === `account` && !has_accounts( session.agent ) ) refuse( `${ session.agent } sessions have no subscription accounts` )
+            // The monitor's own guard never sees this path. Forcing it is an explicit choice
+            if( !request.force && is_attaching( request.babysit_id, { bridge_dir } ) ) refuse( `Files are still being attached; try again when they are in` )
             // Options picked in the restart sheet; absent keys keep the session's own
             const options = request.kind === `restart` ? pick( request, [ `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `dns` ] ) : {}
             return {
@@ -666,6 +668,8 @@ export const create_dispatcher = ( {
 
         // Each person's own prefs: the admin's legacy file, a colleague's under ~/.babysit/users/<id>
         case `prefs`:
+            // One store for everybody: its limits are the admin's
+            if( request.patch.files && !is_admin( request.user ) ) refuse( `Only the admin can change file limits` )
             patch_prefs( request.patch, { path: prefs_of( request.user ) } )
             return { message: `Saved` }
 

@@ -1,13 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Pencil, Repeat, Send, Sun, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, Clock, File as FileIcon, Hourglass, ListPlus, MessageCircleQuestion, Paperclip, Pencil, Repeat, Send, Sun, Upload, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
 import { SLASH_MENU_ID, SlashMenu, slash_option_id } from './SlashMenu.jsx'
-import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
+import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, discard_upload, find_stored, host_op, message_op, new_request_id, queue_op, upload_file } from '../../modules/data.js'
 import { patch_prefs, refresh_detail, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
-import { AGENT_NAMES, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
+import { AGENT_NAMES, disk_size, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { match_skills } from '../../modules/skills.js'
 import { use_draft } from '../../hooks/use_draft.js'
@@ -17,6 +17,18 @@ import { unsnooze } from '../../modules/actions.js'
 
 const UTF8 = new TextEncoder()
 const NO_SKILLS = []
+
+// Attachments per message, and stored files offered for re-use (protocol MAX_ATTACHMENTS)
+const MAX_ATTACHMENTS = 4
+const RECENT_FILES = 8
+const NO_FILES = []
+const IMAGE_TYPES = `image/png,image/jpeg,image/webp,image/gif`
+
+// Names go into the request as typed text: no control or direction characters, 255 at most
+const wire_name = name => name.replace( /[\p{Cc}\p{Cf}]/gu, `` ).trim().slice( -255 ) || `file`
+// Uploaded (or already on the host): ready to send
+const is_ready = attachment => Boolean( attachment.id || attachment.sha256 )
+
 const byte_length = text => text.length * 4 <= MAX_TEXT_BYTES ? text.length : UTF8.encode( text ).length
 
 
@@ -107,7 +119,9 @@ const Chips = styled.div`
     flex-wrap: wrap;
     gap: 0.5rem;
 
-    span { align-items: center; border: 1px solid var(--line); border-radius: 0.5rem; display: inline-flex; font-size: 0.75rem; gap: 0.375rem; padding: 0.125rem 0.125rem 0.125rem 0.25rem; }
+    > span { align-items: center; border: 1px solid var(--line); border-radius: 0.5rem; display: inline-flex; font-size: 0.75rem; gap: 0.375rem; max-width: 100%; padding: 0.125rem 0.125rem 0.125rem 0.25rem; }
+    > span > span { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > span > svg { color: var(--muted); flex-shrink: 0; height: 1rem; margin-left: 0.25rem; width: 1rem; }
     img { border-radius: 0.25rem; height: 2rem; object-fit: cover; width: 2rem; }
 `
 
@@ -154,10 +168,10 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const editor = textarea_ref || own_ref
     const file_ref = useRef( null )
     const [ text, set_text ] = useState( () => read_draft( thread_id ) )
-    // Uploaded images and an open Queue-at menu are kept across an update reload (use_draft)
+    // Attached files and an open Queue-at menu are kept across an update reload (use_draft)
     const [ attachments, set_attachments ] = use_draft( `attachments:${ thread_id }`, [] )
     // An upload cut off by a forced reload never finishes: drop its chip
-    useEffect( () => set_attachments( current => current.some( attachment => !attachment.id ) ? current.filter( attachment => attachment.id ) : current ), [] )
+    useEffect( () => set_attachments( current => current.every( is_ready ) ? current : current.filter( is_ready ) ), [] )
     const [ queueing, set_queueing ] = use_draft( `queue-at:${ thread_id }`, false )
     const [ at, set_at ] = use_draft( `queue-at-time:${ thread_id }`, local_input_time( Date.now() + 30 * 60_000 ) )
     const [ interrupt, set_interrupt ] = use_draft( `queue-at-interrupt:${ thread_id }`, false )
@@ -220,11 +234,16 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     const bytes = byte_length( text )
     const unsafe = UNSAFE_TEXT.test( text )
-    const uploading = attachments.some( attachment => !attachment.id && !attachment.error )
+    const uploading = !attachments.every( is_ready )
     const valid = text.trim().length > 0 && bytes <= MAX_TEXT_BYTES && !unsafe && !uploading && !sending
     const live = Boolean( session?.live )
     const running = live && session.activity !== `idle`
     const can_queue = !live || can( session, `queue` )
+    // Older monitors take small images only
+    const takes_files = live && can( session, `files` )
+    const stored_files = use_store( state => state.snapshot?.files ) || NO_FILES
+    const file_limit = use_store( state => select_prefs( state ).files.max_mb )
+    const max_mb = takes_files ? file_limit : Math.min( file_limit, 5 )
 
     // Clear only what was sent: anything typed or attached while the request
     // was in flight stays in the composer
@@ -238,6 +257,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             // Now, not in the effect a render later: an update reload in between would bring the sent text back
             write_draft( thread_id, draft )
         }
+        sent_attachments.forEach( ( { preview } ) => preview && URL.revokeObjectURL( preview ) )
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
@@ -261,27 +281,37 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         }
     }
 
+    // Queued, waking and answering messages carry text only: say so instead of losing the files
+    const text_only = () => {
+        if( !attachments.length ) return true
+        toast( `Files only go with Send. Remove them to send just the text.`, { error: true } )
+        return false
+    }
+
     const request_id = () => request_ref.current ||= new_request_id()
 
     const send_now = () => {
         if( !valid ) return
-        if( answer ) return attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `now`, request_id: request_id() } ), `Answer` )
+        if( answer ) return text_only() && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `now`, request_id: request_id() } ), `Answer` )
         if( !live ) return toast( `This thread is closed. Resume it to send, or queue the message.`, { error: true } )
-        const ids = attachments.map( attachment => attachment.id ).filter( Boolean )
-        const operation = message_op( session, text, ids )
+        // A stored file picked before this thread moved to an older session
+        if( !takes_files && attachments.some( attachment => !attachment.id ) ) return toast( `Restart this session to attach files.`, { error: true } )
+        // Older monitors take bare upload ids
+        const files = attachments.map( ( { id, sha256, name } ) => !takes_files ? id : sha256 ? { sha256, name: wire_name( name ) } : { id, name: wire_name( name ) } )
+        const operation = message_op( session, text, files )
         operation.body.request_id = request_id()
-        remember_send( operation.body.request_id, text, session.session_id )
+        remember_send( operation.body.request_id, text, session.session_id, files.length )
         // Pull the server's delivery status for the bubble right away
         return attempt( operation, `Send` ).then( () => refresh_detail( session.session_id ) )
     }
 
     // Archived: the message rides the wake as its first queue item
-    const wake_and_send = () => valid && attempt( host_op( `wake`, { thread_id, text, request_id: request_id() } ), `Wake and send` )
+    const wake_and_send = () => valid && text_only() && attempt( host_op( `wake`, { thread_id, text, request_id: request_id() } ), `Wake and send` )
 
-    const answer_on_idle = () => valid && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
+    const answer_on_idle = () => valid && text_only() && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
 
     const add_to_queue = when => {
-        if( !valid ) return
+        if( !valid || !text_only() ) return
         const item = { id: new_request_id(), text, trigger: when, ...when === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
         const body = { op: `add`, item, request_id: request_id() }
         attempt( live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } ), `Queue`, when !== `at` )
@@ -338,26 +368,92 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         send_now()
     }
 
-    const pick = async event => {
-        const files = [ ...event.target.files ].slice( 0, 4 - attachments.length )
-        event.target.value = ``
-        for( const file of files ) {
-            const key = `${ file.name }-${ Date.now() }`
-            const preview = URL.createObjectURL( file )
-            set_attachments( current => [ ...current, { key, name: file.name, preview, id: null } ] )
-            // Held like any write: an update reload can't carry a half-done upload
-            const release = hold_updates()
-            try {
-                const id = await upload_image( file )
-                set_attachments( current => current.map( attachment => attachment.key === key ? { ...attachment, id } : attachment ) )
-            } catch ( error ) {
-                set_attachments( current => current.filter( attachment => attachment.key !== key ) )
-                toast( `${ file.name }: ${ error.message }`, { error: true } )
-            } finally {
-                release()
-            }
+    // Cancels each running upload, by chip key
+    const uploads_ref = useRef( new Map() )
+
+    const attach = chips => set_attachments( current => [ ...current, ...chips ].slice( 0, MAX_ATTACHMENTS ) )
+
+    const drop_upload = ( { key, id, preview } ) => {
+        uploads_ref.current.get( key )?.abort()
+        if( id ) discard_upload( id )
+        if( preview ) URL.revokeObjectURL( preview )
+    }
+
+    // Leaving the thread forgets its chips (use_draft): free their uploads too, or they
+    // block everyone's for an hour. Never mid-send: that message still needs them
+    const leaving_ref = useRef( null )
+    leaving_ref.current = () => !sending && attachments.forEach( drop_upload )
+    const here_ref = useRef( true )
+    useEffect( () => {
+        here_ref.current = true
+        return () => {
+            // A moment later: StrictMode unmounts and mounts again right away in dev
+            here_ref.current = false
+            const leave = leaving_ref.current
+            setTimeout( () => !here_ref.current && leave() )
+        }
+    }, [] )
+
+    const detach = attachment => {
+        const { key } = attachment
+        drop_upload( attachment )
+        set_attachments( current => current.filter( attachment => attachment.key !== key ) )
+    }
+
+    const upload = async ( file, key ) => {
+        const { signal } = uploads_ref.current.get( key )
+        if( signal.aborted ) return
+        try {
+            // Sent to any thread before: attach the host's copy, upload nothing
+            const stored = takes_files ? await find_stored( file, stored_files ) : null
+            const source = stored ? { sha256: stored.sha256 } : { id: await upload_file( file, signal ) }
+            // Removed just as it finished
+            if( signal.aborted ) return source.id && discard_upload( source.id )
+            set_attachments( current => current.map( attachment => attachment.key === key ? { ...attachment, ...source } : attachment ) )
+        } catch ( error ) {
+            if( signal.aborted ) return
+            set_attachments( current => current.filter( attachment => attachment.key !== key ) )
+            toast( `${ file.name }: ${ error.message }`, { error: true } )
         }
     }
+
+    const pick = async event => {
+        const picked = [ ...event.target.files ]
+        event.target.value = ``
+        picked.filter( file => file.size > max_mb * 1_024 ** 2 ).forEach( file => toast( `${ file.name }: larger than ${ max_mb } MB`, { error: true } ) )
+
+        // Every chip takes its place before the first upload starts, so nothing can be added past the cap
+        const fitting = picked.filter( file => file.size <= max_mb * 1_024 ** 2 )
+        const free = MAX_ATTACHMENTS - attachments.length
+        if( fitting.length > free ) toast( `Up to ${ MAX_ATTACHMENTS } files per message: ${ fitting.length - free } not added`, { error: true } )
+        const jobs = fitting
+            .slice( 0, free )
+            .map( file => ( { file, key: new_request_id() } ) )
+        jobs.forEach( ( { key } ) => uploads_ref.current.set( key, new AbortController() ) )
+        attach( jobs.map( ( { file, key } ) => ( { key, name: file.name, preview: IMAGE_TYPES.includes( file.type || `none` ) ? URL.createObjectURL( file ) : null, id: null } ) ) )
+
+        // Held like any write: an update reload can't carry a half-done upload
+        const release = hold_updates()
+        for( const { file, key } of jobs ) {
+            await upload( file, key )
+            uploads_ref.current.delete( key )
+        }
+        release()
+    }
+
+    // Files sent to any thread before, minus the ones already on this message
+    const recent_files = takes_files ? stored_files.filter( file => file.size <= max_mb * 1_024 ** 2 && !attachments.some( attachment => attachment.sha256 === file.sha256 ) ).slice( 0, RECENT_FILES ) : []
+    const attach_options = [
+        { id: `attach-upload`, label: `Upload a file…`, icon: Upload, run: () => file_ref.current.click() },
+        ...recent_files.map( ( { sha256, name, size } ) => ( {
+            id: `attach-${ sha256 }`,
+            label: name,
+            hint: disk_size( size ),
+            icon: FileIcon,
+            run: () => attach( [ { key: new_request_id(), name, preview: null, sha256 } ] ),
+            group: `Recent`,
+        } ) ),
+    ]
 
     // Saved prompts: send the body as-is like Send would (archived wakes, closed queues
     // for idle). The composer's own text is left alone.
@@ -410,6 +506,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     ]
 
     const can_attach = live && can( session, `attachments` ) && !answer
+    const attach_label = takes_files ? `Attach file` : `Attach image`
+    const full = attachments.length >= MAX_ATTACHMENTS
 
     // The ▾ beside Send: idle and repeat queue at once; a time needs the picker
     const queue_options = [
@@ -436,8 +534,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         { /* An upload still running can't be carried over: updates wait for it */ }
         { attachments.length > 0 && <Chips data-unsaved={ uploading || undefined }>
             { attachments.map( attachment => <span key={ attachment.key }>
-                <img alt="" onError={ event => event.currentTarget.hidden = true } src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
-                <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } onClick={ () => set_attachments( current => current.filter( other => other.key !== attachment.key ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                { attachment.preview
+                    ? <img alt="" onError={ event => event.currentTarget.hidden = true } src={ attachment.preview } />
+                    : <FileIcon aria-hidden="true" strokeWidth={ 1.5 } /> }
+                <span title={ attachment.name }>{ is_ready( attachment ) ? attachment.name : `Uploading…` }</span>
+                <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } disabled={ sending } onClick={ () => detach( attachment ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </span> ) }
         </Chips> }
 
@@ -489,8 +590,10 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
                     </Quick>
                     : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> ) }
                 { can_attach && <>
-                    <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" />
-                    <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                    <input accept={ takes_files ? undefined : IMAGE_TYPES } hidden multiple onChange={ pick } ref={ file_ref } type="file" />
+                    { recent_files.length > 0
+                        ? <Popover button={ { $bare: true, disabled: full } } items={ attach_options } label="Attach file"><Paperclip aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                        : <Button $bare $icon aria-label={ attach_label } disabled={ full } onClick={ () => file_ref.current.click() } title={ attach_label } type="button"><Paperclip aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                 </> }
                 { answer
                     ? <>

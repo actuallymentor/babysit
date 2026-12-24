@@ -112,7 +112,7 @@ describe( `publisher`, () => {
         ]
         const ingested = []
         const publisher = create_publisher( {
-            threads_root, asks_root, prefs_path, artifacts_root: join( base, `artifacts` ),
+            threads_root, asks_root, prefs_path, artifacts_root: join( base, `artifacts` ), files_root: join( base, `files` ),
             bridge_dir: join( base, `bridge` ),
             now: () => Date.parse( `2026-11-30T12:00:00.000Z` ),
             roots: () => [ `/code` ],
@@ -208,7 +208,7 @@ describe( `publisher`, () => {
         add_ask( { repo: `/code/app`, thread_id: `live-1`, babysit_id: `live-2`, agent: `claude`, text: `Merge it?` }, { root: world.asks_root } )
         patch_prefs( { pins: [ `live-1` ] }, { path: world.prefs_path } )
 
-        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `artifacts`, `asks`, `fleet`, `prefs`, `recent_threads` ] )
+        expect( ( await world.publisher.publish_all() ).sort() ).toEqual( [ `artifacts`, `asks`, `files`, `fleet`, `prefs`, `recent_threads` ] )
         await world.publisher.settled()
 
         const { fleet, asks, prefs } = world.files
@@ -236,6 +236,7 @@ describe( `publisher`, () => {
         expect( fleet.host_features ).toContain( `launch_model` )
         expect( fleet.host_features ).toContain( `launch_prompt` )
         expect( fleet.host_features ).toContain( `long_notes` )
+        expect( fleet.host_features ).toContain( `files` )
         // Thread groups: launch `group` + the `group` op; launch `model`/`effort`
         expect( fleet.host_features ).toEqual( expect.arrayContaining( [ `groups`, `launch_model` ] ) )
         expect( fleet.host_kinds ).toContain( `group` )

@@ -344,19 +344,89 @@ try {
         assert.equal( ack.body.resolution, `drop` )
     } )
 
-    await step( `attach image: the chip previews the picked file under the real CSP`, async () => {
+    await step( `attach file: image preview under the real CSP, any type, duplicates and recents skip the upload`, async () => {
         await go( page, `/t/th-run` )
-        await page.waitForSelector( `[aria-label="Attach image"]` )
+        await page.waitForSelector( `[aria-label="Attach file"]` )
+        const uploads = () => fixture.requests.filter( request => request.path === `/api/uploads` ).length
+        const input = await page.$( `form[aria-label="Composer"] input[type="file"]` )
+        const chip = name => page.waitForSelector( `[aria-label="Remove ${ name }"]` )
+        const ready = name => page.waitForFunction( text => [ ...document.querySelectorAll( `form[aria-label="Composer"] span[title]` ) ].some( span => span.textContent === text ), {}, name )
         // 1×1 red PNG; the chip's preview is a blob: URL the CSP must allow
         const png = Buffer.from( `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==`, `base64` )
-        const input = await page.$( `input[type="file"][accept^="image/"]` )
         await input.uploadFile( write_temp( `preview.png`, png ) )
-        await posted( request => request.path === `/api/uploads` )
         await page.waitForFunction( () => {
             const image = document.querySelector( `form[aria-label="Composer"] img[src^="blob:"]` )
             return image?.complete && image.naturalWidth > 0
         }, { timeout: 5_000 } )
+        await ready( `preview.png` )
         await page.click( `[aria-label="Remove preview.png"]` )
+        await posted( request => request.path.endsWith( `/discard` ) )
+
+        // Not an image: uploaded as is
+        await input.uploadFile( write_temp( `data.csv`, `a,b` ) )
+        await chip( `data.csv` )
+        await ready( `data.csv` )
+        assert.equal( uploads(), 2 )
+
+        // The host stores these bytes already: attached without an upload, under this name
+        await input.uploadFile( write_temp( `copy.txt`, `stored before` ) )
+        await ready( `copy.txt` )
+        assert.equal( uploads(), 2 )
+
+        // Recents: one tap, no upload; what is already attached is not offered twice
+        await page.click( `[aria-label="Attach file"]` )
+        await page.waitForSelector( `[role="menu"] [data-item="attach-upload"]` )
+        assert.deepEqual( await page.$$eval( `[role="menu"] [data-item^="attach-"]`, items => items.map( item => item.textContent ) ), [ `Upload a file…`, `quarterly-report.pdf2.3 MB` ] )
+        await click_text( page, `[role="menuitem"]`, `quarterly-report.pdf` )
+        await chip( `quarterly-report.pdf` )
+
+        // Queueing carries text only: refused, and nothing is lost
+        await page.type( `form[aria-label="Composer"] textarea`, `Read these` )
+        await page.click( `[aria-label="Queue options"]` )
+        await page.click( `[data-item="queue-idle"]` )
+        await page.waitForFunction( () => document.body.textContent.includes( `Files only go with Send` ) )
+        assert.equal( fixture.requests.some( request => request.body?.op === `add` ), false )
+        assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 3 )
+
+        // The cap holds when more is picked at once than fits
+        await input.uploadFile( write_temp( `four.txt`, `4` ), write_temp( `five.txt`, `5` ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `Up to 4 files per message: 1 not added` ) )
+        await ready( `four.txt` )
+        assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 4 )
+        await page.click( `[aria-label="Remove four.txt"]` )
+        await click_text( page, `button`, `Send` )
+        const sent = await posted( request => request.body?.text === `Read these` )
+        assert.deepEqual( sent.body.attachments.map( ( { name, id, sha256 } ) => [ name, Boolean( id ), Boolean( sha256 ) ] ), [ [ `data.csv`, true, false ], [ `copy.txt`, false, true ], [ `quarterly-report.pdf`, false, true ] ] )
+        assert.equal( uploads(), 3 )
+        await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [aria-label^="Remove "]` ) )
+    } )
+
+    await step( `settings: file limits save in range, and cap the next upload`, async () => {
+        await go( page, `/t/th-run` )
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `#settings nav button, #settings button`, `Files` )
+        const field = await page.waitForSelector( `#settings label input` )
+        const enter = async value => {
+            await field.click( { count: 3 } )
+            await field.type( value )
+            await page.keyboard.press( `Enter` )
+        }
+        const patches = () => fixture.requests.filter( request => request.body?.patch?.files )
+
+        await enter( `0` )
+        await page.waitForSelector( `#settings input[aria-invalid="true"]` )
+        assert.equal( patches().length, 0 )
+
+        await enter( `1` )
+        const saved = await posted( request => request.body?.patch?.files )
+        assert.deepEqual( saved.body.patch, { files: { max_mb: 1 } } )
+        await page.click( `[aria-label="Close settings"]` )
+
+        const before = fixture.requests.filter( request => request.path === `/api/uploads` ).length
+        const input = await page.$( `form[aria-label="Composer"] input[type="file"]` )
+        await input.uploadFile( write_temp( `big.bin`, Buffer.alloc( 1_024 ** 2 + 1 ) ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `big.bin: larger than 1 MB` ) )
+        assert.equal( fixture.requests.filter( request => request.path === `/api/uploads` ).length, before )
     } )
 
     await step( `queue: Send now turns an on-idle ask item into an immediate delivery`, async () => {
@@ -370,6 +440,15 @@ try {
         await page.waitForFunction( () => document.querySelector( `[aria-label="Queued messages"]` ).textContent.includes( `sending now` ) )
         const still = await page.evaluate( () => [ ...document.querySelectorAll( `[aria-label="Queued messages"] li` ) ].find( li => li.textContent.includes( `from ask` ) ).querySelector( `[aria-label="Send now"]` ) )
         assert.equal( still, null )
+    } )
+
+    await step( `attach file: leaving the thread frees its unsent uploads`, async () => {
+        await go( page, `/t/th-run` )
+        const input = await page.waitForSelector( `form[aria-label="Composer"] input[type="file"]` )
+        await input.uploadFile( write_temp( `left.txt`, `left behind` ) )
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `form[aria-label="Composer"] span[title]` ) ].some( span => span.textContent === `left.txt` ) )
+        await page.evaluate( () => document.querySelector( `a[href="/t/th-ask"]` ).click() )
+        await posted( request => request.path.endsWith( `/discard` ) )
     } )
 
     await step( `loop countdown: ring + time on the row, Settings switch, wait field and Run now with its prompts`, async () => {

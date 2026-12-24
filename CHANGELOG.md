@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.69.0 — 2026-12-24
+
+Attach any file to a thread, and reuse it in other threads without uploading again. Web 0.94.0.
+
+### Added
+- Web: the composer attaches any file type, not only images (up to 4 per message, 100 MB each by default). The agent gets `[Attached file: /tmp/babysit-attachments/<hash>/report.pdf (2.1 MB)]` with the original name, reduced to safe characters. Sessions running an older monitor take images up to 5 MB until restarted; `--host` sessions still take none
+- Web: uploaded files are stored once on the host (`~/.babysit/files`, named by sha256). The paperclip lists recent ones, and picking a file any thread already got skips the upload. No session can see the store: a thread gets copies of only the files sent to it
+- Web: with colleagues, each person sees and reuses only files they sent themselves; the bytes are still stored once
+- Web: Settings › Files (admin only): largest file (1–1024 MB), days to keep unused files (default 30) and total storage (default 5 GB, least recently used go first)
+- `GET /api/files`: stored files (name, size, sha256)
+- `POST /api/uploads/:id/discard`: free an upload that won't be sent (the composer calls it when you remove a file)
+
+### Changed
+- `POST /api/uploads` takes any file as a raw body and streams it to disk; type is detected from the bytes, so `Content-Type` no longer matters. A reverse proxy with a lower body limit still applies
+- Web: while files are copied into a session, later messages wait behind them in order; keys, freeze and queue edits go through at once
+- Web: restarting or moving account is refused while files are being attached unless forced, and freezing refuses messages still waiting behind a copy
+- Web: a message delayed by a copy waits while the agent has a question open, so its Enter never answers it
+
+### Fixed
+- Web: queueing, waking or answering with files attached sent the text without them. The composer now says files only go with Send. Resending a failed message asks for its files again
+
 ## 2.68.0 — 2026-12-24
 
 Phones open on the full board; swiping is gone. Web 0.93.0.

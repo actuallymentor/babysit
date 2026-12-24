@@ -8,7 +8,7 @@ import * as web_protocol from '../web/server/protocol.js'
 import { publish_host_file, publish_thread, queue_snapshot, trim_entries } from '../src/web_bridge/publish.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
-import { BridgeStore } from '../web/server/bridge.js'
+import { BridgeStore, HOST_FILES as WEB_HOST_FILES } from '../web/server/bridge.js'
 import { thread_id_of } from '../src/threads/identity.js'
 
 const directories = []
@@ -47,10 +47,65 @@ describe( `web threads protocol`, () => {
         expect( Object.keys( web_protocol ).sort() ).toEqual( Object.keys( host_protocol ).sort() )
     } )
 
+    it( `a copy that fails after minutes still shows its error, and a retry never fails a taken message`, () => {
+        const { store } = make_store()
+        const state = results => ( { ...session, capabilities: [ `attachments`, `files` ], attaching: true, results } )
+        const id = `11111111-2222-4333-8444-555555555555`
+        store.upload = () => ( { name: `${ id }.bin`, size: 1 } )
+        const send = () => store.send( { session: state( [] ), text: `x`, attachments: [ { id, name: `a` } ], request_id } )
+        send()
+
+        // Taken by the monitor, answer lost: the same id again is the same send
+        store.upload = () => null
+        expect( send().request_id ).toBe( request_id )
+
+        const tracked = store.pending.get( request_id )
+        rmSync( tracked.request_path )
+        tracked.created_at -= 5 * 60_000
+        const shown = results => store.pending_for( state( results ) )
+        expect( shown( [ { request_id, status: `accepted`, message: `Attaching…` } ] )[ 0 ].message ).toBe( `Attaching…` )
+        // Its result was pushed out by newer ones: still attaching, not delivered
+        expect( shown( [] )[ 0 ].message ).toBe( `Attaching…` )
+        expect( shown( [ { request_id, status: `failed`, message: `Could not attach files` } ] )[ 0 ] ).toMatchObject( { status: `failed`, message: `Could not attach files` } )
+
+        // Restarted meanwhile and never heard of again: not delivered, not sending
+        tracked.attaching = true
+        tracked.status = `accepted`
+        expect( store.pending_for( { ...state( [] ), epoch: `next` } )[ 0 ].status ).toBe( `uncertain` )
+
+        // Copies all done, its answer pushed out by newer ones: unknown, not still attaching
+        tracked.attaching = true
+        tracked.status = `accepted`
+        expect( store.pending_for( { ...state( [] ), attaching: false } )[ 0 ].status ).toBe( `uncertain` )
+
+        // No monitor took it: says so at once, and the same id is really sent again
+        store.pending.delete( request_id )
+        store.send( { session: state( [] ), text: `y`, request_id } )
+        store.pending.get( request_id ).created_at -= 5 * 60_000
+        store.cleanup_pending()
+        expect( store.pending.get( request_id ) ).toMatchObject( { status: `timed_out`, attaching: false } )
+        store.send( { session: state( [] ), text: `y`, request_id } )
+        expect( store.pending.get( request_id ).status ).toBe( `pending` )
+        store.pending.set( request_id, tracked )
+
+        // Gone two minutes after it settled
+        tracked.settled_at -= 3 * 60_000
+        expect( shown( [] ) ).toEqual( [] )
+    } )
+
+    it( `the web server reads every host file the publisher writes`, () => {
+        const { root, store } = make_store()
+        for( const name of WEB_HOST_FILES ) {
+            publish_host_file( name, { marker: name }, { directory: root } )
+            expect( store.host_file( name ) ).toMatchObject( { marker: name } )
+        }
+    } )
+
     it( `round-trips every monitor request kind from the web writer to the host validator`, () => {
         const { paths, store } = make_store()
         const bodies = [
             { kind: `text`, text: `hello` },
+            { kind: `text`, text: `files`, attachments: [ { id: request_id, name: `a b.pdf` }, { sha256: `a`.repeat( 64 ), name: `c.csv` } ] },
             { kind: `action`, action: `read` },
             { kind: `keys`, keys: [ `esc`, `enter` ] },
             { kind: `queue`, op: `add`, item: { id: `item-1`, text: `run tests`, trigger: `idle` } },
