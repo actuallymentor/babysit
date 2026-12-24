@@ -285,21 +285,23 @@ export const run_web_op = async ( op, {
         if( doubt ) return wait( doubt )
 
         return fenced( async session => {
-            const arrived = arrival_doubt( session, { bridge_dir, threads_root, asks_root, now } )
+            const arrived = arrival_doubt( session, { epoch: op.epoch, bridge_dir, threads_root, asks_root, now } )
             if( arrived ) return wait( arrived )
 
             // Claim the mark and the close in one write: a "Keep open" lands before it, or is told it's too late
             const claimed = update( session.babysit_id, record => record.close_when_safe && record.expected_open !== false
-                ? { close_when_safe: false, expected_open: false, close_reason: `user`, closed_at: new Date( now() ).toISOString() }
+                ? { close_when_safe: false, expected_open: false }
                 : null )
             if( !claimed ) return wait( `no longer asked to close` )
 
             // Nobody watches this receipt-less op: the thread's own history says what happened
             const note = text => append_journal( thread_id_of( session ), [ { kind: `event`, text, meta: { type: `close`, babysit_id: session.babysit_id } } ], { root: threads_root } )
-            note( `Safe to close: closing as you asked` )
             try {
+                note( `Safe to close: closing as you asked` )
                 await close( session, {}, { lock: held, stop } )
             } catch ( error ) {
+                // Open again, unmarked: closed on paper only, the web could neither close nor restart it
+                update( session.babysit_id, { expected_open: true, close_reason: null, closed_at: null } )
                 note( `Closing when safe failed: ${ error.message }`.slice( 0, 300 ) )
                 throw error
             }

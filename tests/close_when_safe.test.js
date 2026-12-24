@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-import { add_ask } from '../src/asks/store.js'
+import { add_ask, repo_key_for, respond_ask } from '../src/asks/store.js'
 import { update_session } from '../src/sessions/store.js'
 import { session_probe } from '../src/threads/close_check.js'
 import { read_journal } from '../src/threads/journal.js'
@@ -172,6 +172,23 @@ describe( `close when safe: the trigger`, () => {
         expect( world.ops ).toHaveLength( 3 )
     } )
 
+    it( `tries one at a time`, async () => {
+        let finish = null
+        const world = make_world( { record: { close_when_safe: true }, run_op: () => new Promise( done => {
+            finish = done
+        } ) } )
+        world.clock.now += 6_000
+        world.publish()
+        await world.dispatcher.tick()
+        await Promise.resolve()
+        world.clock.now += 6 * 60_000
+        world.publish()
+        await world.dispatcher.tick()
+        expect( world.ops ).toHaveLength( 1 )
+        finish( 0 )
+        await Promise.all( world.dispatcher.running.values() )
+    } )
+
     it( `ignores launches that are unmarked, closed or replaced`, async () => {
         for( const record of [ {}, { close_when_safe: true, expected_open: false }, { close_when_safe: true, superseded_by: `next` } ] ) {
             const world = make_world( { record } )
@@ -205,7 +222,7 @@ describe( `close when safe: the last look`, () => {
         const world = make_world( { record: marked } )
         expect( ( await world.op() ).message ).toMatch( /^Closed/ )
         expect( world.closed ).toEqual( [ ID ] )
-        expect( world.load( ID ) ).toMatchObject( { close_when_safe: false, expected_open: false, close_reason: `user` } )
+        expect( world.load( ID ) ).toMatchObject( { close_when_safe: false, expected_open: false } )
         expect( read_journal( `t1`, { root: world.threads_root } ).map( entry => entry.text ) ).toEqual( [ `Safe to close: closing as you asked` ] )
     } )
 
@@ -225,6 +242,10 @@ describe( `close when safe: the last look`, () => {
             'open question': world => add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } ),
             'web message on its way': world => writeFileSync( join( world.paths.requests, `${ ID }--e1--${ UUID( 9 ) }.json` ), `{}` ),
             'web message being typed': world => writeFileSync( join( world.paths.inflight, `${ ID }--e1--${ UUID( 9 ) }.json` ), `{}` ),
+            'answer on its way': world => {
+                const ask = add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } )
+                respond_ask( repo_key_for( world.source ), ask.id, `This one`, { deliver: `idle`, root: world.asks_root } )
+            },
             'verdict gone': world => world.publish( { verdict: null } ),
             'frozen': world => world.update( ID, { frozen_at: `2026-12-24T10:00:00Z` } ),
         }
@@ -240,10 +261,26 @@ describe( `close when safe: the last look`, () => {
     it( `never closes a sandbox, a missing container or a clone it could not read`, async () => {
         for( const record of [ { modifiers: [ `sandbox` ] }, { runtime: `docker`, container_id: null }, { clone_path: `/nowhere` } ] ) {
             const world = make_world( { record: { ...marked, ...record } } )
-            await world.op().catch( () => {} )
+            expect( ( await world.op() ).message ).toMatch( /^Still open/ )
             expect( world.closed ).toEqual( [] )
             expect( world.load( ID ).expected_open ).not.toBe( false )
         }
+    } )
+
+    it( `never reads an unreadable queue as an empty one`, async () => {
+        const world = make_world( { record: marked } )
+        mkdirSync( join( world.threads_root, `t1` ), { recursive: true } )
+        writeFileSync( join( world.threads_root, `t1`, `queue.json` ), `{ broken` )
+        await expect( world.op() ).rejects.toThrow()
+        expect( world.closed ).toEqual( [] )
+        expect( world.load( ID ) ).toMatchObject( { close_when_safe: true } )
+    } )
+
+    it( `a request a dead monitor left behind does not hold it open`, async () => {
+        const world = make_world( { record: marked } )
+        writeFileSync( join( world.paths.inflight, `${ ID }--e0--${ UUID( 9 ) }.json` ), `{}` )
+        await world.op()
+        expect( world.closed ).toEqual( [ ID ] )
     } )
 
     it( `Keep open wins while the files are still being checked`, async () => {
@@ -261,13 +298,15 @@ describe( `close when safe: the last look`, () => {
         expect( world.load( ID ).expected_open ).not.toBe( false )
     } )
 
-    it( `a close that fails is told in the thread`, async () => {
+    it( `a close that fails is told in the thread, which stays open and in reach`, async () => {
         const world = make_world( { record: marked } )
         const close = async () => {
             throw new Error( `Docker is away` )
         }
         await expect( world.op( { close } ) ).rejects.toThrow( `Docker is away` )
         expect( read_journal( `t1`, { root: world.threads_root } ).at( -1 ).text ).toBe( `Closing when safe failed: Docker is away` )
+        // Not retried forever, and not closed on paper only
+        expect( world.load( ID ) ).toMatchObject( { close_when_safe: false, expected_open: true } )
     } )
 
 } )

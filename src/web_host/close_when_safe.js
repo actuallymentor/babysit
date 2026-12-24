@@ -43,34 +43,39 @@ export const safe_epoch = ( babysit_id, { bridge_dir, now = Date.now } = {} ) =>
  */
 export const files_doubt = async ( session, probe_of = session_probe ) => {
     const { probe, skip } = probe_of( session )
-    const { hard, soft } = fact_reasons( { probe: probe ? parse_probe( await probe() ) : null, skip } )
+    // A probe that fails reads as "could not check", like in the monitor
+    const output = probe ? await probe().catch( () => null ) : null
+    const { hard, soft } = fact_reasons( { probe: parse_probe( output ), skip } )
     return [ ...hard, ...soft ][ 0 ] || null
 }
 
 /**
  * Everything quick to read from disk, for right before the close: work that
  * arrived while the files were being checked has not reached the verdict yet.
+ * Throws when a store can't be read: unknown is never empty here.
  * @param {Object} session - Stored session, freshly loaded
- * @param {Object} options - `{ bridge_dir, threads_root, asks_root, now }`
+ * @param {Object} options - `{ epoch, bridge_dir, threads_root, asks_root, now }`
  * @returns {string|null} Why it can't close yet, or null
  */
-export const arrival_doubt = ( session, { bridge_dir, threads_root, asks_root, now = Date.now } ) => {
+export const arrival_doubt = ( session, { epoch, bridge_dir, threads_root, asks_root, now = Date.now } ) => {
 
     const { babysit_id } = session
     const thread_id = thread_id_of( session )
     const { requests, inflight } = web_bridge_paths( bridge_dir )
 
-    // A web message its monitor has not typed yet
-    const pending = [ requests, inflight ].some( directory => readdirSync( directory ).some( name => name.startsWith( `${ babysit_id }--` ) ) )
+    // A web message this monitor has not typed yet (a dead one's leftovers have another epoch)
+    const pending = [ requests, inflight ].some( directory => readdirSync( directory ).some( name => name.startsWith( `${ babysit_id }--${ epoch }--` ) ) )
     if( pending ) return `A message is on its way`
 
     if( session.frozen_at ) return `Frozen`
 
-    const queued = ( read_queue( thread_id, { root: threads_root } ).items || [] ).some( item => [ `pending`, `sending`, `uncertain` ].includes( item.state ) )
+    const queued = ( read_queue( thread_id, { root: threads_root, strict: true } ).items || [] ).some( item => [ `pending`, `sending`, `uncertain` ].includes( item.state ) )
     if( queued ) return `A message is queued`
 
-    const { asks = [] } = read_asks( repo_key_for( session_original_workspace( session ) ), { root: asks_root } )
-    if( asks.some( ask => ask.thread_id === thread_id && ask.status === `open` ) ) return `Waiting on your answer`
+    const { asks = [] } = read_asks( repo_key_for( session_original_workspace( session ) ), { root: asks_root, strict: true } )
+    const own = asks.filter( ask => ask.thread_id === thread_id )
+    if( own.some( ask => ask.status === `open` ) ) return `Waiting on your answer`
+    if( own.some( ask => ask.delivery?.state === `pending` ) ) return `Your answer is on its way`
 
     return safe_epoch( babysit_id, { bridge_dir, now } ) ? null : `No longer reads as safe to close`
 

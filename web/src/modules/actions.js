@@ -105,11 +105,12 @@ export const toggle_freeze = session => {
 // Both sides must know the mark: the monitor shows it, the dispatcher acts on it
 const can_wait_until_safe = session => can( session, `close_when_safe` ) && Boolean( select_model( get_state() ).fleet?.host_kinds?.includes( `close_when_safe` ) )
 
-// Mark (or unmark) a session to close itself once the safe-to-close check says so
+// Mark (or unmark) a session to close itself once the safe-to-close check says so.
+// Never parked in the outbox: an old "When safe" sent later would undo a newer Keep open
 const set_close_when_safe = ( session, on ) => {
     override_session( session.session_id, { close_when_safe: on } )
-    return host( `close_when_safe`, { babysit_id: session.babysit_id, on }, on ? `Close ${ session.name } when safe` : `Keep ${ session.name } open` ).catch( error => {
-        // Refused or never sent: the badge must not claim otherwise
+    return host( `close_when_safe`, { babysit_id: session.babysit_id, on }, on ? `Close ${ session.name } when safe` : `Keep ${ session.name } open`, { queue: false } ).catch( error => {
+        // Never reached the host: the badge must not claim otherwise
         override_session( session.session_id, { close_when_safe: !on } )
         report( error )
     } )

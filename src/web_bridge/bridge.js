@@ -59,6 +59,8 @@ const LISTING_REFRESH_MS = 2_000
 // Idle state-file heartbeat cap: skips redundant 64 KB atomic rewrites while
 // staying safely below even the 3s heartbeat TTL used in web-bridge E2E tests.
 const STATE_HEARTBEAT_MS = 2_000
+// How long a close may take; a session still there after it failed to close and takes input again
+const CLOSING_MS = 60_000
 
 // The `babysit watch` shortcuts a web request may trigger: space, e, f, r and rr
 const ACTIONS = new Set( [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ] )
@@ -1020,6 +1022,10 @@ export const create_web_bridge = ( {
                     // Keys pass on purpose: they are how a person answers it from the web.
                     if( submit_blocked && request.kind !== `keys` ) throw new RejectedRequest( `The agent is showing a startup dialog or taking its launch prompt; answer it with keys, then send again` )
 
+                    // A close under way would swallow it: say so instead of "sent"
+                    const { expected_open, closed_at } = load_session_fn( session_id ) || {}
+                    if( expected_open === false && now_fn() - Date.parse( closed_at ) < CLOSING_MS ) throw new RejectedRequest( `This thread is closing; resume it to go on` )
+
                     // Input is about to land: the state written after it must not still say "safe to close"
                     thread?.on_user_input?.()
 
@@ -1061,7 +1067,7 @@ export const create_web_bridge = ( {
                         rejected || error instanceof ProtocolError ? error.message : action ? `Could not ${ action } the session` : `Could not send message`
                     )
                 } finally {
-                    rmSync( claimed_path, { recursive: true, force: true } )
+                    // State first: a close when safe sees either the claim or the cleared verdict, never neither
                     try {
                         write_state()
                     } catch {
@@ -1069,6 +1075,7 @@ export const create_web_bridge = ( {
                         // not hide `sent: true` and let a rule submit again.
                         log.debug( `Could not publish web bridge request result for ${ session_id }` )
                     }
+                    rmSync( claimed_path, { recursive: true, force: true } )
                 }
 
                 // One submitted message changes the agent state. Leave later

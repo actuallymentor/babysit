@@ -153,8 +153,9 @@ export const create_dispatcher = ( {
     const running = new Map()
     let wakes_scanned_at = -Infinity
     let safe_closes_scanned_at = -Infinity
-    // Launch → when its close when safe was last tried
+    // Launch → when its close when safe was last tried, and the try that runs now
     const safe_closes_tried = new Map()
+    let safe_close_id = null
     const receipt_options = { root: host_root, now }
     const fence = { load, bridge_dir }
     let claimer = null
@@ -917,14 +918,14 @@ export const create_dispatcher = ( {
     /**
      * Marked launches whose check just went green. The child re-checks
      * everything and may well leave one open, so there is no receipt: the web
-     * would list a result nobody asked for every few minutes.
+     * would list a result nobody asked for every few minutes. One at a time:
+     * a whole group turning green must not take the slots people's requests need.
      */
     const run_safe_closes = () => {
-        if( now() - safe_closes_scanned_at < SAFE_CLOSE_SCAN_MS ) return
+        if( now() - safe_closes_scanned_at < SAFE_CLOSE_SCAN_MS || running.has( safe_close_id ) || running.size >= MAX_CHILDREN ) return
         safe_closes_scanned_at = now()
         const waiting = sessions().filter( session => session.close_when_safe && !session.superseded_by && session.expected_open !== false )
         for( const { babysit_id, ...session } of waiting ) {
-            if( running.size >= MAX_CHILDREN ) return
             if( now() - ( safe_closes_tried.get( babysit_id ) ?? -Infinity ) < SAFE_CLOSE_RETRY_MS ) continue
             const epoch = safe_epoch( babysit_id, { bridge_dir, now } )
             if( !epoch ) continue
@@ -937,7 +938,8 @@ export const create_dispatcher = ( {
                 log.debug( `Close when safe refused for ${ babysit_id }: ${ error.message }` )
                 continue
             }
-            start_child( randomUUID(), { kind: `close_when_safe`, babysit_id, epoch }, user )
+            safe_close_id = randomUUID()
+            return start_child( safe_close_id, { kind: `close_when_safe`, babysit_id, epoch }, user )
         }
     }
 

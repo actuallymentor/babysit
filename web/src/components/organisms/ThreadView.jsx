@@ -855,8 +855,7 @@ export function ThreadView( { thread_id } ) {
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
                     { row?.owner_name && <span><OwnerPill name={ row.owner_name } /></span> }
                     { session?.ready_to_merge && <span><ReadyBadge /></span> }
-                    { /* The list row's mark: a merged detail could hold an older one */ }
-                    { summary_session?.close_when_safe && <span><ClosingBadge /></span> }
+                    { session?.close_when_safe && <span><ClosingBadge /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />

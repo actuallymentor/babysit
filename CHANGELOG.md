@@ -10,6 +10,7 @@ Close a thread when it is safe to. Web 0.94.0.
 
 ### Fixed
 - Web: a message, key press or image sent from the web clears the safe-to-close verdict before it is typed, not a moment after
+- Web: a message sent while its thread is closing is refused with the reason, instead of reading as sent and then being cut off
 
 ## 2.68.0 — 2026-12-24
 
