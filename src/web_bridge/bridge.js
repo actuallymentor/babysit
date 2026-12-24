@@ -292,6 +292,8 @@ export const press_keys = async ( send, target, keys, { settle_ms = 150 } = {} )
 }
 
 const UPLOAD_SWEEP_MS = 60_000
+// Messages waiting behind one whose files are still being copied
+const MAX_HELD_SENDS = 20
 const UNCERTAIN_MESSAGE = `This request may or may not have reached the agent; check the thread`
 const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000
 
@@ -491,6 +493,8 @@ export const create_web_bridge = ( {
     // Text with attachments waits for its docker cp; later requests wait behind it
     let staging = null
     const staged_sends = []
+    // Text requests that arrived behind it, in order
+    const held_sends = []
     const capabilities = thread
         ? MONITOR_CAPABILITIES.filter( kind => ( ![ `attachments`, `files` ].includes( kind ) || stage_fn ) && ( ![ `report`, `report_prompt` ].includes( kind ) || thread.can_report ) )
         : BASIC_CAPABILITIES
@@ -805,6 +809,8 @@ export const create_web_bridge = ( {
             .catch( error => {
                 const refused = error instanceof FileError
                 add_result( request_id, refused ? `rejected` : `failed`, refused ? error.message : `Could not attach files` )
+                // The page stopped polling long ago: a new revision brings it the outcome
+                revision += 1
                 log.debug( `Attachment copy failed for ${ session_id }: ${ error.message }` )
                 try {
                     write_state()
@@ -822,6 +828,7 @@ export const create_web_bridge = ( {
         try {
             await send_text_fn( tmux_target, text, { redact: true } )
             add_result( request_id, `accepted`, `Message sent` )
+            revision += 1
             if( session.tmux_session ) await mark_read_fn( session.tmux_session )
             return true
         } catch {
@@ -905,10 +912,14 @@ export const create_web_bridge = ( {
          */
         async process_requests( { frozen = false, submit_blocked = false } = {} ) {
 
-            // An attached message keeps its place in line; keys still reach a
-            // startup dialog meanwhile, since new messages are refused until it clears
-            if( staged_sends.length && !frozen && !submit_blocked ) return { sent: await deliver_staged(), processed: 1 }
-            if( staging || staged_sends.length && !submit_blocked ) return { sent: false, processed: 0 }
+            // Copying a big file takes a while: later messages wait their turn behind
+            // it, but keys, freeze and queue edits below go through at once
+            if( !frozen && !submit_blocked ) {
+                const next = !staging && !staged_sends.length && held_sends.shift()
+                if( next?.attachments?.length ) begin_attachment_send( next.request_id, next )
+                else if( next ) staged_sends.push( next )
+                if( staged_sends.length ) return { sent: await deliver_staged(), processed: 1 }
+            }
 
             // Preserve the cursor across bounded scans. Restarting at entry one
             // lets requests for other sessions starve this monitor indefinitely.
@@ -938,7 +949,6 @@ export const create_web_bridge = ( {
             }
 
             let sent = false
-            let stop = false
             let processed = 0
 
             while( candidates.length ) {
@@ -1019,10 +1029,12 @@ export const create_web_bridge = ( {
                         await press_keys( send_keys_fn, tmux_target, keys )
                         add_result( request_id, `accepted`, `Keys sent` )
                         sent = true
+                    } else if( staging || staged_sends.length || held_sends.length ) {
+                        if( held_sends.length >= MAX_HELD_SENDS ) throw new RejectedRequest( `Files are still being attached; send this again in a moment` )
+                        held_sends.push( request )
+                        add_result( request_id, `accepted`, `Attaching…` )
                     } else if( request.attachments?.length ) {
-                        // Later requests wait for this message's copy
                         begin_attachment_send( request_id, request )
-                        stop = true
                     } else {
 
                         await send_text_fn( tmux_target, request.text, { redact: true } )
@@ -1052,7 +1064,7 @@ export const create_web_bridge = ( {
 
                 // One submitted message changes the agent state. Leave later
                 // requests unclaimed until the next fresh pane capture.
-                if( sent || stop ) break
+                if( sent ) break
             }
 
             return { sent, processed }

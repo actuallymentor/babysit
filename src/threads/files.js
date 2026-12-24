@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto'
-import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'fs'
+import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'fs'
 import { join } from 'path'
 import { Transform } from 'stream'
 import { pipeline } from 'stream/promises'
@@ -22,8 +22,10 @@ import { FILE_SHA256 } from '../web_bridge/protocol.js'
 /** A file problem whose message is safe to show the person. */
 export class FileError extends Error {}
 
-// A file used this recently is never evicted for space: its copy may still be running
-const IN_USE_MS = 60 * 60_000
+// A file used this recently is never evicted for space: a message's four copies may take 20 minutes
+const IN_USE_MS = 30 * 60_000
+// Leftovers of a crash are older than any write still running
+const ORPHAN_MS = 60 * 60_000
 const DAY_MS = 24 * 60 * 60_000
 const GIB = 1_024 ** 3
 const MAX_PUBLISHED = 500
@@ -31,7 +33,9 @@ const MAX_NAME_BYTES = 200
 
 const empty_index = () => ( { files: {} } )
 const index_path = root => join( root, `index.json` )
-const read_index = root => Object.entries( read_json_store( index_path( root ), empty_index ).files || {} )
+const is_entry = ( [ sha256, entry ] ) => FILE_SHA256.test( sha256 ) && typeof entry?.name === `string` && entry.size > 0
+const entries_of = index => Object.entries( index.files || {} ).filter( is_entry )
+const read_index = root => entries_of( read_json_store( index_path( root ), empty_index ) )
 const mutate_index = ( root, mutate ) => mutate_json_store( index_path( root ), mutate, { fallback: empty_index } )
 
 /**
@@ -55,12 +59,12 @@ export const safe_file_name = name => {
  * @param {import('stream').Readable} source - File bytes
  * @param {string} name - Name as uploaded
  * @param {Object} options
- * @param {number} options.max_bytes - Refuse anything larger
+ * @param {{ max_mb: number, keep_days: number, store_gb: number }} options.limits - Web prefs `files`
  * @param {string} [options.root=FILES_DIR] - Store directory
  * @param {number} [options.now=Date.now()] - Epoch ms
  * @returns {Promise<{ sha256: string, name: string, size: number, path: string }>}
  */
-export const store_file = async ( source, name, { max_bytes, root = FILES_DIR, now = Date.now() } ) => {
+export const store_file = async ( source, name, { limits, root = FILES_DIR, now = Date.now() } ) => {
 
     mkdirSync( root, { recursive: true, mode: 0o700 } )
     const temporary = join( root, `.tmp-${ randomUUID() }` )
@@ -69,7 +73,7 @@ export const store_file = async ( source, name, { max_bytes, root = FILES_DIR, n
 
     const measure = new Transform( { transform( chunk, _, done ) {
         size += chunk.length
-        if( size > max_bytes ) return done( new FileError( `File is larger than ${ Math.floor( max_bytes / 1_024 ** 2 ) } MB` ) )
+        if( size > limits.max_mb * 1_024 ** 2 ) return done( new FileError( `File is larger than ${ limits.max_mb } MB` ) )
         hash.update( chunk )
         done( null, chunk )
     } } )
@@ -83,8 +87,19 @@ export const store_file = async ( source, name, { max_bytes, root = FILES_DIR, n
         const path = join( root, sha256 )
         const stored_name = safe_file_name( name )
         mutate_index( root, index => {
+            const stored = entries_of( index )
+            const known = stored.some( ( [ other ] ) => other === sha256 )
+            const files = { ...Object.fromEntries( stored ), [ sha256 ]: { name: stored_name, size, used_at: new Date( now ).toISOString() } }
+
+            // Make room first; what is left can only be in use, so a full store refuses
+            const dropped = expired_files( Object.entries( files ), limits, now )
+            dropped.forEach( other => delete files[ other ] )
+            const total = Object.values( files ).reduce( ( sum, file ) => sum + file.size, 0 )
+            if( !known && total > limits.store_gb * GIB ) throw new FileError( `File storage is full of recently sent files. Try again in half an hour, or raise the limit in Settings › Files` )
+
+            dropped.forEach( other => rmSync( join( root, other ), { force: true } ) )
             renameSync( temporary, path )
-            index.files = { ...index.files, [ sha256 ]: { name: stored_name, size, used_at: new Date( now ).toISOString() } }
+            index.files = files
         } )
         return { sha256, name: stored_name, size, path }
     } finally {
@@ -95,6 +110,8 @@ export const store_file = async ( source, name, { max_bytes, root = FILES_DIR, n
 
 /**
  * Take a file already in the store for another send: refreshes its last use.
+ * An entry whose bytes are missing or cut short is dropped, so attaching the
+ * file again uploads it instead of finding the broken copy.
  * @param {string} sha256 - Content hash
  * @param {string} name - Name to give this copy
  * @param {Object} [options] - `{ root, now }`
@@ -104,16 +121,23 @@ export const reuse_file = ( sha256, name, { root = FILES_DIR, now = Date.now() }
     const path = join( root, sha256 )
     const gone = () => new FileError( `This file is no longer stored. Attach it again.` )
     // Checked before locking: a missing store must not be created just to say no
-    if( !FILE_SHA256.test( sha256 ) || !existsSync( path ) ) throw gone()
+    if( !FILE_SHA256.test( sha256 ) || !existsSync( root ) ) throw gone()
 
     const stored_name = safe_file_name( name )
-    let size = 0
+    let size = null
     mutate_index( root, index => {
-        const entry = index.files?.[ sha256 ]
-        if( !entry || !existsSync( path ) ) throw gone();
-        ( { size } = entry )
-        index.files[ sha256 ] = { ...entry, name: stored_name, used_at: new Date( now ).toISOString() }
+        const files = Object.fromEntries( entries_of( index ) )
+        const details = lstatSync( path, { throwIfNoEntry: false } )
+        if( files[ sha256 ] && details?.isFile() && details.size === files[ sha256 ].size ) {
+            ( { size } = details )
+            files[ sha256 ] = { name: stored_name, size, used_at: new Date( now ).toISOString() }
+        } else {
+            delete files[ sha256 ]
+            rmSync( path, { force: true } )
+        }
+        index.files = files
     } )
+    if( size === null ) throw gone()
     return { sha256, name: stored_name, size, path }
 }
 
@@ -150,8 +174,8 @@ export const prune_files = ( limits, { root = FILES_DIR, now = Date.now() } = {}
     if( !expired_files( read_index( root ), limits, now ).length ) return 0
     let removed = 0
     mutate_index( root, index => {
-        for( const sha256 of expired_files( Object.entries( index.files ), limits, now ) ) {
-            if( FILE_SHA256.test( sha256 ) ) rmSync( join( root, sha256 ), { force: true } )
+        for( const sha256 of expired_files( entries_of( index ), limits, now ) ) {
+            rmSync( join( root, sha256 ), { force: true } )
             delete index.files[ sha256 ]
             removed += 1
         }
@@ -162,20 +186,32 @@ export const prune_files = ( limits, { root = FILES_DIR, now = Date.now() } = {}
 /**
  * Delete leftovers of a store that crashed mid-write: temporaries, and bytes the
  * index never listed. An hour old at least, so a running write is left alone.
+ * Without a readable index every file would look like a leftover: do nothing then.
  * @param {Object} [options] - `{ root, now }`
  * @returns {number} Files removed
  */
 export const sweep_orphans = ( { root = FILES_DIR, now = Date.now() } = {} ) => {
-    if( !existsSync( root ) ) return 0
+    const orphans = () => {
+        const { files } = JSON.parse( readFileSync( index_path( root ), `utf8` ) )
+        return readdirSync( root )
+            .filter( name => name.startsWith( `.tmp-` ) || FILE_SHA256.test( name ) && !files[ name ] )
+            .map( name => join( root, name ) )
+            .filter( path => {
+                const details = lstatSync( path, { throwIfNoEntry: false } )
+                return details?.isFile() && now - details.mtimeMs > ORPHAN_MS
+            } )
+    }
+    try {
+        if( !orphans().length ) return 0
+    } catch {
+        return 0
+    }
     let removed = 0
-    mutate_index( root, index => {
-        const orphans = readdirSync( root ).filter( name => name.startsWith( `.tmp-` ) || FILE_SHA256.test( name ) && !index.files?.[ name ] )
-        for( const name of orphans ) {
-            const details = lstatSync( join( root, name ), { throwIfNoEntry: false } )
-            if( !details?.isFile() || now - details.mtimeMs < IN_USE_MS ) continue
-            rmSync( join( root, name ), { force: true } )
-            removed += 1
-        }
+    mutate_index( root, () => {
+        // Again under the lock: a send may have listed one meanwhile
+        const paths = orphans()
+        paths.forEach( path => rmSync( path, { force: true } ) )
+        removed = paths.length
     } )
     return removed
 }

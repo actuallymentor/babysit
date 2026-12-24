@@ -97,6 +97,7 @@ describe( `claim_attachment`, () => {
             await expect( claim( { id, name: `x` } ) ).rejects.toThrow( message )
         }
         expect( readdirSync( root ).filter( name => name !== `.store` ) ).toEqual( [] )
+        expect( readdirSync( uploads ) ).toEqual( [] )
     } )
 
     it( `stores the bytes under their own hash and unlinks the spool entry`, async () => {
@@ -127,7 +128,7 @@ describe( `claim_attachment`, () => {
 describe( `file store`, () => {
 
     const DAY = 24 * 60 * 60_000
-    const store = ( text, name, now ) => store_file( Readable.from( [ Buffer.from( text ) ] ), name, { max_bytes: 1_024, root, now } )
+    const store = ( text, name, now ) => store_file( Readable.from( [ Buffer.from( text ) ] ), name, { limits, root, now } )
 
     it( `reduces names to safe path segments that carry no prompt text`, () => {
         expect( safe_file_name( `../../etc/passwd` ) ).toBe( `passwd` )
@@ -152,10 +153,11 @@ describe( `file store`, () => {
 
     it( `drops unused files by age, then least recently used by size, never one in use`, async () => {
         const now = Date.now()
-        await store( `old`, `old.txt`, now - 31 * DAY )
         await store( `lru`, `lru.txt`, now - 2 * DAY )
         await store( `mid`, `mid.txt`, now - DAY )
         await store( `new`, `new.txt`, now )
+        // Last, or storing the others would already drop it
+        await store( `old`, `old.txt`, now - 31 * DAY )
         expect( prune_files( limits, { root, now } ) ).toBe( 1 )
         expect( existsSync( join( root, sha256_of( `old` ) ) ) ).toBe( false )
 
@@ -169,6 +171,38 @@ describe( `file store`, () => {
         // Using a file again resets its clock
         reuse_file( sha256_of( `new` ), `new.txt`, { root, now: now + 29 * DAY } )
         expect( prune_files( limits, { root, now: now + 40 * DAY } ) ).toBe( 0 )
+    } )
+
+    it( `makes room for a new file, and refuses it when everything stored is in use`, async () => {
+        const now = Date.now()
+        const small = { ...limits, store_gb: 8 / 1_024 ** 3 }
+        const add = ( text, at ) => store_file( Readable.from( [ Buffer.from( text ) ] ), `${ text }.txt`, { limits: small, root, now: at } )
+        await add( `aaaa`, now - DAY )
+        await add( `bbbb`, now )
+        await add( `cccc`, now )
+        expect( stored_files( { root } ).map( ( { name } ) => name ).sort() ).toEqual( [ `bbbb.txt`, `cccc.txt` ] )
+        await expect( add( `dddd`, now ) ).rejects.toThrow( `File storage is full` )
+        expect( stored_files( { root } ).length ).toBe( 2 )
+        // The same content again takes no room
+        expect( ( await add( `cccc`, now ) ).name ).toBe( `cccc.txt` )
+    } )
+
+    it( `drops a missing or cut short copy, so the file can be uploaded again`, async () => {
+        for( const damage of [ path => rmSync( path ), path => writeFileSync( path, `` ) ] ) {
+            const { path, sha256 } = await store( `whole`, `a.txt` )
+            damage( path )
+            expect( () => reuse_file( sha256, `a.txt`, { root } ) ).toThrow( `no longer stored` )
+            expect( stored_files( { root } ) ).toEqual( [] )
+        }
+        expect( reuse_file( ( await store( `whole`, `a.txt` ) ).sha256, `a.txt`, { root } ).size ).toBe( 5 )
+    } )
+
+    it( `sweeps nothing without a readable index`, async () => {
+        const { path } = await store( `kept`, `kept.txt` )
+        utimesSync( path, OLD, OLD )
+        writeFileSync( join( root, `index.json` ), `{ torn` )
+        expect( sweep_orphans( { root } ) ).toBe( 0 )
+        expect( existsSync( path ) ).toBe( true )
     } )
 
     it( `sweeps crashed writes, keeps listed files and foreign names`, async () => {

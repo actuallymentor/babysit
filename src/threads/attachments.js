@@ -108,11 +108,12 @@ async function* chunks_of( handle ) {
 /**
  * Take one attachment into the host store: a spooled upload is copied from its
  * O_NOFOLLOW fd (never moved or copied by path) and its spool entry unlinked
- * under the pinned directory; a stored file only refreshes its last use.
+ * under the pinned directory, refused or not: nothing can send it again. A
+ * stored file only refreshes its last use.
  * @param {string} uploads - Bridge uploads directory
  * @param {string|Object} attachment - Upload id, `{ id, name }` or `{ sha256, name }`
  * @param {Object} options
- * @param {{ max_mb: number }} options.limits - Web prefs `files`
+ * @param {{ max_mb: number, keep_days: number, store_gb: number }} options.limits - Web prefs `files`
  * @param {string} [options.root] - Store directory
  * @returns {Promise<{ sha256: string, name: string, size: number, path: string, image: boolean }>} Stored file
  */
@@ -137,12 +138,14 @@ export const claim_attachment = async ( uploads, attachment, { limits, root } ) 
     spool.check()
     const handle = await open_upload( source )
     try {
-        const file = await store_file( Readable.from( chunks_of( handle ) ), name || entry.name, { max_bytes: limits.max_mb * 1_024 ** 2, root } )
-        spool.check()
-        unlinkSync( source )
+        const file = await store_file( Readable.from( chunks_of( handle ) ), name || entry.name, { limits, root } )
         return { ...file, image: Boolean( image_type_at( file.path ) ) }
     } finally {
         await handle.close()
+        try {
+            spool.check()
+            unlinkSync( source )
+        } catch { /* swept meanwhile, or the spool was swapped: the bytes are ours either way */ }
     }
 
 }

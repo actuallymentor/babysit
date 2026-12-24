@@ -924,6 +924,50 @@ describe( `keys and attachments`, () => {
         expect( calls.text.length ).toBe( sent )
     } )
 
+    it( `keys, queue and actions go through during a copy; messages wait their turn in order`, async () => {
+        const copies = []
+        const { bridge, directory, calls, results } = setup( { stage_fn: files => new Promise( resolve => copies.push( () => resolve( files.map( file => `/x/${ file.name }` ) ) ) ) } )
+        const send = async fields => {
+            const body = request( fields )
+            write( directory, body )
+            await bridge.process_requests()
+            return results().findLast( result => result.request_id === body.request_id )
+        }
+        const attach = name => {
+            const id = randomUUID()
+            writeFileSync( join( directory, `requests`, `uploads`, `${ id }.bin` ), name, { mode: 0o600 } )
+            return [ { id, name } ]
+        }
+        const copying = async count => {
+            for( let round = 0; round < 100 && copies.length < count; round++ ) {
+                await Bun.sleep( 5 )
+                await bridge.process_requests()
+            }
+            expect( copies.length ).toBe( count )
+        }
+
+        await send( { kind: `text`, text: `first`, attachments: attach( `a.txt` ) } )
+        await copying( 1 )
+        expect( ( await send( { kind: `text`, text: `second` } ) ).message ).toBe( `Attaching…` )
+        await send( { kind: `text`, text: `third`, attachments: attach( `b.txt` ) } )
+        await send( { kind: `text`, text: `fourth` } )
+        expect( ( await send( { kind: `keys`, keys: [ `esc` ] } ) ).message ).toBe( `Keys sent` )
+        expect( calls.keys ).toEqual( [ [ `Escape` ] ] )
+        expect( ( await send( { kind: `queue`, op: `pause` } ) ).message ).toBe( `Queued` )
+        expect( calls.text ).toEqual( [] )
+
+        copies[ 0 ]()
+        await copying( 2 )
+        copies[ 1 ]()
+        for( let round = 0; round < 100 && calls.text.length < 4; round++ ) {
+            await Bun.sleep( 5 )
+            await bridge.process_requests()
+        }
+        expect( calls.text.map( text => text.split( `\n` )[ 0 ] ) ).toEqual( [ `first`, `second`, `third`, `fourth` ] )
+        const last = new Map( results().map( result => [ result.request_id, result.message ] ) )
+        expect( [ ...last.values() ] ).not.toContain( `Attaching…` )
+    } )
+
     it( `validates magic bytes per type`, () => {
         expect( magic_matches( PNG, `png` ) ).toBe( true )
         expect( magic_matches( Buffer.from( [ 0xff, 0xd8, 0xff, 0xe0 ] ), `jpg` ) ).toBe( true )

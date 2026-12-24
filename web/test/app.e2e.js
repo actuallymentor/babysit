@@ -360,6 +360,7 @@ try {
         }, { timeout: 5_000 } )
         await ready( `preview.png` )
         await page.click( `[aria-label="Remove preview.png"]` )
+        await posted( request => request.path.endsWith( `/discard` ) )
 
         // Not an image: uploaded as is
         await input.uploadFile( write_temp( `data.csv`, `a,b` ) )
@@ -379,11 +380,23 @@ try {
         await click_text( page, `[role="menuitem"]`, `quarterly-report.pdf` )
         await chip( `quarterly-report.pdf` )
 
+        // Queueing carries text only: refused, and nothing is lost
         await page.type( `form[aria-label="Composer"] textarea`, `Read these` )
+        await page.click( `[aria-label="Queue options"]` )
+        await page.click( `[data-item="queue-idle"]` )
+        await page.waitForFunction( () => document.body.textContent.includes( `Files only go with Send` ) )
+        assert.equal( fixture.requests.some( request => request.body?.op === `add` ), false )
+        assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 3 )
+
+        // The cap holds when more is picked at once than fits
+        await input.uploadFile( write_temp( `four.txt`, `4` ), write_temp( `five.txt`, `5` ) )
+        await ready( `four.txt` )
+        assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 4 )
+        await page.click( `[aria-label="Remove four.txt"]` )
         await click_text( page, `button`, `Send` )
         const sent = await posted( request => request.body?.text === `Read these` )
         assert.deepEqual( sent.body.attachments.map( ( { name, id, sha256 } ) => [ name, Boolean( id ), Boolean( sha256 ) ] ), [ [ `data.csv`, true, false ], [ `copy.txt`, false, true ], [ `quarterly-report.pdf`, false, true ] ] )
-        assert.equal( uploads(), 2 )
+        assert.equal( uploads(), 3 )
         await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [aria-label^="Remove "]` ) )
     } )
 
@@ -405,7 +418,7 @@ try {
 
         await enter( `1` )
         const saved = await posted( request => request.body?.patch?.files )
-        assert.deepEqual( saved.body.patch, { files: { max_mb: 1, keep_days: 30, store_gb: 5 } } )
+        assert.deepEqual( saved.body.patch, { files: { max_mb: 1 } } )
         await page.click( `[aria-label="Close settings"]` )
 
         const before = fixture.requests.filter( request => request.path === `/api/uploads` ).length

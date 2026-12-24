@@ -420,10 +420,8 @@ function LimitField( { label, unit, min, max, value, save } ) {
 /** Uploaded file limits, stored on the host for every device. */
 function FilesPane() {
     const { prefs } = use_model()
-    const save = patch => patch_prefs( { files: { ...prefs.files, ...patch } } )
-
     return <>
-        { FILE_FIELDS.map( ( [ field, label, unit, min, max ] ) => <LimitField key={ field } label={ label } max={ max } min={ min } save={ value => save( { [ field ]: value } ) } unit={ unit } value={ prefs.files[ field ] } /> ) }
+        { FILE_FIELDS.map( ( [ field, label, unit, min, max ] ) => <LimitField key={ field } label={ label } max={ max } min={ min } save={ value => patch_prefs( { files: { [ field ]: value } } ) } unit={ unit } value={ prefs.files[ field ] } /> ) }
         <Hint>Files you attach are kept on the host, so you can send them to other threads without uploading again. Unused ones are deleted after this many days; when storage is full, the least recently used go first. Your reverse proxy may refuse large uploads sooner.</Hint>
     </>
 }

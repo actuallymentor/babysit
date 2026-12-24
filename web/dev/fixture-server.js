@@ -1300,7 +1300,14 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             return json( response, 201, { id: randomUUID(), bytes: raw.length, type: `application/octet-stream` } )
         }
 
-        const body = parse_json( await read_raw( request ) )
+        // Drained first: a discard has no body
+        const raw_json = await read_raw( request )
+        if( /^\/api\/uploads\/[0-9a-f-]{36}\/discard$/.test( pathname ) ) {
+            fixture.requests.push( { method: `POST`, path: pathname, at: new Date().toISOString() } )
+            return json( response, 200, {} )
+        }
+
+        const body = parse_json( raw_json )
         fixture.requests.push( { method: `POST`, path: pathname, body, at: new Date().toISOString() } )
         const request_id = body.request_id || randomUUID()
         const accepted = () => json( response, 202, { request_id, status: `pending` } )

@@ -489,20 +489,28 @@ test( `uploads: the host's size limit applies, declared or not, and parallel upl
         assert.equal( refused.status, 413 )
         assert.deepEqual( await refused.json(), { error: `File is larger than 1 MB` } )
 
-        // Chunked (no length): cut off at the limit, nothing left behind
+        // Chunked (no length): still told why, nothing left behind
         const chunks = new ReadableStream( { start( controller ) {
             for( let index = 0; index < 3; index++ ) controller.enqueue( new Uint8Array( MB / 2 ) )
             controller.enqueue( new Uint8Array( 1 ) )
             controller.close()
         } } )
-        const status = await upload( chunks, { duplex: `half` } ).then( response => response.status, () => `cut off` )
-        assert.ok( [ 413, `cut off` ].includes( status ), String( status ) )
+        const cut = await upload( chunks, { duplex: `half` } )
+        assert.equal( cut.status, 413 )
+        assert.deepEqual( await cut.json(), { error: `File is larger than 1 MB` } )
         assert.deepEqual( readdirSync( uploads_dir ), [] )
 
         // Room for one full message (4 files) however many start at once
         const statuses = await Promise.all( Array.from( { length: 6 }, () => upload( Buffer.alloc( MB ) ).then( response => response.status ) ) )
         assert.equal( statuses.filter( code => code === 201 ).length, 4, statuses.join() )
         assert.equal( statuses.filter( code => code === 413 ).length, 2, statuses.join() )
+
+        // Removing one makes room again; discarding twice is fine
+        const [ name ] = readdirSync( uploads_dir )
+        const discard = () => fetch( `${ env.origin }/api/uploads/${ name.slice( 0, 36 ) }/discard`, { headers, method: `POST` } ).then( response => response.status )
+        assert.deepEqual( [ await discard(), await discard() ], [ 200, 200 ] )
+        assert.equal( existsSync( join( uploads_dir, name ) ), false )
+        assert.equal( ( await upload( Buffer.alloc( MB ) ) ).status, 201 )
     } finally {
         env.stop()
     }

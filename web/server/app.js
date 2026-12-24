@@ -309,6 +309,9 @@ const write_route = async ( request, response, pathname, bridge ) => {
         return json( response, 201, await bridge.receive_upload( request ) )
     }
 
+    const discarded = pathname.match( /^\/api\/uploads\/([0-9a-f-]{36})\/discard$/ )
+    if( discarded ) return json( response, 200, bridge.discard_upload( discarded[ 1 ] ) )
+
     if( pathname === `/api/host` ) {
         const full_body = await request_body( request )
         const request_id = client_request_id( full_body )

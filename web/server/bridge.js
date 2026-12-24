@@ -69,6 +69,10 @@ const IMAGE_SIGNATURES = [
     { extension: `gif`, mime: `image/gif`, matches: bytes => [ `GIF87a`, `GIF89a` ].includes( bytes.subarray( 0, 6 ).toString( `latin1` ) ) },
 ]
 
+// A settled request is dropped after two minutes; one still copying files is kept until they must be in
+const ATTACHING_MS = 30 * 60_000
+const forgettable = ( { status, attaching, created_at }, now ) => status !== `pending` && now - created_at > ( attaching ? ATTACHING_MS : 120_000 )
+
 const http_error = ( message, status_code ) => Object.assign( new Error( message ), { status_code } )
 const restart_notice = what => `Restart this session to enable ${ what }`
 
@@ -719,6 +723,7 @@ export class BridgeStore {
         this.write_request( filename, payload )
 
         this.pending.set( request_id, {
+            attaching: Boolean( body.attachments?.length ),
             created_at: Date.now(),
             filename,
             request_path: join( this.request_dir, filename ),
@@ -877,6 +882,13 @@ export class BridgeStore {
         return this.upload_files().find( file => UPLOAD_FILE.exec( file.name )?.[ 1 ] === id ) || null
     }
 
+    /** Delete an upload its person removed again, so it stops counting toward the quota. */
+    discard_upload( id ) {
+        const upload = this.upload( id )
+        if( upload ) rmSync( upload.path, { force: true } )
+        return { id }
+    }
+
     /**
      * Stream one file into the spool, never holding it in memory. Atomic: a
      * monitor never sees a partial file. The size limit is the host's setting
@@ -908,7 +920,8 @@ export class BridgeStore {
         let head = Buffer.alloc( 0 )
         const measure = new Transform( { transform( chunk, _, done ) {
             bytes += chunk.length
-            if( bytes > maximum_bytes ) return done( too_large() )
+            // Read to the end but keep nothing: failing here would cut the connection before the answer
+            if( bytes > maximum_bytes ) return done()
             if( head.length < 12 ) head = Buffer.concat( [ head, chunk.subarray( 0, 12 ) ] )
             done( null, chunk )
         } } )
@@ -918,6 +931,7 @@ export class BridgeStore {
             mkdirSync( this.uploads_dir, { recursive: true, mode: 0o700 } )
             await pipeline( request, measure, createWriteStream( temporary_path, { flags: `wx`, mode: 0o600 } ) )
             if( !bytes ) throw http_error( `File is empty`, 400 )
+            if( bytes > maximum_bytes ) throw too_large()
             const image = IMAGE_SIGNATURES.find( signature => signature.matches( head ) )
             renameSync( temporary_path, join( this.uploads_dir, `${ id }.${ image?.extension || `bin` }` ) )
             return { bytes, id, type: image?.mime || `application/octet-stream` }
@@ -994,6 +1008,7 @@ export class BridgeStore {
             if( request.session_id !== state.session_id ) return
             const result = results.get( request.request_id )
             if( result ) request.status = result.status
+            if( result ) request.attaching = result.message === `Attaching…`
 
             if( request.status === `pending` && !existsSync( request.request_path ) ) request.status = `claimed`
             if( request.status === `pending` && now - request.created_at > this.request_ttl_ms ) {
@@ -1004,7 +1019,7 @@ export class BridgeStore {
                 }
                 request.status = `timed_out`
             }
-            if( request.status !== `pending` && now - request.created_at > 120_000 ) {
+            if( forgettable( request, now ) ) {
                 this.pending.delete( request_id )
                 return
             }
@@ -1034,7 +1049,7 @@ export class BridgeStore {
                 request.status = `timed_out`
             }
 
-            if( request.status !== `pending` && now - request.created_at > 120_000 ) this.pending.delete( request_id )
+            if( forgettable( request, now ) ) this.pending.delete( request_id )
         } )
 
         // Requests this server queued expire above by created_at. Their mtime is

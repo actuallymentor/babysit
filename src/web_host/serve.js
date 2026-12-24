@@ -146,8 +146,9 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                 if( Date.now() - pruned_at >= PRUNE_MS ) {
                     pruned_at = Date.now()
                     prune_receipts()
-                    sweep_orphans()
                     dispatcher.prune()
+                    // Last: a store that can't be written must not hold up the others
+                    sweep_orphans()
                 }
                 // Hourly `babysit update` on an idle host too: asked every few minutes (the shared
                 // record keeps it hourly, whoever starts it). Its own scope: the update restarts

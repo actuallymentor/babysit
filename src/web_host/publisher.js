@@ -467,10 +467,11 @@ export const create_publisher = ( {
     const offer_files = limits => {
         try {
             prune_files( limits, { root: files_root, now: now() } )
+            return publish_if_changed( `files`, { files: stored_files( { root: files_root } ) } )
         } catch ( error ) {
-            log.debug( `Uploaded files not pruned: ${ error.message }` )
+            log.debug( `Uploaded files not published: ${ error.message }` )
+            return false
         }
-        return publish_if_changed( `files`, { files: stored_files( { root: files_root } ) } )
     }
 
     return {

@@ -636,15 +636,19 @@ export const find_stored = async ( file, stored ) => {
 /**
  * Upload one file to the attachment spool.
  * @param {File} file - Any file within the host's size limit
+ * @param {AbortSignal} [signal] - Cancels the upload
  * @returns {Promise<string>} Attachment id to send with a message
  */
-export const upload_file = async file => {
-    const response = await fetch( `/api/uploads`, { body: file, credentials: `same-origin`, headers: { 'Content-Type': `application/octet-stream` }, method: `POST` } )
+export const upload_file = async ( file, signal ) => {
+    const response = await fetch( `/api/uploads`, { body: file, credentials: `same-origin`, headers: { 'Content-Type': file.type || `application/octet-stream` }, method: `POST`, signal } )
     const body = await response.json().catch( () => ( {} ) )
     // A reverse proxy with a lower limit answers 413 itself, without our message
     if( !response.ok ) throw Object.assign( new Error( body.error || ( response.status === 413 ? `Your proxy refuses files this large` : `Upload failed` ) ), { status_code: response.status } )
     return body.id
 }
+
+/** Free an upload that won't be sent after all. Best effort: the server expires it within the hour anyway. */
+export const discard_upload = id => api( `/api/uploads/${ id }/discard`, { method: `POST` } ).catch( () => {} )
 
 // ── Capabilities ────────────────────────────────────────────────────
 

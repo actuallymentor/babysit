@@ -9,9 +9,14 @@ Attach any file to a thread, and reuse it in other threads without uploading aga
 - Web: uploaded files are stored once on the host (`~/.babysit/files`, named by sha256). The paperclip lists recent ones, and picking a file any thread already got skips the upload. No session can see the store: a thread gets copies of only the files sent to it
 - Web: Settings › Files (write key only): largest file (1–1024 MB), days to keep unused files (default 30) and total storage (default 5 GB, least recently used go first)
 - `GET /api/files`: stored files (name, size, sha256)
+- `POST /api/uploads/:id/discard`: free an upload that won't be sent (the composer calls it when you remove a file)
 
 ### Changed
 - `POST /api/uploads` takes any file as a raw body and streams it to disk; type is detected from the bytes, so `Content-Type` no longer matters. A reverse proxy with a lower body limit still applies
+- Web: while files are copied into a session, later messages wait behind them in order; keys, freeze and queue edits go through at once
+
+### Fixed
+- Web: queueing, waking or answering with files attached sent the text without them. The composer now says files only go with Send. Resending a failed message asks for its files again
 
 ## 2.59.1 — 2026-12-17
 
