@@ -12,4 +12,4 @@
 - File cut to 60%: webm + fragmented mp4 decode to the cut; plain mp4 decodes nothing. Safari's MediaRecorder output on a real iPhone NOT tested: phase 0 gate.
 
 ## Council
-- Averages of rounds 1-4: 5.5, 6.4, 6.3, 6.3 (target 8 not reached; round 4 fixes are in the plan, unscored). Lessons: `busy: now` needs `trigger: at`; the web protocol rejects queue `meta`; the executor only sees `pending`; echoes carry no host id; host mode has no attachment staging; managed Codex endpoint/token live only in child env.
+- Averages of rounds 1-4: 5.5, 6.3, 6.3, 6.3 (target 8 not reached; round 4 fixes are in the plan, unscored). Lessons: `busy: now` needs `trigger: at`; the web protocol rejects queue `meta`; the executor only sees `pending`; echoes carry no host id; host mode has no attachment staging; managed Codex endpoint/token live only in child env.
