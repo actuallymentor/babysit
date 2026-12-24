@@ -76,9 +76,9 @@ const release_waiters = ( document, entry ) => {
         const thread_ids = [ ...new Set( [ ...when.thread_ids || [], ...entry.launched ] ) ]
         // As the protocol has it: a list that is empty is not there
         waiter.when = { kind: when.kind, ...thread_ids.length && { thread_ids }, ...entry_ids.length && { entry_ids } }
-        // Removed before it ever ran: nothing to wait for, and never a reason to start by itself.
+        // Removed before all of it ran: nothing to wait for, and never a reason to start by itself.
         // One that is starting already (Launch now) waits for nobody any more
-        if( !entry.launched.length && waiter.state === `waiting` ) Object.assign( waiter, { state: `failed`, error: REMOVED_MESSAGE } )
+        if( entry.agents.length && waiter.state === `waiting` ) Object.assign( waiter, { state: `failed`, error: REMOVED_MESSAGE } )
         touch( waiter )
     }
     document.entries = document.entries.filter( other => other !== entry )

@@ -70,7 +70,8 @@ const waits = {
 
     // Loops run until someone stops them, so they never hold this up
     all_closed: ( entry, { threads, entries, is_loop } ) => ( { waiting_on: [
-        ...threads.filter( thread => in_scope( entry, thread ) && !is_loop( thread ) ).map( thread => ( { kind: `thread`, ...thread } ) ),
+        // Its own agents that already run (the rest of a group is retried) do not hold it either
+        ...threads.filter( thread => in_scope( entry, thread ) && !entry.launched?.includes( thread.thread_id ) && !is_loop( thread ) ).map( thread => ( { kind: `thread`, ...thread } ) ),
         // Launches on their way up count too: that is what keeps a line of these one at a time
         ...entries
             .filter( other => other.id !== entry.id && other.state === `launching` && in_scope( entry, { owner: other.owner, workspace: other.repo?.workspace } ) )

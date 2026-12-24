@@ -6,6 +6,7 @@ import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { edit_queued, remove_queued, run_queued } from '../../modules/actions.js'
+import { use_clock } from '../../hooks/use_clock.js'
 import { waiting_line, when_label } from '../../modules/launch_when.js'
 import { use_model } from '../../modules/triage.js'
 
@@ -96,6 +97,8 @@ export const use_name_of = () => {
 export function QueuedThread( { entry, card = false } ) {
 
     const name_of = use_name_of()
+    // Its countdown goes on while nothing else changes
+    const now = use_clock( at => Math.floor( at / 30_000 ) * 30_000 )
     const failed = entry.state === `failed`
     const starting = entry.state === `launching`
     const glyph = failed ? `queue_failed` : starting ? `starting` : `queued`
@@ -111,7 +114,7 @@ export function QueuedThread( { entry, card = false } ) {
             </span>
             { /* Reading order: when, then what holds it */ }
             <When title={ when_label( entry.when, { name_of } ) }><ListEnd aria-hidden="true" strokeWidth={ 2 } /><span>{ when_label( entry.when, { name_of } ) }</span></When>
-            <small data-hold="">{ waiting_line( entry, { name_of } ) }{ !card && repo && ` · ${ repo }` }</small>
+            <small data-hold="">{ waiting_line( entry, { name_of, now } ) }{ !card && repo && ` · ${ repo }` }</small>
             { card && <RepoPill row={ { repo } } /> }
         </button>
         { !starting && <Popover items={ () => queued_menu( entry ) } label={ `Actions for queued ${ entry.title }` } /> }

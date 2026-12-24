@@ -71,12 +71,13 @@ export const finish_receipt = ( request_id, { status, message, ref }, { root = W
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @returns {Object} Receipt
  */
-export const note_receipt = ( request_id, { message, ref, workspace }, { root = WEB_HOST_DIR } = {} ) =>
+export const note_receipt = ( request_id, { message, ref, workspace, owner }, { root = WEB_HOST_DIR } = {} ) =>
     mutate_json_store( receipt_path( request_id, root ), receipt => receipt.state !== `claimed` ? receipt : {
         ...receipt,
         ...message ? { message: String( message ).slice( 0, 500 ) } : {},
         ...ref ? { ref } : {},
         ...workspace ? { workspace } : {},
+        ...owner ? { owner } : {},
     }, { fallback: () => ( { request_id } ) } )
 
 /**

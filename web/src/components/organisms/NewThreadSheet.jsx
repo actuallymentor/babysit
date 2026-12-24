@@ -13,7 +13,7 @@ import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, ne
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
-import { RIGHT_AWAY, draft_of, missing_from, when_label, when_of } from '../../modules/launch_when.js'
+import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, when_label, when_of } from '../../modules/launch_when.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
 import { ADMIN_ID, grants_of, granted_repos, owner_of } from '../../modules/users.js'
@@ -1143,6 +1143,7 @@ export function NewThreadSheet( { prefill } ) {
     const attempt_ref = useRef( null )
     const name_of = use_name_of()
     const [ when, set_when ] = useState( () => editing ? draft_of( editing.when ) : null )
+    const [ first_when ] = useState( when )
     const [ busy, set_busy ] = useState( false )
 
     const close = () => set_ui( { sheet: null } )
@@ -1213,8 +1214,9 @@ export function NewThreadSheet( { prefill } ) {
         const no_place = makes_new || is_workspace( repo )
         if( when.kind === `threads` && when.all ) set_when( { ...when, everywhere: makes_new || Boolean( when.everywhere && last_repo_ref.current && !fresh ) } )
         if( when.kind === `pulls` && no_place ) {
-            set_when( null )
-            toast( `No pull requests to wait for there: it launches now unless you pick something else` )
+            // Never a launch by surprise: it still waits, for the threads there
+            set_when( { ...draft_when( `threads` ), everywhere: makes_new } )
+            toast( `No pull requests there: it waits for open threads instead` )
         } else if( when.kind === `pulls` && !when.all ) set_when( { ...when, numbers: [] } )
     }
 
@@ -1287,7 +1289,8 @@ export function NewThreadSheet( { prefill } ) {
     // JSON-escaped: measure the exact body Launch would send
     const bytes = encode( message )
     // Queued, one request carries every agent: `launch` holds what they share
-    const queue_fields = stored => ( { when: stored, launch: base, agents: requests.map( ( { agent: name_of_agent, model, effort } ) => ( { agent: name_of_agent, ...model && { model }, ...effort && { effort } } ) ), ...editing && { replaces: editing.id, rev: editing.rev } } )
+    const live_entry = editing && moved_on( editing, queued.find( entry => entry.id === editing.id ) )
+    const queue_fields = stored => ( { when: stored, launch: base, agents: requests.map( ( { agent: name_of_agent, model, effort } ) => ( { agent: name_of_agent, ...model && { model }, ...effort && { effort } } ) ), ...editing && { replaces: editing.id, rev: ( live_entry || editing ).rev } } )
     const now = Date.now()
     const stored_when = when && when_of( when, now )
     // Edited to start now: due at once, through the same queue
@@ -1324,7 +1327,7 @@ export function NewThreadSheet( { prefill } ) {
     const open_threads = [
         ...live_threads,
         ...( editing?.waiting_on || [] ).filter( blocker => blocker.kind === `thread` && !live_threads.some( thread => thread.thread_id === blocker.thread_id ) )
-            .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: blocker.state || `Not running`, mine: true } ) ),
+            .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: blocker.state || `Not running`, repo_key: editing.when.scope === `repo` ? editing.repo?.key : undefined, mine: true } ) ),
     ]
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
@@ -1362,7 +1365,8 @@ export function NewThreadSheet( { prefill } ) {
         if( when || editing ) {
             try {
                 const sent_at = Date.now()
-                const stored = when ? when_of( when, sent_at ) : RIGHT_AWAY
+                // Untouched, it is what the queue made of it since the sheet opened
+                const stored = live_entry && when === first_when ? live_entry.when : when ? when_of( when, sent_at ) : RIGHT_AWAY
                 // It read as a time when the button was drawn, and passed since
                 if( !stored ) throw new Error( `that time has passed` )
                 const body = queue_fields( stored )

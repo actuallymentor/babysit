@@ -138,10 +138,10 @@ const context_menu = async ( page, selector ) => {
                 await page.waitForSelector( selector, { visible: true } )
                 await page.click( selector, { button: `right` } )
             }
-            return await page.waitForSelector( `[role=menu]`, { visible: true } )
+            return await page.waitForSelector( `[role=menu]`, { visible: true, timeout: 8_000 } )
         } catch ( error ) {
-            // Only a node swapped mid-click is retried: a late menu must not get a second right-click
-            if( attempt >= 2 || !/detached|not clickable|No element found/.test( error.message ) ) throw error
+            // A card that moved under the pointer opens nothing: click again (a late menu is seen above, not clicked over)
+            if( attempt >= 2 || !/detached|not clickable|No element found|Waiting for selector/.test( error.message ) ) throw error
         }
     }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { draft_of, draft_when, queued_title, waiting_line, when_label, when_of } from '../src/modules/launch_when.js'
+import { draft_of, draft_when, moved_on, queued_title, waiting_line, when_label, when_of } from '../src/modules/launch_when.js'
 import { launch_defaults, options_of_fields, request_fields } from '../src/modules/launch_options.js'
 import { normalize_launch_queue } from '../src/modules/data.js'
 import { validate_launch_when } from '../server/protocol.js'
@@ -47,6 +47,17 @@ test( `the line under it names what holds it, a thread that needs a hand first`,
     assert.equal( waiting_line( { ...entry, note: `GitHub is unreachable` } ), `GitHub is unreachable` )
     assert.equal( waiting_line( { ...entry, state: `failed`, error: `No image` } ), `No image` )
     assert.equal( queued_title( entry ), `New Claude thread` )
+} )
+
+test( `a sheet left open follows the queue, never somebody's edit`, () => {
+    const opened = { id: `b`, rev: 1, state: `waiting`, launch: { message: `x` }, agents: [ { agent: `claude` } ], when: { kind: `threads`, entry_ids: [ `a` ] } }
+    const after = { ...opened, rev: 2, when: { kind: `threads`, thread_ids: [ `t-a` ] } }
+    assert.equal( moved_on( opened, after ), after )
+    assert.equal( moved_on( opened, opened ), opened )
+    assert.equal( moved_on( opened, { ...after, launch: { message: `y` } } ), null )
+    assert.equal( moved_on( opened, { ...after, state: `failed` } ), null )
+    assert.equal( moved_on( opened, { ...opened, when: { kind: `at`, at: `2027-01-01T00:00:00Z` } } ), null )
+    assert.equal( moved_on( opened, undefined ), null )
 } )
 
 test( `editing a queued launch sends back the options it was queued with`, () => {

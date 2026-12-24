@@ -26,7 +26,8 @@ const GITHUB_REMOTE = /(?:^|@|\/\/)github\.com(?:-[\w.-]+)?(?::\d+\/|[:/])([\w.-
  */
 export const slug_of_remote = url => {
     const [ , owner, repo ] = String( url || `` ).trim().match( GITHUB_REMOTE ) || []
-    return owner ? `${ owner }/${ repo }` : null
+    // `.` and `..` would walk out of GitHub's repo path
+    return owner && ![ owner, repo ].some( part => /^\.+$/.test( part ) ) ? `${ owner }/${ repo }` : null
 }
 
 /**
