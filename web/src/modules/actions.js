@@ -11,15 +11,55 @@ import { note_of, set_note } from './notes.js'
 import { snooze_state, until_label } from './snooze.js'
 import { merge_ref_of } from './users.js'
 
+// ── Launch queue (host feature `launch_queue`) ──────────────────────
+
+/** Start a queued launch without waiting any longer; also retries one that failed. */
+export const run_queued = entry => host( `queued_launch`, { id: entry.id, op: `run`, rev: entry.rev }, `Launch ${ entry.title }` ).catch( report )
+
+/** Open a queued launch in the New thread sheet. */
+export const edit_queued = entry => set_ui( { sheet: { queued: entry } } )
+
+/** Take a launch out of the queue; its message goes with it, so it asks first. */
+export const remove_queued = async entry => {
+    const waiters = select_model( get_state() ).queued.filter( other => other.when.entry_ids?.includes( entry.id ) ).length
+    const body = `It never starts, and its message is gone.${ waiters ? ` ${ waiters === 1 ? `A queued thread waits` : `${ waiters } queued threads wait` } for it and will need you.` : `` }`
+    if( !await confirm( { title: `Remove “${ entry.title }” from the queue?`, body, action: `Remove`, danger: true } ) ) return
+    return host( `queued_launch`, { id: entry.id, op: `remove`, rev: entry.rev }, `Remove ${ entry.title }` ).catch( report )
+}
+
+/**
+ * Queue a launch (or edit one: `replaces`) and wait for the host's word, so a
+ * refusal still finds the sheet open.
+ * @param {Object} fields - `queue_launch` fields; the same `request_id` again never queues twice
+ * @returns {Promise<string>} The host's message; throws what it refused (`refused`: a definite no)
+ */
+export const queue_launch = async fields => {
+    const { request_id } = await host( `queue_launch`, fields, `Queue`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( !result ) throw new Error( `the host has not answered yet. Pressing again is safe; to change it, edit it once it shows under Queued` )
+    if( result.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
+    return result.message
+}
+
+/** A repo's open pull requests, asked of GitHub by the host; throws what went wrong. `total` can be more than it lists. */
+export const load_pulls = async repo_key => {
+    const { request_id } = await host( `pulls`, { repo_key }, `Pull requests`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
+    const pulls = result.ref?.pulls || []
+    return { pulls, total: result.ref?.total || pulls.length }
+}
+
 // ── Confirm dialog ──────────────────────────────────────────────────
 
 /**
- * Ask before acting. Resolves true on confirm, false on cancel.
+ * Ask before acting. Resolves true on confirm, false on cancel, `other` on the second choice.
  * @param {Object} options
  * @param {string} options.title - Question
  * @param {string} [options.body] - Consequence, in one sentence
  * @param {string} options.action - Confirm button label
  * @param {boolean} [options.danger=false] - Destructive styling
+ * @param {string} [options.other] - Label of a second, quieter choice
  */
 export const confirm = options => new Promise( resolve => set_ui( { confirm: { ...options, resolve } } ) )
 
@@ -101,8 +141,17 @@ export const toggle_freeze = session => {
     return monitor_action( session, frozen ? `unfreeze` : `freeze`, frozen ? `Unfreeze` : `Freeze` )
 }
 
+// Both sides must know the mark: the monitor shows it, the dispatcher acts on it
+const can_wait_until_safe = session => can( session, `close_when_safe` ) && Boolean( select_model( get_state() ).fleet?.host_kinds?.includes( `close_when_safe` ) )
+
+// Mark (or unmark) a session to close itself once the safe-to-close check says so.
+// Never parked in the outbox: an old "When safe" sent later would undo a newer Keep open
+// The badge waits for the host's word (about 2 s): it promises an unattended close
+const set_close_when_safe = ( session, on ) => host( `close_when_safe`, { babysit_id: session.babysit_id, on }, on ? `Close ${ session.name } when safe` : `Keep ${ session.name } open`, { queue: false } ).catch( report )
+
 /**
- * Close ALWAYS confirms, from any entry point.
+ * Close ALWAYS confirms, from any entry point: now, or once the safe-to-close
+ * check says nothing would be lost. Sessions already waiting offer Keep open.
  * @param {Object|Object[]} sessions - Live session(s)
  * @param {Object} [options]
  * @param {boolean} [options.verdict=false] - Lead with the safe-to-close verdict (thread header and its ⋯ menu)
@@ -114,8 +163,18 @@ export const close = async ( sessions, { verdict = false } = {} ) => {
     if( !has_dispatcher() ) return toast( `Closing needs the host dispatcher: run babysit web init`, { error: true } )
     // Asked for (the thread header and its ⋯ menu), one thread, a monitor that checks: its live verdict leads
     const close_check = verdict && list.length === 1 && can( list[ 0 ], `close_check` ) ? list[ 0 ].session_id : null
-    const ok = await confirm( { title: `Close ${ names }?`, body: `The agent stops and its container is removed. History stays and the thread can be resumed.`, action: `Close`, danger: true, close_check } )
-    if( !ok ) return false
+    const can_wait = list.every( can_wait_until_safe )
+    const waiting = can_wait && list.every( session => session.close_when_safe )
+    const body = [
+        `The agent stops and its container is removed. History stays and the thread can be resumed.`,
+        waiting ? `Set to close by itself once nothing would be lost.` : can_wait && `“When safe” waits until the agent is done and nothing would be lost.`,
+    ].filter( Boolean ).join( ` ` )
+    const answer = await confirm( { title: `Close ${ names }?`, body, action: can_wait ? `Close now` : `Close`, danger: true, close_check, ...can_wait && { other: waiting ? `Keep open` : `When safe` } } )
+    if( !answer ) return false
+    if( answer === `other` ) {
+        list.filter( session => session.close_when_safe === waiting ).forEach( session => set_close_when_safe( session, !waiting ) )
+        return true
+    }
     list.forEach( session => host( `close`, launch_ref( session ), `Close ${ session.name }` ).catch( report ) )
     return true
 }

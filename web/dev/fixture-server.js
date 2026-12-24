@@ -14,10 +14,12 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
-import { DEFAULT_REPORT_PROMPT, PROTOCOL, validate_host_request, validate_prefs_patch } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, PROTOCOL, queued_requests, validate_host_request, validate_prefs_patch } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { scope_usage } from '../server/scope.js'
 import { parse_question } from '../../src/agents/question.js'
+// The host's own rules, so the fixture waits for what the real one waits for
+import { check_when } from '../../src/web_host/launch_when.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -40,7 +42,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -50,10 +52,14 @@ const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2
 const new_projects = new Map()
 
 const HOST_REQUIRED = {
+    queue_launch: [ `when`, `launch`, `agents` ],
+    queued_launch: [ `id`, `op`, `rev` ],
+    pulls: [ `repo_key` ],
     // `repo_key`, or `project` + `root` for a new project (checked in the launch handler)
     launch: [ `agent` ],
     fork: [ `babysit_id`, `epoch`, `agent` ],
     close: [ `babysit_id`, `epoch` ],
+    close_when_safe: [ `babysit_id`, `on` ],
     archive: [ `babysit_id`, `epoch` ],
     restart: [ `babysit_id`, `epoch` ],
     freeze: [ `babysit_id`, `epoch` ],
@@ -662,10 +668,13 @@ const seed_state = ( { no_roots = false } = {} ) => {
         threads,
         artifacts,
         public: seed_public( now, artifacts ),
+        // Launches waiting for their moment, and the open pull requests GitHub would list
+        launch_queue: [],
+        pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue` ],
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -783,7 +792,7 @@ export const seed_usage_stats = now => {
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
-    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`, `owner`, `ready_to_merge`,
+    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`, `owner`, `ready_to_merge`, `close_when_safe`,
     `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `group`, `preview`, `started_at`, `last_activity_at`, `close_check`,
 ]
 
@@ -816,7 +825,7 @@ const status_doc = ( state, me ) => {
     }
 }
 
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files`, `launch_queue` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -998,6 +1007,36 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         add_entry( session.thread_id, `event`, reason, { type: `close` } )
     }
 
+    // Queued launches with what each waits for now (the dispatcher's public_entry)
+    const judge_queue = () => {
+        const { state } = fixture
+        const threads = state.sessions.map( session => ( { thread_id: session.thread_id, name: session.name, owner: session.owner || `admin`, workspace: session.repo_key, state: `running`, loop: session.modifiers.includes( `loop` ) || session.queue.items.some( item => item.trigger === `repeat` ) } ) )
+        const polls = new Map( [ [ `fixture`, { started_at: Infinity, finished_at: Date.now(), pulls: state.pulls, closed: { has: number => !state.pulls.some( pull => pull.number === number ) }, doubts: new Map() } ] ] )
+        return state.launch_queue.map( entry => {
+            const { waiting_on, note } = check_when( { ...entry, slug: `fixture`, repo: entry.repo && { workspace: entry.repo.key } }, { threads, known: { has: () => true }, entries: state.launch_queue, is_loop: thread => thread.loop, polls, problem: null, now: Date.now() } )
+            return { ...entry, waiting_on: entry.state === `waiting` ? waiting_on : [], waiting_count: waiting_on.length, note }
+        } )
+    }
+
+    // Start whatever waits for nothing any more, as the dispatcher's next look would
+    const run_queue = () => {
+        const due = judge_queue().find( entry => entry.state === `waiting` && !entry.waiting_count && !entry.note )
+        return due ? start_queued( due.id ) : {}
+    }
+    const start_queued = id => {
+        const { state } = fixture
+        const entry = state.launch_queue.find( candidate => candidate.id === id )
+        state.launch_queue = state.launch_queue.filter( candidate => candidate !== entry )
+        const outcomes = queued_requests( entry ).map( request => apply_host( { kind: `launch`, ...request } ) )
+        const thread_ids = outcomes.map( ( { ref } ) => ref.thread_id )
+        for( const { when } of state.launch_queue ) {
+            if( !when.entry_ids?.includes( id ) ) continue
+            when.entry_ids = when.entry_ids.filter( other => other !== id )
+            when.thread_ids = [ ...when.thread_ids || [], ...thread_ids ]
+        }
+        return { ...outcomes[ 0 ], host: [ `fleet`, `launch_queue` ] }
+    }
+
     // Apply one dispatcher request; returns `{ message, ref?, sessions?, host?, threads? }`
     const apply_host = body => {
         const { state } = fixture
@@ -1067,11 +1106,19 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { message: `Forked into ${ name }`, ref: { babysit_id: id, thread_id }, sessions: true, host: [ `fleet` ] }
         }
 
+        // Like the host: marked now, closed later (a test closes it itself)
+        if( body.kind === `close_when_safe` ) {
+            live_session( body.babysit_id ).close_when_safe = body.on
+            return { message: body.on ? `Closes when safe` : `Stays open`, sessions: true }
+        }
+
         if( body.kind === `close` || body.kind === `archive` ) {
             const session = by_babysit()
             retire( session, body.kind === `close` ? `Closed from the web` : `Archived` )
             if( body.kind === `archive` ) Object.assign( state.fleet.history[ 0 ], { archived: { at: new Date().toISOString(), wake_at: null }, disk_bytes: 512 * 1024 ** 2, queue: { count: session.queue.items.length, paused: true, uncertain: 0, rev: 1 } } )
-            return { message: `${ body.kind === `close` ? `Closed` : `Archived` } ${ session.name }`, sessions: true, host: [ `fleet` ], threads: [ session.thread_id ] }
+            // Closing may be what a queued launch waited for
+            run_queue()
+            return { message: `${ body.kind === `close` ? `Closed` : `Archived` } ${ session.name }`, sessions: true, host: [ `fleet`, `launch_queue` ], threads: [ session.thread_id ] }
         }
 
         if( body.kind === `resume` ) {
@@ -1089,6 +1136,29 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             state.threads[ closed.thread_id ]?.launches.push( id )
             add_entry( closed.thread_id, `event`, `Resumed`, { type: `launch` } )
             return { message: `Resumed ${ closed.name }`, ref: { thread_id: closed.thread_id, babysit_id: id }, sessions: true, host: [ `fleet` ], threads: [ closed.thread_id ] }
+        }
+
+        if( body.kind === `queue_launch` ) {
+            const { when, launch, agents, replaces } = body
+            const repo = state.fleet.repos.find( ( { key } ) => key === launch.repo_key )
+            const was = state.launch_queue.find( ( { id } ) => id === replaces )
+            if( was && was.rev !== body.rev ) throw failure( 400, `It changed while you were editing; open it again` )
+            const entry = { id: was?.id || randomUUID(), rev: ( was?.rev || 0 ) + 1, owner: `admin`, state: `waiting`, when, launch, agents, repo: repo && { key: repo.key, name: repo.name, path: repo.path }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: null }
+            if( was ) state.launch_queue[ state.launch_queue.indexOf( was ) ] = entry
+            else state.launch_queue.push( entry )
+            const started = run_queue()
+            return { ...started, message: was ? `Queue updated` : `Queued`, ref: { queued_id: entry.id }, host: [ `fleet`, `launch_queue` ] }
+        }
+
+        if( body.kind === `queued_launch` ) {
+            if( body.op === `run` ) return start_queued( body.id )
+            state.launch_queue = state.launch_queue.filter( ( { id } ) => id !== body.id )
+            return { message: `Removed from the queue`, host: [ `launch_queue` ] }
+        }
+
+        if( body.kind === `pulls` ) {
+            if( !state.pulls ) throw failure( 400, `This repo has no GitHub remote` )
+            return { message: `${ state.pulls.length } open`, ref: { pulls: state.pulls } }
         }
 
         if( body.kind === `dismiss` ) {
@@ -1376,6 +1446,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/system': () => fixture.state.system,
         '/api/files': () => ( { files: fixture.state.files } ),
+        '/api/launch-queue': () => ( { entries: judge_queue() } ),
         '/api/usage-stats': () => fixture.state.usage_stats,
         '/api/recent-threads': () => fixture.state.recent_threads,
         '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
@@ -1450,6 +1521,15 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 try {
                     const { name, value } = body
                     validate_host_request( { protocol: PROTOCOL, request_id: randomUUID(), kind: `setting`, name, ...value !== undefined && { value } } )
+                } catch ( error ) {
+                    throw failure( 400, error.message )
+                }
+            }
+
+            // Queue requests too: a wrong shape here is a wrong shape on the host
+            if( [ `queue_launch`, `queued_launch`, `pulls` ].includes( body.kind ) ) {
+                try {
+                    validate_host_request( { ...body, request_id } )
                 } catch ( error ) {
                     throw failure( 400, error.message )
                 }

@@ -290,6 +290,18 @@ export const request_fields = ( options, { restart = false, offered = null } = {
     return fields
 }
 
+/**
+ * The options behind a launch request (request_fields backwards), to edit a queued one.
+ * What a request leaves out is the default it stood for.
+ * @param {Object} fields - Launch fields
+ * @returns {Object}
+ */
+export const options_of_fields = fields => ( {
+    ...launch_defaults(), clone: false,
+    ...Object.fromEntries( Object.keys( launch_defaults() ).filter( key => fields[ key ] !== undefined ).map( key => [ key, fields[ key ] ] ) ),
+    env_dirty: Array.isArray( fields.env_exclude ),
+} )
+
 /** Only the four switches dispatchers before 2.38.0 accept. */
 export const legacy_fields = options => ( {
     mode: options.mode,

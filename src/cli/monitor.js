@@ -6,7 +6,7 @@ import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 
 import { log } from '../utils/log.js'
-import { is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
+import { is_closing, is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
 import { approves_prompts } from '../agents/approval_bypass.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
@@ -704,6 +704,7 @@ export const cmd_monitor = async ( cmd ) => {
                 }
             },
             input_allowed: () => input_allowed( load_session( session.babysit_id ) ),
+            closing: () => is_closing( load_session( session.babysit_id ) ),
             initial_prompt: {
                 state: () => load_session( session.babysit_id )?.initial_prompt_state,
                 ready: screen => is_initial_prompt_ready( agent, screen ),

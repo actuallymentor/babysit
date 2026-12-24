@@ -154,6 +154,8 @@ export const normalize_session = raw => {
         // Multi-user: who launched it (missing = the admin), and a colleague's clone flagged ready to merge
         owner: text( raw?.owner ) || `admin`,
         ready_to_merge: raw?.ready_to_merge === true,
+        // Waiting to close itself once the safe-to-close check says so (2.70+)
+        close_when_safe: raw?.close_when_safe === true,
         unread: raw?.unread === true,
         parked: raw?.parked === true,
         last_opened: Number.isFinite( raw?.last_opened ) ? raw.last_opened : null,
@@ -426,6 +428,27 @@ export const normalize_stored_files = raw => list( raw?.files )
 
 export const normalize_results = raw => list( raw?.results ?? raw )
 
+/** launch_queue.json: launches waiting for their moment, oldest first (`launch_queue` host feature). */
+export const normalize_launch_queue = raw => list( raw?.entries )
+    .filter( entry => typeof entry?.id === `string` && typeof entry.when?.kind === `string` && list( entry.agents ).length )
+    .map( entry => ( {
+        id: entry.id,
+        // The version an edit is made from
+        rev: Number( entry.rev ) || 0,
+        owner: entry.owner,
+        state: [ `launching`, `failed` ].includes( entry.state ) ? entry.state : `waiting`,
+        when: entry.when,
+        launch: object( entry.launch ),
+        agents: entry.agents,
+        // Null for a new project: its folder is made when it starts
+        repo: entry.repo?.key ? entry.repo : null,
+        created_at: time( entry.created_at ),
+        waiting_on: list( entry.waiting_on ),
+        waiting_count: Number( entry.waiting_count ) || 0,
+        note: text( entry.note ),
+        error: text( entry.error ),
+    } ) )
+
 const finite_number = value => typeof value === `number` && Number.isFinite( value ) ? value : null
 const non_negative = value => typeof value === `number` && Number.isFinite( value ) && value >= 0 ? value : null
 const percent_value = value => {
@@ -527,18 +550,34 @@ export const HOST_FILES = {
     artifacts: [ `/api/artifacts`, normalize_artifacts ],
     system: [ `/api/system`, normalize_system ],
     files: [ `/api/files`, normalize_stored_files ],
+    launch_queue: [ `/api/launch-queue`, normalize_launch_queue ],
+}
+
+// Which load of host files each document on screen came from
+let host_rounds = 0
+const host_landed = {}
+
+const fetch_host_files = async names => {
+    const round = ++host_rounds
+    const known = names.filter( name => HOST_FILES[ name ] )
+    const values = await Promise.all( known.map( name => optional( ...HOST_FILES[ name ] ) ) )
+    return { round, files: known.map( ( name, index ) => [ name, values[ index ] ] ) }
+}
+
+// Two changes in a row: the first, slower answer must not land over the newer one.
+// Called right before the documents go on screen, never while something is still loading
+const land_host_files = ( { round, files } ) => {
+    const current = files.filter( ( [ name ] ) => !( host_landed[ name ] > round ) )
+    current.forEach( ( [ name ] ) => host_landed[ name ] = round )
+    return Object.fromEntries( current )
 }
 
 /**
  * Fetch some host files in parallel.
  * @param {string[]} names - Keys of HOST_FILES
- * @returns {Promise<Object>} `{ name: normalized }`
+ * @returns {Promise<Object>} `{ name: normalized }`, without what a newer load already brought
  */
-export const load_host_files = async names => {
-    const known = names.filter( name => HOST_FILES[ name ] )
-    const values = await Promise.all( known.map( name => optional( ...HOST_FILES[ name ] ) ) )
-    return Object.fromEntries( known.map( ( name, index ) => [ name, values[ index ] ] ) )
-}
+export const load_host_files = async names => land_host_files( await fetch_host_files( names ) )
 
 /** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
 export const load_usage_stats = () => optional( `/api/usage-stats`, normalize_usage_stats )
@@ -548,8 +587,8 @@ export const load_recent_threads = () => optional( `/api/recent-threads`, normal
 
 /** Every top-level resource in one parallel round, the polling fallback for SSE. */
 export const load_snapshot = async () => {
-    const [ status, host ] = await Promise.all( [ api( `/api/status` ).then( normalize_status ), load_host_files( Object.keys( HOST_FILES ) ) ] )
-    return { status, ...host }
+    const [ status, host ] = await Promise.all( [ api( `/api/status` ).then( normalize_status ), fetch_host_files( Object.keys( HOST_FILES ) ) ] )
+    return { status, ...land_host_files( host ) }
 }
 
 export const load_thread = async thread_id => normalize_thread( await api( `/api/threads/${ encodeURIComponent( thread_id ) }` ) )

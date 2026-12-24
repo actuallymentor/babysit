@@ -49,9 +49,10 @@ const queue_path = ( thread_id, root ) => join( thread_dir( thread_id, root ), `
  * @param {string} thread_id - Thread
  * @param {Object} [options]
  * @param {string} [options.root=THREADS_DIR] - Store root
+ * @param {boolean} [options.strict=false] - Throw on an unreadable store instead of reading it as empty
  * @returns {Object} Queue document
  */
-export const read_queue = ( thread_id, { root = THREADS_DIR } = {} ) => read_json_store( queue_path( thread_id, root ), empty_queue )
+export const read_queue = ( thread_id, { root = THREADS_DIR, strict = false } = {} ) => read_json_store( queue_path( thread_id, root ), empty_queue, { strict } )
 
 /**
  * Mutate a queue under its lock.

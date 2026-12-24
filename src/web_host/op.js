@@ -15,9 +15,12 @@ import { take_web_user } from '../cli/launch_owner.js'
 import { inspect_docker_container_state, stop_docker_container } from '../docker/file_transport.js'
 import { session_original_workspace, update_session } from '../sessions/store.js'
 import { archive_thread, unarchive_thread } from '../threads/archive.js'
-import { update_thread_meta } from '../threads/journal.js'
-import { THREADS_DIR } from '../utils/paths.js'
+import { session_probe } from '../threads/close_check.js'
+import { thread_id_of } from '../threads/identity.js'
+import { append_journal, update_thread_meta } from '../threads/journal.js'
+import { ASKS_DIR, THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
+import { log } from '../utils/log.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 import {
     AGENTS,
@@ -32,6 +35,7 @@ import { drop_snooze } from './prefs.js'
 import { prefs_path_for } from '../users/files.js'
 import { owner_of } from '../users/store.js'
 import { assert_live_launch, is_attaching, load_exact, with_fenced_launch } from './fence.js'
+import { arrival_doubt, files_doubt } from './close_when_safe.js'
 
 /**
  * `babysit __web-op <json>`: one lifecycle operation, run by the dispatcher as
@@ -44,6 +48,7 @@ import { assert_live_launch, is_attaching, load_exact, with_fenced_launch } from
  *   launch   { workspace, agent, mode, yolo, clone, loop, docker, name?, account?, dns?, model?, effort?, config_path?, babysit_id }
  *   fork     { parent_id, parent_epoch, babysit_id, message_path?, agent, mode, clone, yolo?, loop?, docker?, name?, account?, dns?, model?, effort? }
  *   close    { babysit_id, epoch }
+ *   close_when_safe { babysit_id, epoch }              close, if it is still marked and nothing would be lost
  *   archive  { babysit_id, epoch, thread_id }          close + keep (clone, transcript, queue)
  *   restart  { babysit_id, epoch, force?, account?, continue?, options? }   (`account` requests land here)
  *   freeze   { babysit_id, epoch, unfreeze? }
@@ -52,7 +57,7 @@ import { assert_live_launch, is_attaching, load_exact, with_fenced_launch } from
  *   dismiss  { babysit_id }                              closes an interrupted launch so it is never recovered
  */
 
-export const OP_KINDS = [ `launch`, `fork`, `close`, `archive`, `restart`, `freeze`, `resume`, `recover`, `dismiss` ]
+export const OP_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `archive`, `restart`, `freeze`, `resume`, `recover`, `dismiss` ]
 
 // The child already holds the lifecycle lock when it calls close_session
 const held = () => () => {}
@@ -70,7 +75,7 @@ const LIVE_CONTAINER = new Set( [ `running`, `paused`, `restarting` ] )
  */
 export const closed_anyway = async ( babysit_id, { load = load_exact, inspect = inspect_docker_container_state, wait_ms = CLOSE_SETTLE_MS, poll_ms = 1_000 } = {} ) => {
     const session = load( babysit_id )
-    if( session?.expected_open !== false || session.close_reason !== `user` ) return false
+    if( session?.expected_open !== false || ![ `user`, `restart` ].includes( session.close_reason ) ) return false
     const deadline = Date.now() + wait_ms
     for( ;; ) {
         const state = await inspect( session.container_id || session.container_name ).catch( () => `unknown` )
@@ -201,6 +206,8 @@ export const run_web_op = async ( op, {
     stop_container = stop_docker_container,
     update = update_session,
     threads_root = THREADS_DIR,
+    asks_root = ASKS_DIR,
+    probe_of = session_probe,
     now = Date.now,
     forget_snooze = drop_snooze,
     // Who asked (take_web_user): a fresh launch is theirs. Every other op keeps its record's owner
@@ -219,7 +226,8 @@ export const run_web_op = async ( op, {
             throw error
         }
     }
-    const fenced_close = () => fenced( session => close( session, {}, { lock: held, stop } ) )
+    // A restart passes its options (`reason`), a plain close none
+    const fenced_close = ( _session, options = {} ) => fenced( session => close( session, options, { lock: held, stop } ) )
 
     switch ( op.kind ) {
 
@@ -272,6 +280,59 @@ export const run_web_op = async ( op, {
         return { message: `Closed; it will not be recovered`, ref: { babysit_id: op.babysit_id } }
     }
 
+    case `close_when_safe`: {
+        // Any doubt leaves it open and marked; the dispatcher looks again later
+        const wait = reason => ( { message: `Still open: ${ reason }`, ref: { babysit_id: op.babysit_id } } )
+        const doubt = await files_doubt( assert_live_launch( op, { bridge_dir, ...fence } ), probe_of )
+        if( doubt ) return wait( doubt )
+
+        return fenced( async session => {
+            const { babysit_id } = session
+
+            // Claim the mark and the close in one write: a "Keep open" lands before it, or is told it's too late
+            const claimed = update( babysit_id, record => record.close_when_safe && record.expected_open !== false
+                ? { close_when_safe: false, expected_open: false, close_reason: `user`, closed_at: new Date( now() ).toISOString() }
+                : null )
+            if( !claimed ) return wait( `no longer asked to close` )
+            // Only our own claim: an agent that exited meanwhile stays exited
+            const reopen = close_when_safe => update( babysit_id, record => record.close_reason === `user` ? { close_when_safe, expected_open: true, close_reason: null, closed_at: null } : null )
+
+            // Claimed first, looked second: from here the monitor refuses input, so nothing slips in between
+            let arrived = `could not look for new work`
+            try {
+                arrived = arrival_doubt( claimed, { epoch: op.epoch, bridge_dir, threads_root, asks_root, now } )
+            } finally {
+                if( arrived ) reopen( true )
+            }
+            if( arrived ) return wait( arrived )
+
+            // Nobody watches this receipt-less op: the thread's own history says what happened
+            const note = text => {
+                try {
+                    append_journal( thread_id_of( session ), [ { kind: `event`, text, meta: { type: `close`, babysit_id } } ], { root: threads_root } )
+                } catch ( error ) {
+                    log.debug( `Could not note the close of ${ babysit_id }: ${ error.message }` )
+                }
+            }
+            let stopped = false
+            const stop_and_tell = async container => {
+                await stop( container )
+                stopped = true
+            }
+            try {
+                note( `Safe to close: closing as you asked` )
+                await close( session, {}, { lock: held, stop: stop_and_tell } )
+            } catch ( error ) {
+                // Still running: open again, unmarked, or the web could neither close nor restart it.
+                // Stopped and only the cleanup failed: closed is the truth, recovery must not revive it
+                if( !stopped ) reopen( false )
+                note( `Closing when safe failed: ${ error.message }`.slice( 0, 300 ) )
+                throw error
+            }
+            return { message: `Closed; nothing was left to lose`, ref: { babysit_id: op.babysit_id } }
+        } )
+    }
+
     case `archive`: {
         if( op.thread_id !== undefined && !IDENTIFIER.test( String( op.thread_id ) ) ) throw new Error( `Invalid thread id` )
         await fenced( async session => {
@@ -313,10 +374,10 @@ export const run_web_op = async ( op, {
             choose: () => op.options ? { modes: restart_options_modes( session, op.options ) } : undefined,
             ask: async () => false,
             // The fence is re-checked under the lock right before the close
-            close: () => {
+            close: ( target, options ) => {
                 // And a message may have come in since the dispatcher looked
                 if( !op.force && is_attaching( op.babysit_id, { bridge_dir } ) ) throw new Error( `Files are still being attached; try again when they are in` )
-                return fenced_close()
+                return fenced_close( target, options )
             },
             print: line => lines.push( line ),
         } )

@@ -2,6 +2,7 @@
  * Derived views of the snapshot: thread rows, Needs-you ranking, sorting,
  * grouping and fork nesting. Pure functions plus one memoized selector.
  */
+import { queued_title } from './launch_when.js'
 import { apply_overrides, select_prefs, use_store } from './store.js'
 import { normalize_session } from './data.js'
 import { repo_label } from './sections.js'
@@ -442,6 +443,8 @@ const select_model = state => {
 
     const history = ( fleet?.history || [] ).filter( visible )
 
+    const queued = ( snapshot.launch_queue || [] ).filter( visible ).map( entry => ( { ...entry, title: queued_title( entry ), owner_name: owner_label( state.me, owner_of( entry ), state.users ) } ) )
+
     const model = {
         // Who is signed in (null before /api/me), and the colleagues the admin knows
         me: state.me,
@@ -470,6 +473,9 @@ const select_model = state => {
         archive: history.filter( thread => thread.archived ),
         // Interrupted sessions the host can bring back (reboot, crash)
         recover: ( fleet?.recover || [] ).filter( visible ),
+        // Launches waiting for their moment, and the ones that could not start: those need you
+        queued,
+        queued_failed: queued.filter( entry => entry.state === `failed` ),
         // Agent-published pages and files (newest first), and the live public links
         artifacts: snapshot.artifacts?.artifacts || [],
         public_links: snapshot.artifacts?.public || [],
@@ -479,6 +485,9 @@ const select_model = state => {
     return model
 
 }
+
+/** Everything that needs you, as badges count it: threads, and queued launches that could not start. */
+export const needs_count = model => model.needs.length + model.queued_failed.length
 
 /** The derived app model; re-renders when the snapshot, prefs or overrides change. */
 export const use_model = () => use_store( select_model )

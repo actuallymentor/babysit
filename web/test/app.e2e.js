@@ -73,6 +73,19 @@ const host_posts = kind => fixture.requests.filter( request => request.path === 
 const open_page = async ( { width = 1280, height = 820, mobile = false, init = null } = {} ) => {
     const page = await browser.newPage()
     page.on( `pageerror`, error => errors.push( error.message ) )
+
+    // A live update can swap the element between finding and clicking it: that click never happened, so click again
+    const click = page.click.bind( page )
+    page.click = async ( selector, options ) => {
+        for( let attempt = 0; ; attempt++ ) {
+            try {
+                return await click( selector, options )
+            } catch ( error ) {
+                if( attempt >= 2 || !/detached|No element found/.test( error.message ) ) throw error
+                await page.waitForSelector( selector )
+            }
+        }
+    }
     if( init ) await page.evaluateOnNewDocument( init )
     await page.setViewport( { width, height, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1 } )
     await page.goto( fixture.origin, { waitUntil: `networkidle2` } )
@@ -125,10 +138,10 @@ const context_menu = async ( page, selector ) => {
                 await page.waitForSelector( selector, { visible: true } )
                 await page.click( selector, { button: `right` } )
             }
-            return await page.waitForSelector( `[role=menu]`, { visible: true } )
+            return await page.waitForSelector( `[role=menu]`, { visible: true, timeout: 8_000 } )
         } catch ( error ) {
-            // Only a node swapped mid-click is retried: a late menu must not get a second right-click
-            if( attempt >= 2 || !/detached|not clickable|No element found/.test( error.message ) ) throw error
+            // A card that moved under the pointer opens nothing: click again (a late menu is seen above, not clicked over)
+            if( attempt >= 2 || !/detached|not clickable|No element found|Waiting for selector/.test( error.message ) ) throw error
         }
     }
 }
@@ -1974,6 +1987,8 @@ try {
 
         // Older dispatcher without launch_model hides model and effort
         fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ] } )
+        // Landing mid-sheet, it would close the panel opened below
+        await wait( 300 )
         await page.keyboard.press( `c` )
         await page.waitForSelector( `dialog[open]` )
         await page.keyboard.press( `Enter` )
@@ -2670,7 +2685,9 @@ try {
         const close_button = () => page.$eval( `main header button[aria-label="Close"]`, button => ( { color: getComputedStyle( button ).color, tone: button.dataset.closeCheck || null, title: button.title } ) )
         const open = async thread => {
             await go( page, `/t/${ thread }` )
-            await page.waitForSelector( `[aria-label="Timeline"]` )
+            // The previous thread's header can still be up: wait for this one's title
+            const { title } = fixture.state.sessions.find( session => session.thread_id === thread )
+            await page.waitForFunction( wanted => document.querySelector( `main header h1` )?.textContent.includes( wanted ), {}, title )
             await page.waitForSelector( `main header button[aria-label="Close"]` )
         }
 
@@ -2709,6 +2726,74 @@ try {
         assert.equal( await page.$( `dialog[open] [data-close-check]` ), null )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `close when safe: Cancel · When safe · Close now, a badge while it waits, Keep open takes it back; older hosts just close`, async () => {
+        const buttons = () => page.$$eval( `dialog[open] button:not([aria-label])`, found => found.map( button => button.textContent ) )
+        const open_close = async () => {
+            await page.click( `main header button[aria-label="Close"]` )
+            await page.waitForSelector( `dialog[open] [data-confirm]` )
+            await animations_done( page )
+        }
+        const closed = () => page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        const marks = () => host_posts( `close_when_safe` ).map( ( { body: { babysit_id, on } } ) => ( { babysit_id, on } ) )
+        const closes = host_posts( `close` ).length
+
+        // A busy thread: now stays the focused default, waiting is one click away
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await open_close()
+        assert.deepEqual( await buttons(), [ `Cancel`, `When safe`, `Close now` ] )
+        await page.waitForFunction( () => document.activeElement?.hasAttribute( `data-confirm` ) )
+        await page.click( `dialog[open] [data-confirm-other]` )
+        await closed()
+        await page.waitForSelector( `main header [data-close-when-safe]` )
+        await posted( request => request.body?.kind === `close_when_safe` )
+        assert.deepEqual( marks(), [ { babysit_id: `bs-run`, on: true } ] )
+
+        // The host's own word, not only the click: it survives a reload, on the board card too
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `main header [data-close-when-safe]` )
+        await go( page, `/board` )
+        await page.waitForSelector( `main [data-thread="th-run"] [data-close-when-safe]` )
+
+        // Again: take it back
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `main header [data-close-when-safe]` )
+        await open_close()
+        assert.deepEqual( await buttons(), [ `Cancel`, `Keep open`, `Close now` ] )
+        await page.click( `dialog[open] [data-confirm-other]` )
+        await closed()
+        await page.waitForFunction( () => !document.querySelector( `main header [data-close-when-safe]` ) )
+        await posted( request => request.body?.kind === `close_when_safe` && request.body.on === false )
+        assert.equal( host_posts( `close` ).length, closes )
+
+        // Three buttons still fit a phone, on one line
+        await page.setViewport( { width: 360, height: 740 } )
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        // The "Stays open" toast covers the phone header until dismissed
+        await page.waitForSelector( `[aria-label="Dismiss"]` )
+        await page.$$eval( `[aria-label="Dismiss"]`, toasts => toasts.forEach( button => button.click() ) )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Dismiss"]` ) )
+        await click_menu( page, `main header [aria-label="Thread actions"]` )
+        await click_menu( page, `[role="menu"] [data-item="close"]` )
+        await page.waitForSelector( `dialog[open] [data-confirm-other]` )
+        await animations_done( page )
+        const tops = await page.$$eval( `dialog[open] button:not([aria-label])`, found => found.map( button => Math.round( button.getBoundingClientRect().top ) ) )
+        assert.equal( new Set( tops ).size, 1, `buttons wrapped: ${ tops }` )
+        if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-phone.png` } )
+        await page.keyboard.press( `Escape` )
+        await closed()
+        await page.setViewport( { width: 1280, height: 820 } )
+
+        // A monitor that predates it: the plain yes/no
+        await go( page, `/t/th-parked` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await open_close()
+        assert.deepEqual( await buttons(), [ `Cancel`, `Close` ] )
+        await page.keyboard.press( `Escape` )
+        await closed()
     } )
 
     await step( `keyboard: j/k cursor, Enter opens, ? help, ⌘K palette, ⌘B board`, async () => {
@@ -4448,6 +4533,155 @@ try {
         fixture.set_system( null )
         await page.waitForFunction( () => !document.querySelector( `[data-phone-load-dot]` ) )
         await page.close()
+    } )
+
+    await step( `launch queue: ▾ queues instead of launching, rows wait, start, edit and leave`, async () => {
+        const page = await open_page()
+        const open_sheet = async () => {
+            await go( page, `/` )
+            await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+            await page.click( `[aria-label="New thread in babysit"]` )
+            await page.waitForSelector( `#first-message` )
+            await animations_done( page )
+        }
+        const pick = async item => {
+            await page.click( `[aria-label="Launch options"]` )
+            await click_menu( page, `[role="menu"] [data-item="${ item }"]` )
+        }
+        const main_button = () => page.$eval( `dialog[open] button[type="submit"]`, button => button.textContent.trim() )
+        const queued_post = async match => ( await posted( request => request.body?.kind === `queue_launch` && match( request.body ) ) ).body
+        const queued = title => page.waitForFunction( wanted => [ ...document.querySelectorAll( `[data-sidebar] [data-queued]` ) ].find( row => row.textContent.includes( wanted ) ), {}, title )
+
+        // One press for "no threads running": the repo's own, and the button says what it does
+        await open_sheet()
+        assert.equal( await main_button(), `Launch` )
+        await page.type( `#first-message`, `Write the release notes` )
+        await pick( `all` )
+        assert.equal( await main_button(), `Queue` )
+        // One pill: ▾ sits against the button, on the same line
+        const [ main, arrow ] = await page.$$eval( `dialog[open] button[type="submit"], [aria-label="Launch options"]`, buttons => buttons.map( button => button.getBoundingClientRect().toJSON() ) )
+        assert.ok( Math.abs( main.top - arrow.top ) < 1 && Math.abs( main.right - arrow.left ) < 2 && Math.abs( main.height - arrow.height ) < 1, `split button: ${ JSON.stringify( { main, arrow } ) }` )
+        // Its panel: this repo's threads only, the queue's default ticked
+        await page.click( `[aria-label="Launch options"]` )
+        const panel = `[role="dialog"][aria-label="After threads close"]`
+        await page.waitForSelector( panel )
+        assert.match( await text_of( page, `${ panel } [aria-checked="true"]` ), /All threads in babysit/ )
+        const here = await page.$$eval( `${ panel } li`, rows => rows.length )
+        await page.click( `${ panel } input[role="switch"]` )
+        await page.waitForFunction( ( css, before ) => document.querySelectorAll( css ).length > before, {}, `${ panel } li`, here )
+        await page.click( `${ panel } input[role="switch"]` )
+        // Escape closes the panel, never the sheet with the message in it
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( css => !document.querySelector( css ), {}, panel )
+        assert.ok( await page.$( `#first-message` ) )
+        await page.focus( `#first-message` )
+        await page.keyboard.down( COMMAND )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( COMMAND )
+        const first = await queued_post( () => true )
+        assert.deepEqual( first.when, { kind: `all_closed`, scope: `repo` } )
+        assert.equal( first.launch.message, `Write the release notes` )
+        assert.equal( host_posts( `launch` ).length, 0 )
+        await queued( `Write the release notes` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        // On the board it rests in Idle, dashed, and a full column keeps its heading
+        assert.ok( await page.$$eval( `main section > h2`, headings => headings.every( heading => heading.getBoundingClientRect().height > 24 ) ) )
+        await page.waitForSelector( `[aria-label="Idle"] [data-queued]` )
+
+        // A queued thread can be waited for, and shows as queued
+        await open_sheet()
+        await page.type( `#first-message`, `Then tweet about it` )
+        await pick( `threads` )
+        await page.waitForSelector( panel )
+        await click_text( page, `${ panel } li button`, `Write the release notes` )
+        assert.match( await page.$eval( `${ panel } li [aria-checked="true"]`, row => row.textContent ), /Queued/ )
+        await page.click( `dialog[open] button[type="submit"]` )
+        const second = await queued_post( body => body.launch.message === `Then tweet about it` )
+        assert.deepEqual( second.when, { kind: `threads`, entry_ids: [ fixture.state.launch_queue[ 0 ].id ] } )
+        await queued( `After Write the release notes` )
+
+        // Pull requests: picked ones, from the host's answer
+        await open_sheet()
+        await page.type( `#first-message`, `Merge follow-up` )
+        await pick( `pulls` )
+        await click_text( page, `[aria-label="Pull requests to wait for"] button`, `#94` )
+        await page.click( `dialog[open] button[type="submit"]` )
+        assert.deepEqual( ( await queued_post( body => body.launch.message === `Merge follow-up` ) ).when, { kind: `pulls`, numbers: [ 94 ] } )
+        await queued( `After #94` )
+
+        // A time: nothing to send until it reads as one; Enter in the field queues
+        await open_sheet()
+        await page.type( `#first-message`, `Nightly check` )
+        await pick( `at` )
+        await page.waitForSelector( `#launch-when` )
+        assert.ok( await page.$eval( `dialog[open] button[type="submit"]`, button => button.disabled ) )
+        await page.type( `#launch-when`, `2h` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        // Closed and opened again, the panel still shows the time it will use
+        await page.keyboard.press( `Escape` )
+        await page.click( `[aria-label="Launch options"]` )
+        await page.waitForFunction( () => document.querySelector( `#launch-when` )?.value === `2h` )
+        await page.focus( `#launch-when` )
+        await page.keyboard.press( `Enter` )
+        const timed = await queued_post( body => body.launch.message === `Nightly check` )
+        assert.ok( Math.abs( Date.parse( timed.when.at ) - Date.now() - 7_200_000 ) < 60_000 )
+
+        // Edit: the sheet comes back as it was, and saves in place
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await ( await queued( `Merge follow-up` ) ).asElement().$( `button` ).then( button => button.click() )
+        await page.waitForSelector( `#first-message` )
+        assert.equal( await page.$eval( `#first-message`, box => box.value ), `Merge follow-up` )
+        assert.equal( await main_button(), `Save` )
+        await animations_done( page )
+        await page.type( `#first-message`, ` now` )
+        await page.click( `dialog[open] button[type="submit"]` )
+        const edited = await queued_post( body => body.replaces )
+        assert.deepEqual( edited.when, { kind: `pulls`, numbers: [ 94 ] } )
+        assert.equal( edited.rev, 1 )
+        assert.deepEqual( edited.launch, { ...edited.launch, repo_key: `babysit`, mode: `regular`, yolo: true, clone: true } )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await wait_until( () => fixture.state.launch_queue.length === 4, `an edit adds nothing` )
+
+        // Launch now, and Remove (which asks)
+        const act = async ( title, item ) => {
+            await ( await queued( title ) ).asElement().$( `[aria-haspopup="menu"]` ).then( button => button.click() )
+            await click_menu( page, `[role="menu"] [data-item="${ item }"]` )
+        }
+        await act( `Nightly check`, `run` )
+        await wait_until( () => fixture.state.sessions.some( session => session.first_message === `Nightly check` ), `it launched` )
+        await act( `now`, `remove` )
+        await click_text( page, `dialog[open] button`, `Remove` )
+        await wait_until( () => fixture.state.launch_queue.length === 2, `it left the queue` )
+
+        // The last thread of the repo closes: the first in line starts, the second waits for it
+        const others = fixture.state.sessions.filter( session => session.repo_key === `babysit` && !session.modifiers.includes( `loop` ) )
+        for( const session of others ) await page.evaluate( body => fetch( `/api/host`, { method: `POST`, headers: { 'Content-Type': `application/json` }, body: JSON.stringify( body ) } ), { protocol: 1, kind: `close`, babysit_id: session.babysit_id, epoch: session.epoch } )
+        await wait_until( () => fixture.state.sessions.some( session => session.first_message === `Write the release notes` ), `the queue moved` )
+        await wait_until( () => fixture.state.launch_queue.length === 1 && fixture.state.launch_queue[ 0 ].when.thread_ids?.length === 1, `the next one waits for the thread it became` )
+        await page.close()
+    } )
+
+    await step( `launch queue: a failed one needs you; phone fits; older hosts keep the plain button`, async () => {
+        fixture.state.launch_queue = [ { id: `q-failed`, owner: `admin`, state: `failed`, when: { kind: `all_closed`, scope: `repo` }, launch: { repo_key: `babysit`, message: `Rebuild the image` }, agents: [ { agent: `claude` } ], repo: { key: `babysit`, name: `babysit`, path: `/home/me/babysit` }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: `No image` } ]
+        const phone = await open_page( { width: 390, height: 844, mobile: true } )
+        await phone.waitForFunction( () => document.title === `(8) Babysit` )
+        await phone.waitForSelector( `[aria-label="Needs you"] [data-queued="q-failed"][data-state="failed"]` )
+        assert.match( await text_of( phone, `[data-queued="q-failed"]` ), /No image/ )
+
+        await phone.evaluate( () => document.querySelector( `[aria-label^="New"]` ).click() )
+        await phone.waitForSelector( `[aria-label="Launch options"]` )
+        await animations_done( phone )
+        await phone.click( `[aria-label="Launch options"]` )
+        const box = await phone.waitForSelector( `[role="menu"][aria-label="Launch options"]` ).then( menu => menu.boundingBox() )
+        assert.ok( box.x >= 0 && box.x + box.width <= 390 && box.y >= 0, `the menu stays on screen: ${ JSON.stringify( box ) }` )
+        await phone.close()
+
+        fixture.set_fleet( { host_features: fixture.state.fleet.host_features.filter( feature => feature !== `launch_queue` ) } )
+        const old = await open_page()
+        await old.click( `[aria-label="New thread in babysit"]` )
+        await old.waitForSelector( `dialog[open] button[type="submit"]` )
+        assert.equal( await old.$( `[aria-label="Launch options"]` ), null )
+        await old.close()
     } )
 
     assert.deepEqual( errors, [] )

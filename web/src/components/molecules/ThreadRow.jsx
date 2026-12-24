@@ -201,6 +201,7 @@ const row_facts = ( row, { title, word } ) => {
         row.repo,
         row.owner_name && `${ row.owner_name }'s thread`,
         session?.ready_to_merge && `Ready to merge`,
+        session?.close_when_safe && `Closes when safe`,
         AGENT_NAMES[ session?.agent ] || session?.agent,
         ...row.labels,
         row.pinned && `Pinned`,

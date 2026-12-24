@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.70.0 — 2026-12-24
+
+Queue a thread for later, and close one when it is safe to. Web 0.95.0.
+
+### Added
+- Web: ▾ beside **Launch** in New thread starts it later: when no threads are running in the repo, after the threads you pick (queued ones too), after pull requests are merged or closed, or at a date or time
+- Web: a **Queued** section in the sidebar, and dashed cards at the end of Idle on the board, say what each one waits for. Click to edit; ⋯ launches it now or removes it
+- Web: a queued thread that could not start shows under Needs you with the reason
+- Web: Close offers **Cancel · When safe · Close now**, for one thread, a selection or a whole group. "When safe" lets the agent finish: the thread closes itself once the safe-to-close check is green. Until then it wears a "Closes when safe" badge, and Close offers **Keep open**. Follow-up messages keep the mark; a restart or resume drops it. Loops and sandboxes never read as safe, so they stay open. Sessions started before 2.70 need a restart to offer it
+- Dispatcher: `close_when_safe` host request. Right before closing it re-reads git, the queue, open asks and messages still on their way; any doubt leaves the thread open and it looks again five minutes later. The thread's history says when it closed itself, or why that failed
+
+### Changed
+- A thread that a restart closed and that did not come back is listed under Recover, with Resume
+
+### Fixed
+- Web: board columns with more cards than fit keep their heading
+- Web: a message, key press or image sent from the web clears the safe-to-close verdict before it is typed, not a moment after
+- A message for a thread that is closing no longer reads as sent and is then cut off: the web refuses it with the reason, and queued messages and answers stay queued for when you resume
+- Web: two host changes in quick succession could leave the page on the older one until the next change
+
+### Notes
+- Idle threads count as running: they have to be closed. Loops don't count for "no threads are running"
+- A crashed thread holds the queue until you recover or dismiss it. Anything the host cannot check, GitHub included, also waits
+- Pull requests are read with the host's GitHub login (`gh auth login`)
+- The queue lives on the host: it runs with the browser closed and survives a restart of the dispatcher
+
 ## 2.69.0 — 2026-12-24
 
 Attach any file to a thread, phone threads have room to read and type, and the app fits tablets and larger text. Web 0.94.0.

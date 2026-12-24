@@ -146,8 +146,10 @@ export const scope_host_document = ( name, document, identity ) => {
 
     if( name === `usage_stats` ) return own_usage( document, identity )
 
-    // system: whole-host metrics, fine for everyone; prefs: already per user
-    return document
+    if( name === `launch_queue` ) return { ...document, entries: ( document.entries || [] ).filter( mine ) }
+
+    // system: whole-host metrics, fine for everyone. A document nobody wrote a rule for reaches no colleague
+    return name === `system` ? document : null
 
 }
 

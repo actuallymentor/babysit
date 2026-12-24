@@ -74,6 +74,22 @@ const reclaim_lock = path => {
 }
 
 /**
+ * Whether a live process holds a lock right now, without taking it.
+ * @param {string} key - As for acquire_session_lock
+ * @param {Object} [options] - `{ directory, namespace }`
+ * @returns {boolean}
+ */
+export const session_lock_held = ( key, { directory = SESSIONS_DIR, namespace = `lifecycle` } = {} ) => {
+    const path = join( directory, `.locks`, createHash( `sha256` ).update( `${ namespace }:${ key }` ).digest( `hex` ) )
+    try {
+        return readdirSync( path ).some( name => !lock_owner_is_stale( JSON.parse( readFileSync( join( path, name ), `utf8` ) ) ) )
+    } catch ( error ) {
+        // Not there is free; anything unreadable may be held
+        return error.code !== `ENOENT`
+    }
+}
+
+/**
  * Serialize lifecycle work. The returned release function can span awaits.
  * Store merges use a separate namespace so lifecycle holders can update records.
  * @param {string} key - Shared agent/workspace or session identifier

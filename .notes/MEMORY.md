@@ -45,10 +45,11 @@
 | [PAGES_RESEARCH.md](PAGES_RESEARCH.md) | Artifacts design history: final design + public sharing, spikes, threat model | Before changing artifact security or lifecycle |
 | [ARTIFACTS_CONTRACT.md](ARTIFACTS_CONTRACT.md) | Artifacts wire contract: ids, bridge layout, host doc, CLI, routes, headers, view keys | Before touching `babysit artifact`, /a/ or /p/ serving, or the artifacts UI |
 | [PUBLIC_PASSWORDS.md](PUBLIC_PASSWORDS.md) | Public links behind a password (2.65.0): UX picks, storage split, serving rules, accepted limits | Before touching `/p/` serving, `babysit share`, or the Make public dialog |
-| [CLOSE_SAFETY.md](CLOSE_SAFETY.md) | Safe-to-close check: options artifact id, picks location, recs, code touchpoints | Before building the safe-to-close verdict / Close icon color |
+| [CLOSE_SAFETY.md](CLOSE_SAFETY.md) | Safe-to-close check and Close when safe: picks, design, decided trade-offs, known gaps | Before changing the verdict, the Close icon/dialog or `close_when_safe` |
 | [MULTI_USER.md](MULTI_USER.md) | Multi-user web: settled ~/.agents lock, decision artifact id, picks location | Before planning or building multi-user / per-user grants |
 | [MULTI_USER_CONTRACT.md](MULTI_USER_CONTRACT.md) | Multi-user wire/record/enforcement contract (owner field, user stamp, kinds, web API) | Before changing who-can-do-what, owner publishing, or the multi-user web API |
 | [PILL_PALETTE.md](PILL_PALETTE.md) | Repo pill palette decision: page URL, how to read picks, options | Before recoloring repo pills (RepoPill / REPO_HUES) |
 | [UX_FIXES_DEC22.md](UX_FIXES_DEC22.md) | New thread size, repo list, `/` skills menu, phone header and Settings tabs: options page id, final picks, skill call syntax per agent | Before changing any of those |
 | [USAGE_STATS.md](USAGE_STATS.md) | Usage page: owner picks, how counting and attribution work, data findings | Before changing the Usage page or `src/usage_stats/` |
 | [MOBILE_THREAD_OPTIONS.md](MOBILE_THREAD_OPTIONS.md) | Roomier phone thread view (2.69.0): picks, measurements, what was checked on a real iPhone | Before changing the phone thread header, composer or card spacing |
+| [LAUNCH_QUEUE_PLAN.md](LAUNCH_QUEUE_PLAN.md) | Launch queue (launch when threads close / PRs close / at a time): rules, architecture, decision page; built in 2.70.0 | Before changing queued launches |

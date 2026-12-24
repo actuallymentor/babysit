@@ -31,7 +31,7 @@ import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
 import { LAUNCH_SETTING, MAX_MOUNTS, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
-import { load_session, session_original_workspace } from '../sessions/store.js'
+import { is_closing, load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
 import { begin_receipt, finish_receipt } from '../web_host/receipts.js'
 import { WEB_HOST_DIR } from '../utils/paths.js'
@@ -228,7 +228,8 @@ const read_claimed_request = ( path, now_ms ) => {
 // item's idle_s and the `run_loop` op (Run now) (2.35.0). `loop_move` = the
 // `move_loop` op: the loop's next run at a chosen time (repeat item next_at) (2.52.0).
 // `close_check` = state publishes the safe-to-close verdict (null while busy) (2.60.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move`, `close_check` ]
+// `close_when_safe` = state publishes the mark of a close that waits for that verdict (2.70.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
@@ -502,7 +503,7 @@ export const create_web_bridge = ( {
     let container = null
     let container_read_at = -Infinity
     let usage_checked_at = -Infinity
-    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session?.claude_account || null, ready_to_merge: session?.ready_to_merge === true }
+    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session?.claude_account || null, ready_to_merge: session?.ready_to_merge === true, close_when_safe: Boolean( session?.close_when_safe ) }
     let listing_read_at = -Infinity
     let swept_at = -Infinity
     // Text with attachments waits for its docker cp; later requests wait behind it
@@ -510,6 +511,10 @@ export const create_web_bridge = ( {
     const staged_sends = []
     // Text requests that arrived behind it, in order
     const held_sends = []
+    // One of these is being typed: a restart now would still cut it off
+    let delivering = false
+    // Handled requests whose outcome is not in the published state yet
+    const handled_claims = new Set()
     const capabilities = thread
         ? MONITOR_CAPABILITIES.filter( kind => ( ![ `attachments`, `files` ].includes( kind ) || stage_fn ) && ( ![ `report`, `report_prompt` ].includes( kind ) || thread.can_report ) )
         : BASIC_CAPABILITIES
@@ -556,6 +561,8 @@ export const create_web_bridge = ( {
                 account: stored.claude_account || null,
                 // A colleague's clone flagged for the admin to merge (the `ready` host kind)
                 ready_to_merge: stored.ready_to_merge === true,
+                // The dispatcher closes it once close_check reads safe
+                close_when_safe: Boolean( stored.close_when_safe ),
             }
         } catch ( error ) {
             log.debug( `Web bridge listing failed for ${ session_id }: ${ error.message }` )
@@ -635,6 +642,7 @@ export const create_web_bridge = ( {
         // Who owns this launch (missing on the record = admin); the web filters on it
         owner: owner_of( session ),
         ready_to_merge: listing.ready_to_merge,
+        close_when_safe: listing.close_when_safe,
         ...launch_facts,
         // What the screen says beats the launch flag; a `babysit model` / `babysit effort` switch beats both
         ...screen_model && { model: screen_model },
@@ -697,6 +705,9 @@ export const create_web_bridge = ( {
             return true
         }
         const wrote = write_atomic_json( state_path, doc )
+        // Published: what these requests changed is visible, so their claims may go
+        for( const path of handled_claims ) rmSync( path, { recursive: true, force: true } )
+        handled_claims.clear()
         // Record last-written markers only after the atomic write succeeds
         last_written_body = semantic
         last_written_at = now_ms
@@ -823,11 +834,11 @@ export const create_web_bridge = ( {
 
     }
 
-    const sending_files = () => Boolean( staging || staged_sends.length || held_sends.length )
+    const sending_files = () => Boolean( staging || delivering || staged_sends.length || held_sends.length )
 
     // Claim uploads into the host store and copy them into the container, both in
     // the background: a big file must not hold up the monitor's own tick
-    const begin_attachment_send = ( request_id, request ) => {
+    const begin_attachment_send = ( request_id, request, claimed_path ) => {
         add_result( request_id, `accepted`, `Attaching…` )
         const claim_all = async () => {
             const limits = file_limits_fn()
@@ -842,12 +853,12 @@ export const create_web_bridge = ( {
             const container_paths = await stage_fn( files )
             return files.map( ( file, index ) => ( { ...file, path: container_paths[ index ] } ) )
         }
-        const current = { request_id, attachments: request.attachments, cancelled: false }
+        const current = { request_id, claimed_path, attachments: request.attachments, cancelled: false }
         staging = current
         claim_all()
             .then( files => {
                 staging = null
-                if( !current.cancelled ) staged_sends.push( { request_id, text: with_attachments( request.text, files ) } )
+                if( !current.cancelled ) staged_sends.push( { request_id, claimed_path, text: with_attachments( request.text, files ) } )
             } )
             .catch( error => {
                 staging = null
@@ -855,6 +866,7 @@ export const create_web_bridge = ( {
                 if( current.cancelled ) return
                 const refused = error instanceof FileError
                 add_result( request_id, refused ? `rejected` : `failed`, refused ? error.message : `Could not attach files` )
+                handled_claims.add( claimed_path )
                 // The page stopped polling long ago: a new revision brings it the outcome
                 revision += 1
                 log.debug( `Attachment copy failed for ${ session_id }: ${ error.message }` )
@@ -866,17 +878,29 @@ export const create_web_bridge = ( {
             } )
     }
 
+    // A close under way would swallow it: say so instead of "sent"
+    const refuse_while_closing = () => {
+        if( is_closing( load_session_fn( session_id ), now_fn() ) ) throw new RejectedRequest( `This thread is closing; resume it to go on` )
+    }
+
     const deliver_staged = async () => {
-        const { request_id, text } = staged_sends.shift()
+        const { request_id, claimed_path, text } = staged_sends.shift()
+        delivering = true
         try {
+            // Publish the cleared verdict, then look: a close either sees it or is seen here
+            thread?.on_user_input?.()
+            write_state()
+            refuse_while_closing()
             await send_text_fn( tmux_target, text, { redact: true } )
             add_result( request_id, `accepted`, `Message sent` )
             if( session.tmux_session ) await mark_read_fn( session.tmux_session )
             return true
-        } catch {
-            add_result( request_id, `failed`, `Could not send message` )
+        } catch ( error ) {
+            add_result( request_id, `failed`, error instanceof RejectedRequest ? error.message : `Could not send message` )
             return false
         } finally {
+            handled_claims.add( claimed_path )
+            delivering = false
             // Either way: the page may have stopped polling during a long copy
             revision += 1
             try {
@@ -963,9 +987,10 @@ export const create_web_bridge = ( {
                 copying.forEach( send => {
                     send.cancelled = true
                 } )
-                for( const { request_id, attachments } of [ ...copying, ...staged_sends.splice( 0 ), ...held_sends.splice( 0 ) ] ) {
+                for( const { request_id, claimed_path, attachments } of [ ...copying, ...staged_sends.splice( 0 ), ...held_sends.splice( 0 ) ] ) {
                     discard_uploads( paths.uploads, attachments )
                     add_result( request_id, `rejected`, `Session was frozen before this could be sent` )
+                    handled_claims.add( claimed_path )
                 }
                 revision += 1
                 try {
@@ -1024,6 +1049,8 @@ export const create_web_bridge = ( {
                 processed += 1
                 let action = null
                 let request = null
+                // Files are being copied for it, or for one before it: not typed yet
+                let waiting = false
 
                 try {
                     request = validate_request(
@@ -1071,6 +1098,11 @@ export const create_web_bridge = ( {
                     // Keys pass on purpose: they are how a person answers it from the web.
                     if( submit_blocked && request.kind !== `keys` ) throw new RejectedRequest( `The agent is showing a startup dialog or taking its launch prompt; answer it with keys, then send again` )
 
+                    refuse_while_closing()
+
+                    // Input is about to land: the state written after it must not still say "safe to close"
+                    thread?.on_user_input?.()
+
                     if( request.kind === `keys` ) {
                         let { keys } = request
                         // An answer from the question card: refuse it if the dialog changed meanwhile
@@ -1090,10 +1122,12 @@ export const create_web_bridge = ( {
                         sent = true
                     } else if( sending_files() ) {
                         if( held_sends.length >= MAX_HELD_SENDS ) throw new RejectedRequest( `Files are still being attached; send this again in a moment` )
-                        held_sends.push( request )
+                        held_sends.push( { ...request, claimed_path } )
+                        waiting = true
                         add_result( request_id, `accepted`, `Attaching…` )
                     } else if( request.attachments?.length ) {
-                        begin_attachment_send( request_id, request )
+                        begin_attachment_send( request_id, request, claimed_path )
+                        waiting = true
                     } else {
 
                         await send_text_fn( tmux_target, request.text, { redact: true } )
@@ -1113,8 +1147,10 @@ export const create_web_bridge = ( {
                         rejected || error instanceof ProtocolError ? error.message : action ? `Could not ${ action } the session` : `Could not send message`
                     )
                 } finally {
-                    rmSync( claimed_path, { recursive: true, force: true } )
+                    // State first: a close when safe sees either the claim or the cleared verdict, never neither.
+                    // An unpublished state keeps the claim, which keeps the thread open; so does an image still copying
                     try {
+                        if( !waiting ) handled_claims.add( claimed_path )
                         write_state()
                     } catch {
                         // Delivery already happened. A state write failure must
@@ -1133,7 +1169,7 @@ export const create_web_bridge = ( {
             // question that opened meanwhile: the Enter would answer something the sender never saw
             if( !sent && !acted && !frozen && !submit_blocked && !thread?.current_question?.() ) {
                 const next = !staging && !staged_sends.length && held_sends.shift()
-                if( next?.attachments?.length ) begin_attachment_send( next.request_id, next )
+                if( next?.attachments?.length ) begin_attachment_send( next.request_id, next, next.claimed_path )
                 else if( next ) staged_sends.push( next )
                 if( staged_sends.length ) return { sent: await deliver_staged(), processed: processed + 1 }
             }

@@ -33,7 +33,7 @@ const SYSTEM_MAX_AGE_MS = 10 * 60_000
 const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
-const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files` ]
+const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files`, `launch_queue` ]
 // Read when a page asks, never announced on the stream: only the Usage page needs them
 const QUIET_FILES = [ `usage_stats`, `recent_threads` ]
 // A colleague's own prefs (the admin keeps prefs.json)
@@ -325,6 +325,7 @@ const state_summary = state => ( {
     updated_at: state.updated_at,
     owner: state.owner,
     ready_to_merge: state.ready_to_merge,
+    close_when_safe: state.close_when_safe,
 } )
 
 const normalize_state = parsed => {
@@ -409,6 +410,7 @@ const normalize_state = parsed => {
         owner: typeof parsed.owner === `string` && OWNER.test( parsed.owner ) ? parsed.owner : `admin`,
         // A colleague's clone flagged ready for the admin to merge
         ready_to_merge: parsed.ready_to_merge === true,
+        close_when_safe: parsed.close_when_safe === true,
     }
 }
 
