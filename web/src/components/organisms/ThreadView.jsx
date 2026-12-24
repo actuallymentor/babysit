@@ -39,7 +39,7 @@ import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
-import { use_draft } from '../../hooks/use_draft.js'
+import { kept, use_draft } from '../../hooks/use_draft.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { READING_WIDTH, use_reading_width } from '../../hooks/use_reading_width.js'
 
@@ -395,7 +395,7 @@ const Dock = styled.div`
     max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
     padding: 0.5rem 1rem max(0.75rem, env(safe-area-inset-bottom));
     width: 100%;
-    @media (max-width: 47.99rem) { padding: 0.375rem 0.5rem max(0.5rem, env(safe-area-inset-bottom)); }
+    @media (max-width: 47.99rem) { padding: 0.375rem 0.5rem max(0.5rem, var(--below, env(safe-area-inset-bottom))); }
 `
 
 const Skeleton = styled.div`
@@ -732,8 +732,10 @@ export function ThreadView( { thread_id } ) {
     // scroll (up is how older replies are read), and opens again on a tap or at the top
     const [ slim, set_slim ] = useState( false )
     // The message box: `open`, `full` (covers the thread), or null at rest
-    const [ typing, set_typing ] = useState( null )
+    const [ typing, set_typing ] = useState( () => !desktop && kept( `writing:${ thread_id }` ) ? `full` : null )
     const writing = typing === `full`
+    // Editing the name or the note happens in the full header
+    const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
     // `swiped`: the reader moved it, not a new reply pinning the view; `from`: where that started
     const swipe_ref = useRef( { swiped: false, from: 0 } )
     const touch = () => swipe_ref.current = { swiped: false, from: scroll_element?.scrollTop || 0 }
@@ -741,7 +743,7 @@ export function ThreadView( { thread_id } ) {
     // Its open ⋯ menu would go with the small header
     const menu_open = () => Boolean( header?.parentElement.querySelector( `[data-slim] [aria-haspopup][aria-expanded='true']` ) )
     const fold_header = top => {
-        if( desktop || typing ) return
+        if( desktop || typing || header_field ) return
         if( top < 8 ) {
             touch()
             return menu_open() || set_slim( false )
@@ -762,8 +764,6 @@ export function ThreadView( { thread_id } ) {
     useEffect( () => {
         if( !typing && scroll_element && scroll_element.scrollTop < 8 && !menu_open() ) set_slim( false )
     }, [ typing ] )
-    // Editing the name or the note happens in the full header
-    const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
     // It stays open after that: folding at once would drop the focus with it
     useEffect( () => {
         if( header_field ) set_slim( false )
@@ -803,7 +803,7 @@ export function ThreadView( { thread_id } ) {
         if( !header ) return
         const column = header.parentElement
         // Folded away it can still rewrap: only a header on screen may move the stream
-        if( slim_header ) return
+        if( slim_header && column.style.getPropertyValue( `--header` ) ) return
         const measure = () => {
             const height = `${ header.offsetHeight }px`
             // Only a changed height moves the stream: the header coming back must not
@@ -830,6 +830,8 @@ export function ThreadView( { thread_id } ) {
     // move up lets go, reaching the bottom again picks it back up
     const last_top_ref = useRef( 0 )
     const follow = () => {
+        // Behind the full screen only the layout moves it
+        if( writing ) return
         const { scrollTop, scrollHeight, clientHeight } = scroll_element
         if( resuming_ref.current ) stick_ref.current = false
         else if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
@@ -1013,7 +1015,10 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll data-transcript inert={ writing } onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ let_go } onScroll={ follow } onTouchMove={ swipe } onTouchStart={ () => {
+            <Scroll data-transcript inert={ writing } onClickCapture={ release_follow } onKeyDown={ () => {
+                let_go()
+                swipe()
+            } } onPointerDown={ let_go } onScroll={ follow } onTouchMove={ swipe } onTouchStart={ () => {
                 let_go()
                 touch()
             } } onWheel={ () => {

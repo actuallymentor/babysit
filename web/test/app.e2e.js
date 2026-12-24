@@ -3736,6 +3736,14 @@ try {
         await phone.touchscreen.tap( 200, 250 )
         await phone.evaluate( () => document.activeElement?.blur() )
         await in_mode( phone, `rest` )
+        // ⚡ kept the focus after its pick: a tap on the thread still rests the box
+        await phone.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
+        await click_menu( phone, `[role="menu"] [data-item="prompt-p1"]` )
+        await phone.keyboard.press( `Escape` )
+        await in_mode( phone, `open` )
+        await phone.focus( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
+        await phone.touchscreen.tap( 200, 250 )
+        await in_mode( phone, `rest` )
         await picker.uploadFile( write_temp( `photo.png`, Buffer.from( `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==`, `base64` ) ) )
         await phone.waitForSelector( `[aria-label="Remove photo.png"]` )
         await in_mode( phone, `open` )
@@ -3779,6 +3787,16 @@ try {
         await phone.tap( `[aria-label="Close queue"]` )
         await phone.$eval( `[data-transcript]`, pane => pane.scrollTop = pane.scrollHeight )
         await phone.waitForFunction( at => Number( localStorage.getItem( `babysit-read:th-run` ) ) >= at, {}, later )
+
+        // An update reload in full screen: still full, and the stream still starts below the whole header
+        await phone.tap( MESSAGE )
+        await phone.tap( `[aria-label="Write on the full screen"]` )
+        await in_mode( phone, `full` )
+        await phone.evaluate( () => sessionStorage.setItem( `babysit-resume`, JSON.stringify( { at: Date.now(), path: location.pathname, ui: {}, scroll: {}, focus: null } ) ) )
+        await phone.reload()
+        await in_mode( phone, `full` )
+        await phone.waitForSelector( `[data-transcript]` )
+        await phone.waitForFunction( () => parseInt( document.querySelector( `[data-transcript]` ).parentElement.style.getPropertyValue( `--header` ) ) > 80 )
         await phone.close()
     } )
 

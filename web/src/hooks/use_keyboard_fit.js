@@ -9,7 +9,8 @@ const KEYBOARD_MIN = 120
  * `interactive-widget`), so nothing is set there.
  *
  * Sets on <html>, only while such a keyboard is up: `--screen`, the visible
- * height, and `--pan`, how far the page was pushed up. A pinch-zoom shrinks
+ * height, `--pan`, how far the page was pushed up, and `--below`, no home
+ * indicator to stay clear of. A pinch-zoom shrinks
  * the visual viewport too and counts as no keyboard. Dialogs measure their own
  * (Sheet.jsx), so typing in one leaves the page behind it alone.
  * @param {boolean} active - Off (and cleared) when false
@@ -20,7 +21,7 @@ export const use_keyboard_fit = active => useEffect( () => {
     if( !active || !viewport ) return
 
     const { style } = document.documentElement
-    const clear = () => [ `--screen`, `--pan` ].forEach( name => style.removeProperty( name ) )
+    const clear = () => [ `--screen`, `--pan`, `--below` ].forEach( name => style.removeProperty( name ) )
 
     const measure = () => {
         // The layout's own height: iOS Safari shrinks innerHeight along with the keyboard
@@ -28,6 +29,7 @@ export const use_keyboard_fit = active => useEffect( () => {
         const zoomed = viewport.scale > 1.01
         if( zoomed || covered < KEYBOARD_MIN || document.querySelector( `dialog[open]` ) ) return clear()
         style.setProperty( `--screen`, `${ Math.round( viewport.height ) }px` )
+        style.setProperty( `--below`, `0px` )
         style.setProperty( `--pan`, `${ Math.max( 0, Math.round( viewport.offsetTop ) ) }px` )
     }
 

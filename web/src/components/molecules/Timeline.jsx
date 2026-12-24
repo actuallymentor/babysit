@@ -25,6 +25,12 @@ const found_flash = keyframes`
     to { box-shadow: 0 0 0 3px transparent; }
 `
 
+// The same on phones, where cards touch the screen's edges: inside the card
+const found_flash_inset = keyframes`
+    from { box-shadow: inset 0 0 0 3px var(--accent); }
+    to { box-shadow: inset 0 0 0 3px transparent; }
+`
+
 const List = styled.ol`
     display: grid;
     gap: 0.75rem;
@@ -39,6 +45,7 @@ const List = styled.ol`
     /* A search hit: clamped text lets go so the match shows, the node flashes once */
     li[data-found] p:not([data-clamped]), p[data-found] { -webkit-line-clamp: unset !important; display: block !important; }
     li[data-found] { animation: ${ found_flash } 2.4s ease-out; border-radius: 0.75rem; }
+    @media (max-width: 47.99rem) { li[data-found] { animation-name: ${ found_flash_inset }; border-radius: 0; } }
 `
 
 // One agent turn: TL;DR title, the prompt that started it, a one-line preview

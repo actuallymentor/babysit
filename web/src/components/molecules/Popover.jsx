@@ -314,6 +314,9 @@ export function Popover( { label, items, children, button = {}, nested = false, 
             if( target.contains?.( trigger_ref.current ) ) set_open( false )
         }
         window.addEventListener( `resize`, update )
+        // An iPhone's keyboard coming or going moves the trigger without a window resize
+        window.visualViewport?.addEventListener( `resize`, update )
+        window.visualViewport?.addEventListener( `scroll`, update )
         window.addEventListener( `scroll`, close, true )
         // Opening a group grows the menu: place it again so it stays on screen
         const observer = new ResizeObserver( update )
@@ -321,6 +324,8 @@ export function Popover( { label, items, children, button = {}, nested = false, 
         return () => {
             observer.disconnect()
             window.removeEventListener( `resize`, update )
+            window.visualViewport?.removeEventListener( `resize`, update )
+            window.visualViewport?.removeEventListener( `scroll`, update )
             window.removeEventListener( `scroll`, close, true )
         }
     }, [ open ] )
@@ -380,12 +385,17 @@ export function PanelPopover( { label, icon, children, trigger: Trigger = Button
             if( target.contains?.( trigger_ref.current ) ) set_open( false )
         }
         window.addEventListener( `resize`, update )
+        // An iPhone's keyboard coming or going moves the trigger without a window resize
+        window.visualViewport?.addEventListener( `resize`, update )
+        window.visualViewport?.addEventListener( `scroll`, update )
         window.addEventListener( `scroll`, close, true )
         const observer = new ResizeObserver( update )
         if( panel_ref.current ) observer.observe( panel_ref.current )
         return () => {
             observer.disconnect()
             window.removeEventListener( `resize`, update )
+            window.visualViewport?.removeEventListener( `resize`, update )
+            window.visualViewport?.removeEventListener( `scroll`, update )
             window.removeEventListener( `scroll`, close, true )
         }
     }, [ open ] )

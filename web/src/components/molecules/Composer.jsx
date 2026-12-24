@@ -28,7 +28,7 @@ const Bar = styled.div`
 
     > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
     > small:empty { display: none; }
-    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; min-width: 0; }
+    > div:last-child { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-left: auto; min-width: 0; }
 
     /* Phones: the status line takes its own row above the actions */
     @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
@@ -73,6 +73,8 @@ const Form = styled.form`
         padding: 0.375rem 0.5rem;
 
         textarea { max-height: calc(var(--screen, 100dvh) * 0.4); }
+        /* A long note being answered scrolls, it never pushes the text or Send off */
+        [data-answering] { flex-shrink: 0; max-height: calc(var(--screen, 100dvh) * 0.25); overflow-y: auto; }
     }
 
     /* Everything on one line: prompts · message · queue · send */
@@ -87,6 +89,7 @@ const Form = styled.form`
         ${ Bar }, ${ Bar } > div:last-child { display: contents; }
         /* Prompts keep 0, so they lead; moved by CSS only, or opening the box would drop their focus */
         > textarea { order: 1; }
+        &:not(:has([aria-label='Saved prompts'])) > textarea { padding-left: 0.625rem; }
         ${ Bar } > button { order: 2; }
         ${ Bar } [data-send] { order: 3; }
         [data-send] button { height: 2.25rem; width: 2.25rem; }
@@ -100,7 +103,7 @@ const Form = styled.form`
         flex-direction: column;
         height: var(--screen, 100dvh);
         left: 0;
-        padding: max(0.5rem, env(safe-area-inset-top)) 0.5rem max(0.5rem, env(safe-area-inset-bottom));
+        padding: max(0.5rem, env(safe-area-inset-top)) 0.5rem max(0.5rem, var(--below, env(safe-area-inset-bottom)));
         position: fixed;
         right: 0;
         top: var(--pan, 0px);
@@ -108,8 +111,6 @@ const Form = styled.form`
         z-index: 30;
 
         textarea { border-top: 1px solid var(--line); flex: 1; max-height: none; min-height: 4rem; padding-top: 0.75rem; }
-        /* A long note being answered scrolls, it never pushes the text or Send off */
-        [data-answering] { flex-shrink: 0; max-height: 30%; overflow-y: auto; }
         overflow-y: auto;
         /* The / menu has no room above a full-height box: it sits on the tools instead */
         > #slash-menu { bottom: 3.75rem; max-height: 45%; }
@@ -307,6 +308,12 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         element.style.height = `auto`
         element.style.height = `${ element.scrollHeight }px`
     }, [ text, mode ] )
+    // A picked prompt lands at the end: in a long draft, show that end
+    const filled_ref = useRef( false )
+    useLayoutEffect( () => {
+        if( filled_ref.current && editor.current ) editor.current.scrollTop = editor.current.scrollHeight
+        filled_ref.current = false
+    }, [ text ] )
 
     // Back to one row once focus is really gone: not into one of the box's own
     // buttons or menus. iOS buttons take no focus, so the wait also lets their click land
@@ -321,21 +328,29 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     }
     useEffect( () => {
         if( !phone || !typing ) return
-        const outside = event => !form_ref.current?.contains( event.target ) && settle()
+        const outside = event => {
+            if( form_ref.current?.contains( event.target ) || event.target.closest?.( `[role="menu"]` ) ) return
+            // Touch leaves focus on a tapped button (⚡ after a pick), which would hold the box open
+            const focused = document.activeElement
+            if( form_ref.current?.contains( focused ) && !focused.matches( `input, textarea` ) ) focused.blur()
+            settle()
+        }
         document.addEventListener( `pointerdown`, outside )
         return () => document.removeEventListener( `pointerdown`, outside )
     }, [ phone, typing ] )
     useEffect( () => () => clearTimeout( settle_ref.current ), [] )
-    // Turned or widened into the desktop layout: don't come back to a full screen
-    useEffect( () => {
-        if( !phone && full ) set_full( false )
-    }, [ phone, full ] )
     useEffect( () => on_typing?.( !phone ? null : full ? `full` : typing ? `open` : null ), [ phone, typing, full ] )
 
     // The keyboard stays up through the switch: the caret goes straight back
     const resize_box = next => {
         set_full( next )
         editor.current?.focus()
+    }
+
+    // To the open box, also when an update reload brought the full screen back untapped
+    const leave_full = () => {
+        set_typing( true )
+        set_full( false )
     }
 
     // Clear only what was sent: anything typed or attached while the request
@@ -521,14 +536,16 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const fill_prompt = prompt => {
         patch_prefs( { last_prompt: prompt.id } )
         request_ref.current = null
-        // Added to the draft itself, not to an old message ↑ is showing over it
-        const draft = history_draft( browse_ref.current, text )
-        browse_ref.current = fresh_history()
+        // Added to the draft itself, not to an old message ↑ is showing over it, unless that was rewritten
+        const untouched = browse_ref.current.shown === text
+        const draft = untouched ? history_draft( browse_ref.current, text ) : text
+        if( untouched ) browse_ref.current = fresh_history()
         set_slash_open( false )
         // Open, so all of it shows before Send; the keyboard only when it was up already
         clearTimeout( settle_ref.current )
         if( typing ) editor.current?.focus()
         set_typing( true )
+        filled_ref.current = true
         set_text( draft.trim() ? `${ draft }\n\n${ prompt.body.trim() }` : prompt.body.trim() )
     }
 
@@ -563,7 +580,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         set_typing( true )
     } } onKeyDown={ event => {
         // From any of the full screen's controls; kept from the app's own Escape, which would blur the box
-        if( event.key !== `Escape` || mode !== `full` ) return
+        if( event.key !== `Escape` || mode !== `full` || event.nativeEvent.isComposing ) return
         event.preventDefault()
         event.stopPropagation()
         resize_box( false )
@@ -631,7 +648,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         </QueueMenu> }
 
         { /* The queue opens above the box: leave the full screen that would cover it */ }
-        <Bar onClick={ event => mode === `full` && event.target.closest( `[aria-controls='queue-panel']` ) && set_full( false ) }>
+        <Bar onClick={ event => mode === `full` && event.target.closest( `[aria-controls='queue-panel']` ) && leave_full() }>
             { chip }
             { /* Phones: the placeholder says it, screen readers still get the whole line */ }
             <small className={ phone && !problem ? `visually-hidden` : undefined } id="composer-help" role="status">
