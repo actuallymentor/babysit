@@ -85,7 +85,7 @@ const make_world = () => {
             colleague_accounts: () => [],
             slug_of: async () => world.slug,
             // GitHub's own word on one pull request, also for one the list left out
-            confirm_closed: async ( slug, numbers ) => ( { closed: new Set( numbers.filter( number => !world.open_unlisted.includes( number ) ) ), doubts: new Map() } ),
+            confirm_closed: async ( slug, numbers ) => world.confirming?.() || { closed: new Set( numbers.filter( number => !world.open_unlisted.includes( number ) ) ), doubts: new Map() },
             launch_locked: id => world.locked.has( id ),
             list_pulls: async () => {
                 world.asked++
@@ -543,6 +543,31 @@ describe( `starting a queued launch`, () => {
         expect( world.launched().some( op => op.name === `after` ) ).toBe( false )
     } )
 
+    it( `retries the rest of a group beside its own running agent, after an edit too`, async () => {
+        const world = make_world()
+        world.child = `claude only`
+        const agents = [ { agent: `claude` }, { agent: `codex` } ]
+        await world.queue( ALL, { agents, group: ID( 802 ) } )
+        await world.settle()
+        world.child = `up`
+        await world.queue( ALL, { agents: [ { agent: `codex` } ], group: ID( 802 ), replaces: world.entries()[ 0 ].id } )
+        await world.settle()
+        expect( world.entries() ).toEqual( [] )
+    } )
+
+    it( `starts nothing behind a half-started group that was removed`, async () => {
+        const world = make_world()
+        world.child = `claude only`
+        const { queued_id } = ( await world.queue( ALL, { agents: [ { agent: `claude` }, { agent: `codex` } ], group: ID( 803 ) } ) ).ref
+        await world.queue( { kind: `threads`, entry_ids: [ queued_id ] }, { name: `after` } )
+        await world.settle()
+        const [ claude ] = world.launched()
+        await world.ask( { kind: `queued_launch`, id: queued_id, op: `remove` } )
+        world.close( claude.babysit_id )
+        await world.settle()
+        expect( world.entries() ).toMatchObject( [ { state: `failed`, launch: { name: `after` } } ] )
+    } )
+
     it( `sends an edited message, also to a launch that could not be confirmed`, async () => {
         const world = make_world()
         world.child = `hang`
@@ -551,6 +576,11 @@ describe( `starting a queued launch`, () => {
         world.boot()
         world.clock += 6 * 60_000
         await world.settle()
+        // Up after all: an edit would make a second one
+        const again = { message: `New words`, replaces: world.entries()[ 0 ].id }
+        world.locked.add( world.launched()[ 0 ].babysit_id )
+        expect( await world.queue( ALL, again ) ).toMatchObject( { state: `failed`, message: expect.stringContaining( `after all` ) } )
+        world.locked.clear()
         world.child = `up`
         await world.queue( { kind: `at`, at: new Date( world.clock ).toISOString() }, { message: `New words`, replaces: world.entries()[ 0 ].id } )
         await world.settle()
@@ -721,6 +751,20 @@ describe( `pull requests`, () => {
         expect( world.launched() ).toHaveLength( 1 )
     } )
 
+    it( `starts although confirming many of them took long, and asks again after a failed look`, async () => {
+        const world = make_world()
+        world.confirming = () => {
+            world.confirming = null
+            throw new Error( `disk` )
+        }
+        await world.queue( { kind: `pulls`, numbers: [ 1 ] } )
+        expect( world.published.entries[ 0 ].note ).toMatch( /disk|Checking/ )
+        world.confirming = () => void ( world.clock += 20_000 )
+        world.clock += 60_000
+        await world.settle()
+        expect( world.launched() ).toHaveLength( 1 )
+    } )
+
     it( `asks GitHub about once a minute`, async () => {
         const world = make_world()
         world.pulls = [ { number: 1, title: `x` } ]
@@ -740,7 +784,7 @@ describe( `pull requests`, () => {
 
     it( `finds the GitHub repo in every form of remote`, () => {
         for( const url of [ `git@github.com:o/r.git`, `https://github.com/o/r`, `https://x@github.com/o/r.git`, `ssh://git@github.com/o/r.git`, `ssh://git@github.com:22/o/r`, `git@github.com-work:o/r.git` ] ) expect( slug_of_remote( url ) ).toBe( `o/r` )
-        for( const url of [ ``, `/srv/git/r.git`, `git@gitlab.com:o/r.git`, `https://github.com.evil.example/o/r`, `https://notgithub.com/o/r` ] ) expect( slug_of_remote( url ) ).toBeNull()
+        for( const url of [ ``, `/srv/git/r.git`, `git@gitlab.com:o/r.git`, `https://github.com.evil.example/o/r`, `https://notgithub.com/o/r`, `https://github.com/../r` ] ) expect( slug_of_remote( url ) ).toBeNull()
     } )
 
 } )

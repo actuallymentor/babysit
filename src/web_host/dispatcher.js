@@ -8,6 +8,7 @@ import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/stor
 import { answers_pointer, mutate_artifact_index, read_artifact_index, remove_answers, remove_tree, write_answers } from '../artifacts/store.js'
 import { create_sharing, date_text } from '../artifacts/share.js'
 import { acquire_session_lock, lock_owner_is_stale, session_lock_held } from '../sessions/lock.js'
+import { session_lock_key } from '../sessions/recovery.js'
 import { generate_session_id, list_stored_sessions, load_session, session_original_workspace, session_runtime, update_session } from '../sessions/store.js'
 import { list_sessions } from '../tmux/session.js'
 import { claim_due_wakes, read_archived, schedule_wake, unarchive_thread } from '../threads/archive.js'
@@ -168,7 +169,8 @@ export const create_dispatcher = ( {
     slug_of = github_slug,
     list_pulls = open_pulls,
     confirm_closed = closed_pulls,
-    launch_locked = babysit_id => session_lock_held( `launch:${ babysit_id }` ),
+    // A first launch holds its own lock; resuming, restarting or waking one holds the session's
+    launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
 
     const ops_dir = join( host_root, `ops` )
@@ -544,15 +546,16 @@ export const create_dispatcher = ( {
                     .filter( entry => entry.state === `waiting` && entry.slug === slug && entry.when.numbers && !entry.when.numbers.some( number => open.has( number ) ) )
                     .flatMap( entry => entry.when.numbers )
                 const { closed, doubts } = await confirm_closed( slug, [ ...new Set( picked ) ] )
-                polls.set( slug, { started_at, listed_at, pulls, closed, doubts } )
-            },
+                polls.set( slug, { started_at, listed_at, confirmed_at: now(), pulls, closed, doubts } )
+            }
+        ).catch(
             // The last list stays to show what it was waiting for; `error` keeps it from proving anything
             error => polls.set( slug, { started_at, pulls: last?.pulls || null, error: first_line( error ) } )
         ).then( () => {
             scan_launches_soon()
             return polls.get( slug )
         } ) )
-        polls.set( slug, { ...last, asked_at: started_at, busy } )
+        polls.set( slug, { ...last, busy } )
         return busy
     }
 
@@ -603,6 +606,9 @@ export const create_dispatcher = ( {
         const mine = record => Boolean( record ) && ( !runner || owner_of( record ) === runner.id )
         for( const id of when.thread_ids || [] ) if( !mine( thread_owner( id ) ) ) refuse( `Unknown thread` )
         for( const id of when.entry_ids || [] ) if( !mine( queued_entry( id ) ) ) refuse( `A queued thread you picked is gone; it may have started already` )
+        // Written off as failed and up after all, or still at it: an edit would start a second one
+        const alive = ( { babysit_id } ) => babysit_id && ( load_exact( babysit_id, load )?.status === `active` || launch_locked( babysit_id ) )
+        if( was?.state === `failed` && was.agents.some( alive ) ) refuse( `It is starting or running after all; choose Launch now to settle it, or remove it here` )
         const repo_workspace = repo && ( real_or_null( repo.path ) || refuse( `${ repo.path } is gone` ) )
         const slug = when.kind === `pulls` ? await slug_of( refuse_github( runner, repo ).path ) : null
 
@@ -629,15 +635,16 @@ export const create_dispatcher = ( {
         // Operations under way: watched ones, and claims a dispatcher that restarted left behind
         // (only a restart leaves any, so they are looked up once)
         left_behind ||= recent_receipts( { limit: Infinity, root: host_root } ).filter( receipt => receipt.state === `claimed` ).map( receipt => receipt.request_id )
+        left_behind = left_behind.filter( id => read_receipt( id, { root: host_root } )?.state === `claimed` )
         const receipts = [ ...new Set( [ ...left_behind, ...running.keys() ] ) ].map( id => read_receipt( id, { root: host_root } ) )
         const starting = new Map()
         for( const receipt of receipts ) {
             if( receipt?.state !== `claimed` || !STARTING_KINDS.includes( receipt.kind ) ) continue
             const { thread_id, babysit_id } = receipt.ref || {}
             // Copying a big clone takes as long as it takes: its launch lock says it is still at it
-            const under_way = running.has( receipt.request_id ) || now() - Date.parse( receipt.claimed_at ) <= START_GRACE_MS || babysit_id && launch_locked( babysit_id )
-            if( !under_way ) continue
             const record = load_record( babysit_id )
+            const under_way = running.has( receipt.request_id ) || now() - Date.parse( receipt.claimed_at ) <= START_GRACE_MS || babysit_id && launch_locked( babysit_id, record )
+            if( !under_way ) continue
             const id = thread_id || record && thread_id_of( record, load_record ) || babysit_id || receipt.request_id
             starting.set( id, receipt )
         }
@@ -657,7 +664,7 @@ export const create_dispatcher = ( {
             return [ {
                 thread_id, state, babysit_id: latest?.babysit_id || null,
                 name: latest?.name || null,
-                owner: latest ? owner_of( latest ) : receipt?.user || ADMIN_ID,
+                owner: latest ? owner_of( latest ) : receipt?.owner || receipt?.user || ADMIN_ID,
                 workspace: real_path( latest ? session_original_workspace( latest ) : receipt?.workspace ),
                 modifiers: latest?.modifiers || [],
             } ]
@@ -698,7 +705,7 @@ export const create_dispatcher = ( {
         // No receipt, or no child yet: the ids are stored, so running it now cannot run it twice
         if( !receipt || !existsSync( op_paths( request_id ).log_path ) ) return `run`
 
-        const booting = record?.status === `preparing` && !lock_owner_is_stale( record.launch_owner ) || launch_locked( babysit_id )
+        const booting = record?.status === `preparing` && record.launch_owner && !lock_owner_is_stale( record.launch_owner ) || launch_locked( babysit_id )
         if( booting || !record && now() - Date.parse( receipt.claimed_at ) < START_GRACE_MS ) return `wait`
         // No launch lock held, nothing recorded, and long enough ago: that child is gone
         const message = `Could not confirm it started`
@@ -735,7 +742,8 @@ export const create_dispatcher = ( {
         return { babysit_id: babysit_id && !failed ? babysit_id : generate_id(), request_id: randomUUID() }
     }
 
-    const start_queued = async ( id, options = {} ) => advance_launch( claim_launch( id, { identify: fresh_ids( await live_tmux() ), ...options, ...queue_store } ) )
+    // Nothing is awaited between a caller's last look and the claim: `live` comes in with it
+    const start_queued = ( id, { live, ...options } ) => advance_launch( claim_launch( id, { identify: fresh_ids( live ), ...options, ...queue_store } ) )
 
     // Slots for all of its agents, so a group comes up together
     const has_room = entry => running.size + entry.agents.length <= MAX_CHILDREN
@@ -782,7 +790,8 @@ export const create_dispatcher = ( {
                 return { threads: [], known: new Set(), problem: `Threads could not be checked: ${ first_line( error ) }` }
             }
         }
-        let facts = await look()
+        const about_threads = ( { when } ) => [ `threads`, `all_closed` ].includes( when.kind )
+        let facts = queued.some( entry => entry.state === `waiting` && about_threads( entry ) ) ? await look() : null
         const loops = new Map()
         const is_loop_now = thread => {
             if( !loops.has( thread.thread_id ) ) loops.set( thread.thread_id, is_loop( thread ) )
@@ -802,7 +811,13 @@ export const create_dispatcher = ( {
         const same_line = ( one, other ) => one.owner === other.owner
             && ( [ one, other ].some( entry => entry.when.scope === `everywhere` ) || one.repo?.workspace === other.repo?.workspace )
         for( const entry of in_turn ) {
-            let verdict = judge( entry )
+            // One entry that cannot be judged never holds up the rest
+            let verdict
+            try {
+                verdict = judge( entry )
+            } catch ( error ) {
+                verdict = { ready: false, waiting_on: [], note: `Could not be checked: ${ first_line( error ) }` }
+            }
             verdicts.set( entry.id, verdict )
             if( !verdict.ready ) continue
             const in_line = entry.when.kind === `all_closed`
@@ -823,17 +838,22 @@ export const create_dispatcher = ( {
             }
 
             // Everything above took time, and earlier entries may have started: one last look, right before it starts
-            if( [ `threads`, `all_closed` ].includes( entry.when.kind ) ) facts = await look()
+            const live = await live_tmux().catch( () => null )
+            if( !live ) {
+                verdict.note = `Running threads could not be checked`
+                continue
+            }
+            if( about_threads( entry ) ) facts = await look()
             verdict = judge( entry )
             const poll = polls.get( entry.slug )
-            if( verdict.ready && entry.when.kind === `pulls` && ( poll.busy || now() - poll.listed_at > PULLS_START_MS ) ) {
+            if( verdict.ready && entry.when.kind === `pulls` && ( poll.busy || now() - ( entry.when.numbers ? poll.confirmed_at : poll.listed_at ) > PULLS_START_MS ) ) {
                 verdict = { ...verdict, ready: false, note: `Checking GitHub` }
                 poll_pulls( entry.slug )
             }
             verdicts.set( entry.id, verdict )
             if( !verdict.ready ) continue
             try {
-                await start_queued( entry.id, { rev: entry.rev } )
+                await start_queued( entry.id, { rev: entry.rev, live } )
             } catch ( error ) {
                 // Edited or removed since it was read: the next look decides
                 log.debug( `Queued launch ${ entry.id } not started: ${ error.message }` )
@@ -1170,7 +1190,7 @@ export const create_dispatcher = ( {
             if( request.op === `run` ) {
                 const full = await cap_note( entry )
                 if( full ) refuse( full )
-                await start_queued( entry.id, { from: [ `waiting`, `failed` ], rev } )
+                await start_queued( entry.id, { from: [ `waiting`, `failed` ], rev, live: await live_tmux() } )
                 const now_failed = queued_entry( entry.id )
                 if( now_failed?.state === `failed` ) refuse( now_failed.error )
             } else remove_launch( entry.id, { rev, ...queue_store } )
@@ -1277,6 +1297,8 @@ export const create_dispatcher = ( {
                     message: outcome.message, ref: outcome.ref,
                     // Where a thread is coming up, before it has a record of its own
                     workspace: outcome.op.workspace || session_original_workspace( load_exact( outcome.op.parent_id || outcome.op.babysit_id, load ) ),
+                    // A fork belongs to its parent's owner, whoever asked for it
+                    ...outcome.op.kind === `fork` && { owner: owner_of( load_exact( outcome.op.parent_id, load ) ) },
                 }, receipt_options )
                 start_child( request_id, outcome.op, request.user )
             } else {

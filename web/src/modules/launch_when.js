@@ -55,6 +55,25 @@ export const RIGHT_AWAY = { kind: `at`, at: new Date( 0 ).toISOString() }
 /** What is still missing from a draft, in the footer's words. */
 export const missing_from = draft => ( { threads: `Pick a thread to wait for`, pulls: `Pick a pull request to wait for`, at: `Pick a time` } )[ draft.kind ]
 
+/**
+ * The queued launch as it is now, for a Save from a sheet that opened earlier:
+ * a queued thread it waited for has started since, so its id became thread ids.
+ * That is the queue moving on, not somebody's edit. Anything else changed: null.
+ * @param {Object} opened - The entry when the sheet opened
+ * @param {Object} [live] - The entry now
+ * @returns {Object|null}
+ */
+export const moved_on = ( opened, live ) => {
+    const content = ( { state, launch, agents } ) => JSON.stringify( [ state, launch, agents ] )
+    if( !live || content( live ) !== content( opened ) ) return null
+    if( JSON.stringify( live.when ) === JSON.stringify( opened.when ) ) return live
+    const left = live.when.entry_ids || []
+    const was = opened.when.entry_ids || []
+    const threads = live.when.thread_ids || []
+    const swapped = live.when.kind === opened.when.kind && left.length < was.length && left.every( id => was.includes( id ) ) && ( opened.when.thread_ids || [] ).every( id => threads.includes( id ) )
+    return swapped ? live : null
+}
+
 /** Tick or untick one value of a list. */
 export const toggled = ( list, value ) => list.includes( value ) ? list.filter( item => item !== value ) : [ ...list, value ]
 
