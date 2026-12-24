@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'fs'
+import { hostname } from 'os'
 import { join } from 'path'
 
 import { get_agent, has_accounts } from '../agents/index.js'
@@ -228,26 +229,10 @@ export const create_dispatcher = ( {
         return was || marked.length > 0
     }
 
-    // The first words of a launch that never came up, when its next try has none
-    const drop_first = babysit_id => {
-        const is_first = item => item.id === `launch-${ babysit_id }` && item.state === `pending`
-        if( !( read_queue( babysit_id, { root: threads_root } ).items || [] ).some( is_first ) ) return
-        mutate_queue( babysit_id, queue => {
-            queue.items = queue.items.filter( item => !is_first( item ) )
-            return queue
-        }, { root: threads_root } )
-        update_thread_meta( babysit_id, { first_message: null }, { root: threads_root } )
-    }
-
     // The person's first words for a woken thread go out before anything else queued.
     // The item id derives from the request, so a repeated wake queues them once
     const queue_first = ( thread_id, text, id = `wake-${ randomUUID() }` ) => mutate_queue( thread_id, queue => {
-        const same = ( queue.items || [] ).find( item => item.id === id )
-        if( same ) {
-            // Edited since, and not typed yet: the new words
-            if( same.state === `pending` ) same.text = text
-            return queue
-        }
+        if( ( queue.items || [] ).some( item => item.id === id ) ) return queue
         apply_queue_op( queue, { op: `add`, item: { id, text, trigger: `idle` } }, { source: `web`, now } )
         queue.items.unshift( queue.items.pop() )
         return queue
@@ -561,16 +546,17 @@ export const create_dispatcher = ( {
         const started_at = now()
         const busy = in_background( list_pulls( slug ).then(
             async pulls => {
+                const listed_at = now()
                 // Picked ones with none left in the list: ask about each, one doubt never holds the others
                 const open = new Set( pulls.map( ( { number } ) => number ) )
                 const picked = read_launch_queue( queue_store )
                     .filter( entry => entry.state === `waiting` && entry.slug === slug && entry.when.numbers && !entry.when.numbers.some( number => open.has( number ) ) )
                     .flatMap( entry => entry.when.numbers )
                 const { closed, doubts } = await confirm_closed( slug, [ ...new Set( picked ) ] )
-                polls.set( slug, { started_at, finished_at: now(), pulls, closed, doubts } )
+                polls.set( slug, { started_at, listed_at, pulls, closed, doubts } )
             },
             // The last list stays to show what it was waiting for; `error` keeps it from proving anything
-            error => polls.set( slug, { started_at, finished_at: now(), pulls: last?.pulls || null, error: first_line( error ) } )
+            error => polls.set( slug, { started_at, pulls: last?.pulls || null, error: first_line( error ) } )
         ).then( () => {
             scan_launches_soon()
             return polls.get( slug )
@@ -671,8 +657,7 @@ export const create_dispatcher = ( {
             return real.get( path ) || null
         }
 
-        const known = new Set( [ ...threads.keys(), ...starting.keys() ] )
-        const open = [ ...known ].flatMap( thread_id => {
+        const open = [ ...new Set( [ ...threads.keys(), ...starting.keys() ] ) ].flatMap( thread_id => {
             const launches = threads.get( thread_id ) || []
             const receipt = starting.get( thread_id )
             const state = thread_state( launches, { live, starting: Boolean( receipt ), load: load_record } )
@@ -686,6 +671,8 @@ export const create_dispatcher = ( {
                 modifiers: latest?.modifiers || [],
             } ]
         } )
+        // Another machine's records do not tell whether a thread is closed
+        const known = new Set( [ ...starting.keys(), ...[ ...threads ].filter( ( [ , launches ] ) => launches.some( session => !session.host || session.host === hostname() ) ).map( ( [ id ] ) => id ) ] )
         return { threads: open, known }
 
     }
@@ -711,7 +698,7 @@ export const create_dispatcher = ( {
 
         // It came up although its operation could not say so
         const record = load_exact( babysit_id, load )
-        if( record?.status === `active` ) {
+        if( [ `active`, `exited` ].includes( record?.status ) ) {
             if( receipt ) finish_receipt( request_id, { status: `done`, message: `Started`, ref: { babysit_id, thread_id: babysit_id } }, receipt_options )
             return { thread_id: babysit_id }
         }
@@ -722,9 +709,10 @@ export const create_dispatcher = ( {
 
         const booting = record?.status === `preparing` && !lock_owner_is_stale( record.launch_owner ) || launch_locked( babysit_id )
         if( booting || !record && now() - Date.parse( receipt.claimed_at ) < START_GRACE_MS ) return `wait`
+        // No launch lock held, nothing recorded, and long enough ago: that child is gone
         const message = `Could not confirm it started`
         finish_receipt( request_id, { status: `failed`, message }, receipt_options )
-        return { error: message, unconfirmed: true }
+        return { error: message }
 
     }
 
@@ -771,21 +759,13 @@ export const create_dispatcher = ( {
         return running_now + entry.agents.length > user.grants.session_cap ? `Waiting for one of your ${ user.grants.session_cap } running sessions to close` : null
     }
 
-    const has_come_up = agent => Boolean( agent.unconfirmed ) && load_exact( agent.babysit_id, load )?.status === `active`
-
     /** One look at the queue: settle, start what is due, publish what the rest waits for. */
     const run_launch_queue = async () => {
 
         if( now() - launches_scanned_at < LAUNCH_SCAN_MS ) return
         launches_scanned_at = now()
 
-        for( const entry of read_launch_queue( queue_store ) ) {
-            if( entry.state === `launching` ) await advance_launch( entry )
-            // "Could not confirm it started", and then it did: it is a thread after all
-            else if( entry.state === `failed` && entry.agents.some( has_come_up ) ) settle_launch(
-                entry.id, entry.agents.map( agent => has_come_up( agent ) ? { thread_id: agent.babysit_id } : { error: entry.error, unconfirmed: agent.unconfirmed } ), queue_store
-            )
-        }
+        for( const entry of read_launch_queue( queue_store ) ) if( entry.state === `launching` ) await advance_launch( entry )
         const queued = read_launch_queue( queue_store )
         if( !queued.length ) return publish_launch_queue( { entries: [] } )
 
@@ -803,13 +783,15 @@ export const create_dispatcher = ( {
         }
 
         // Whatever cannot be read holds thread conditions back, and says so
-        let facts
-        try {
-            const { records, live, problem } = await thread_facts()
-            facts = { ...open_threads( records, live ), problem }
-        } catch ( error ) {
-            facts = { threads: [], known: new Set(), problem: `Threads could not be checked: ${ first_line( error ) }` }
+        const look = async () => {
+            try {
+                const { records, live, problem } = await thread_facts()
+                return { ...open_threads( records, live ), problem }
+            } catch ( error ) {
+                return { threads: [], known: new Set(), problem: `Threads could not be checked: ${ first_line( error ) }` }
+            }
         }
+        let facts = await look()
         const loops = new Map()
         const is_loop_now = thread => {
             if( !loops.has( thread.thread_id ) ) loops.set( thread.thread_id, is_loop( thread ) )
@@ -825,22 +807,19 @@ export const create_dispatcher = ( {
         const in_turn = [ ...waiting.filter( entry => entry.when.kind !== `all_closed` ), ...waiting.filter( entry => entry.when.kind === `all_closed` ) ]
         const verdicts = new Map()
         // Whose turn it is, when it has no room yet: the ones behind it in that line stay behind
-        const next_up = new Set()
+        const next_up = []
+        const same_line = ( one, other ) => one.owner === other.owner
+            && ( [ one, other ].some( entry => entry.when.scope === `everywhere` ) || one.repo?.workspace === other.repo?.workspace )
         for( const entry of in_turn ) {
-            const verdict = judge( entry )
+            let verdict = judge( entry )
             verdicts.set( entry.id, verdict )
             if( !verdict.ready ) continue
             const in_line = entry.when.kind === `all_closed`
-            if( in_line && next_up.has( entry.owner ) ) {
+            if( in_line && next_up.some( other => same_line( entry, other ) ) ) {
                 verdict.note = `Waiting for the one queued before it`
                 continue
             }
             verdict.note = await cap_note( entry ) || ( has_room( entry ) ? null : `Waiting for other launches to finish starting` )
-            // It may have waited for room since GitHub answered: ask once more, right before it starts
-            if( !verdict.note && entry.when.kind === `pulls` && now() - polls.get( entry.slug ).finished_at > PULLS_START_MS ) {
-                verdict.note = `Checking GitHub`
-                poll_pulls( entry.slug )
-            }
             // The repo may point elsewhere since: then the answer was about another one
             if( !verdict.note && entry.when.kind === `pulls` ) {
                 const slug = await slug_of( entry.repo.path ).catch( () => null )
@@ -848,9 +827,20 @@ export const create_dispatcher = ( {
                 else if( slug !== entry.slug ) verdict.note = `The repo's origin is no longer ${ entry.slug }; edit it to wait for the new one`
             }
             if( verdict.note ) {
-                if( in_line ) next_up.add( entry.owner )
+                if( in_line ) next_up.push( entry )
                 continue
             }
+
+            // Everything above took time, and earlier entries may have started: one last look, right before it starts
+            if( [ `threads`, `all_closed` ].includes( entry.when.kind ) ) facts = await look()
+            verdict = judge( entry )
+            const poll = polls.get( entry.slug )
+            if( verdict.ready && entry.when.kind === `pulls` && ( poll.busy || now() - poll.listed_at > PULLS_START_MS ) ) {
+                verdict = { ...verdict, ready: false, note: `Checking GitHub` }
+                poll_pulls( entry.slug )
+            }
+            verdicts.set( entry.id, verdict )
+            if( !verdict.ready ) continue
             try {
                 await start_queued( entry.id, { rev: entry.rev } )
             } catch ( error ) {
@@ -903,8 +893,6 @@ export const create_dispatcher = ( {
             const babysit_id = claimed_id || generate_id()
             // Its item id follows the launch: a queued launch picked up again queues the words once
             if( request.message ) queue_first( babysit_id, request.message, `launch-${ babysit_id }` )
-            // Edited to say nothing: an earlier try may have left its words behind
-            else if( claimed_id ) drop_first( babysit_id )
 
             // An unnamed thread is titled from exactly this text, never from the transcript
             // (which can surface Babysit's own launch prompt as the "first" user turn).

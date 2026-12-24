@@ -74,6 +74,8 @@ export const when_label = ( when, { name_of = () => null, now = Date.now() } = {
         return when.numbers.length < 3 ? `After ${ when.numbers.map( number => `#${ number }` ).join( `, ` ) }` : `After ${ when.numbers.length } PRs`
     }
     const picked = [ ...( when.thread_ids || [] ).map( id => [ `thread`, id ] ), ...( when.entry_ids || [] ).map( id => [ `entry`, id ] ) ]
+    // What it waited for was removed; the line under it says so
+    if( !picked.length ) return `Nothing to wait for`
     const name = picked.length === 1 && name_of( ...picked[ 0 ] )
     return name ? `After ${ clip( name ) }` : `After ${ picked.length } ${ picked.length === 1 ? `thread` : `threads` }`
 }

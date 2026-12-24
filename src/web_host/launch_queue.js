@@ -103,9 +103,6 @@ export const queue_launch = ( fields, { replaces = null, rev = null, asked_by = 
     const was = replaces && find( document, replaces )
     if( was?.state === `launching` ) refuse( `It is starting already` )
     if( was && was.rev !== rev ) refuse( `It changed while you were editing; open it again` )
-    // A launch that may still come up is matched to its agent by place: keep the places
-    const agents_of = ( { agents } ) => agents.map( ( { agent } ) => agent ).join()
-    if( was?.agents.some( agent => agent.unconfirmed ) && agents_of( was ) !== agents_of( fields ) ) refuse( `Its agents may still be starting; try again now, or remove it and queue a new one` )
     if( !was && document.entries.length >= MAX_QUEUED_LAUNCHES ) refuse( `The queue is full (${ MAX_QUEUED_LAUNCHES }); remove one first` )
 
     const at = new Date( now() ).toISOString()
@@ -116,8 +113,6 @@ export const queue_launch = ( fields, { replaces = null, rev = null, asked_by = 
         launched: was?.launched || [],
         ...fields,
         asked_by,
-        // One that may still come up keeps its launch id: started again, it is found, never doubled
-        agents: fields.agents.map( ( agent, index ) => was?.agents[ index ]?.unconfirmed ? { ...agent, babysit_id: was.agents[ index ].babysit_id, unconfirmed: true } : agent ),
         // An admin's edit of a colleague's entry leaves it theirs
         owner: was?.owner || fields.owner,
         state: `waiting`,
@@ -160,7 +155,7 @@ export const claim_launch = ( id, { identify, from = [ `waiting` ], rev = null, 
  * Record how a claimed entry's agents ended. The ones that run leave it; with
  * none left it is done, otherwise it stays as failed with only the rest.
  * @param {string} id - Entry
- * @param {Object[]} outcomes - Per agent, in order: `{ thread_id }` or `{ error, unconfirmed? }`
+ * @param {Object[]} outcomes - Per agent, in order: `{ thread_id }` or `{ error }`
  * @param {Object} [options]
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @returns {Object} The entry as it ended
@@ -168,9 +163,7 @@ export const claim_launch = ( id, { identify, from = [ `waiting` ], rev = null, 
 export const settle_launch = ( id, outcomes, { root = WEB_HOST_DIR } = {} ) => mutate( root, document => {
     const entry = find( document, id )
     entry.launched.push( ...outcomes.map( outcome => outcome.thread_id ).filter( Boolean ) )
-    entry.agents = entry.agents
-        .map( ( { unconfirmed: _, ...agent }, index ) => ( { ...agent, ...outcomes[ index ].unconfirmed && { unconfirmed: true } } ) )
-        .filter( ( _, index ) => !outcomes[ index ].thread_id )
+    entry.agents = entry.agents.filter( ( _, index ) => !outcomes[ index ].thread_id )
     touch( entry )
     if( entry.agents.length ) Object.assign( entry, { state: `failed`, error: outcomes.find( outcome => outcome.error ).error } )
     else release_waiters( document, entry )

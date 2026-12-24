@@ -374,10 +374,10 @@ export const run_web_op = async ( op, {
             choose: () => op.options ? { modes: restart_options_modes( session, op.options ) } : undefined,
             ask: async () => false,
             // The fence is re-checked under the lock right before the close
-            close: () => {
+            close: ( target, options ) => {
                 // And a message may have come in since the dispatcher looked
                 if( !op.force && is_attaching( op.babysit_id, { bridge_dir } ) ) throw new Error( `Files are still being attached; try again when they are in` )
-                return fenced_close()
+                return fenced_close( target, options )
             },
             print: line => lines.push( line ),
         } )

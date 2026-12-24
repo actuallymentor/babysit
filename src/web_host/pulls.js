@@ -15,6 +15,7 @@ const FETCH_TIMEOUT_MS = 10_000
 const PER_PAGE = 100
 const MAX_PAGES = 10
 const MAX_TITLE = 120
+const CHECKS_AT_ONCE = 5
 
 // git@github.com:o/r.git, ssh://git@github.com/o/r, https://user@github.com/o/r, and `github.com-work` ssh aliases
 const GITHUB_REMOTE = /(?:^|@|\/\/)github\.com(?:-[\w.-]+)?(?::\d+\/|[:/])([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i
@@ -77,10 +78,12 @@ export const closed_pulls = async ( slug, numbers, { fetch = globalThis.fetch, t
     const closed = new Set()
     const doubts = new Map()
     const secret = numbers.length ? await token() : null
-    await Promise.all( numbers.map( number => ask( `pulls/${ number }`, slug, { fetch, secret } ).then(
+    const check = number => ask( `pulls/${ number }`, slug, { fetch, secret } ).then(
         pull => pull?.state === `closed` && closed.add( number ),
         error => doubts.set( number, error.status === 404 ? `#${ number } is not a pull request the host can see` : error.message )
-    ) ) )
+    )
+    // A few at a time: GitHub limits bursts
+    for( let start = 0; start < numbers.length; start += CHECKS_AT_ONCE ) await Promise.all( numbers.slice( start, start + CHECKS_AT_ONCE ).map( check ) )
     return { closed, doubts }
 }
 

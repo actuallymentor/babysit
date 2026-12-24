@@ -76,6 +76,7 @@ const make_world = () => {
             live_tmux: async () => world.live,
             thread_facts: async () => {
                 if( world.throws ) throw new Error( world.throws )
+                world.on_look?.()
                 return { records: world.sessions, live: world.live, problem: world.problem }
             },
             run_op,
@@ -187,12 +188,15 @@ describe( `thread_state`, () => {
         expect( state( [ launch( { close_reason: `agent_exit` } ) ] ) ).toBeNull()
         expect( state( [ launch( { expected_open: undefined } ) ] ) ).toBeNull()
         expect( state( [ launch( { expected_open: true, host: `elsewhere` } ) ] ) ).toBeNull()
-        expect( state( [ launch( { expected_open: true, archived_at: `2026-12-24T10:00:00Z` } ) ] ) ).toBeNull()
+        expect( state( [ launch( { close_reason: `restart`, archived_at: `2026-12-24T10:00:00Z` } ) ] ) ).toBeNull()
     } )
 
     it( `keeps idle, crashed, starting and restarting threads open`, () => {
         expect( state( [ launch( { tmux_session: `x`, expected_open: true } ) ], { live: [ `x` ] } ) ).toBe( `running` )
         expect( state( [ launch( { expected_open: true } ) ] ) ).toBe( `crashed` )
+        // Marked first, closed second: an archive that died in between is no closed thread
+        expect( state( [ launch( { expected_open: true, archived_at: `2026-12-24T10:00:00Z` } ) ] ) ).toBe( `crashed` )
+        expect( state( [ launch( { status: `failed`, resumed_from: `lost` } ) ] ) ).toBe( `restarting` )
         expect( state( [], { starting: true } ) ).toBe( `starting` )
         expect( state( [ launch( { close_reason: `restart` } ) ] ) ).toBe( `restarting` )
     } )
@@ -523,46 +527,34 @@ describe( `starting a queued launch`, () => {
         expect( lost.launched() ).toHaveLength( 1 )
     } )
 
-    it( `finds one that came up late after an edit too, and sends the new words if not`, async () => {
-        const lose = async () => {
-            const world = make_world()
-            world.child = `hang`
-            await world.queue( ALL, { message: `Old words` } )
-            await world.settle( 1 )
-            world.boot()
-            world.clock += 6 * 60_000
-            await world.settle()
-            expect( world.entries() ).toMatchObject( [ { state: `failed` } ] )
-            return world
-        }
-        const late = await lose()
-        late.thread( late.launched()[ 0 ].babysit_id )
-        await late.queue( { kind: `at`, at: new Date( late.clock ).toISOString() }, { message: `New words`, replaces: late.entries()[ 0 ].id } )
-        await late.settle()
-        expect( late.entries() ).toEqual( [] )
-        expect( late.launched() ).toHaveLength( 1 )
+    it( `looks again right before each start: what an earlier one started counts`, async () => {
+        const world = make_world()
+        world.child = `claude only`
+        const soon = { kind: `at`, at: new Date( world.clock + 1_000 ).toISOString() }
+        await world.queue( soon, { agents: [ { agent: `claude` }, { agent: `codex` } ], group: ID( 801 ) } )
+        world.thread( `t1` )
+        await world.queue( ALL, { name: `after` } )
+        // A thread started from a terminal while the queue was busy with something else
+        world.close( `t1` )
+        const late = { looks: 0 }
+        world.on_look = () => ++late.looks === 2 && world.thread( `from-cli` )
+        world.clock += 6_000
+        await world.settle()
+        expect( world.launched().some( op => op.name === `after` ) ).toBe( false )
+    } )
 
-        // Or by itself, once it shows up
-        const healed = await lose()
-        healed.thread( healed.launched()[ 0 ].babysit_id )
-        await healed.settle()
-        expect( healed.entries() ).toEqual( [] )
-
-        // Its agents keep their places meanwhile; a message taken away stays away
-        const quiet = await lose()
-        const [ { id } ] = quiet.entries()
-        const soon = { kind: `at`, at: new Date( quiet.clock ).toISOString() }
-        expect( await quiet.queue( soon, { agents: [ { agent: `codex` } ], replaces: id } ) ).toMatchObject( { state: `failed` } )
-        quiet.child = `up`
-        await quiet.queue( soon, { replaces: id } )
-        await quiet.settle()
-        expect( read_queue( quiet.launched()[ 1 ].babysit_id, { root: quiet.threads_root } ).items ).toEqual( [] )
-
-        const never = await lose()
-        never.child = `up`
-        await never.queue( { kind: `at`, at: new Date( never.clock ).toISOString() }, { message: `New words`, replaces: never.entries()[ 0 ].id } )
-        await never.settle()
-        const { items } = read_queue( never.launched()[ 1 ].babysit_id, { root: never.threads_root } )
+    it( `sends an edited message, also to a launch that could not be confirmed`, async () => {
+        const world = make_world()
+        world.child = `hang`
+        await world.queue( ALL, { message: `Old words` } )
+        await world.settle( 1 )
+        world.boot()
+        world.clock += 6 * 60_000
+        await world.settle()
+        world.child = `up`
+        await world.queue( { kind: `at`, at: new Date( world.clock ).toISOString() }, { message: `New words`, replaces: world.entries()[ 0 ].id } )
+        await world.settle()
+        const { items } = read_queue( world.launched()[ 1 ].babysit_id, { root: world.threads_root } )
         expect( items.map( item => item.text ) ).toEqual( [ `New words` ] )
     } )
 
@@ -702,8 +694,11 @@ describe( `pull requests`, () => {
 
     it( `holds when the repo points at another GitHub repo since`, async () => {
         const world = make_world()
+        world.pulls = [ { number: 1, title: `x` } ]
         await world.queue( { kind: `pulls`, numbers: null } )
+        world.pulls = []
         world.slug = `octo/other`
+        world.clock += 60_000
         await world.settle()
         expect( world.launched() ).toHaveLength( 0 )
         expect( world.published.entries[ 0 ].note ).toContain( `no longer octo/app` )
