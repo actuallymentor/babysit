@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
@@ -52,6 +52,9 @@ const Page = styled.div`
     min-height: 0;
 `
 
+// A phone header's first line: with its borders (4px) a whole touch target
+const LINE = `2.5625rem`
+
 // The conversation keeps a few lines; where header and composer leave less
 // (small window, enlarged text) the column itself scrolls, so Send stays reachable
 const Column = styled.div`
@@ -61,8 +64,9 @@ const Column = styled.div`
     min-height: 0;
     min-width: 0;
     overflow: hidden auto;
-    /* Phones lay the header over the stream (--header: its full height) */
-    /* and the message box may take all but the small header (Dock): no reserved lines there, or they push Send under the keyboard */
+    /* Phones lay the header over the stream, which starts below its one line (--header) */
+    --header: calc(${ LINE } + 4px + env(safe-area-inset-top, 0px));
+    /* Phones: the message box may take all but the small header (Dock): no reserved lines there, or they push Send under the keyboard */
     @media (max-width: 47.99rem) { grid-template-rows: auto minmax(0, 1fr) auto; }
     position: relative;
 `
@@ -82,30 +86,49 @@ const Header = styled.header`
     /* Focused by code only, as a place to go on from */
     &:focus { box-shadow: none; outline: none; }
 
-    /* Phones: it covers the stream instead of pushing it, so folding it away never
+    /* Phones: it covers the stream instead of pushing it, so closing it never
        moves the words being read. Away, it is out of reach for taps and Tab too */
     @media (max-width: 47.99rem) {
         /* Solid: older iOS draws no blur, and the stream runs right under it */
         background: var(--background);
         inset: 0 0 auto;
+        padding: env(safe-area-inset-top) 1rem 0.625rem;
         position: absolute;
-        transition: transform 200ms ease;
 
-        &[data-away] { transform: translateY(-100%); transition: transform 200ms ease, visibility 0s 200ms; visibility: hidden; }
+        &[data-away] { display: none; }
     }
 `
 
-// What stays of the phone header while you scroll or type: back, name, state, ⋯
+// The phone header until its name is tapped: back, name, state, ⋯
 const SlimHeader = styled( Header )`
     align-items: center;
     display: flex;
     gap: 0.25rem;
-    padding: env(safe-area-inset-top) 0.5rem 0;
+    @media (max-width: 47.99rem) { padding: env(safe-area-inset-top) 0.5rem 0; }
 
-    /* Its 44px are a whole touch target */
     h1 { flex: 1; font-size: 1rem; margin: 0; min-width: 0; }
-    h1 button { background: none; border: 0; color: var(--text); cursor: pointer; display: block; font: 600 0.9375rem 'Nunito Variable', system-ui, sans-serif; height: 2.5625rem; overflow: hidden; padding: 0; text-align: left; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
-    > a { height: 2.5625rem; margin: 0; width: 2.25rem; }
+    h1 button { font: 600 0.9375rem 'Nunito Variable', system-ui, sans-serif; height: ${ LINE }; width: 100%; }
+    h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > a { height: ${ LINE }; margin: 0; width: 2.25rem; }
+`
+
+// A phone header's name opens and closes the rest; the chevron says so
+const Toggle = styled.button`
+    align-items: center;
+    background: none;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    font: inherit;
+    gap: 0.25rem;
+    max-width: 100%;
+    padding: 0;
+    text-align: left;
+
+    > span { min-width: 0; }
+    > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+    &[aria-expanded='true'] > svg { transform: rotate(180deg); }
 `
 
 // No room for the word Outdated: a dot, the button's name says it
@@ -128,10 +151,16 @@ const TitleRow = styled.div`
         gap: 0.125rem 0.25rem;
 
         h1, form { flex: 1 0 100%; order: 1; }
-        h1 { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
-        /* Back left, everything else right; with large text the actions wrap, still on the right */
-        > a:first-child { margin-right: auto; }
-        > div:last-child { flex-shrink: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; }
+        h1 { overflow: visible; white-space: normal; }
+        /* A taller target than its one line, without taking the room */
+        h1 button { margin: -0.375rem 0; padding: 0.375rem 0; }
+        h1 span { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; }
+        /* Back left, every icon in one group on the right, wrapping inside it with large text.
+           Back and ⋯ sit exactly where the small header has them */
+        > a:first-child { align-self: flex-start; height: ${ LINE }; }
+        > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
+        /* The muted mark takes an icon's place in it */
+        > div:last-child > svg { color: var(--muted); height: 1rem; margin: 0 0.5rem; width: 1rem; }
         ${ OUTDATED_DOT }
     }
 
@@ -215,6 +244,8 @@ const Meta = styled.div`
 
     > span { align-items: center; display: inline-flex; gap: 0.3rem; min-width: 0; }
     > span + span::before { background: var(--border); border-radius: 999px; content: ''; height: 0.1875rem; margin-right: 0.2rem; opacity: 0.6; width: 0.1875rem; }
+    /* Phones wrap this line: a dot would start the next one */
+    @media (max-width: 47.99rem) { gap: 0.25rem 0.75rem; > span + span::before { content: none; } }
     svg { flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
 `
 
@@ -267,7 +298,7 @@ const Scroll = styled.div`
     position: relative;
 
     /* Phones: landing on something puts it below the header, not under it */
-    @media (max-width: 47.99rem) { scroll-padding-top: var(--header, 0px); }
+    @media (max-width: 47.99rem) { scroll-padding-top: var(--header); }
 
     /* Pinned to the bottom, the last card (the live one's working line, its halo) ends clear of the fade */
     > div { padding-bottom: calc(${ FADE } + 1.25rem); }
@@ -311,7 +342,7 @@ const Body = styled.div`
     margin: 0 auto;
     max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
     padding: 1rem 1rem 2rem;
-    @media (max-width: 47.99rem) { padding-top: calc(var(--header, 0px) + 1rem); }
+    @media (max-width: 47.99rem) { padding-top: calc(var(--header) + 1rem); }
 `
 
 const Card = styled.section`
@@ -450,9 +481,6 @@ const BLOCKED = {
     continuation: `A continuation is pending; recover it on the host.`,
 }
 
-// A phone's header folds after this much scrolling (px)
-const HEADER_SCROLL = 24
-
 // A sent answer locks the buttons until the pane moves on (or a few ticks pass)
 const ANSWER_LOCK_MS = 5_000
 
@@ -548,8 +576,17 @@ const merge_session = ( summary, detail ) => {
     return { ...merged, queue: detail.queue.detailed ? detail.queue : summary.queue }
 }
 
-/** Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves. */
-function Name( { thread_id, heading } ) {
+/** The pencil: beside the name, or first of the icons on phones. */
+const RenameButton = ( { thread_id } ) => <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+
+/**
+ * Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves.
+ * @param {Object} props
+ * @param {string} props.thread_id - Thread it names
+ * @param {string} props.heading - Name shown
+ * @param {Function} [props.fold] - Phones: a tap on the name closes the header, and the pencil sits with the icons
+ */
+function Name( { thread_id, heading, fold } ) {
     const editing = use_store( state => state.ui.rename === thread_id )
     const [ value, set_value ] = useState( heading )
 
@@ -586,8 +623,10 @@ function Name( { thread_id, heading } ) {
     </form>
 
     return <>
-        <h1 title={ heading }>{ heading }</h1>
-        <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        <h1 title={ heading }>{ fold
+            ? <Toggle aria-expanded aria-label={ `${ heading }: hide the full header` } onClick={ fold } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
+            : heading }</h1>
+        { !fold && <RenameButton thread_id={ thread_id } /> }
     </>
 }
 
@@ -773,59 +812,39 @@ export function ThreadView( { thread_id } ) {
         if( column.current ) column.current.scrollTop = 0
     }, [ thread_id ] )
 
-    // Phones: the header shrinks to one line once you scroll or type, whichever way you
-    // scroll (up is how older replies are read), and opens again on a tap or at the top
-    const [ slim, set_slim ] = useState( false )
+    // Phones: the header is one line until its name is tapped. Another tap on the name, or
+    // touching the conversation or the message box, closes it again
+    const [ opened, set_opened ] = useState( false )
+    const header = useRef( null )
     // The message box: `open`, `full` (covers the thread), or null at rest
     const [ typing, set_typing ] = useState( () => !desktop && kept( `writing:${ thread_id }` ) ? `full` : null )
     const writing = typing === `full`
     // Editing the name or the note happens in the full header
     const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
-    // `swiped`: the reader moved it, not a new reply pinning the view; `from`: where that started
-    const swipe_ref = useRef( { swiped: false, from: 0 } )
-    const touch = () => swipe_ref.current = { swiped: false, from: scroll_element?.scrollTop || 0 }
-    const swipe = () => swipe_ref.current.swiped = true
-    // An open ⋯ menu would go with the header it hangs from
-    const menu_open = () => Boolean( header?.parentElement.querySelector( `:scope > :is( header, [data-slim] ) [aria-haspopup][aria-expanded='true']` ) )
-    const fold_header = top => {
-        if( desktop || typing || header_field ) return
-        if( top < 8 ) {
-            touch()
-            return menu_open() || set_slim( false )
-        }
-        if( swipe_ref.current.swiped && Math.abs( top - swipe_ref.current.from ) > HEADER_SCROLL && !menu_open() ) set_slim( true )
-    }
+    const slim_header = !desktop && !opened && !header_field
+    // The name that was tapped is gone: keyboard and screen readers go on from what replaced it
     const open_header = () => {
-        touch()
-        set_slim( false )
-        // The name that was tapped is gone: keyboard and screen readers go on from the full header
-        requestAnimationFrame( () => header?.focus( { preventScroll: true } ) )
+        set_opened( true )
+        requestAnimationFrame( () => header.current?.focus( { preventScroll: true } ) )
     }
+    const fold_header = () => {
+        set_opened( false )
+        requestAnimationFrame( () => column.current?.querySelector( `[data-slim] h1 button` )?.focus( { preventScroll: true } ) )
+    }
+    const close_header = () => set_opened( false )
     const typing_changed = useCallback( now => {
         set_typing( now )
-        if( now ) set_slim( true )
+        if( now ) set_opened( false )
     }, [] )
-    // Done typing at the very top (or in a thread too short to scroll): no scroll will bring it back
+    // It stays open after that: closing with the edit would take away the button whose tap ended it
     useEffect( () => {
-        if( !typing && scroll_element && scroll_element.scrollTop < 8 && !menu_open() ) set_slim( false )
-    }, [ typing ] )
-    // It stays open after that: folding at once would drop the focus with it
-    useEffect( () => {
-        if( header_field ) set_slim( false )
+        if( header_field ) set_opened( true )
     }, [ header_field ] )
-    const slim_header = !desktop && slim && !header_field
     // What arrived behind the full screen counts as read only once it shows (use_unseen)
     useEffect( () => {
         if( !writing ) window.dispatchEvent( new Event( `resize` ) )
     }, [ writing ] )
 
-    // The stream starts below the full header, also while only the small one shows
-    const [ header, set_header ] = useState( null )
-    // Before the timeline lands on what's new, which measures from it
-    const mount_header = useCallback( node => {
-        node?.parentElement.style.setProperty( `--header`, `${ node.offsetHeight }px` )
-        set_header( node )
-    }, [] )
     const last_top_ref = useRef( 0 )
     const pin = () => {
         if( !scroll_element ) return
@@ -833,11 +852,7 @@ export function ThreadView( { thread_id } ) {
         if( resuming_ref.current ) {
             scroll_element.scrollTop = resume_at
             if( Math.abs( scroll_element.scrollTop - resume_at ) <= 1 ) resuming_ref.current = false
-        } else if( stick_ref.current ) {
-            scroll_element.scrollTop = scroll_element.scrollHeight
-            // Moved by a reply, not by a finger: it must not fold the header
-            touch()
-        }
+        } else if( stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
     }
     // The full screen takes the box out of the dock, so the stream grew and may have moved:
     // back to the latest reply, or to the spot being read (`follow` left that alone)
@@ -859,23 +874,6 @@ export function ThreadView( { thread_id } ) {
         }
         sends_ref.current = sends.length
     }, [ sends.length ] )
-    useLayoutEffect( () => {
-        if( !header ) return
-        const column = header.parentElement
-        // Folded away it can still rewrap: only a header on screen may move the stream
-        if( slim_header && column.style.getPropertyValue( `--header` ) ) return
-        const measure = () => {
-            const height = `${ header.offsetHeight }px`
-            // Only a changed height moves the stream: the header coming back must not
-            if( column.style.getPropertyValue( `--header` ) === height ) return
-            column.style.setProperty( `--header`, height )
-            pin()
-        }
-        measure()
-        const observer = new ResizeObserver( measure )
-        observer.observe( header, { box: `border-box` } )
-        return () => observer.disconnect()
-    }, [ header, scroll_element, slim_header ] )
     useLayoutEffect( pin, [ scroll_element, entries?.length, sends.length, working ] )
     // An update reload asks where this transcript is read right then (null while following the latest reply)
     useEffect( () => scroll_element ? remember_scroll( thread_id, () => stick_ref.current ? null : scroll_element.scrollTop ) : undefined, [ scroll_element, thread_id ] )
@@ -896,7 +894,6 @@ export function ThreadView( { thread_id } ) {
         else if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
         else if( scrollTop < last_top_ref.current - 1 ) stick_ref.current = false
         last_top_ref.current = scrollTop
-        fold_header( scrollTop )
     }
     // Opening an entry is reading back: stop following until you scroll down again
     const release_follow = event => {
@@ -906,7 +903,10 @@ export function ThreadView( { thread_id } ) {
     // A search hit also wins over the reading position an update reload is restoring
     const hold_follow = useCallback( ( { seek = false } = {} ) => {
         stick_ref.current = false
-        if( seek ) resuming_ref.current = false
+        if( !seek ) return
+        resuming_ref.current = false
+        // The hit lands below the small header; the open one would cover it
+        set_opened( false )
     }, [] )
     const end_search = useCallback( () => set_modal( null ), [ set_modal ] )
     // The "N new" jump pill renders here, right above the composer
@@ -970,6 +970,7 @@ export function ThreadView( { thread_id } ) {
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
+    const muted_mark = muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } />
     const has_note = Boolean( note_of( model.prefs, thread_id ) )
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     const tools = doc?.tools || []
@@ -1001,12 +1002,13 @@ export function ThreadView( { thread_id } ) {
         <Column ref={ column } style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
-            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing || slim_header } ref={ mount_header } tabIndex={ -1 }>
+            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing || slim_header } ref={ header } tabIndex={ -1 }>
                 <TitleRow>
                     { back }
-                    <Name heading={ heading } thread_id={ thread_id } />
-                    { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
+                    <Name fold={ desktop ? undefined : fold_header } heading={ heading } thread_id={ thread_id } />
+                    { desktop && muted_mark }
                     <Actions>
+                        { !desktop && <>{ muted_mark }<RenameButton thread_id={ thread_id } /></> }
                         { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
                         { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
                         { /* Phones and narrow headers (data-roomy) keep the title readable: Search stays in ⋯ there */ }
@@ -1042,7 +1044,7 @@ export function ThreadView( { thread_id } ) {
             </Header>
             { slim_header && <SlimHeader $accent={ accent } data-slim inert={ writing }>
                 { back }
-                <h1><button aria-label={ `${ heading }: show the full header` } onClick={ open_header } type="button">{ heading }</button></h1>
+                <h1><Toggle aria-expanded={ false } aria-label={ `${ heading }: show the full header` } onClick={ open_header } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle></h1>
                 <StatusGlyph state={ state } />
                 { menu }
             </SlimHeader> }
@@ -1075,17 +1077,14 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll data-transcript inert={ writing } onClickCapture={ release_follow } onKeyDown={ () => {
+            <Scroll data-transcript inert={ writing } onClickCapture={ release_follow } onFocus={ close_header } onKeyDown={ let_go } onPointerDown={ () => {
                 let_go()
-                swipe()
-            } } onPointerDown={ let_go } onScroll={ follow } onTouchMove={ swipe } onTouchStart={ () => {
+                close_header()
+            } } onScroll={ follow } onTouchStart={ let_go } onWheel={ () => {
                 let_go()
-                touch()
-            } } onWheel={ () => {
-                let_go()
-                if( !swipe_ref.current.swiped ) touch()
-                swipe()
-            } } ref={ set_scroll_element }>
+                close_header()
+            } } ref={ set_scroll_element }
+            >
                 <Body>
 
                     { /* State notices */ }
@@ -1128,7 +1127,7 @@ export function ThreadView( { thread_id } ) {
             { desktop && <ReadingResize { ...reading } /> }
 
             { /* Composer */ }
-            <Dock>
+            <Dock onPointerDown={ close_header }>
                 <div inert={ writing } ref={ set_jump_slot } />
                 { /* Hidden, not closed, behind the full screen: an unsaved edit in it stays */ }
                 { queue_open && queued && <div data-queue hidden={ writing }><QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /></div> }
