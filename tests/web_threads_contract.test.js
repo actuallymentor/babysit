@@ -47,6 +47,32 @@ describe( `web threads protocol`, () => {
         expect( Object.keys( web_protocol ).sort() ).toEqual( Object.keys( host_protocol ).sort() )
     } )
 
+    it( `a copy that fails after minutes still shows its error, and a retry never fails a taken message`, () => {
+        const { store } = make_store()
+        const state = results => ( { ...session, capabilities: [ `attachments`, `files` ], results } )
+        const id = `11111111-2222-4333-8444-555555555555`
+        store.upload = () => ( { name: `${ id }.bin`, size: 1 } )
+        const send = () => store.send( { session: state( [] ), text: `x`, attachments: [ { id, name: `a` } ], request_id } )
+        send()
+
+        // Taken by the monitor, answer lost: the same id again is the same send
+        store.upload = () => null
+        expect( send().request_id ).toBe( request_id )
+
+        const tracked = store.pending.get( request_id )
+        rmSync( tracked.request_path )
+        tracked.created_at -= 5 * 60_000
+        const shown = results => store.pending_for( state( results ) )
+        expect( shown( [ { request_id, status: `accepted`, message: `Attaching…` } ] )[ 0 ].message ).toBe( `Attaching…` )
+        // Its result was pushed out by newer ones: still attaching, not delivered
+        expect( shown( [] )[ 0 ].message ).toBe( `Attaching…` )
+        expect( shown( [ { request_id, status: `failed`, message: `Could not attach files` } ] )[ 0 ] ).toMatchObject( { status: `failed`, message: `Could not attach files` } )
+
+        // Gone two minutes after it settled
+        tracked.settled_at -= 3 * 60_000
+        expect( shown( [] ) ).toEqual( [] )
+    } )
+
     it( `the web server reads every host file the publisher writes`, () => {
         const { root, store } = make_store()
         for( const name of WEB_HOST_FILES ) {

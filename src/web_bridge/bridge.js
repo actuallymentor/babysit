@@ -771,6 +771,8 @@ export const create_web_bridge = ( {
         if( action === `unfreeze` && !frozen ) throw new RejectedRequest( `Session is not frozen` )
 
         if( action === `restart` || action === `force_restart` ) authorize_restart()
+        // Messages still waiting live in this monitor only: a plain restart would lose them
+        if( action === `restart` && sending_files() ) throw new RejectedRequest( `Files are still being attached; restart when they are in` )
 
         // Only an explicit force_restart (the web asked twice, like rr in watch) may
         // cut off a turn; a plain restart keeps the CLI's busy-session guard
@@ -792,6 +794,8 @@ export const create_web_bridge = ( {
         } )
 
     }
+
+    const sending_files = () => Boolean( staging || staged_sends.length || held_sends.length )
 
     // Claim uploads into the host store and copy them into the container, both in
     // the background: a big file must not hold up the monitor's own tick
@@ -828,13 +832,14 @@ export const create_web_bridge = ( {
         try {
             await send_text_fn( tmux_target, text, { redact: true } )
             add_result( request_id, `accepted`, `Message sent` )
-            revision += 1
             if( session.tmux_session ) await mark_read_fn( session.tmux_session )
             return true
         } catch {
             add_result( request_id, `failed`, `Could not send message` )
             return false
         } finally {
+            // Either way: the page may have stopped polling during a long copy
+            revision += 1
             try {
                 write_state()
             } catch {
@@ -912,13 +917,11 @@ export const create_web_bridge = ( {
          */
         async process_requests( { frozen = false, submit_blocked = false } = {} ) {
 
-            // Copying a big file takes a while: later messages wait their turn behind
-            // it, but keys, freeze and queue edits below go through at once
-            if( !frozen && !submit_blocked ) {
-                const next = !staging && !staged_sends.length && held_sends.shift()
-                if( next?.attachments?.length ) begin_attachment_send( next.request_id, next )
-                else if( next ) staged_sends.push( next )
-                if( staged_sends.length ) return { sent: await deliver_staged(), processed: 1 }
+            // Freezing stops what has not been typed yet, like a message sent while frozen
+            if( frozen && ( staged_sends.length || held_sends.length ) ) {
+                for( const { request_id } of [ ...staged_sends.splice( 0 ), ...held_sends.splice( 0 ) ] ) add_result( request_id, `rejected`, `Session was frozen before this could be sent` )
+                revision += 1
+                write_state()
             }
 
             // Preserve the cursor across bounded scans. Restarting at entry one
@@ -949,6 +952,7 @@ export const create_web_bridge = ( {
             }
 
             let sent = false
+            let acted = false
             let processed = 0
 
             while( candidates.length ) {
@@ -981,6 +985,7 @@ export const create_web_bridge = ( {
 
                     if( request.kind === `action` ) {
                         ( { action } = request )
+                        acted = true
                         await run_action( request_id, request.action, frozen )
                         continue
                     }
@@ -1029,7 +1034,7 @@ export const create_web_bridge = ( {
                         await press_keys( send_keys_fn, tmux_target, keys )
                         add_result( request_id, `accepted`, `Keys sent` )
                         sent = true
-                    } else if( staging || staged_sends.length || held_sends.length ) {
+                    } else if( sending_files() ) {
                         if( held_sends.length >= MAX_HELD_SENDS ) throw new RejectedRequest( `Files are still being attached; send this again in a moment` )
                         held_sends.push( request )
                         add_result( request_id, `accepted`, `Attaching…` )
@@ -1065,6 +1070,15 @@ export const create_web_bridge = ( {
                 // One submitted message changes the agent state. Leave later
                 // requests unclaimed until the next fresh pane capture.
                 if( sent ) break
+            }
+
+            // Copying a big file takes a while, so later messages wait behind it here.
+            // Last, one per pass: keys and a freeze that just arrived go first
+            if( !sent && !acted && !frozen && !submit_blocked ) {
+                const next = !staging && !staged_sends.length && held_sends.shift()
+                if( next?.attachments?.length ) begin_attachment_send( next.request_id, next )
+                else if( next ) staged_sends.push( next )
+                if( staged_sends.length ) return { sent: await deliver_staged(), processed: processed + 1 }
             }
 
             return { sent, processed }

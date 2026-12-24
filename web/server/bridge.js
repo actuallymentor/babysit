@@ -69,9 +69,9 @@ const IMAGE_SIGNATURES = [
     { extension: `gif`, mime: `image/gif`, matches: bytes => [ `GIF87a`, `GIF89a` ].includes( bytes.subarray( 0, 6 ).toString( `latin1` ) ) },
 ]
 
-// A settled request is dropped after two minutes; one still copying files is kept until they must be in
+// A request is dropped two minutes after it settled, however long that took; one still copying files is kept until they must be in
 const ATTACHING_MS = 30 * 60_000
-const forgettable = ( { status, attaching, created_at }, now ) => status !== `pending` && now - created_at > ( attaching ? ATTACHING_MS : 120_000 )
+const forgettable = ( { status, attaching, created_at, settled_at = created_at }, now ) => status !== `pending` && now - settled_at > ( attaching ? ATTACHING_MS : 120_000 )
 
 const http_error = ( message, status_code ) => Object.assign( new Error( message ), { status_code } )
 const restart_notice = what => `Restart this session to enable ${ what }`
@@ -556,6 +556,10 @@ export class BridgeStore {
     send( { session, text, attachments, request_id } ) {
         const body = { kind: `text`, text: valid_message( text ) }
 
+        // A retry after a lost answer: the monitor may have taken its uploads already
+        const known = this.pending.get( request_id )
+        if( known?.session_id === session.session_id ) return { request_id, status: known.status }
+
         if( attachments !== undefined ) {
             if( !Array.isArray( attachments ) || !attachments.every( is_attachment ) ) throw http_error( `Invalid attachments`, 400 )
             if( attachments.length ) {
@@ -915,18 +919,23 @@ export class BridgeStore {
         if( pending.reduce( ( total, size ) => total + size, reserved ) > maximum_bytes * MAX_ATTACHMENTS ) throw http_error( `Pending uploads are too large. Send or wait a moment.`, 413 )
 
         const id = randomUUID()
+        const { receiving } = this
         const temporary_path = join( this.uploads_dir, `.tmp-${ id }` )
         let bytes = 0
         let head = Buffer.alloc( 0 )
         const measure = new Transform( { transform( chunk, _, done ) {
             bytes += chunk.length
-            // Read to the end but keep nothing: failing here would cut the connection before the answer
-            if( bytes > maximum_bytes ) return done()
+            // Read to the end but keep nothing: failing here would cut the connection before the answer.
+            // Its place goes back at once, so a stalled one can't block other uploads
+            if( bytes > maximum_bytes ) {
+                receiving.delete( id )
+                return done()
+            }
             if( head.length < 12 ) head = Buffer.concat( [ head, chunk.subarray( 0, 12 ) ] )
             done( null, chunk )
         } } )
 
-        this.receiving.set( id, reserved )
+        receiving.set( id, reserved )
         try {
             mkdirSync( this.uploads_dir, { recursive: true, mode: 0o700 } )
             await pipeline( request, measure, createWriteStream( temporary_path, { flags: `wx`, mode: 0o600 } ) )
@@ -940,7 +949,7 @@ export class BridgeStore {
             if( error.code === `ERR_STREAM_PREMATURE_CLOSE` || error.code === `ECONNRESET` ) throw http_error( `Upload interrupted`, 400 )
             throw error
         } finally {
-            this.receiving.delete( id )
+            receiving.delete( id )
             rmSync( temporary_path, { force: true } )
         }
     }
@@ -1008,7 +1017,11 @@ export class BridgeStore {
             if( request.session_id !== state.session_id ) return
             const result = results.get( request.request_id )
             if( result ) request.status = result.status
-            if( result ) request.attaching = result.message === `Attaching…`
+            if( result ) {
+                const attaching = result.message === `Attaching…`
+                if( request.attaching && !attaching ) request.settled_at = now
+                request.attaching = attaching
+            }
 
             if( request.status === `pending` && !existsSync( request.request_path ) ) request.status = `claimed`
             if( request.status === `pending` && now - request.created_at > this.request_ttl_ms ) {
@@ -1025,7 +1038,8 @@ export class BridgeStore {
             }
 
             matching.push( {
-                message: result?.message,
+                // The monitor keeps its last 20 results only: a long copy may outlive its own
+                message: result?.message ?? ( request.attaching ? `Attaching…` : undefined ),
                 request_id: request.request_id,
                 status: request.status,
             } )

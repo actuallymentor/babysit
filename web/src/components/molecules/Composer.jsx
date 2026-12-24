@@ -227,6 +227,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             // Now, not in the effect a render later: an update reload in between would bring the sent text back
             write_draft( thread_id, draft )
         }
+        sent_attachments.forEach( ( { preview } ) => preview && URL.revokeObjectURL( preview ) )
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
@@ -320,9 +321,21 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     const attach = chips => set_attachments( current => [ ...current, ...chips ].slice( 0, MAX_ATTACHMENTS ) )
 
-    const detach = ( { key, id } ) => {
+    const drop_upload = ( { key, id, preview } ) => {
         uploads_ref.current.get( key )?.abort()
         if( id ) discard_upload( id )
+        if( preview ) URL.revokeObjectURL( preview )
+    }
+
+    // Leaving the thread forgets its chips (use_draft): free their uploads too, or they
+    // block everyone's for an hour. Never mid-send: that message still needs them
+    const leaving_ref = useRef( null )
+    leaving_ref.current = () => !sending && attachments.forEach( drop_upload )
+    useEffect( () => () => leaving_ref.current(), [] )
+
+    const detach = attachment => {
+        const { key } = attachment
+        drop_upload( attachment )
         set_attachments( current => current.filter( attachment => attachment.key !== key ) )
     }
 
@@ -333,6 +346,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             // Sent to any thread before: attach the host's copy, upload nothing
             const stored = takes_files ? await find_stored( file, stored_files ) : null
             const source = stored ? { sha256: stored.sha256 } : { id: await upload_file( file, signal ) }
+            // Removed just as it finished
+            if( signal.aborted ) return source.id && discard_upload( source.id )
             set_attachments( current => current.map( attachment => attachment.key === key ? { ...attachment, ...source } : attachment ) )
         } catch ( error ) {
             if( signal.aborted ) return
@@ -450,7 +465,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
                     ? <img alt="" onError={ event => event.currentTarget.hidden = true } src={ attachment.preview } />
                     : <FileIcon aria-hidden="true" strokeWidth={ 1.5 } /> }
                 <span title={ attachment.name }>{ is_ready( attachment ) ? attachment.name : `Uploading…` }</span>
-                <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } onClick={ () => detach( attachment ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } disabled={ sending } onClick={ () => detach( attachment ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </span> ) }
         </Chips> }
 

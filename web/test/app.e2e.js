@@ -441,6 +441,15 @@ try {
         assert.equal( still, null )
     } )
 
+    await step( `attach file: leaving the thread frees its unsent uploads`, async () => {
+        await go( page, `/t/th-run` )
+        const input = await page.waitForSelector( `form[aria-label="Composer"] input[type="file"]` )
+        await input.uploadFile( write_temp( `left.txt`, `left behind` ) )
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `form[aria-label="Composer"] span[title]` ) ].some( span => span.textContent === `left.txt` ) )
+        await page.evaluate( () => document.querySelector( `a[href="/t/th-ask"]` ).click() )
+        await posted( request => request.path.endsWith( `/discard` ) )
+    } )
+
     await step( `loop countdown: ring + time on the row, Settings switch, wait field and Run now with its prompts`, async () => {
         await go( page, `/` )
         const row = `[data-thread="th-triage"]`

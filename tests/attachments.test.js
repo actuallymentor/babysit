@@ -197,10 +197,14 @@ describe( `file store`, () => {
         expect( reuse_file( ( await store( `whole`, `a.txt` ) ).sha256, `a.txt`, { root } ).size ).toBe( 5 )
     } )
 
-    it( `sweeps nothing without a readable index`, async () => {
+    it( `sweeps no stored file without a readable index`, async () => {
         const { path } = await store( `kept`, `kept.txt` )
         utimesSync( path, OLD, OLD )
+        // Temporaries of a crash still go
+        writeFileSync( join( root, `.tmp-x` ), `x` )
+        utimesSync( join( root, `.tmp-x` ), OLD, OLD )
         writeFileSync( join( root, `index.json` ), `{ torn` )
+        expect( sweep_orphans( { root } ) ).toBe( 1 )
         expect( sweep_orphans( { root } ) ).toBe( 0 )
         expect( existsSync( path ) ).toBe( true )
     } )

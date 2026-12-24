@@ -955,6 +955,8 @@ describe( `keys and attachments`, () => {
         expect( calls.keys ).toEqual( [ [ `Escape` ] ] )
         expect( ( await send( { kind: `queue`, op: `pause` } ) ).message ).toBe( `Queued` )
         expect( calls.text ).toEqual( [] )
+        // Waiting messages live in this monitor only
+        expect( ( await send( { kind: `action`, action: `restart` } ) ).status ).toBe( `rejected` )
 
         copies[ 0 ]()
         await copying( 2 )
@@ -966,6 +968,17 @@ describe( `keys and attachments`, () => {
         expect( calls.text.map( text => text.split( `\n` )[ 0 ] ) ).toEqual( [ `first`, `second`, `third`, `fourth` ] )
         const last = new Map( results().map( result => [ result.request_id, result.message ] ) )
         expect( [ ...last.values() ] ).not.toContain( `Attaching…` )
+
+        // Frozen meanwhile: what was not typed yet is refused, not typed hours later
+        await send( { kind: `text`, text: `fifth`, attachments: attach( `c.txt` ) } )
+        await copying( 3 )
+        const held = await send( { kind: `text`, text: `sixth` } )
+        copies[ 2 ]()
+        await Bun.sleep( 10 )
+        await bridge.process_requests( { frozen: true } )
+        expect( results().findLast( result => result.request_id === held.request_id ).status ).toBe( `rejected` )
+        await bridge.process_requests()
+        expect( calls.text.length ).toBe( 4 )
     } )
 
     it( `validates magic bytes per type`, () => {

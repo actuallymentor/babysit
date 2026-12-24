@@ -186,32 +186,40 @@ export const prune_files = ( limits, { root = FILES_DIR, now = Date.now() } = {}
 /**
  * Delete leftovers of a store that crashed mid-write: temporaries, and bytes the
  * index never listed. An hour old at least, so a running write is left alone.
- * Without a readable index every file would look like a leftover: do nothing then.
+ * Without a readable index every file would look like a leftover: only temporaries go then.
  * @param {Object} [options] - `{ root, now }`
  * @returns {number} Files removed
  */
 export const sweep_orphans = ( { root = FILES_DIR, now = Date.now() } = {} ) => {
+    if( !existsSync( root ) ) return 0
+    const listed = () => {
+        try {
+            return JSON.parse( readFileSync( index_path( root ), `utf8` ) ).files || null
+        } catch {
+            return null
+        }
+    }
     const orphans = () => {
-        const { files } = JSON.parse( readFileSync( index_path( root ), `utf8` ) )
+        const files = listed()
         return readdirSync( root )
-            .filter( name => name.startsWith( `.tmp-` ) || FILE_SHA256.test( name ) && !files[ name ] )
+            .filter( name => name.startsWith( `.tmp-` ) || files && FILE_SHA256.test( name ) && !files[ name ] )
             .map( name => join( root, name ) )
             .filter( path => {
                 const details = lstatSync( path, { throwIfNoEntry: false } )
                 return details?.isFile() && now - details.mtimeMs > ORPHAN_MS
             } )
     }
-    try {
-        if( !orphans().length ) return 0
-    } catch {
-        return 0
-    }
-    let removed = 0
-    mutate_index( root, () => {
-        // Again under the lock: a send may have listed one meanwhile
-        const paths = orphans()
+    const remove = paths => {
         paths.forEach( path => rmSync( path, { force: true } ) )
-        removed = paths.length
+        return paths.length
+    }
+    // No index to change then, and writing an empty one would list every file as a leftover next time
+    if( !listed() ) return remove( orphans() )
+    if( !orphans().length ) return 0
+    let removed = 0
+    // Again under the lock: a send may have listed one meanwhile
+    mutate_index( root, () => {
+        removed = remove( orphans() )
     } )
     return removed
 }
