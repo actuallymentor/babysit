@@ -74,6 +74,8 @@ const unseen_ahead = ( list, scroller ) => {
  * @param {HTMLElement|null} end - The stream's end marker
  * @returns {boolean}
  */
+// Behind the phone's full-screen message box nothing is seen (ThreadView makes the stream inert)
+const covered = end => Boolean( end?.closest( `[inert]` ) )
 const reached = end => end?.isConnected && end.getBoundingClientRect().top <= visible_bottom( scroller_of( end ) ) + 1
 
 /**
@@ -163,7 +165,7 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
     // Read means seen: the end of the stream is in view on a visible page
     // Not before the fresh copy settled: a cached copy pinned to its bottom was not read
     const remember = () => {
-        if( horizon.current === null || !at_end.current || document.visibilityState !== `visible` ) return
+        if( horizon.current === null || !at_end.current || covered( end_ref.current ) || document.visibilityState !== `visible` ) return
         if( !newest_ref.current || newest_ref.current <= written.current ) return
         written.current = newest_ref.current
         write_last_read( thread_id, newest_ref.current )
@@ -179,6 +181,7 @@ export function use_unseen( { thread_id, flow, newest, settled = true, hold } ) 
     // here: a landing, a pin, your scroll, a collapsed card, a reload.
     // Only your own scrolling of the stream (`scrolled`) counts it down
     const measure = ( { scrolled = false } = {} ) => {
+        if( covered( end_ref.current ) ) return
         at_end.current = reached( end_ref.current )
         remember()
         if( !offered.current ) return

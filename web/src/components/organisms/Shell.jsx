@@ -16,6 +16,7 @@ import { is_system_stale, server_load_summary } from '../../modules/usage.js'
 import { get_state, patch_prefs, select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
+import { use_keyboard_fit } from '../../hooks/use_keyboard_fit.js'
 import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
 
 // ── Desktop ─────────────────────────────────────────────────────────
@@ -192,7 +193,10 @@ const Phone = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto;
-    height: 100dvh;
+    /* In a thread with the iOS keyboard up: the visible part only (use_keyboard_fit) */
+    height: var(--screen, 100dvh);
+    position: relative;
+    top: var(--pan, 0px);
     --tab-height: ${ ( { $tabs } ) => $tabs ? `3.5rem` : `0px` };
 `
 
@@ -302,6 +306,7 @@ export function Shell( { menu, children } ) {
     const who = use_who()
     const who_label = who && <Who data-who title={ `Signed in as ${ who }` }>{ who }</Who>
     const thread_match = useMatch( `/t/:thread_id` )
+    use_keyboard_fit( !desktop && Boolean( thread_match ) )
     const threads_tab = Boolean( useMatch( `/threads` ) )
     const new_thread = prefill => set_ui( { sheet: prefill || {} } )
     const open_settings = () => set_ui( { settings: `appearance` } )

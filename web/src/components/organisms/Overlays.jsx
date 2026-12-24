@@ -37,7 +37,8 @@ const ToastStack = styled.div`
     max-width: calc(100vw - 2rem);
     pointer-events: none;
     position: fixed;
-    top: max(1rem, env(safe-area-inset-top));
+    /* An iPhone's keyboard pushes the page up: stay on the part that shows */
+    top: calc(var(--pan, 0px) + max(1rem, env(safe-area-inset-top)));
     transform: translateX(-50%);
     width: 26rem;
     z-index: 60;

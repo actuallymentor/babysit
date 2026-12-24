@@ -44,13 +44,18 @@ const EDGE = 8
 export const place = ( trigger, height, width = 0 ) => {
     // Right edge under the trigger's, pulled in so the left edge stays EDGE from the window's
     const right = Math.max( EDGE, Math.min( window.innerWidth - trigger.right, window.innerWidth - width - EDGE ) )
+    // The part of the page that shows: above an iPhone's keyboard, wherever that pushed it
+    const view = window.visualViewport
+    const whole = !view || view.scale > 1.01
+    const top_edge = ( whole ? 0 : Math.max( 0, view.offsetTop ) ) + EDGE
+    const bottom_edge = ( whole ? window.innerHeight : Math.max( 0, view.offsetTop ) + view.height ) - EDGE
     const below = trigger.bottom + GAP
     const above = trigger.top - GAP - height
-    if( below + height <= window.innerHeight - EDGE ) return { right, top: below }
-    if( above >= EDGE ) return { right, top: above }
-    const room = window.innerHeight - EDGE * 2
-    if( height > room ) return { right, top: EDGE, maxHeight: room, overflowY: `auto` }
-    return { right, top: Math.max( EDGE, window.innerHeight - EDGE - height ) }
+    if( below + height <= bottom_edge ) return { right, top: below }
+    if( above >= top_edge ) return { right, top: above }
+    const room = bottom_edge - top_edge
+    if( height > room ) return { right, top: top_edge, maxHeight: room, overflowY: `auto` }
+    return { right, top: Math.max( top_edge, bottom_edge - height ) }
 }
 
 /** Whole-row menu item, 44px tall for touch. */
@@ -306,10 +311,14 @@ export function Popover( { label, items, children, button = {}, nested = false, 
         // Only a scroll that moves the trigger closes it: a pane auto-following
         // new messages elsewhere must not shut the menu under the cursor
         const close = event => {
-            const target = event.target === document ? document.documentElement : event.target
-            if( target.contains?.( trigger_ref.current ) ) set_open( false )
+            // The page itself: an iPhone sliding back as its keyboard leaves. Follow it
+            if( event.target === document ) return update()
+            if( event.target.contains?.( trigger_ref.current ) ) set_open( false )
         }
         window.addEventListener( `resize`, update )
+        // An iPhone's keyboard coming or going moves the trigger without a window resize
+        window.visualViewport?.addEventListener( `resize`, update )
+        window.visualViewport?.addEventListener( `scroll`, update )
         window.addEventListener( `scroll`, close, true )
         // Opening a group grows the menu: place it again so it stays on screen
         const observer = new ResizeObserver( update )
@@ -317,6 +326,8 @@ export function Popover( { label, items, children, button = {}, nested = false, 
         return () => {
             observer.disconnect()
             window.removeEventListener( `resize`, update )
+            window.visualViewport?.removeEventListener( `resize`, update )
+            window.visualViewport?.removeEventListener( `scroll`, update )
             window.removeEventListener( `scroll`, close, true )
         }
     }, [ open ] )
@@ -372,16 +383,22 @@ export function PanelPopover( { label, icon, children, trigger: Trigger = Button
         update()
         // As the menu: a scroll that moves the trigger closes it; a panel that grows is placed again
         const close = event => {
-            const target = event.target === document ? document.documentElement : event.target
-            if( target.contains?.( trigger_ref.current ) ) set_open( false )
+            // The page itself: an iPhone sliding back as its keyboard leaves. Follow it
+            if( event.target === document ) return update()
+            if( event.target.contains?.( trigger_ref.current ) ) set_open( false )
         }
         window.addEventListener( `resize`, update )
+        // An iPhone's keyboard coming or going moves the trigger without a window resize
+        window.visualViewport?.addEventListener( `resize`, update )
+        window.visualViewport?.addEventListener( `scroll`, update )
         window.addEventListener( `scroll`, close, true )
         const observer = new ResizeObserver( update )
         if( panel_ref.current ) observer.observe( panel_ref.current )
         return () => {
             observer.disconnect()
             window.removeEventListener( `resize`, update )
+            window.visualViewport?.removeEventListener( `resize`, update )
+            window.visualViewport?.removeEventListener( `scroll`, update )
             window.removeEventListener( `scroll`, close, true )
         }
     }, [ open ] )

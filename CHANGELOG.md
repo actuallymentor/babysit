@@ -2,7 +2,7 @@
 
 ## 2.69.0 — 2026-12-24
 
-Attach any file to a thread, and reuse it in other threads without uploading again. Web 0.94.0.
+Attach any file to a thread, phone threads have room to read and type, and the app fits tablets and larger text. Web 0.94.0.
 
 ### Added
 - Web: the composer attaches any file type, not only images (up to 4 per message, 100 MB each by default). The agent gets `[Attached file: /tmp/babysit-attachments/<hash>/report.pdf (2.1 MB)]` with the original name, reduced to safe characters. Sessions running an older monitor take images up to 5 MB until restarted; `--host` sessions still take none
@@ -17,14 +17,14 @@ Attach any file to a thread, and reuse it in other threads without uploading aga
 - Web: while files are copied into a session, later messages wait behind them in order; keys, freeze and queue edits go through at once
 - Web: restarting or moving account is refused while files are being attached unless forced, and freezing refuses messages still waiting behind a copy
 - Web: a message delayed by a copy waits while the agent has a question open, so its Enter never answers it
+- Web, phones: a thread's header shrinks to one line (back, name, state, ⋯) once you scroll or type. Tap the name for the full header; it also returns at the top of the thread. The text you are reading doesn't move when it shrinks
+- Web, phones: the message box rests as one row: saved prompts, message, queue, Send. Tap it to type; the tools then sit on one row under the text
+- Web, phones: a button in the open box fills the screen for long messages, and the same button or Esc shrinks it again
+- Web, phones: cards in a thread run to both screen edges, so lines are about 10% longer
+- Web, phones: picking a saved prompt puts it in the message box, below anything typed, and opens the box to show it. Nothing goes out until you press Send
 
 ### Fixed
 - Web: queueing, waking or answering with files attached sent the text without them. The composer now says files only go with Send. Resending a failed message asks for its files again
-## 2.68.1 — 2026-12-24
-
-The sidebar fits on tablets, and so does the rest of the app on tablets, phones and with larger text. Web 0.93.1.
-
-### Fixed
 - Web: sidebar rows, headings and tools no longer run past the sidebar and over the page. 2.63.1 fixed the list, but the sidebar around it could still grow with a long account or thread name
 - Web: the app no longer scrolls past its own end into empty space
 - Web, tablet: Recent threads and the ranking on the Usage page fit beside the sidebar; the API page fits too
@@ -35,6 +35,9 @@ The sidebar fits on tablets, and so does the rest of the app on tablets, phones 
 - Web: jumping to new replies moves only the conversation, not the header around it
 - Web: the Board stacks its columns when it is itself too narrow, so larger text or an open sidebar no longer squeezes three columns
 - Web, larger text (up to 150%): Send can always be reached, the sidebar stays under 40% of the window with its tools on their own line, and names keep their space before bars and icons do
+- Web: on an iPhone the thread's header no longer slides off the screen while the keyboard is up
+- Web: a menu opened from a button near the left edge stays on the screen
+- Web: on an iPhone, error messages and menus show above the keyboard instead of off the screen
 
 ## 2.68.0 — 2026-12-24
 
