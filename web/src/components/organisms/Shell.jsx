@@ -342,7 +342,9 @@ export function Shell( { menu, children } ) {
         <Overlays />
     </>
 
-    if( desktop ) return <Desktop $rail={ rail }>
+    // Overlays sit beside every layout, at the same place: turning a phone (or resizing across
+    // the breakpoint) swaps the layout but keeps an open sheet and what was typed in it
+    if( desktop ) return <><Desktop $rail={ rail }>
         <Sidebar aria-label="Threads" data-sidebar>
             <Edge aria-expanded={ !rail } aria-label={ rail ? `Expand sidebar` : `Collapse sidebar` } onClick={ toggle_rail } title={ rail ? `Expand sidebar` : `Collapse sidebar` } type="button">
                 { rail ? <ChevronRight aria-hidden="true" strokeWidth={ 2 } /> : <ChevronLeft aria-hidden="true" strokeWidth={ 2 } /> }
@@ -374,14 +376,13 @@ export function Shell( { menu, children } ) {
                 { children }
             </div>
         </Main>
-        <Overlays />
         <Settings { ...menu } />
-    </Desktop>
+    </Desktop><Overlays /></>
 
     // Phone: a chat-app stack; inside a thread the thread header replaces the top bar and tabs
     const in_thread = Boolean( thread_match )
 
-    return <Phone $tabs={ !in_thread }>
+    return <><Phone $tabs={ !in_thread }>
         { in_thread ? <div /> : <TopBar>
             { /* Threads tab: search sits beside the gear and replaces the brand while open */ }
             { threads_tab && search_open ? <SearchField /> : <Brand aria-label={ who ? `Babysit, signed in as ${ who }` : `Babysit` } to="/"><img alt="" src="/icon.svg" /><span>Babysit</span>{ who_label }</Brand> }
@@ -394,8 +395,7 @@ export function Shell( { menu, children } ) {
             <NavLink aria-label="Threads" to="/threads"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>
             <button aria-label="New thread" onClick={ () => new_thread() } type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></button>
         </Tabs> }
-        <Overlays />
         <Settings { ...menu } />
-    </Phone>
+    </Phone><Overlays /></>
 
 }

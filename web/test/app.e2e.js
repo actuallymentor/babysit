@@ -2003,14 +2003,121 @@ try {
         fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups` ] } )
     } )
 
-    await step( `new thread on a phone: the agent panel and its model list stay reachable; a second pill folds the first`, async () => {
+    await step( `new thread on a phone: agent beside the repo, one line in the message box, switches swipe`, async () => {
+        fixture.remote_prefs( { prompts: [ { id: `p-review`, name: `Review`, body: `Review the diff` }, { id: `p-continue`, name: `Continue`, body: `Keep going` } ], last_prompt: `p-review`, last_launch_prompt: `p-review` } )
+        const phone = await open_page( { width: 360, height: 688, mobile: true } )
+        await phone.keyboard.press( `c` )
+        await phone.waitForSelector( `dialog[open] #repo-list` )
+        await animations_done( phone )
+
+        // A raw tap on Agent while the repo list is open: the list folds, the panel opens, the sheet stays
+        const spot = await phone.$eval( `dialog button[aria-label^="Agent: Claude"]`, button => {
+            const { x, y, width, height } = button.getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        } )
+        await phone.touchscreen.tap( spot.x, spot.y )
+        await phone.waitForSelector( `dialog [aria-label="Claude settings"]` )
+        assert.equal( await phone.$( `#repo-list` ), null )
+
+        // With the panel open, a raw tap on a switch below it still flips that switch
+        await phone.$eval( `dialog [aria-label="Switches"]`, switches => switches.scrollIntoView( { block: `center` } ) )
+        const loop = await phone.$$eval( `dialog [aria-label="Switches"] button`, chips => {
+            const { x, y, width, height } = chips.find( chip => chip.textContent === `Loop` ).getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        } )
+        await phone.touchscreen.tap( loop.x, loop.y )
+        await phone.waitForFunction( () => [ ...document.querySelectorAll( `dialog [aria-label="Switches"] [aria-pressed="true"]` ) ].some( chip => chip.textContent === `Loop` ) )
+        await phone.waitForFunction( () => !document.querySelector( `dialog [role="dialog"]` ) )
+
+        // So does a slow press, as a finger or a mouse makes it: the panel folds only on release
+        await phone.tap( `dialog button[aria-label^="Agent: Claude"]` )
+        await phone.waitForSelector( `dialog [aria-label="Claude settings"]` )
+        await phone.$eval( `dialog [aria-label="Saved prompts"]`, button => button.scrollIntoView( { block: `center` } ) )
+        const zap = await phone.$eval( `dialog [aria-label="Saved prompts"]`, button => {
+            const { x, y, width, height } = button.getBoundingClientRect()
+            return { x: x + width / 2, y: y + height / 2 }
+        } )
+        await phone.mouse.move( zap.x, zap.y )
+        await phone.mouse.down()
+        await wait( 150 )
+        await phone.mouse.up()
+        await phone.waitForSelector( `dialog [role="menu"][aria-label="Saved prompts"]` )
+        await phone.keyboard.press( `Escape` )
+
+        // Repo and agent share a line; the switches keep to one and scroll; nothing sticks out
+        const layout = await phone.evaluate( () => {
+            const top = selector => Math.round( document.querySelector( selector ).getBoundingClientRect().top )
+            const switches = document.querySelector( `dialog [aria-label="Switches"]` )
+            const dialog = document.querySelector( `dialog[open]` )
+            return {
+                apart: Math.abs( top( `dialog [aria-label^="Repo: "]` ) - top( `dialog [aria-label="Agents"] button` ) ),
+                lines: new Set( [ ...switches.querySelectorAll( `button` ) ].map( chip => Math.round( chip.getBoundingClientRect().top / 8 ) ) ).size,
+                swipes: switches.scrollWidth > switches.clientWidth,
+                sideways: dialog.scrollWidth - dialog.clientWidth,
+            }
+        } )
+        assert.ok( layout.apart <= 2, `repo and agent on one line: ${ JSON.stringify( layout ) }` )
+        assert.deepEqual( { lines: layout.lines, swipes: layout.swipes, sideways: layout.sideways }, { lines: 1, swipes: true, sideways: 0 } )
+
+        // Devices opens outside the scroller, so its whole list shows
+        const devices = await phone.waitForFunction( () => [ ...document.querySelectorAll( `dialog [aria-label="Switches"] button` ) ].find( chip => chip.textContent === `Devices` ) )
+        await devices.tap()
+        await phone.waitForSelector( `dialog [role="menu"][aria-label="Devices"]` )
+        await wait( 200 )
+        const last = await phone.$$eval( `dialog [aria-label="Devices"] button`, items => {
+            const item = items.at( -1 )
+            const { x, y, width, height } = item.getBoundingClientRect()
+            return item.contains( document.elementFromPoint( x + width / 2, y + height / 2 ) )
+        } )
+        assert.ok( last, `the last device can be tapped` )
+        await phone.keyboard.press( `Escape` )
+
+        // ⚡ lists the saved prompts, a long list clear of the header; one fills the message
+        fixture.remote_prefs( { prompts: [ { id: `p-review`, name: `Review`, body: `Review the diff` }, ...Array.from( { length: 8 }, ( _, index ) => ( { id: `p-${ index }`, name: `Prompt ${ index }`, body: `Do ${ index }` } ) ) ] } )
+        await wait( 300 )
+        await phone.tap( `dialog button[aria-label="Saved prompts"]` )
+        await phone.waitForFunction( () => document.querySelectorAll( `dialog [role="menu"] button` ).length === 10 )
+        await phone.$eval( `dialog [role="menu"]`, menu => {
+            menu.scrollTop = 0
+        } )
+        assert.ok( await phone.$eval( `dialog [role="menu"] button`, first => {
+            const { x, y, width } = first.getBoundingClientRect()
+            return first.contains( document.elementFromPoint( x + width / 2, y + 4 ) )
+        } ), `the first prompt is not behind the header` )
+        await click_text( phone, `dialog [role="menu"] button`, `Review` )
+        await phone.waitForFunction( () => document.querySelector( `#first-message` ).value === `Review the diff` )
+
+        // Turning the phone keeps a half-typed search
+        await phone.tap( `dialog button[aria-label^="Repo: "]` )
+        await phone.type( `dialog input[role="combobox"][type="search"]`, `couch` )
+        await phone.setViewport( { width: 800, height: 688, isMobile: true, hasTouch: true, deviceScaleFactor: 1 } )
+        await phone.waitForSelector( `dialog button[aria-label="Add an agent"]` )
+        assert.equal( await phone.$eval( `dialog input[role="combobox"][type="search"]`, input => input.value ), `couch` )
+        await phone.setViewport( { width: 360, height: 688, isMobile: true, hasTouch: true, deviceScaleFactor: 1 } )
+        await phone.waitForSelector( `dialog button[aria-label^="Agent: Claude"]` )
+        await phone.keyboard.press( `Escape` )
+
+        // Backdrop taps still close
+        await phone.touchscreen.tap( 180, 20 )
+        await phone.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await phone.close()
+    } )
+
+    await step( `new thread on a phone: several agents behind one field, their settings and model list stay reachable`, async () => {
         const phone = await open_page( { width: 390, height: 780, mobile: true } )
         await phone.keyboard.press( `c` )
         await phone.waitForSelector( `dialog[open]` )
         await phone.keyboard.press( `Enter` )
         await phone.waitForFunction( () => document.activeElement?.id === `first-message` )
-        await phone.click( `dialog button[aria-label="Add an agent"]` )
-        await phone.click( `dialog button[aria-label^="Agent: Claude"]` )
+        await phone.tap( `dialog button[aria-label^="Agent: Claude"]` )
+        // The added agent unfolds at the top of the sheet; scrolled back to, Claude's row unfolds in its place
+        await phone.tap( `dialog button[aria-label="Add an agent"]` )
+        await phone.waitForSelector( `dialog button[aria-label^="Agent: Codex"][aria-expanded="true"]` )
+        await wait( 100 )
+        await phone.$eval( `dialog button[aria-label^="Agent: Claude"]`, row => row.scrollIntoView( { block: `center` } ) )
+        await phone.tap( `dialog button[aria-label^="Agent: Claude"]` )
+        await phone.waitForSelector( `dialog button[aria-label^="Agent: Claude"][aria-expanded="true"]` )
+        assert.equal( await phone.$$eval( `dialog button[data-agent][aria-expanded="true"]`, rows => rows.length ), 1 )
         await phone.focus( `dialog [role="dialog"] input[id^="model-"]` )
         await phone.waitForSelector( `dialog [role="dialog"] [role="listbox"]` )
         await wait( 300 )
@@ -2047,11 +2154,16 @@ try {
         const options = await phone.$$( `dialog [role="dialog"] [role="option"]` )
         await options.at( -1 ).click()
         assert.equal( await phone.$eval( `dialog [role="dialog"] input[id^="model-"]`, input => input.value ), last )
-        // Focus on the second pill (keyboard / switch control) folds the first: one panel at a time
-        await phone.focus( `dialog button[aria-label^="Agent: Codex"]` )
+        // The field sums them up; Escape folds the panel, not the sheet
+        await phone.keyboard.press( `Escape` )
         await phone.waitForFunction( () => !document.querySelector( `dialog [role="dialog"]` ) )
-        await phone.keyboard.press( `Enter` )
-        await phone.waitForFunction( () => document.querySelectorAll( `dialog [role="dialog"]` ).length === 1 && document.querySelector( `dialog [role="dialog"]` ).getAttribute( `aria-label` ) === `Codex settings` )
+        assert.equal( await text_of( phone, `dialog button[aria-label="Agents: Claude +1 (Codex)"]` ), `Claude +1` )
+        // Dropping one leaves the other, straight on its settings; its panel stays open
+        await phone.tap( `dialog button[aria-label="Agents: Claude +1 (Codex)"]` )
+        await phone.tap( `dialog button[aria-label="Remove Claude"]` )
+        await phone.waitForSelector( `dialog [aria-label="Codex settings"] [role="radio"][aria-checked="true"]` )
+        await phone.keyboard.press( `Escape` )
+        assert.equal( await text_of( phone, `dialog button[aria-label="Agent: Codex"]` ), `Codex` )
         await phone.close()
     } )
 

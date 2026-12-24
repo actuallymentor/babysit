@@ -531,3 +531,4 @@
 - 2026-12-24: Voice messages built (2.71.0 / web 0.96.0) after the user's picks: Whisper large-v3 instead of Parakeet. Live runs found what unit tests could not: private recordings were unreadable inside the capability-less container, and Codex's hidden title thread was taken for the conversation. See VOICE_MESSAGES.md.
 - 2026-12-24: Voice messages code council, 4 rounds (Claude, OpenAI, Gemini): 6.7 → 7.4 → 7.3 → 7.8, five of six say merge. PR opened. Not tested: Android, a phone call while recording.
 - 2026-12-24: 2.71.0 (voice messages, #101) merged and released by monstermerge; single PR on current main, no conflicts, no extra fixes. #74 and #76 stay open, untouched by it.
+- 2026-12-25: New thread on phones redesigned (2.72.0 / web 0.97.0): agent beside the repo, one line in the message box, swiping switches. Real touch taps exposed two older bugs (switch taps lost, sheet closing from the repo list). See MOBILE_NEW_THREAD.md.

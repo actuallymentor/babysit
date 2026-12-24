@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.72.0 — 2026-12-24
+
+A calmer New thread on phones. Web 0.97.0.
+
+### Changed
+- Web, phones: the agent sits beside the repo in New thread, so the message box keeps one line: ⚡ saved prompts and the microphone. Recording takes that line over and a finished clip takes the microphone's place; the box no longer grows
+- Web, phones: several agents show as `Claude +1`. Tap for each one's model and effort, to add one or to drop one
+- Web, phones: ⚡ opens the list of saved prompts (it had the last used one beside it)
+- Web, phones: YOLO, Clone, Loop, Docker, Devices and mounts stay on one line that swipes sideways
+
+### Fixed
+- Web, phones: a tap on a switch could miss, because its hint line moved it away mid-tap
+- Web, phones: tapping elsewhere in New thread with the repo list open could close the whole sheet
+- Web: turning a phone, or resizing past the phone layout, no longer resets an open sheet and what you typed in it
+
 ## 2.71.0 — 2026-12-24
 
 Talk to your threads: record a voice message in the web app, your own server turns it into text. Web 0.96.0.
