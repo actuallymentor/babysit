@@ -3907,6 +3907,8 @@ try {
     const in_mode = ( tab, mode ) => tab.waitForFunction( wanted => document.querySelector( `form[aria-label="Composer"]` )?.dataset.mode === wanted, {}, mode )
     const phone_thread = async ( thread, options = {} ) => {
         const tab = await open_page( { width: 390, height: 844, mobile: true, ...options } )
+        // Tabs share storage: an earlier step's draft would sit in the box
+        await tab.evaluate( () => Object.keys( localStorage ).filter( key => /draft/i.test( key ) ).forEach( key => localStorage.removeItem( key ) ) )
         await go( tab, `/t/${ thread }` )
         await tab.waitForSelector( `[aria-label="Timeline"] li` )
         await wait( 300 )
