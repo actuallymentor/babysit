@@ -70,7 +70,8 @@ export const moved_on = ( opened, live ) => {
     const left = live.when.entry_ids || []
     const was = opened.when.entry_ids || []
     const threads = live.when.thread_ids || []
-    const swapped = live.when.kind === opened.when.kind && left.length < was.length && left.every( id => was.includes( id ) ) && ( opened.when.thread_ids || [] ).every( id => threads.includes( id ) )
+    // Fewer entries without a new thread is somebody unticking one
+    const swapped = live.when.kind === opened.when.kind && left.length < was.length && threads.length > ( opened.when.thread_ids || [] ).length && left.every( id => was.includes( id ) ) && ( opened.when.thread_ids || [] ).every( id => threads.includes( id ) )
     return swapped ? live : null
 }
 

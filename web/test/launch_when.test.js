@@ -58,6 +58,9 @@ test( `a sheet left open follows the queue, never somebody's edit`, () => {
     assert.equal( moved_on( opened, { ...after, state: `failed` } ), null )
     assert.equal( moved_on( opened, { ...opened, when: { kind: `at`, at: `2027-01-01T00:00:00Z` } } ), null )
     assert.equal( moved_on( opened, undefined ), null )
+    // Unticked in another tab: no thread came in its place
+    const two = { ...opened, when: { kind: `threads`, entry_ids: [ `a`, `c` ] } }
+    assert.equal( moved_on( two, { ...two, rev: 2, when: { kind: `threads`, entry_ids: [ `c` ] } } ), null )
 } )
 
 test( `editing a queued launch sends back the options it was queued with`, () => {

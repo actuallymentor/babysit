@@ -615,9 +615,9 @@ export const create_dispatcher = ( {
         const mine = record => Boolean( record ) && ( !runner || owner_of( record ) === runner.id )
         for( const id of when.thread_ids || [] ) if( !mine( thread_owner( id ) ) ) refuse( `Unknown thread` )
         for( const id of when.entry_ids || [] ) if( !mine( queued_entry( id ) ) ) refuse( `A queued thread you picked is gone; it may have started already` )
-        // Written off as failed and up after all, or still at it: an edit would start a second one
-        const alive = ( { babysit_id } ) => babysit_id && ( load_exact( babysit_id, load )?.status === `active` || launch_locked( babysit_id ) )
-        if( was?.state === `failed` && was.agents.some( alive ) ) refuse( `It is starting or running after all; choose Launch now to settle it, or remove it here` )
+        // Written off as failed, but it came up after all (maybe finished since), or is still at it: an edit would start a second one
+        const alive = ( { babysit_id } ) => babysit_id && ( [ `active`, `exited` ].includes( load_exact( babysit_id, load )?.status ) || launch_locked( babysit_id ) )
+        if( was?.state === `failed` && was.agents.some( alive ) ) refuse( `It started after all, or still is starting; choose Launch now to settle it, or remove it here` )
         const repo_workspace = repo && ( real_or_null( repo.path ) || refuse( `${ repo.path } is gone` ) )
         const slug = when.kind === `pulls` ? await slug_of( refuse_github( runner, repo ).path ) : null
 

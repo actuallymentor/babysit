@@ -581,6 +581,12 @@ describe( `starting a queued launch`, () => {
         world.locked.add( world.launched()[ 0 ].babysit_id )
         expect( await world.queue( ALL, again ) ).toMatchObject( { state: `failed`, message: expect.stringContaining( `after all` ) } )
         world.locked.clear()
+        // It ran and finished meanwhile: the work was done, so still not again
+        const { babysit_id } = world.launched()[ 0 ]
+        world.thread( babysit_id, { status: `exited` } )
+        expect( await world.queue( ALL, again ) ).toMatchObject( { state: `failed`, message: expect.stringContaining( `after all` ) } )
+        world.close( babysit_id )
+        world.sessions.shift()
         world.child = `up`
         await world.queue( { kind: `at`, at: new Date( world.clock ).toISOString() }, { message: `New words`, replaces: world.entries()[ 0 ].id } )
         await world.settle()
