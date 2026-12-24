@@ -158,8 +158,8 @@ const MenuBox = styled.div`
         ${ ( { $up } ) => $up ? `bottom: calc(100% + 0.25rem); max-height: 16rem; overflow-y: auto;` : `top: calc(100% + 0.25rem);` }
         z-index: 2;
     }
-    /* Phones: no higher than the room between the message bar and the sheet's header */
-    ${ ( { $up } ) => $up && `@media (max-width: 47.99rem) { > [role='menu'] { max-height: 13rem; } }` }
+    /* Phones: no higher than the room between the message bar and the sheet's sticky header, and clear of it */
+    ${ ( { $up } ) => $up && `@media (max-width: 47.99rem) { > [role='menu'] { max-height: 13rem; } > [role='menu'] button { scroll-margin-top: 4rem; } }` }
     /* Focusable (tabIndex -1): a click on the scrollbar or padding keeps focus inside the menu */
     > [role='menu']:focus { outline: none; }
     > [role='menu'] button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.5rem; text-align: left; white-space: nowrap; }
@@ -208,7 +208,7 @@ const MessageBox = styled.div`
     > div:empty { display: none; }
     @media (max-width: 47.99rem) {
         /* ⚡ alone (no voice here) stays left, where its list has room */
-        > div > :only-child { margin-left: 0; }
+        > div > :only-child:not([aria-label='Record a voice message']) { margin-left: 0; }
         /* A clip fills the one line; recording never changes the box's height */
         > div > [data-voice-held] { flex: 1; }
         > div > [data-recording] { min-height: 2rem; }
@@ -895,9 +895,12 @@ const use_panel = focus => {
         const press = () => {
             by_pointer = true
         }
+        const release = () => {
+            by_pointer = false
+        }
         // Captured before the dialog sees it, wherever focus is
         const escape = event => {
-            by_pointer = false
+            release()
             if( event.key !== `Escape` ) return
             event.preventDefault()
             event.stopPropagation()
@@ -908,10 +911,12 @@ const use_panel = focus => {
         // Bring the whole panel on screen once; its size never changes under a tap
         ref.current?.querySelector( `[role='dialog']` )?.scrollIntoView( { block: `nearest` } )
         document.addEventListener( `pointerdown`, press, true )
+        document.addEventListener( `click`, release, true )
         document.addEventListener( `keydown`, escape, true )
         document.addEventListener( `focusin`, away )
         return () => {
             document.removeEventListener( `pointerdown`, press, true )
+            document.removeEventListener( `click`, release, true )
             document.removeEventListener( `keydown`, escape, true )
             document.removeEventListener( `focusin`, away )
         }
@@ -1043,8 +1048,9 @@ const AgentBox = styled.div`
         width: 100%;
     }
     > ${ Field } > button:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: 2px solid transparent; }
-    > ${ Field } > button span { flex-shrink: 0; }
-    > ${ Field } > button small { color: var(--muted); font-size: 0.75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* The model gives way first, a long name (large text) after it */
+    > ${ Field } > button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > ${ Field } > button small { color: var(--muted); flex-shrink: 1000; font-size: 0.75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > ${ Field } > button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
 
     /* In the flow, as the repo list: the sheet grows and scrolls with it, Launch stays in view */
@@ -1070,6 +1076,8 @@ const AgentLine = styled.div`
     gap: 0.5rem;
     scroll-margin-top: 4rem;
 
+    /* Already finger-sized: no hit area over the settings right below */
+    > button::before { inset-block: 0; }
     > button:first-child { flex: 1; justify-content: flex-start; min-height: 2.75rem; min-width: 0; padding: 0 0.5rem; }
     > button:first-child small { color: var(--muted); font-size: 0.75rem; font-weight: 400; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > button:first-child svg { transition: transform 160ms ease; }

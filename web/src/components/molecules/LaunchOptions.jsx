@@ -54,6 +54,8 @@ const Swipe = styled.div`
             padding: 0.5rem 2.5rem 0.5rem 1.25rem;
             scroll-padding-inline: 1.25rem 2.5rem;
             scrollbar-width: none;
+            /* A mouse cannot swipe: it gets the bar */
+            @media (pointer: fine) { scrollbar-width: thin; }
         }
         > [role='group'] > * { flex-shrink: 0; }
         > [role='group'] > div { position: static; }
