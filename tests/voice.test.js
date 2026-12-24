@@ -76,6 +76,7 @@ const make_world = async ( { ready = true } = {} ) => {
         run_op: async ( op, { log_path } ) => {
             world.ops.push( op )
             writeFileSync( log_path, `log` )
+            await world.child_gate
             writeFileSync( op.result, JSON.stringify( { status: world.fail_launch ? `failed` : `done`, message: world.fail_launch ? `No image` : `Started`, ref: { babysit_id: op.babysit_id, thread_id: op.babysit_id } } ) )
             return world.fail_launch ? 1 : 0
         },
@@ -148,7 +149,9 @@ describe( `transcript`, () => {
     it( `goes behind the mark, after what was typed`, () => expect( with_transcript( `Look:\n\n${ MARK }`, `fix it` ) ).toBe( `Look:\n\n[Voice message ${ CLIP } 0:07, transcribed]\nfix it` ) )
     it( `says so when nobody spoke`, () => expect( with_transcript( MARK, ` ` ) ).toBe( `[Voice message ${ CLIP } 0:07, no speech heard]` ) )
     it( `never reads "$&" as a pattern`, () => expect( with_transcript( MARK, `costs $& or $1` ) ).toEndWith( `costs $& or $1` ) )
-    it( `survives a message without room left`, () => expect( with_transcript( `${ `x`.repeat( 16_340 ) }${ MARK }`, `hello there` ) ).toEndWith( `]\n…` ) )
+    it( `stays within the limit after a long typed text`, () => {
+        for( const typed of [ 16_250, 16_300, 16_330 ] ) expect( Buffer.byteLength( with_transcript( `${ `x`.repeat( typed ) }${ MARK }`, `hello there, this is long enough to be cut` ) ) ).toBeLessThanOrEqual( 16_384 )
+    } )
     it( `drops control characters`, () => expect( with_transcript( MARK, `a\u001bb` ) ).toEndWith( `a b` ) )
     it( `fits the message limit, on a whole character`, () => {
         const text = with_transcript( MARK, `é`.repeat( 20_000 ) )
@@ -295,6 +298,34 @@ describe( `voice messages through the dispatcher`, () => {
         expect( world.ops ).toHaveLength( 2 )
         expect( world.engine.calls ).toBe( 1 )
         expect( world.clip().state ).toBe( `sent` )
+    } )
+
+    it( `does not start a second thread when the service restarts during a launch`, async () => {
+        const world = await make_world()
+        let open
+        world.child_gate = new Promise( done => open = done )
+        await world.speak( [ { kind: `launch`, repo_key: repo_key_for( world.repo ), agent: `claude`, message: MARK } ], { settle: false } )
+        while( !world.ops.length ) await world.dispatcher.tick()
+        expect( world.clip().state ).toBe( `sending` )
+        expect( ( await world.ask( { kind: `voice_clip`, id: CLIP, op: `delete` }, undefined, false ) ).message ).toBe( `It is being sent right now` )
+        world.boot()
+        await world.dispatcher.tick()
+        await new Promise( done => setTimeout( done, 20 ) )
+        expect( world.clip().state ).toBe( `sending` )
+        open()
+        await world.settle()
+        expect( world.clip().state ).toBe( `sent` )
+        expect( world.ops ).toHaveLength( 1 )
+    } )
+
+    it( `does not queue a wake's message twice when the resume fails`, async () => {
+        const world = await make_world()
+        const thread_id = `20261224-110000-eeeeeeeeeeee`
+        world.sessions.push( { babysit_id: thread_id, thread_id, tmux_session: `gone`, host: hostname(), original_pwd: world.repo, status: `completed`, archived_at: new Date().toISOString(), started_at: new Date().toISOString() } )
+        world.fail_launch = true
+        await world.speak( [ { kind: `wake`, thread_id, text: MARK } ] )
+        expect( world.clip().state ).toBe( `sent` )
+        expect( read_queue( thread_id, { root: world.threads_root } ).items ).toHaveLength( 1 )
     } )
 
     it( `stays cancelled when a browser that was offline offers it again`, async () => {

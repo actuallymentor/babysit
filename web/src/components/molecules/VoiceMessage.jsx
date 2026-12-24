@@ -5,7 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { confirm } from '../../modules/actions.js'
 import { disk_size } from '../../modules/format.js'
 import { host, toast, use_store } from '../../modules/store.js'
-import { MAX_SECONDS, can_record, clip_url, clock_of, discard_clip, read_spoken, retry_clip, start_recording, stop_recording, use_voice } from '../../modules/voice.js'
+import { MAX_SECONDS, can_record, clip_url, clock_of, discard_clip, read_spoken, remove_held, retry_clip, start_recording, stop_recording, use_voice } from '../../modules/voice.js'
 
 const breathe = keyframes`
     50% { opacity: 0.35; }
@@ -140,7 +140,7 @@ export function SentRecording( { spoken } ) {
 export function HeldClip( { clip, disabled = false } ) {
     return <Line data-voice-held>
         <Player clip={ clip } length={ clip.seconds } />
-        <Button $bare $icon aria-label="Remove voice message" disabled={ disabled } onClick={ () => discard_clip( clip.id ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        <Button $bare $icon aria-label="Remove voice message" disabled={ disabled } onClick={ () => remove_held( clip.id ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         { clip.recovered && <small>Recovered</small> }
     </Line>
 }
@@ -241,16 +241,19 @@ export function MicButton( { place, disabled = false, primary = false } ) {
 
 }
 
+// Its message sits in New thread until that thread is up, not in a thread that may never come
+const starts_thread = kind => [ `launch`, `queue_launch` ].includes( kind )
+
 /** Say so when a voice message that should start a thread failed: there is no thread to show it in. */
 export const use_voice_failures = () => {
     const clips = use_store( state => state.snapshot?.voice?.clips )
     const me = use_store( state => state.me?.id )
     const told = useRef( new Set() )
     useEffect( () => {
-        for( const { id, state, owner, thread_ids, error } of clips || [] ) {
+        for( const { id, state, owner, kind, error } of clips || [] ) {
             // Failed again after a Retry: say it again
             if( state !== `failed` ) told.current.delete( id )
-            if( state !== `failed` || owner !== me || thread_ids.length || told.current.has( id ) ) continue
+            if( state !== `failed` || owner !== me || !starts_thread( kind ) || told.current.has( id ) ) continue
             told.current.add( id )
             toast( `Your voice message did not start a thread: ${ error }. Open New thread to retry`, { error: true } )
         }
@@ -268,7 +271,7 @@ export function OutgoingVoice( { place, thread_id } ) {
     const voice = use_store( state => state.snapshot?.voice )
     const me = use_store( state => state.me )
     const { outgoing } = use_voice( place )
-    const on_host = ( voice?.clips || [] ).filter( clip => thread_id ? clip.thread_ids.includes( thread_id ) : !clip.thread_ids.length && clip.owner === me?.id )
+    const on_host = ( voice?.clips || [] ).filter( clip => starts_thread( clip.kind ) ? !thread_id && clip.owner === me?.id : clip.thread_ids.includes( thread_id ) )
     // The host has it a moment before this browser hears so
     const local = outgoing.filter( clip => !on_host.some( ( { id } ) => id === clip.id ) )
 

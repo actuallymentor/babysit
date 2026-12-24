@@ -109,20 +109,21 @@ export const create_engine = ( { name = `babysit-voice`, run_command = run, gpu 
 
     // docker cp keeps a link a link: never follow one out of a container that parses strangers' files
     const copy_out = async ( from, to ) => {
-        rmSync( to, { force: true } )
+        rmSync( to, { force: true, recursive: true } )
         await docker( [ `cp`, `${ name }:${ from }`, to ] )
-        if( !lstatSync( to ).isFile() ) throw new Error( `Unexpected output` )
+        const found = lstatSync( to )
+        if( !found.isFile() || found.size > MAX_SECONDS * RATE * 2 ) throw new Error( `Unexpected output` )
     }
 
     const start = async () => {
         const running = await docker( [ `inspect`, `--format`, `{{.State.Running}}`, name ] ).catch( () => `` )
         if( running.trim() === `true` ) return
         await docker( [ `rm`, `--force`, name ] ).catch( () => {} )
-        const until_idle = `touch /tmp/used; while [ -n "$(find /tmp/used -mmin -${ IDLE_MINUTES })" ] || pidof whisper-cli ffmpeg >/dev/null; do sleep 20; done`
+        const until_idle = `touch /tmp/used; while [ -n "$(find /tmp/used -mmin -${ IDLE_MINUTES })" ] || pidof whisper-cli whisper-vad-speech-segments ffmpeg >/dev/null; do sleep 20; done`
         await docker( [
             `run`, `--detach`, `--rm`, `--init`, `--name`, name,
             // It parses whatever a browser uploaded: no network, no privileges
-            `--network`, `none`, `--cap-drop`, `ALL`, `--security-opt`, `no-new-privileges`, `--pids-limit`, `256`,
+            `--network`, `none`, `--cap-drop`, `ALL`, `--security-opt`, `no-new-privileges`, `--pids-limit`, `256`, `--memory`, `8g`,
             ...gpu ? [ `--device`, gpu.device, `--group-add`, String( gpu.group ) ] : [],
             `--volume`, `${ name }:/models:ro`, `--entrypoint`, `sh`, IMAGE, `-c`, until_idle,
         ], 3 * 60_000 )
@@ -205,8 +206,12 @@ export const create_engine = ( { name = `babysit-voice`, run_command = run, gpu 
                 // Measured: a fifth of the recording's length on a GPU, a bit over its length without
                 const output = await inside( `cd ${ work } && ffmpeg -nostdin -loglevel error -i in.wav ${ cut } && whisper-cli -m /models/${ model.file } -l auto -t 8 -np -nt ${ files }`, ( 180 + 6 * seconds ) * 1_000 )
                 return { text: output.split( `\n` ).map( line => line.trim() ).filter( Boolean ).join( ` ` ), seconds }
+            } catch ( error ) {
+                // Docker lets a timed out command run on: end it, or it holds the GPU for good
+                if( /timed out/.test( error.message ) ) await docker( [ `rm`, `--force`, name ] ).catch( () => {} )
+                throw error
             } finally {
-                rmSync( samples_path, { force: true } )
+                rmSync( samples_path, { force: true, recursive: true } )
                 await inside( `rm -rf ${ work }` ).catch( () => {} )
             }
 

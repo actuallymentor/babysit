@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
+import { api } from './api.js'
 import { MAX_REQUEST_BYTES, host_op, new_request_id, send_op, upload_file } from './data.js'
 import { get_state, retryable, toast, wait_for_result } from './store.js'
+import { normalize_me } from './users.js'
 
 /**
  * Voice messages in the browser: record, keep, send.
@@ -22,6 +24,7 @@ const SLICE_MS = 1_000
 const RETRY_MS = 15_000
 // Half a request: the other half of a message is for what was said
 const MAX_SENDS_BYTES = MAX_REQUEST_BYTES / 2
+const ATTEMPT_MS = 10 * 60_000
 const UPLOAD_MS = 3 * 60_000
 // Speech needs no more, and ten minutes stay under 3 MB
 const BITS_PER_SECOND = 32_000
@@ -115,9 +118,14 @@ const save_clip = async clip => {
 }
 
 /** Forget a clip and its sound. */
-export const discard_clip = async id => {
-    set_voice( { clips: state.clips.filter( clip => clip.id !== id ) } )
-    await transact( `readwrite`, ( clips, chunks ) => {
+export const discard_clip = id => delete_clip( id )
+
+/** Take a held clip out of the box; not one that another tab sent meanwhile. */
+export const remove_held = id => delete_clip( id, ( { state: at } ) => at === `held` )
+
+const delete_clip = async ( id, may = () => true ) => {
+    await transact( `readwrite`, ( clips, chunks ) => clips.get( id ).onsuccess = ( { target: { result: stored } } ) => {
+        if( stored && !may( stored ) ) return
         clips.delete( id )
         chunks.index( `clip` ).openKeyCursor( id ).onsuccess = ( { target: { result: cursor } } ) => {
             if( !cursor ) return
@@ -125,6 +133,7 @@ export const discard_clip = async id => {
             cursor.continue()
         }
     } )
+    set_voice( { clips: state.clips.filter( clip => clip.id !== id ) } )
 }
 
 /**
@@ -210,16 +219,18 @@ export const start_recording = async place => {
         let write_error = null
         recorder.ondataavailable = ( { data } ) => {
             if( !data.size ) return
-            sound = true
-            seconds = Math.min( MAX_SECONDS, ( Date.now() - started_at ) / 1_000 )
+            const reached = Math.min( MAX_SECONDS, ( Date.now() - started_at ) / 1_000 )
             // Bytes, not the Blob: iPhones lose blobs stored in IndexedDB
             writes = writes
                 .then( async () => {
                     const bytes = await data.arrayBuffer()
                     await transact( `readwrite`, ( clips, chunks ) => {
-                        clips.put( { ...clip, seconds } )
+                        clips.put( { ...clip, seconds: reached } )
                         return chunks.add( { clip: clip.id, bytes } )
                     } )
+                    // Only what is on disk counts
+                    seconds = reached
+                    sound = true
                 } )
                 .catch( error => {
                     // A full disk: stop, and keep what is saved
@@ -246,7 +257,8 @@ export const start_recording = async place => {
             }
             if( write_error ) toast( `This device is full: the recording stopped, the first ${ clock_of( seconds ) } is kept`, { error: true } )
             else if( kept && !asked ) toast( `Recording stopped at ${ clock_of( seconds ) } and kept in the message box` )
-            resolve( kept ? held : null )
+            // Cut short by a full disk: for the person to judge, never sent as it is
+            resolve( kept && !write_error ? held : null )
         } )
         const limit = setTimeout( () => recorder.stop(), MAX_SECONDS * 1_000 )
         stream.getAudioTracks()[ 0 ].onended = () => recorder.state !== `inactive` && recorder.stop()
@@ -307,10 +319,12 @@ const upload_clip = async clip => {
 
     // The same request again after a lost answer: the server runs it once, and nothing is uploaded twice
     let { attempt } = clip
-    if( !attempt ) {
+    // Ten minutes without a word: the answer may have come and gone, or the upload expired. The server
+    // knows the clip by its id, so offering it anew never sends it twice
+    if( !attempt || Date.now() - attempt.at > ATTEMPT_MS ) {
         const blob = await read_blob( clip )
         const upload = await upload_file( new File( [ blob ], clip.id, { type: clip.type } ), AbortSignal.timeout( UPLOAD_MS ) )
-        attempt = { request_id: new_request_id(), upload }
+        attempt = { request_id: new_request_id(), upload, at: Date.now() }
         await save_clip( { ...clip, attempt } )
     }
     const { request_id, upload } = attempt
@@ -337,6 +351,8 @@ async function flush_clips() {
     if( flushing ) return flush_again = true
     flushing = true
     const work = async () => {
+        // Signed in as somebody else in another tab: nobody's voice goes out under the wrong name
+        if( normalize_me( await api( `/api/me` ) ).id !== person() ) return
         // Read again: another tab may have sent some while this one waited
         const stored = await transact( `readonly`, clips => clips.getAll() )
         for( const clip of stored.filter( ( { state: at, user } ) => at === `sending` && user === person() ) ) {

@@ -14,10 +14,12 @@ import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
  *   voice/recordings/<id>               the upload, until its message went out
  *   web-bridge/state/voice/<owner>/<id>.m4a   what the web plays, a folder per person
  *
- * clip: { owner, thread_ids, seconds, created_at, state, error?, sends }
+ * clip: { owner, thread_ids, seconds, created_at, state, error?, sends?, transcript? }
  *   waiting  to be transcribed (also after a restart)
+ *   sending  its text is known and its requests are running: no way back
  *   sent     its requests ran; `sends` is gone
  *   failed   kept with what is left to send, for Retry
+ *   deleted  only the id is left, so a browser that was offline can't bring it back
  *
  * `thread_ids` are the threads it belongs to: it lives as long as one of them does.
  */
@@ -80,8 +82,9 @@ export const without_mark = text => text.replace( VOICE_MARK, `` ).trim()
 
 const cut_to_bytes = ( text, max_bytes ) => {
     if( Buffer.byteLength( text ) <= max_bytes ) return text
+    if( max_bytes < 4 ) return ``
     // A character cut in half decodes to U+FFFD: drop it
-    return `${ Buffer.from( text ).subarray( 0, Math.max( 0, max_bytes - 4 ) ).toString( `utf8` ).replace( /\uFFFD+$/, `` ) }…`
+    return `${ Buffer.from( text ).subarray( 0, max_bytes - 4 ).toString( `utf8` ).replace( /\uFFFD+$/, `` ) }…`
 }
 
 /**
@@ -90,9 +93,9 @@ const cut_to_bytes = ( text, max_bytes ) => {
  * @param {string} transcript - Recognised text, empty when nobody spoke
  * @returns {string}
  */
-export const with_transcript = ( text, transcript ) => text.replace( VOICE_MARK, ( _, id, length ) => {
+export const with_transcript = ( text, transcript ) => text.replace( VOICE_MARK, ( found, id, length ) => {
     const spoken = transcript.replace( new RegExp( UNSAFE_INPUT_TEXT, `gu` ), ` ` ).trim()
     if( !spoken ) return `[Voice message ${ id } ${ length }, no speech heard]`
     const mark = `[Voice message ${ id } ${ length }, transcribed]\n`
-    return mark + cut_to_bytes( spoken, MAX_TEXT_BYTES - Buffer.byteLength( text ) - Buffer.byteLength( mark ) )
+    return mark + cut_to_bytes( spoken, MAX_TEXT_BYTES - Buffer.byteLength( text ) + Buffer.byteLength( found ) - Buffer.byteLength( mark ) )
 } )

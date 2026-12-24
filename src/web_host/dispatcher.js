@@ -98,6 +98,9 @@ const pick = ( request, keys ) => Object.fromEntries( keys.filter( key => reques
 const FENCED = [ `fork`, `close`, `restart`, `account`, `freeze`, `archive` ]
 const LIFECYCLE = [ `launch`, `fork`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
 
+// How long a voice message waits for a launch that a restart left behind
+const ADOPT_MS = 10 * 60_000
+
 const INTERRUPTED_MESSAGE = `Interrupted by a dispatcher restart; check the result before retrying`
 const NOT_STARTED_MESSAGE = `Interrupted by a dispatcher restart before it started; try again`
 
@@ -1367,9 +1370,16 @@ export const create_dispatcher = ( {
             if( fresh ) await run_request( request_id, request )
             results_dirty = true
             const receipt = () => read_receipt( request_id, { root: host_root } )
-            if( !fresh ) return { settled: receipt().state === `claimed` ? { state: `failed`, message: INTERRUPTED_MESSAGE } : receipt() }
-            // A launch is not done before its child is
-            return { settled: Promise.resolve( running.get( request_id ) ).then( receipt ) }
+            // A wake already put the message in the thread's queue: it is safe there, whatever its child does
+            if( request.kind !== `launch` ) return { settled: receipt().state === `claimed` && !fresh ? { state: `failed`, message: INTERRUPTED_MESSAGE } : receipt() }
+            // Started before a dispatcher restart: that child goes on, and adopt_results hears it finish
+            const outcome = async () => {
+                await running.get( request_id )
+                const started = fresh || existsSync( op_paths( request_id ).log_path )
+                while( started && receipt().state === `claimed` && Date.now() - Date.parse( receipt().claimed_at ) < ADOPT_MS ) await new Promise( done => setTimeout( done, 1_000 ) )
+                return receipt().state === `claimed` ? { state: `failed`, message: started ? INTERRUPTED_MESSAGE : NOT_STARTED_MESSAGE } : receipt()
+            }
+            return { settled: outcome() }
         },
     } )
 

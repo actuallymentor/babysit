@@ -121,7 +121,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
             const { text } = await engine.transcribe( recording_path( id, store ), playable, { id, on_playable: () => clip_of( id ) && publish_recording( playable, id, owner, store ) } )
             return text
         } finally {
-            rmSync( playable, { force: true } )
+            rmSync( playable, { force: true, recursive: true } )
         }
     }
 
