@@ -31,6 +31,8 @@ export const ASKS_DIR = join( BABYSIT_DIR, `asks` )
 // Artifacts agents publish: host index + submitted answers (the files live in the web bridge state)
 export const ARTIFACTS_DIR = join( BABYSIT_DIR, `artifacts` )
 export const FILES_DIR = join( BABYSIT_DIR, `files` )
+// Voice messages: which recordings exist and whether the speech model is installed
+export const VOICE_DIR = join( BABYSIT_DIR, `voice` )
 export const WEB_HOST_DIR = join( BABYSIT_DIR, `web-host` )
 // Usage statistics: one row per agent reply, rebuilt from the transcript archive when missing
 export const USAGE_INDEX_PATH = join( BABYSIT_DIR, `usage-stats`, `index.db` )

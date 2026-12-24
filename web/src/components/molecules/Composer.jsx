@@ -3,6 +3,7 @@ import { Check, ChevronDown, Clock, File as FileIcon, Hourglass, ListPlus, Maxim
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
+import { HeldClip, MicButton, Recorder, use_can_speak } from './VoiceMessage.jsx'
 import { SLASH_MENU_ID, SlashMenu, slash_option_id } from './SlashMenu.jsx'
 import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, discard_upload, find_stored, host_op, message_op, new_request_id, queue_op, upload_file } from '../../modules/data.js'
 import { patch_prefs, refresh_detail, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
@@ -10,6 +11,7 @@ import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, disk_size, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
 import { match_skills } from '../../modules/skills.js'
+import { leave_place, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { hold_updates } from '../../modules/api.js'
 import { use_coarse, use_desktop } from '../../hooks/use_media.js'
@@ -38,6 +40,9 @@ const Bar = styled.div`
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
+
+    /* While recording, its own row has the buttons */
+    &[hidden] { display: none !important; }
 
     > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
     > small:empty { display: none; }
@@ -322,8 +327,12 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     const bytes = byte_length( text )
     const unsafe = UNSAFE_TEXT.test( text )
+    // A recording running here, or one stopped and waiting in the box
+    const { recording, held } = use_voice( thread_id )
+    const can_speak = use_can_speak()
+    useEffect( () => () => leave_place( thread_id ), [ thread_id ] )
     const uploading = !attachments.every( is_ready )
-    const valid = text.trim().length > 0 && bytes <= MAX_TEXT_BYTES && !unsafe && !uploading && !sending
+    const valid = ( text.trim().length > 0 || Boolean( held ) ) && bytes <= MAX_TEXT_BYTES && !unsafe && !uploading && !sending
     const live = Boolean( session?.live )
     const running = live && session.activity !== `idle`
     const can_queue = !live || can( session, `queue` )
@@ -335,7 +344,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const problem = unsafe ? `Unsupported control characters` : bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : ``
 
     // Phones: one row at rest; anything that needs attention keeps the box open
-    const busy_box = Boolean( answer ) || attachments.length > 0 || queueing || Boolean( problem )
+    const busy_box = Boolean( answer ) || Boolean( recording || held ) || attachments.length > 0 || queueing || Boolean( problem )
     const mode = !phone ? undefined : full ? `full` : typing || busy_box ? `open` : `rest`
 
     // Grow with the text up to the CSS cap; at rest and full screen the CSS sizes it.
@@ -426,7 +435,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
-        remember_own( sent_text, sent_at )
+        if( sent_text.trim() ) remember_own( sent_text, sent_at )
     }
 
     // `engage`: a message for now (or on idle) means you're back on the thread; one queued for later doesn't
@@ -455,7 +464,45 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     const request_id = () => request_ref.current ||= new_request_id()
 
+    /**
+     * Send the recording with whatever is typed, through the host: it transcribes, then
+     * runs this very request. Stops a running recording first.
+     * @param {string} kind - Host request that carries it
+     * @param {Function} fields - ( text ) => its fields
+     * @param {boolean} [engage] - As in attempt
+     */
+    const send_voice = async ( kind, fields, engage = true ) => {
+        if( attachments.length ) return toast( `Files can't go with a voice message. Send them separately.`, { error: true } )
+        if( unsafe || bytes > MAX_TEXT_BYTES || sending ) return
+        set_sending( true )
+        const sent_at = Date.now()
+        try {
+            const clip = recording ? await stop_recording() : held
+            if( !clip ) return
+            await send_clip( clip, [ host_op( kind, fields( with_mark( text, clip ) ) ).body ] )
+            reset( text, attachments, sent_at )
+            if( engage ) unsnooze( thread_id )
+            clear_answer?.()
+        } catch ( error ) {
+            toast( `Voice message: ${ error.message }`, { error: true } )
+        } finally {
+            set_sending( false )
+        }
+    }
+
+    const speaking = Boolean( recording || held )
+    const spoken_item = fields => spoken => ( { thread_id, op: `add`, item: { id: new_request_id(), text: spoken, ...fields } } )
+
+    const send_spoken = () => {
+        if( answer ) return send_voice( `ask`, spoken => ( { ask_id: answer.id, op: `respond`, text: spoken, deliver: `now` } ) )
+        // Into the turn it is in, like a typed Send; an older monitor interrupts instead
+        if( live ) return send_voice( `queue`, spoken_item( { trigger: `at`, at: new Date().toISOString(), busy: can( session, `queue_now` ) ? `now` : `interrupt` } ) )
+        if( wakes ) return send_voice( `wake`, spoken => ( { thread_id, text: spoken } ) )
+        return send_voice( `queue`, spoken_item( { trigger: `idle` } ), false )
+    }
+
     const send_now = () => {
+        if( speaking ) return send_spoken()
         if( !valid ) return
         if( answer ) return text_only() && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `now`, request_id: request_id() } ), `Answer` )
         if( !live ) return toast( `This thread is closed. Resume it to send, or queue the message.`, { error: true } )
@@ -471,13 +518,17 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     }
 
     // Archived: the message rides the wake as its first queue item
-    const wake_and_send = () => valid && text_only() && attempt( host_op( `wake`, { thread_id, text, request_id: request_id() } ), `Wake and send` )
+    const wake_and_send = () => speaking ? send_spoken() : valid && text_only() && attempt( host_op( `wake`, { thread_id, text, request_id: request_id() } ), `Wake and send` )
 
-    const answer_on_idle = () => valid && text_only() && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
+    const answer_on_idle = () => speaking
+        ? send_voice( `ask`, spoken => ( { ask_id: answer.id, op: `respond`, text: spoken, deliver: `idle` } ) )
+        : valid && text_only() && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
 
     const add_to_queue = when => {
+        const timing = { trigger: when, ...when === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
+        if( speaking ) return send_voice( `queue`, spoken_item( timing ), when !== `at` )
         if( !valid || !text_only() ) return
-        const item = { id: new_request_id(), text, trigger: when, ...when === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
+        const item = { id: new_request_id(), text, ...timing }
         const body = { op: `add`, item, request_id: request_id() }
         attempt( live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } ), `Queue`, when !== `at` )
     }
@@ -754,6 +805,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </span> ) }
         </Chips> }
 
+        { held && !recording && <HeldClip clip={ held } disabled={ sending } /> }
+
         { slash_shown && <SlashMenu active={ slash_at } highlight={ highlight_skill } pick={ pick_skill } skills={ slash_skills } /> }
 
         <textarea
@@ -789,8 +842,10 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </div>
         </QueueMenu> }
 
+        { recording && <Recorder label={ answer ? `Send now` : live ? `Send` : wakes ? `Wake and send` : `Queue` } recording={ recording } send={ send_spoken } /> }
+
         { /* The queue opens above the box: leave the full screen that would cover it */ }
-        <Bar onClick={ event => mode === `full` && event.target.closest( `[aria-controls='queue-panel']` ) && leave_full() }>
+        <Bar hidden={ Boolean( recording ) } onClick={ event => mode === `full` && event.target.closest( `[aria-controls='queue-panel']` ) && leave_full() }>
             { chip }
             { /* Phones: the placeholder says it, screen readers still get the whole line */ }
             <small className={ phone && !problem ? `visually-hidden` : undefined } id="composer-help" role="status">
@@ -810,7 +865,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
                 { can_attach && mode !== `rest` && ( recent_files.length > 0
                     ? <Popover button={ { $bare: true, disabled: at_max } } items={ attach_options } label="Attach file"><Paperclip aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
                     : <Button $bare $icon aria-label={ attach_label } disabled={ at_max } onClick={ () => file_ref.current.click() } title={ attach_label } type="button"><Paperclip aria-hidden="true" strokeWidth={ 1.5 } /></Button> ) }
-                { mode === `rest` ? send_label && <span data-send><Button $icon aria-label={ send_label } disabled={ !valid } type="submit"><SendIcon aria-hidden="true" strokeWidth={ 1.5 } /></Button></span> : answer
+                { can_speak && mode !== `rest` && <MicButton disabled={ sending } place={ thread_id } /> }
+                { mode === `rest` && can_speak && !valid ? <span data-send><MicButton place={ thread_id } primary /></span> : mode === `rest` ? send_label && <span data-send><Button $icon aria-label={ send_label } disabled={ !valid } type="submit"><SendIcon aria-hidden="true" strokeWidth={ 1.5 } /></Button></span> : answer
                     ? <>
                         <Button $quiet disabled={ !valid } onClick={ send_now } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />Send now</Button>
                         <Button disabled={ !valid } type="submit"><Hourglass aria-hidden="true" strokeWidth={ 1.5 } />Answer on idle</Button>

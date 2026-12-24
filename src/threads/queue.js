@@ -3,7 +3,7 @@ import { join } from 'path'
 
 import { mark_asks_dropped, read_asks } from '../asks/store.js'
 import { ASKS_DIR, THREADS_DIR } from '../utils/paths.js'
-import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS, MAX_QUEUE_ITEMS, validate_queue_item, validate_queue_op } from '../web_bridge/protocol.js'
+import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS, MAX_QUEUE_ITEMS, VOICE_MARK, validate_queue_item, validate_queue_op } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
 import { read_thread_meta, thread_dir } from './journal.js'
 
@@ -285,6 +285,12 @@ export const seed_queue = ( thread_id, items, { root = THREADS_DIR, now = Date.n
 }, { root } )
 
 /**
+ * Whether a paused queue holds this item. All but a voice message sent with Send: it
+ * passes through the queue to get here, but a typed Send never waits for a paused queue.
+ */
+export const held_by_pause = ( queue, item ) => Boolean( queue.paused ) && !( item.busy === `now` && VOICE_MARK.test( item.text ) )
+
+/**
  * Claim an item for typing, before any input reaches the pane. Under the
  * lock the queue is judged again (pause, edits, eligibility), and the item
  * returned is the stored one: the caller types exactly this snapshot.
@@ -302,7 +308,7 @@ export const mark_sending = ( thread_id, item_id, { eligible = () => true, root 
     mutate_queue( thread_id, queue => {
         const item = queue.items[ find_index( queue, item_id ) ]
         if( item.state !== `pending` ) throw new Error( `Queue item is not pending` )
-        if( queue.paused ) throw new Error( `Queue is paused` )
+        if( held_by_pause( queue, item ) ) throw new Error( `Queue is paused` )
         if( !eligible( queue, item ) ) throw new Error( `Queue item is no longer due` )
         item.state = `sending`
         item.sent_at = new Date( now() ).toISOString()

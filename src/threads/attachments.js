@@ -106,26 +106,16 @@ async function* chunks_of( handle ) {
 }
 
 /**
- * Take one attachment into the host store: a spooled upload is copied from its
- * O_NOFOLLOW fd (never moved or copied by path) and its spool entry unlinked
- * under the pinned directory, refused or not: nothing can send it again. A
- * stored file only refreshes its last use.
+ * Take one upload out of the spool: read from its O_NOFOLLOW fd (never moved or
+ * copied by path), its entry unlinked first under the pinned directory. Stored or
+ * refused, nothing can send it again.
  * @param {string} uploads - Bridge uploads directory
- * @param {string|Object} attachment - Upload id, `{ id, name }` or `{ sha256, name }`
- * @param {Object} options
- * @param {{ max_mb: number, keep_days: number, store_gb: number }} options.limits - Web prefs `files`
- * @param {string} [options.user] - Who sends it (missing = admin)
- * @param {string} [options.root] - Store directory
- * @returns {Promise<{ sha256: string, name: string, size: number, path: string, image: boolean }>} Stored file
+ * @param {string} id - Upload id
+ * @param {Function} store - async ( stream, spool name ) => result
+ * @returns {Promise<*>} What `store` returned
  */
-export const claim_attachment = async ( uploads, attachment, { limits, user, root } ) => {
+export const take_upload = async ( uploads, id, store ) => {
 
-    if( attachment.sha256 ) {
-        const file = reuse_file( attachment.sha256, attachment.name, { limits, user, root } )
-        return { ...file, image: Boolean( image_type_at( file.path ) ) }
-    }
-
-    const { id, name } = typeof attachment === `string` ? { id: attachment } : attachment
     let spool
     let entry
     try {
@@ -146,11 +136,30 @@ export const claim_attachment = async ( uploads, attachment, { limits, user, roo
         } catch {
             throw new FileError( `Attachment not found or expired` )
         }
-        const file = await store_file( Readable.from( chunks_of( handle ) ), name || entry.name, { limits, user, root } )
-        return { ...file, image: Boolean( image_type_at( file.path ) ) }
+        return await store( Readable.from( chunks_of( handle ) ), entry.name )
     } finally {
         await handle.close()
     }
+
+}
+
+/**
+ * Take one attachment into the host store. A stored file only refreshes its last use.
+ * @param {string} uploads - Bridge uploads directory
+ * @param {string|Object} attachment - Upload id, `{ id, name }` or `{ sha256, name }`
+ * @param {Object} options
+ * @param {{ max_mb: number, keep_days: number, store_gb: number }} options.limits - Web prefs `files`
+ * @param {string} [options.user] - Who sends it (missing = admin)
+ * @param {string} [options.root] - Store directory
+ * @returns {Promise<{ sha256: string, name: string, size: number, path: string, image: boolean }>} Stored file
+ */
+export const claim_attachment = async ( uploads, attachment, { limits, user, root } ) => {
+
+    const { id, name, sha256 } = typeof attachment === `string` ? { id: attachment } : attachment
+    const file = sha256
+        ? reuse_file( sha256, name, { limits, user, root } )
+        : await take_upload( uploads, id, ( stream, spool_name ) => store_file( stream, name || spool_name, { limits, user, root } ) )
+    return { ...file, image: Boolean( image_type_at( file.path ) ) }
 
 }
 

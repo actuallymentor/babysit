@@ -138,6 +138,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
             }
         },
         publish_launch_queue: body => publisher.publish_launch_queue( body ),
+        publish_voice: body => publisher.publish_voice( body ),
     } )
 
     let stopping = false

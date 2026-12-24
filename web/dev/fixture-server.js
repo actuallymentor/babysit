@@ -14,9 +14,11 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
-import { DEFAULT_REPORT_PROMPT, PROTOCOL, queued_requests, validate_host_request, validate_prefs_patch } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, PROTOCOL, queued_requests, validate_host_request, validate_prefs_patch, voice_text, with_voice_text } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { scope_usage } from '../server/scope.js'
+import { parse_range } from '../server/artifacts.js'
+import { with_transcript } from '../../src/voice/store.js'
 import { parse_question } from '../../src/agents/question.js'
 // The host's own rules, so the fixture waits for what the real one waits for
 import { check_when } from '../../src/web_host/launch_when.js'
@@ -53,6 +55,9 @@ const new_projects = new Map()
 
 const HOST_REQUIRED = {
     queue_launch: [ `when`, `launch`, `agents` ],
+    voice: [ `clip`, `sends` ],
+    voice_clip: [ `id`, `op` ],
+    voice_setup: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
     // `repo_key`, or `project` + `root` for a new project (checked in the launch handler)
@@ -670,11 +675,15 @@ const seed_state = ( { no_roots = false } = {} ) => {
         public: seed_public( now, artifacts ),
         // Launches waiting for their moment, and the open pull requests GitHub would list
         launch_queue: [],
+        // Voice messages: `answer` is what the next recording says (an Error fails it), `ms` how long that takes
+        voice: { supported: true, ready: true, installing: false, done_bytes: 0, bytes: 3_095_033_483, error: null, clips: [] },
+        voice_answer: `Make the login button blue, and run the tests again.`,
+        voice_ms: 1_500,
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice` ],
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -825,7 +834,7 @@ const status_doc = ( state, me ) => {
     }
 }
 
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files`, `launch_queue` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files`, `launch_queue`, `voice` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -1037,6 +1046,30 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         return { ...outcomes[ 0 ], host: [ `fleet`, `launch_queue` ] }
     }
 
+    // ── Voice messages ──────────────────────────────────────────────
+
+    const uploads = new Map()
+    const recordings = new Map()
+
+    const transcribe = clip => later( () => {
+        const { state } = fixture
+        const { voice, voice_answer: answer } = state
+        // Deleted meanwhile
+        if( !voice.clips.includes( clip ) ) return
+        if( answer instanceof Error ) Object.assign( clip, { state: `failed`, error: answer.message } )
+        else {
+            voice.clips = voice.clips.filter( entry => entry !== clip )
+            for( const send of clip.sends ) {
+                const text = with_transcript( voice_text( send ), answer )
+                const session = send.kind === `queue` && state.sessions.find( ( { thread_id } ) => thread_id === send.thread_id )
+                // Send now lands in the conversation, as the monitor's journal would show it
+                if( session && send.item.trigger === `at` ) add_entry( send.thread_id, `user`, text, { source: `web` } )
+                else apply_host( with_voice_text( send, text ) )
+            }
+        }
+        changed( { sessions: true, host: [ `voice`, `fleet`, `asks`, `launch_queue` ], threads: clip.thread_ids } )
+    }, fixture.state.voice_ms )
+
     // Apply one dispatcher request; returns `{ message, ref?, sessions?, host?, threads? }`
     const apply_host = body => {
         const { state } = fixture
@@ -1044,6 +1077,37 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const session = live_session( body.babysit_id )
             if( session.epoch !== body.epoch ) throw failure( 409, `That launch was replaced` )
             return session
+        }
+
+        if( body.kind === `voice` ) {
+            const { id, seconds, upload } = body.clip
+            if( !uploads.has( upload ) ) throw failure( 400, `Attachment not found or expired` )
+            recordings.set( id, uploads.get( upload ) )
+            uploads.delete( upload )
+            const thread_ids = body.sends.map( send => send.thread_id || state.asks.find( ask => ask.id === send.ask_id )?.thread_id ).filter( Boolean )
+            const clip = { id, owner: fixture.me.user?.id || `admin`, thread_ids, seconds, state: `waiting`, error: null, created_at: new Date().toISOString(), text: voice_text( body.sends[ 0 ] ), kind: body.sends[ 0 ].kind, sends: body.sends }
+            state.voice.clips.push( clip )
+            transcribe( clip )
+            return { message: `Transcribing…`, host: [ `voice` ] }
+        }
+        if( body.kind === `voice_clip` ) {
+            const clip = state.voice.clips.find( entry => entry.id === body.id )
+            if( body.op === `retry` ) {
+                Object.assign( clip, { state: `waiting`, error: null } )
+                transcribe( clip )
+                return { message: `Transcribing…`, host: [ `voice` ] }
+            }
+            state.voice.clips = state.voice.clips.filter( entry => entry !== clip )
+            recordings.delete( body.id )
+            return { message: `Recording deleted`, host: [ `voice` ] }
+        }
+        if( body.kind === `voice_setup` ) {
+            Object.assign( state.voice, { installing: true, done_bytes: state.voice.bytes / 2 } )
+            later( () => {
+                Object.assign( state.voice, { installing: false, ready: true } )
+                changed( { host: [ `voice` ] } )
+            }, state.voice_ms )
+            return { message: `Downloading the speech model`, host: [ `voice` ] }
         }
 
         if( body.kind === `launch` ) {
@@ -1446,13 +1510,24 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/system': () => fixture.state.system,
         '/api/files': () => ( { files: fixture.state.files } ),
+        // What a clip sends stays on the host
+        '/api/voice': () => ( { ...fixture.state.voice, clips: fixture.state.voice.clips.map( ( { sends: _sends, ...clip } ) => clip ) } ),
         '/api/launch-queue': () => ( { entries: judge_queue() } ),
         '/api/usage-stats': () => fixture.state.usage_stats,
         '/api/recent-threads': () => fixture.state.recent_threads,
         '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
     }
 
-    const handle_get = ( pathname, response ) => {
+    const handle_get = ( pathname, response, request ) => {
+        const recording = pathname.match( /^\/api\/voice\/(v[0-9a-f]{16})$/ )
+        if( recording ) {
+            const bytes = recordings.get( recording[ 1 ] )
+            if( !bytes ) return json( response, 404, { error: `This recording is deleted` } )
+            const range = parse_range( request.headers.range, bytes.length )
+            const { start, end } = range || { start: 0, end: bytes.length - 1 }
+            response.writeHead( range ? 206 : 200, { 'Accept-Ranges': `bytes`, 'Content-Type': `audio/webm`, 'Content-Length': end - start + 1, ...range && { 'Content-Range': `bytes ${ start }-${ end }/${ bytes.length }` } } )
+            return response.end( bytes.subarray( start, end + 1 ) )
+        }
         if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
         if( pathname === `/api/usage-stats` && !fixture.state.usage_stats ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
@@ -1494,7 +1569,9 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             const content_type = request.headers[ `content-type` ] || ``
             fixture.requests.push( { method: `POST`, path: pathname, body: { bytes: raw.length, content_type }, at: new Date().toISOString() } )
             if( raw.length > state.prefs.files.max_mb * 1024 ** 2 ) throw failure( 413, `File is larger than ${ state.prefs.files.max_mb } MB` )
-            return json( response, 201, { id: randomUUID(), bytes: raw.length, type: `application/octet-stream` } )
+            const id = randomUUID()
+            uploads.set( id, raw )
+            return json( response, 201, { id, bytes: raw.length, type: `application/octet-stream` } )
         }
 
         // Drained first: a discard has no body
@@ -1527,7 +1604,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             }
 
             // Queue requests too: a wrong shape here is a wrong shape on the host
-            if( [ `queue_launch`, `queued_launch`, `pulls` ].includes( body.kind ) ) {
+            if( [ `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip` ].includes( body.kind ) ) {
                 try {
                     validate_host_request( { ...body, request_id } )
                 } catch ( error ) {
@@ -1710,7 +1787,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 if( pathname === `/api/me` ) return json( response, 200, fixture.me )
                 if( pathname === `/api/users` ) return fixture.me.user?.admin === false ? json( response, 403, { error: `Admin only` } ) : json( response, 200, { users: fixture.users } )
                 if( pathname === `/api/stream` ) return handle_stream( request, response )
-                if( request.method === `GET` ) return handle_get( pathname, response )
+                if( request.method === `GET` ) return handle_get( pathname, response, request )
                 if( request.method === `POST` ) return await handle_post( pathname, request, response )
                 return json( response, 405, { error: `Method not allowed` } )
             }

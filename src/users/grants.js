@@ -49,6 +49,10 @@ export const KIND_POLICY = Object.freeze( {
     queued_launch: `owner`,
     // The dispatcher also asks for the folder and the host env grant
     pulls: `self`,
+    // The requests inside are each checked under their own rule
+    voice: `self`,
+    voice_clip: `owner`,
+    voice_setup: `admin`,
 
     // Monitor kinds (each launch's own consumer)
     text: `owner`,

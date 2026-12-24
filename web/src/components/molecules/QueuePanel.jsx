@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Clock, FastForward, GripVertical, Hourglass, ListOrdered, Pause, Pencil, Play, Repeat, RotateCw, Send, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Clock, FastForward, GripVertical, Hourglass, ListOrdered, Mic, Pause, Pencil, Play, Repeat, RotateCw, Send, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -13,6 +13,7 @@ import { remember_send, submit, toast } from '../../modules/store.js'
 import { confirm, unsnooze } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
 import { use_draft } from '../../hooks/use_draft.js'
+import { read_spoken, spoken_words } from '../../modules/voice.js'
 import { clock, countdown, thread_message_text, thread_sender } from '../../modules/format.js'
 import { loop_run_prompts } from '../../modules/loop_run.js'
 import { use_clock } from '../../hooks/use_clock.js'
@@ -393,7 +394,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                             if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) save( item )
                         } } value={ editing.text }
                         />
-                        : <p>{ thread_message_text( item.text, item.source ) }</p> }
+                        : <p>{ read_spoken( item.text ) && <><Mic aria-label="Voice message" strokeWidth={ 1.5 } style={ { height: `0.875rem`, verticalAlign: `-0.125rem`, width: `0.875rem` } } /> </> }{ spoken_words( thread_message_text( item.text, item.source ) ) }</p> }
                     <Tools>
                         { editing?.id === item.id
                             ? <Button onClick={ () => save( item ) } type="button">Save</Button>

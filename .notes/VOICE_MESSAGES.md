@@ -1,15 +1,25 @@
-# Voice messages in Babysit Web: options round, 2026-12-24
+# Voice messages (2.71.0 / web 0.96.0)
 
-- Ask: record in the browser, never lose audio (phone backgrounded), native audio where the model hears, keep audio in history. Plan + council + decisions only; nothing built.
-- Decision page: Babysit artifact id `18d38c67fc32733a4df3d5433e34df6e` (`babysit artifact answers <id>`); keys finish / engine / keep -> { pick, comment }. Source: `artifacts/voice-messages/`. ★ send, local, thread.
-- Plan: [VOICE_PLAN.md](VOICE_PLAN.md).
+## Picked by the user (page `18d38c67fc32733a4df3d5433e34df6e`)
+- Send ends and sends in one tap; Stop keeps it in the box.
+- Speech to text on their own server only: "Use a good model, not a smaller one. A whisper large or something."
+- Recordings kept as long as the thread, plus Delete.
+- Unopposed defaults: 10 min, messages typed meanwhile may overtake, hearing agents get audio + text, New thread included, write logins only play, download asked once.
 
-## Measured 2026-12-24 (synthetic English speech; wav, webm/opus, m4a)
-- agy 1.6.3 (Gemini Hydrogen) hears all three from a path in the prompt.
-- Codex 0.178: path in the prompt fails. App-server input `{ type: 'localAudio', path }` works with gpt-6.3-astra, from a second client, for `turn/start` and mid-turn `turn/steer`. gpt-6.2-sol: hears nothing. `model/list` -> `inputModalities`: only gpt-6.3-astra lists audio.
-- Claude Code 2.1.358 Read and OpenCode 1.19.6 (even gpt-6.3-astra, path or `-f`) refuse audio.
-- Local STT, CPU: Parakeet v3 int8 (onnx-asr) 50 s audio in 6.8 s; 8.2% WER on 12 Dutch FLEURS clips after 32k opus. Whisper large-v3-turbo (8 threads) 20.5 s; Dutch run did not finish in 70 s.
-- File cut to 60%: webm + fragmented mp4 decode to the cut; plain mp4 decodes nothing. Safari's MediaRecorder output on a real iPhone NOT tested: phase 0 gate.
+## Speech quality (word error rate, whisper.cpp on the AMD GPU)
+- 24 short FLEURS clips: large-v3 8.6% nl / 5.3% en, turbo 9.4% / 6.9%.
+- ~110 s clips: whole file at once loses up to 47% of the words; `-mc 0`, Whisper's own `--vad` and cutting on VAD are all worse than what ships: level, cut at the quietest moment every 12-28 s, VAD only to drop parts without speech. 7.0% nl, 7.3% en, 14.2% mixed languages. 112 s in 22 s; 5 s in ~3 s.
+- CPU: large-v3 unusable (20 s of audio > 50 s), turbo 25 s for 20 s.
 
-## Council
-- Averages of rounds 1-4: 5.5, 6.3, 6.3, 6.3 (target 8 not reached; round 4 fixes are in the plan, unscored). Lessons: `busy: now` needs `trigger: at`; the web protocol rejects queue `meta`; the executor only sees `pending`; echoes carry no host id; host mode has no attachment staging; managed Codex endpoint/token live only in child env.
+## Agents
+- agy hears a file by its path. Codex only through app-server `localAudio`, only models whose `model/list` says audio (gpt-6.3-astra on 0.178). Seen live: the TUI shows the message and answers from the sound, also as a thread's first message.
+- Claude Code 2.1 and OpenCode 1.19 refuse audio.
+
+## iPhone (iOS 16.6, Safari, real device)
+- Kill: loses under a second. Home screen, other app, screen lock: keeps recording. Phone call and Android: not tested.
+
+## Known limits, accepted
+- x86-64 Linux host; NVIDIA counts as no GPU. `--host` sessions and answers delivered in another thread: text only. One recording at a time. A crash between claiming and running a send shows as failed, Retry sends it.
+
+## Council on the plan
+5.5, 6.3, 6.3, 6.3 (4 rounds).

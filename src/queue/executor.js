@@ -1,5 +1,5 @@
 import { log } from '../utils/log.js'
-import { mark_delivered, mark_sending, mutate_queue, read_queue } from '../threads/queue.js'
+import { held_by_pause, mark_delivered, mark_sending, mutate_queue, read_queue } from '../threads/queue.js'
 import { forceable, interruptible } from '../threads/readiness.js'
 import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS } from '../web_bridge/protocol.js'
 
@@ -62,10 +62,10 @@ export const moved_to = ( repeat, now = Date.now() ) => {
  */
 export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s, now = Date.now(), frozen = false } ) => {
 
-    if( !queue || queue.paused || frozen ) return null
+    if( !queue || frozen ) return null
 
     const settled = readiness.ready && ready_for_s >= IDLE_SETTLE_S
-    const pending = ( queue.items || [] ).filter( item => item.state === `pending` )
+    const pending = ( queue.items || [] ).filter( item => item.state === `pending` && !held_by_pause( queue, item ) )
 
     for( const item of pending ) {
 

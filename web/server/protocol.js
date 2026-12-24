@@ -110,7 +110,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, ...USER_KINDS ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -141,6 +141,35 @@ export const MAX_QUEUED_AGENTS = 6
 export const DELIVER = [ `idle`, `now` ]
 // A stored file is named by the sha256 of its bytes
 export const FILE_SHA256 = /^[0-9a-f]{64}$/
+
+// Voice messages (src/voice/). A clip's id is made in the browser. Its mark in a
+// message's text is the only link between the two: the host puts the transcript behind
+// it, the web draws a player there, and a monitor hands the audio to agents that can hear
+export const VOICE_ID = /^v[0-9a-f]{16}$/
+export const VOICE_MAX_SECONDS = 10 * 60
+export const VOICE_MARK = /\[Voice message (v[0-9a-f]{16}) (\d{1,2}:\d{2})(?:, (transcribed|no speech heard))?\]/
+export const VOICE_CLIP_OPS = [ `retry`, `delete` ]
+// Requests a clip can travel in, and where each keeps its text
+const VOICE_TEXT = { queue: [ `item`, `text` ], wake: [ `text` ], ask: [ `text` ], launch: [ `message` ], queue_launch: [ `launch`, `message` ] }
+
+/**
+ * The text of a request that carries a voice message.
+ * @param {Object} send - Host request
+ * @returns {string|undefined}
+ */
+export const voice_text = send => VOICE_TEXT[ send?.kind ]?.reduce( ( part, key ) => part?.[ key ], send )
+
+/**
+ * A copy of a request with its text replaced.
+ * @param {Object} send - Host request with a kind `voice` can carry
+ * @param {string} text - New text
+ * @returns {Object}
+ */
+export const with_voice_text = ( send, text ) => {
+    const [ first, second ] = VOICE_TEXT[ send.kind ]
+    return { ...send, [ first ]: second ? { ...send[ first ], [ second ]: text } : text }
+}
+
 // Artifact and public link ids: 128 random bits as lowercase hex
 export const ARTIFACT_ID = /^[0-9a-f]{32}$/
 // Artifact version: sha256 hex over its file manifest
@@ -617,6 +646,13 @@ const HOST_SHAPES = {
     queued_launch: [ [ `id`, `op`, `rev` ], [] ],
     // A repo's open pull requests, answered in the receipt's `ref.pulls`
     pulls: [ [ `repo_key` ], [] ],
+    // A recording and the requests to run with its transcript: one per agent on a group
+    // launch, else one. `clip` is `{ id, upload, seconds }`, `upload` its spool id
+    voice: [ [ `clip`, `sends` ], [] ],
+    // Transcribe a failed one again, or delete a recording
+    voice_clip: [ [ `id`, `op` ], [] ],
+    // Admin: download the speech model and turn voice messages on
+    voice_setup: [ [], [] ],
 }
 
 const is_lock = value => typeof value === `string` && LINK_LOCK.test( value )
@@ -749,6 +785,20 @@ const validate_queue_launch = request => {
     if( agents.length > 1 && !launch.group ) fail( `Several agents launch as one group` )
 }
 
+const validate_voice = ( { clip, sends } ) => {
+    if( !is_object( clip ) ) fail( `Invalid recording` )
+    exact_keys( clip, [ `id`, `upload`, `seconds` ], [], `recording` )
+    if( typeof clip.id !== `string` || !VOICE_ID.test( clip.id ) || typeof clip.upload !== `string` || !REQUEST_ID.test( clip.upload ) ) fail( `Invalid recording` )
+    if( !Number.isInteger( clip.seconds ) || clip.seconds < 0 || clip.seconds > VOICE_MAX_SECONDS ) fail( `A recording is at most ${ VOICE_MAX_SECONDS / 60 } minutes` )
+    if( !Array.isArray( sends ) || !sends.length || sends.length > MAX_QUEUED_AGENTS ) fail( `A recording goes with one to ${ MAX_QUEUED_AGENTS } requests` )
+    for( const send of sends ) {
+        // The wrapper names the person; a request inside must not name another
+        if( !Object.hasOwn( VOICE_TEXT, send?.kind ) || send.user !== undefined ) fail( `A recording cannot go with that` )
+        validate_host_request( send )
+        if( voice_text( send )?.match( VOICE_MARK )?.[ 1 ] !== clip.id ) fail( `The message does not name its recording` )
+    }
+}
+
 /**
  * Validate a dispatcher request body.
  * @param {Object} request - Parsed request
@@ -823,6 +873,8 @@ export const validate_host_request = request => {
         if( request.invite !== undefined && typeof request.invite !== `boolean` ) fail( `Invalid invite flag` )
     }
     if( kind === `user_disable` && ( !USER_ID.test( request.id ) || request.id === `admin` || typeof request.disabled !== `boolean` ) ) fail( `Invalid user` )
+    if( kind === `voice` ) validate_voice( request )
+    if( kind === `voice_clip` && ( typeof request.id !== `string` || !VOICE_ID.test( request.id ) || !is_one_of( request.op, VOICE_CLIP_OPS ) ) ) fail( `Unsupported recording operation` )
     if( kind === `ready` && typeof request.ready !== `boolean` ) fail( `Invalid ready flag` )
     if( kind === `close_when_safe` && typeof request.on !== `boolean` ) fail( `Invalid close when safe flag` )
     if( kind === `login_add` ) {

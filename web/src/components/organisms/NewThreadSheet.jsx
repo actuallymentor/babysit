@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Bot, Check, ChevronDown, FolderGit2, FolderPlus, Folders, GitFork, Layers, Pencil, Plus, Rocket, Search, Sparkles, X, Zap } from 'lucide-react'
+import { HeldClip, MicButton, OutgoingVoice, Recorder, use_can_speak } from '../molecules/VoiceMessage.jsx'
+import { NEW_THREAD, leave_place, read_spoken, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -196,8 +198,24 @@ const MessageBox = styled.div`
     /* The box draws the one focus halo */
     textarea:focus-visible { box-shadow: none; }
     > div { align-items: center; display: flex; gap: 0.5rem; padding: 0 0.375rem 0.375rem; }
+    /* Phones: just ⚡, as in a thread, or the microphone pushes the agents onto a second line */
+    @media (max-width: 47.99rem) { > div > button[aria-label='Prompts'] > span { display: none; } }
     /* Agent ▾ sits right, with or without prompts on the left */
     > div > :last-child { margin-left: auto; }
+`
+
+// The recorder, or the clip waiting to go with the message
+const Spoken = styled.div``
+
+// Voice messages that did not start their thread yet
+const OutgoingList = styled.ul`
+    display: grid;
+    gap: 0.75rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    &:empty { display: none; }
 `
 
 // Saved prompt pill: the composer's ⚡ name + ▾, outline, the name gives way first
@@ -1330,13 +1348,18 @@ export function NewThreadSheet( { prefill } ) {
             .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: blocker.state || `Not running`, repo_key: editing.when.scope === `repo` ? editing.repo?.key : undefined, mine: true } ) ),
     ]
 
+    // Speak the first message instead of typing it
+    const { recording, held } = use_voice( NEW_THREAD )
+    const can_speak = use_can_speak()
+    useEffect( () => () => leave_place( NEW_THREAD ), [] )
+
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
     const prompt_control = can_prompt && ( current_prompt
         ? <Quick>
             <Button $quiet onClick={ () => use_prompt( current_prompt ) } title={ `Use “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
             <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu>
         </Quick>
-        : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> )
+        : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } aria-label="Prompts" title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>Prompts</span></Button> )
 
     // Name and preset are rare: they lead the Advanced disclosure, and its summary when set
     const lead_summary = [ name.trim() && `“${ name.trim() }”`, preset?.label ].filter( Boolean )
@@ -1357,9 +1380,35 @@ export function NewThreadSheet( { prefill } ) {
         </Field> }
     </>
 
+    /** The same launch, carried by the recording: the host transcribes it, then starts the threads. */
+    const submit_spoken = async () => {
+        // The host takes at most this many requests per recording
+        if( agents.length > MAX_QUEUED_AGENTS ) return toast( `A voice message starts at most ${ MAX_QUEUED_AGENTS } agents`, { error: true } )
+        set_busy( true )
+        try {
+            const clip = recording ? await stop_recording() : held
+            if( !clip ) return
+            const spoken = { message: with_mark( message, clip ) }
+            const queued_launch = () => {
+                const stored = live_entry && when === first_when ? live_entry.when : when ? when_of( when, Date.now() ) : RIGHT_AWAY
+                if( !stored ) throw new Error( `that time has passed` )
+                const request = queue_fields( stored )
+                return [ host_op( `queue_launch`, { ...request, launch: { ...request.launch, ...spoken } } ).body ]
+            }
+            await send_clip( clip, when || editing ? queued_launch() : requests.map( request => host_op( `launch`, { ...request, ...spoken } ).body ) )
+            toast( when ? `Queued once your voice message is transcribed` : `Starts once your voice message is transcribed` )
+            close()
+        } catch ( error ) {
+            toast( `Launch: ${ error.message }`, { error: true } )
+        } finally {
+            set_busy( false )
+        }
+    }
+
     const submit = async event => {
         event.preventDefault()
         if( !known_repo || busy || invalid ) return
+        if( recording || held ) return submit_spoken()
         set_busy( true )
         // Later, or an edit of something queued: one request, and the sheet stays until the host took it
         if( when || editing ) {
@@ -1442,10 +1491,14 @@ export function NewThreadSheet( { prefill } ) {
             </Field>
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
+            <OutgoingList><OutgoingVoice place={ NEW_THREAD } /></OutgoingList>
             <MessageBox>
                 <textarea aria-describedby="first-message-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
+                { held && !recording && <Spoken><HeldClip clip={ held } disabled={ busy } /></Spoken> }
+                { recording && <Spoken><Recorder recording={ recording } /></Spoken> }
                 <div>
                     { prompt_control }
+                    { can_speak && !recording && <MicButton disabled={ busy || Boolean( read_spoken( message ) ) } place={ NEW_THREAD } /> }
                     <Agents aria-busy={ busy } aria-label="Agents" inert={ busy || undefined } role="group">
                         { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } isolated={ isolated } key={ entry.id } remove={ several ? () => set_agent_list( agents.filter( ( _, at ) => at !== index ) ) : undefined } tune={ can_tune } /> ) }
                         { /* A group needs a newer host; adding to an existing group stays at one more */ }

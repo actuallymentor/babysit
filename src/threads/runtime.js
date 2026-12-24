@@ -26,6 +26,7 @@ import { create_titler } from './title.js'
 import { read_prefs, read_report_prompt } from '../web_host/prefs.js'
 import { prefs_path_for } from '../users/files.js'
 import { mark_unread } from '../tmux/session.js'
+import { send_heard } from '../voice/hear.js'
 import pkg from '../../package.json' with { type: 'json' }
 
 /**
@@ -444,7 +445,7 @@ export const create_thread_runtime = ( {
         store,
         now,
         segments_of,
-        send: ( item, text ) => send_text_fn( executor.target, text ),
+        send: ( item, text ) => send_heard( session, thread_id, text, typed => send_text_fn( executor.target, typed ) ),
         admit: item => {
             // A thread message is checked again against the launch that would type
             // it: relaunched with more access than its sender, it never arrives

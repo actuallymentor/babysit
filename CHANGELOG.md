@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.71.0 — 2026-12-24
+
+Talk to your threads: record a voice message in the web app, your own server turns it into text. Web 0.96.0.
+
+### Added
+- Web: a microphone in the composer and in New thread. **Send** ends the recording and sends it in one tap; **Stop** puts it in the message box to listen to, add text or remove. Works with everything a typed message does: send, queue, at a time, wake, answer a note, launch now, later or as a group. Up to 10 minutes
+- Web: a recording is saved on the device every second. A killed tab, a locked phone, another app or no network costs at most the last second: it is back in the message box when you return, and a sent one goes out by itself once you are online
+- Web: recordings stay playable in the conversation for as long as the thread exists. Delete removes the sound; the text stays
+- Speech to text on your own server with Whisper large-v3 (large-v3-turbo without a GPU), in a container without network. The admin's first tap on the microphone offers the one-time download (about 3 GB, plus 1 GB of tools)
+- Agents that can hear get the recording too: Antigravity, and Codex with a model that takes audio (`gpt-6.3-astra`). Claude, OpenCode and other Codex models get the text
+- Host requests `voice`, `voice_clip`, `voice_setup`; `GET /api/voice` and `GET /api/voice/:id` (audio, with ranges). Playing needs a login that can write; colleagues hear only their own
+
+### Notes
+- Needs a Linux host with an x86-64 processor. AMD and Intel GPUs are used; without one a message takes a bit longer than it lasts to transcribe
+- Codex sessions from before 2.71 get the text until restarted, `--host` sessions always do
+- A message typed while a recording is still being transcribed arrives before it
+
 ## 2.70.0 — 2026-12-24
 
 Queue a thread for later, and close one when it is safe to. Web 0.95.0.

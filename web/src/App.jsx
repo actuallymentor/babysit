@@ -3,6 +3,7 @@ import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
 import { adopt_identity, forget_identity_data, reset_ui, set_state } from './modules/store.js'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
+import { start_voice } from './modules/voice.js'
 import { discard_resume, restore_caret } from './modules/resume.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
@@ -90,6 +91,7 @@ export function App() {
 
         load_identity()
         register_pwa()
+        start_voice()
         window.addEventListener( `babysit-auth-expired`, expire_authentication )
         return () => {
             clearTimeout( retry_timer )

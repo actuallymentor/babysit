@@ -146,6 +146,8 @@ export const scope_host_document = ( name, document, identity ) => {
 
     if( name === `usage_stats` ) return own_usage( document, identity )
 
+    if( name === `voice` ) return { ...document, clips: ( document.clips || [] ).filter( mine ) }
+
     if( name === `launch_queue` ) return { ...document, entries: ( document.entries || [] ).filter( mine ) }
 
     // system: whole-host metrics, fine for everyone. A document nobody wrote a rule for reaches no colleague
@@ -185,6 +187,8 @@ export const scope = ( bridge, identity ) => {
     const view = {
 
         identity,
+        // Whose recordings this person may play: their own folder, the admin everybody's
+        plays: owner => can_see( owner ),
         // Viewers sharing a key see the same thing (the stream groups by it)
         key: admin ? ADMIN_ID : user,
 
