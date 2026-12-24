@@ -2226,7 +2226,6 @@ try {
         const small = await spots()
         await phone.tap( `[data-slim] h1 button` )
         await phone.waitForSelector( `header [aria-label="Rename thread"]`, { visible: true } )
-        await wait( 300 ) // the header's slide
         // Back and ⋯ stay where they were
         assert.deepEqual( await spots(), small )
         const line = await phone.evaluate( () => {
@@ -2235,11 +2234,11 @@ try {
         } )
         assert.ok( line.title.top >= line.back.bottom - 8 && line.title.width > 300, JSON.stringify( line ) )
         // Every action shares Back's line
-        const tops = await phone.$$eval( `header [aria-label="Rename thread"], header [aria-label="Rename thread"] ~ div button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
+        const tops = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
         assert.ok( Math.max( ...tops ) - Math.min( ...tops ) < 12, JSON.stringify( tops ) )
         assert.ok( line.rename.left >= line.back.right && line.wide <= 360, JSON.stringify( line ) )
         // and sit in one evenly spaced group, Rename included
-        const lefts = await phone.$$eval( `header [aria-label="Rename thread"], header [aria-label="Rename thread"] ~ div button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().left ) ) )
+        const lefts = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().left ) ) )
         const steps = lefts.slice( 1 ).map( ( left, index ) => left - lefts[ index ] )
         assert.ok( steps.length >= 2 && Math.max( ...steps ) - Math.min( ...steps ) <= 1, JSON.stringify( lefts ) )
 
@@ -2690,7 +2689,7 @@ try {
             const probe = document.createElement( `span` )
             probe.style.color = `var(${ variable })`
             document.body.append( probe )
-            const { color } = getComputedStyle( probe )
+            const color = getComputedStyle( probe ).color
             probe.remove()
             return color
         }, name )
@@ -4031,7 +4030,6 @@ try {
         const open = async () => {
             await phone.tap( `[data-slim] h1 button` )
             await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
-            await wait( 300 ) // the header's slide
         }
 
         // Opens as one line
@@ -4072,7 +4070,14 @@ try {
         await click_menu( phone, `[role="menu"] [data-item="rename"]` )
         await phone.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Thread name` )
         await phone.keyboard.press( `Escape` )
-        await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
+        await folded()
+
+        // Large text: the icons wrap inside their group, ending at the right edge
+        await phone.evaluate( () => document.documentElement.style.fontSize = `200%` )
+        await open()
+        const rows = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => Object.values( Object.groupBy( buttons.map( button => button.getBoundingClientRect() ), ( { top } ) => Math.round( top ) ) ).map( row => Math.round( row.at( -1 ).right ) ) )
+        assert.ok( rows.length > 1 && rows.every( right => right === rows[ 0 ] && right <= 390 ), JSON.stringify( rows ) )
+        await shot( phone, `phone-header-large` )
         await phone.close()
     } )
 

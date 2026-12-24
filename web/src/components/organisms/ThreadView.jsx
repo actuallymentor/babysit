@@ -86,7 +86,7 @@ const Header = styled.header`
     /* Focused by code only, as a place to go on from */
     &:focus { box-shadow: none; outline: none; }
 
-    /* Phones: it covers the stream instead of pushing it, so folding it away never
+    /* Phones: it covers the stream instead of pushing it, so closing it never
        moves the words being read. Away, it is out of reach for taps and Tab too */
     @media (max-width: 47.99rem) {
         /* Solid: older iOS draws no blur, and the stream runs right under it */
@@ -94,9 +94,8 @@ const Header = styled.header`
         inset: 0 0 auto;
         padding: env(safe-area-inset-top) 1rem 0.625rem;
         position: absolute;
-        transition: transform 200ms ease;
 
-        &[data-away] { transform: translateY(-100%); transition: transform 200ms ease, visibility 0s 200ms; visibility: hidden; }
+        &[data-away] { visibility: hidden; }
     }
 `
 
@@ -152,12 +151,14 @@ const TitleRow = styled.div`
         gap: 0.125rem 0.25rem;
 
         h1, form { flex: 1 0 100%; order: 1; }
-        h1 { white-space: normal; }
+        h1 { overflow: visible; white-space: normal; }
         h1 span { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; }
-        /* Back left, everything else in one group on the right; with large text the actions wrap, still on the right.
+        /* Back left, every icon in one group on the right, wrapping inside it with large text.
            Back and ⋯ sit exactly where the small header has them */
-        > a:first-child { height: ${ LINE }; margin-right: auto; }
-        > div:last-child { flex-shrink: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; }
+        > a:first-child { align-self: flex-start; height: ${ LINE }; }
+        > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
+        /* The muted mark takes an icon's place in it */
+        > div:last-child > svg { color: var(--muted); height: 1rem; margin: 0 0.5rem; width: 1rem; }
         ${ OUTDATED_DOT }
     }
 
@@ -573,12 +574,15 @@ const merge_session = ( summary, detail ) => {
     return { ...merged, queue: detail.queue.detailed ? detail.queue : summary.queue }
 }
 
+/** The pencil: beside the name, or first of the icons on phones. */
+const RenameButton = ( { thread_id } ) => <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+
 /**
  * Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves.
  * @param {Object} props
  * @param {string} props.thread_id - Thread it names
  * @param {string} props.heading - Name shown
- * @param {Function} [props.fold] - Phones: a tap on the name closes the header
+ * @param {Function} [props.fold] - Phones: a tap on the name closes the header, and the pencil sits with the icons
  */
 function Name( { thread_id, heading, fold } ) {
     const editing = use_store( state => state.ui.rename === thread_id )
@@ -620,7 +624,7 @@ function Name( { thread_id, heading, fold } ) {
         <h1 title={ heading }>{ fold
             ? <Toggle aria-expanded aria-label={ `${ heading }: hide the full header` } onClick={ fold } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
             : heading }</h1>
-        <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        { !fold && <RenameButton thread_id={ thread_id } /> }
     </>
 }
 
@@ -813,7 +817,7 @@ export function ThreadView( { thread_id } ) {
     // The message box: `open`, `full` (covers the thread), or null at rest
     const [ typing, set_typing ] = useState( () => !desktop && kept( `writing:${ thread_id }` ) ? `full` : null )
     const writing = typing === `full`
-    // Editing the name or the note happens in the full header
+    // Editing the name or the note happens in the full header, which then goes back to how it was
     const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
     const slim_header = !desktop && !opened && !header_field
     // The name that was tapped is gone: keyboard and screen readers go on from what replaced it
@@ -830,10 +834,6 @@ export function ThreadView( { thread_id } ) {
         set_typing( now )
         if( now ) set_opened( false )
     }, [] )
-    // It stays open after that: folding at once would drop the focus with it
-    useEffect( () => {
-        if( header_field ) set_opened( true )
-    }, [ header_field ] )
     // What arrived behind the full screen counts as read only once it shows (use_unseen)
     useEffect( () => {
         if( !writing ) window.dispatchEvent( new Event( `resize` ) )
@@ -964,6 +964,7 @@ export function ThreadView( { thread_id } ) {
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
+    const muted_mark = muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } />
     const has_note = Boolean( note_of( model.prefs, thread_id ) )
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     const tools = doc?.tools || []
@@ -999,8 +1000,9 @@ export function ThreadView( { thread_id } ) {
                 <TitleRow>
                     { back }
                     <Name fold={ desktop ? undefined : fold_header } heading={ heading } thread_id={ thread_id } />
-                    { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
+                    { desktop && muted_mark }
                     <Actions>
+                        { !desktop && <>{ muted_mark }<RenameButton thread_id={ thread_id } /></> }
                         { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
                         { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
                         { /* Phones and narrow headers (data-roomy) keep the title readable: Search stays in ⋯ there */ }
@@ -1069,7 +1071,7 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll data-transcript inert={ writing } onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ () => {
+            <Scroll data-transcript inert={ writing } onClickCapture={ release_follow } onFocus={ close_header } onKeyDown={ let_go } onPointerDown={ () => {
                 let_go()
                 close_header()
             } } onScroll={ follow } onTouchStart={ let_go } onWheel={ () => {
