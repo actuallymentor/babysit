@@ -154,7 +154,7 @@ export const normalize_session = raw => {
         // Multi-user: who launched it (missing = the admin), and a colleague's clone flagged ready to merge
         owner: text( raw?.owner ) || `admin`,
         ready_to_merge: raw?.ready_to_merge === true,
-        // Waiting to close itself once the safe-to-close check says so (2.69+)
+        // Waiting to close itself once the safe-to-close check says so (2.70+)
         close_when_safe: raw?.close_when_safe === true,
         unread: raw?.unread === true,
         parked: raw?.parked === true,

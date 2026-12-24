@@ -10,7 +10,7 @@ import { until_in, until_label } from './snooze.js'
  * A draft is what the panel edits:
  *   { kind: `threads`, all, everywhere, thread_ids, entry_ids }
  *   { kind: `pulls`, all, numbers }
- *   { kind: `at`, read }   read = ( now ) => epoch ms|null, from WhenField
+ *   { kind: `at`, read, field }   read = ( now ) => epoch ms|null, field = what was typed; both from WhenField
  */
 
 const MAX_NAMED = 24
@@ -29,7 +29,7 @@ export const draft_of = when => {
     if( when.kind === `threads` ) return { ...draft_when( `threads` ), all: false, thread_ids: when.thread_ids || [], entry_ids: when.entry_ids || [] }
     if( when.kind === `pulls` ) return { ...draft_when( `pulls` ), all: !when.numbers, numbers: when.numbers || [] }
     const at = Date.parse( when.at )
-    return { kind: `at`, initial: at, read: now => at > now ? at : null }
+    return { kind: `at`, field: { picking: true, picked: at }, read: now => at > now ? at : null }
 }
 
 /**
@@ -49,6 +49,9 @@ export const when_of = ( draft, now = Date.now() ) => {
     return at ? { kind: `at`, at: new Date( at ).toISOString() } : null
 }
 
+/** Start now, through the queue (an edit): any time that is past on every clock. */
+export const RIGHT_AWAY = { kind: `at`, at: new Date( 0 ).toISOString() }
+
 /** What is still missing from a draft, in the footer's words. */
 export const missing_from = draft => ( { threads: `Pick a thread to wait for`, pulls: `Pick a pull request to wait for`, at: `Pick a time` } )[ draft.kind ]
 
@@ -65,7 +68,7 @@ export const toggled = ( list, value ) => list.includes( value ) ? list.filter( 
  */
 export const when_label = ( when, { name_of = () => null, now = Date.now() } = {} ) => {
     if( when.kind === `all_closed` ) return when.scope === `everywhere` ? `When all repos are quiet` : `When all closed`
-    if( when.kind === `at` ) return until_label( Date.parse( when.at ), now )
+    if( when.kind === `at` ) return when.at === RIGHT_AWAY.at ? `Right away` : until_label( Date.parse( when.at ), now )
     if( when.kind === `pulls` ) {
         if( !when.numbers ) return `When no PRs are open`
         return when.numbers.length < 3 ? `After ${ when.numbers.map( number => `#${ number }` ).join( `, ` ) }` : `After ${ when.numbers.length } PRs`

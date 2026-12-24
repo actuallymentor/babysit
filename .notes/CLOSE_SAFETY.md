@@ -36,7 +36,7 @@ Tests: close_check unit (probe parse, verdict combine, prompt/parse, scheduler: 
 - Left (noted): live background processes at an idle prompt (no ps probe); records-only changes wait ≤5 min (model can only lower); unpushed annotated tags on pushed commits; inherited source dirt with clone.changes / copy mode reads pink (safe direction); old web server + new client shows grey not red; offline cached snapshot may show an old green; Docker exec path still never run live.
 - Gotcha: `grep -c` exits 1 on zero; inside `x=$(…|grep -c) || x=-` that turns 0 into `-`.
 
-## Close when safe (2.69.0, 2026-12-24)
+## Close when safe (2.70.0, 2026-12-24)
 - User ask: Close button = cancel / when safe / now, piggybacking on this check. Shipped for single, bulk and group close.
 - Own host kind `close_when_safe { babysit_id, on }` + own op kind, not a flag on `close`: Keep open must work with all child slots busy, and a mix-up can never read as "close now" (plan council, avg 6.6, 6 reviewers).
 - Mark = `close_when_safe` on the launch record; not copied by start.js, so restart, resume and account switch drop it (safe direction).

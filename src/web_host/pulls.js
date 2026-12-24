@@ -66,18 +66,22 @@ const ask = async ( path, slug, { fetch, secret } ) => {
 }
 
 /**
- * Whether GitHub says a pull request is closed (or merged). The list alone
- * cannot: one can slip between two pages, or never have existed.
+ * Which of these pull requests GitHub says are closed (or merged). The list of
+ * open ones cannot tell: one can slip between two pages, or never have existed.
  * @param {string} slug - `owner/repo`
- * @param {number} number - Pull request
+ * @param {number[]} numbers - Pull requests
  * @param {Object} [seams] - `{ fetch, token }`
- * @returns {Promise<boolean>}
+ * @returns {Promise<{ closed: Set<number>, doubts: Map<number, string> }>} `doubts`: why one could not be told
  */
-export const is_pull_closed = async ( slug, number, { fetch = globalThis.fetch, token = github_token } = {} ) => {
-    const pull = await ask( `pulls/${ number }`, slug, { fetch, secret: await token() } ).catch( error => {
-        throw error.status === 404 ? new Error( `#${ number } is not a pull request the host can see` ) : error
-    } )
-    return pull?.state === `closed`
+export const closed_pulls = async ( slug, numbers, { fetch = globalThis.fetch, token = github_token } = {} ) => {
+    const closed = new Set()
+    const doubts = new Map()
+    const secret = numbers.length ? await token() : null
+    await Promise.all( numbers.map( number => ask( `pulls/${ number }`, slug, { fetch, secret } ).then(
+        pull => pull?.state === `closed` && closed.add( number ),
+        error => doubts.set( number, error.status === 404 ? `#${ number } is not a pull request the host can see` : error.message )
+    ) ) )
+    return { closed, doubts }
 }
 
 /**

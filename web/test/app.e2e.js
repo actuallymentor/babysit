@@ -4620,10 +4620,8 @@ try {
         // Closed and opened again, the panel still shows the time it will use
         await page.keyboard.press( `Escape` )
         await page.click( `[aria-label="Launch options"]` )
-        await page.waitForFunction( () => document.querySelector( `#launch-when-date` )?.value )
-        await page.click( `[aria-label="Type it instead"]` )
-        await page.waitForSelector( `#launch-when` )
-        await page.type( `#launch-when`, `2h` )
+        await page.waitForFunction( () => document.querySelector( `#launch-when` )?.value === `2h` )
+        await page.focus( `#launch-when` )
         await page.keyboard.press( `Enter` )
         const timed = await queued_post( body => body.launch.message === `Nightly check` )
         assert.ok( Math.abs( Date.parse( timed.when.at ) - Date.now() - 7_200_000 ) < 60_000 )

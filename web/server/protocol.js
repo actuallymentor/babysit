@@ -613,8 +613,8 @@ const HOST_SHAPES = {
     // each. `replaces` = Edit: that queued launch, with its place in line, gets this content;
     // `rev` is the version the edit was made from
     queue_launch: [ [ `when`, `launch`, `agents` ], [ `replaces`, `rev` ] ],
-    // A queued launch: `run` it now (also: retry a failed one) or `remove` it
-    queued_launch: [ [ `id`, `op` ], [] ],
+    // A queued launch, as of version `rev`: `run` it now (also: retry a failed one) or `remove` it
+    queued_launch: [ [ `id`, `op`, `rev` ], [] ],
     // A repo's open pull requests, answered in the receipt's `ref.pulls`
     pulls: [ [ `repo_key` ], [] ],
 }

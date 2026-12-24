@@ -33,7 +33,9 @@ export const safe_epoch = ( babysit_id, { bridge_dir, now = Date.now } = {} ) =>
     const fresh = Math.abs( now() - Date.parse( state?.updated_at ) ) <= STATE_FRESH_MS
     // An older monitor has the verdict but keeps typing while the thread closes
     const able = state?.capabilities?.includes( `close_when_safe` )
-    return fresh && able && state.close_check?.verdict === `safe` ? state.epoch : null
+    // Messages behind a file copy still have to be typed: a close now would refuse them
+    if( !fresh || !able || state.attaching === true || state.close_check?.verdict !== `safe` ) return null
+    return typeof state.epoch === `string` ? state.epoch : null
 }
 
 /**

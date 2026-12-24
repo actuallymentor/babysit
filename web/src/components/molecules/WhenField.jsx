@@ -57,17 +57,17 @@ const make_reader = ( text, picking, picked, max_ms ) => {
  * @param {Object} props
  * @param {string} props.id - Input id (stable, for labels and tests)
  * @param {string} props.verb - Read-back lead: `Until`, `Next run`
- * @param {Function} props.set_read - ( read ) => void, on every edit
+ * @param {Function} props.set_read - ( read, field ) => void, on every edit; `field` is what `initial` takes
  * @param {number} [props.max_ms=MAX_SNOOZE_MS] - The furthest ahead it takes
  * @param {string} [props.too_far] - Read-back past max_ms
- * @param {number|null} [props.initial] - A time to start from (Edit), on the calendar
+ * @param {Object} [props.initial] - What it held before: `{ text, picking, picked }`, any of them
  */
-export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far = `Too far ahead`, initial = null } ) {
-    const [ text, set_text ] = useState( `` )
+export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far = `Too far ahead`, initial = {} } ) {
+    const [ text, set_text ] = useState( initial.text || `` )
     // Calendar fallback: a datetime-local value instead of typed text
-    const [ picking, set_picking ] = useState( Boolean( initial ) )
-    const [ picked, set_picked ] = useState( initial )
-    const [ read, set_local_read ] = useState( () => make_reader( ``, Boolean( initial ), initial, max_ms ) )
+    const [ picking, set_picking ] = useState( Boolean( initial.picking ) )
+    const [ picked, set_picked ] = useState( initial.picked || null )
+    const [ read, set_local_read ] = useState( () => make_reader( text, picking, picked, max_ms ) )
     const input_ref = useRef( null )
     const toggled = useRef( false )
     const now = Date.now()
@@ -86,7 +86,7 @@ export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far
         set_picked( next_picked )
         const reader = make_reader( next_text, next_picking, next_picked, max_ms )
         set_local_read( () => reader )
-        set_read( () => reader )
+        set_read( () => reader, { text: next_text, picking: next_picking, picked: next_picked } )
     }
 
     const reads = at && <>{ verb } <strong>{ until_label( at, now ) }</strong> · { until_in( at, now ) }</>

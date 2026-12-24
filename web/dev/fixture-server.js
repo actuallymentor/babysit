@@ -53,7 +53,7 @@ const new_projects = new Map()
 
 const HOST_REQUIRED = {
     queue_launch: [ `when`, `launch`, `agents` ],
-    queued_launch: [ `id`, `op` ],
+    queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
     // `repo_key`, or `project` + `root` for a new project (checked in the launch handler)
     launch: [ `agent` ],
@@ -1013,7 +1013,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         const threads = state.sessions.map( session => ( { thread_id: session.thread_id, name: session.name, owner: session.owner || `admin`, workspace: session.repo_key, state: `running`, loop: session.modifiers.includes( `loop` ) || session.queue.items.some( item => item.trigger === `repeat` ) } ) )
         const polls = new Map( [ [ `fixture`, { started_at: Infinity, finished_at: Date.now(), pulls: state.pulls, closed: { has: number => !state.pulls.some( pull => pull.number === number ) }, doubts: new Map() } ] ] )
         return state.launch_queue.map( entry => {
-            const { waiting_on, note } = check_when( { ...entry, slug: `fixture`, repo: entry.repo && { workspace: entry.repo.key } }, { threads, entries: state.launch_queue, is_loop: thread => thread.loop, polls, problem: null, now: Date.now() } )
+            const { waiting_on, note } = check_when( { ...entry, slug: `fixture`, repo: entry.repo && { workspace: entry.repo.key } }, { threads, known: { has: () => true }, entries: state.launch_queue, is_loop: thread => thread.loop, polls, problem: null, now: Date.now() } )
             return { ...entry, waiting_on: entry.state === `waiting` ? waiting_on : [], waiting_count: waiting_on.length, note }
         } )
     }

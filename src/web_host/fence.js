@@ -26,14 +26,13 @@ export class StaleTargetError extends Error {}
  * @param {string} babysit_id - Launch
  * @param {Object} [options]
  * @param {string} [options.bridge_dir=WEB_BRIDGE_DIR] - Bridge root
- * @returns {Object|null} Published state, always with an `epoch`
+ * @returns {Object|null} Published state; an old monitor's may lack an `epoch`
  */
 export const read_live_state = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
 
     try {
         const state = JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).state, `${ babysit_id }.json` ), `utf8` ) )
-        const id = state?.babysit_id || state?.session_id
-        return id === babysit_id && typeof state.epoch === `string` ? state : null
+        return ( state?.babysit_id || state?.session_id ) === babysit_id ? state : null
     } catch {
         return null
     }
@@ -65,7 +64,10 @@ export const is_attaching = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} )
  * @param {Object} [options] - `{ bridge_dir }`
  * @returns {string|null}
  */
-export const read_live_epoch = ( babysit_id, options ) => read_live_state( babysit_id, options )?.epoch ?? null
+export const read_live_epoch = ( babysit_id, options ) => {
+    const epoch = read_live_state( babysit_id, options )?.epoch
+    return typeof epoch === `string` ? epoch : null
+}
 
 /**
  * Load the exact launch record (never an alias or a successor).

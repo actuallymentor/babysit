@@ -72,8 +72,10 @@ const is_circular = ( entry, entries ) => {
 const release_waiters = ( document, entry ) => {
     for( const waiter of document.entries.filter( other => waits_for( other ).includes( entry.id ) ) ) {
         const { when } = waiter
-        when.entry_ids = when.entry_ids.filter( id => id !== entry.id )
-        when.thread_ids = [ ...new Set( [ ...when.thread_ids || [], ...entry.launched ] ) ]
+        const entry_ids = when.entry_ids.filter( id => id !== entry.id )
+        const thread_ids = [ ...new Set( [ ...when.thread_ids || [], ...entry.launched ] ) ]
+        // As the protocol has it: a list that is empty is not there
+        waiter.when = { kind: when.kind, ...thread_ids.length && { thread_ids }, ...entry_ids.length && { entry_ids } }
         // Removed before it ever ran: nothing to wait for, and never a reason to start by itself.
         // One that is starting already (Launch now) waits for nobody any more
         if( !entry.launched.length && waiter.state === `waiting` ) Object.assign( waiter, { state: `failed`, error: REMOVED_MESSAGE } )
@@ -88,15 +90,22 @@ const release_waiters = ( document, entry ) => {
  * @param {Object} [options]
  * @param {string|null} [options.replaces] - Entry to edit
  * @param {number|null} [options.rev] - The version the edit was made from; a newer one refuses it
+ * @param {string|null} [options.asked_by] - The request it came from: the same one again returns what it stored
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @param {Function} [options.now=Date.now] - Clock seam
  * @returns {Object} The stored entry
  */
-export const queue_launch = ( fields, { replaces = null, rev = null, root = WEB_HOST_DIR, now = Date.now } = {} ) => mutate( root, document => {
+export const queue_launch = ( fields, { replaces = null, rev = null, asked_by = null, root = WEB_HOST_DIR, now = Date.now } = {} ) => mutate( root, document => {
+
+    const stored = asked_by && document.entries.find( entry => entry.asked_by === asked_by )
+    if( stored ) return stored
 
     const was = replaces && find( document, replaces )
     if( was?.state === `launching` ) refuse( `It is starting already` )
     if( was && was.rev !== rev ) refuse( `It changed while you were editing; open it again` )
+    // A launch that may still come up is matched to its agent by place: keep the places
+    const agents_of = ( { agents } ) => agents.map( ( { agent } ) => agent ).join()
+    if( was?.agents.some( agent => agent.unconfirmed ) && agents_of( was ) !== agents_of( fields ) ) refuse( `Its agents may still be starting; try again now, or remove it and queue a new one` )
     if( !was && document.entries.length >= MAX_QUEUED_LAUNCHES ) refuse( `The queue is full (${ MAX_QUEUED_LAUNCHES }); remove one first` )
 
     const at = new Date( now() ).toISOString()
@@ -106,6 +115,7 @@ export const queue_launch = ( fields, { replaces = null, rev = null, root = WEB_
         // Agents of it that already run (a group that came up halfway)
         launched: was?.launched || [],
         ...fields,
+        asked_by,
         // One that may still come up keeps its launch id: started again, it is found, never doubled
         agents: fields.agents.map( ( agent, index ) => was?.agents[ index ]?.unconfirmed ? { ...agent, babysit_id: was.agents[ index ].babysit_id, unconfirmed: true } : agent ),
         // An admin's edit of a colleague's entry leaves it theirs
@@ -139,7 +149,7 @@ export const queue_launch = ( fields, { replaces = null, rev = null, root = WEB_
  */
 export const claim_launch = ( id, { identify, from = [ `waiting` ], rev = null, root = WEB_HOST_DIR } ) => mutate( root, document => {
     const entry = find( document, id )
-    if( !from.includes( entry.state ) || rev !== null && entry.rev !== rev ) refuse( entry.state === `launching` ? `It is starting already` : `It changed meanwhile` )
+    if( !from.includes( entry.state ) || rev !== null && entry.rev !== rev ) refuse( entry.state === `launching` ? `It is starting already` : `It changed meanwhile; look again` )
     entry.agents = entry.agents.map( agent => ( { ...agent, ...identify( agent ) } ) )
     entry.state = `launching`
     delete entry.error
@@ -171,10 +181,12 @@ export const settle_launch = ( id, outcomes, { root = WEB_HOST_DIR } = {} ) => m
  * Remove an entry that is not starting.
  * @param {string} id - Entry
  * @param {Object} [options]
+ * @param {number|null} [options.rev] - Only this version of it
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  */
-export const remove_launch = ( id, { root = WEB_HOST_DIR } = {} ) => mutate( root, document => {
+export const remove_launch = ( id, { rev = null, root = WEB_HOST_DIR } = {} ) => mutate( root, document => {
     const entry = find( document, id )
+    if( rev !== null && entry.rev !== rev ) refuse( `It changed meanwhile; look again` )
     if( entry.state === `launching` ) refuse( `It is starting already; close the thread instead` )
     release_waiters( document, entry )
 } )

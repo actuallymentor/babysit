@@ -7,7 +7,7 @@ import { repo_key_for } from '../src/asks/store.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
 import { read_launch_queue } from '../src/web_host/launch_queue.js'
 import { is_unfinished_restart, thread_state } from '../src/web_host/launch_when.js'
-import { is_pull_closed, open_pulls, slug_of_remote } from '../src/web_host/pulls.js'
+import { closed_pulls, open_pulls, slug_of_remote } from '../src/web_host/pulls.js'
 import { failed_restarts, group_threads } from '../src/web_host/publisher.js'
 import { read_receipt } from '../src/web_host/receipts.js'
 import { mutate_queue, read_queue } from '../src/threads/queue.js'
@@ -45,7 +45,7 @@ const make_world = () => {
         base, bridge, store, root, repos,
         host_root: join( base, `web-host` ), threads_root: join( base, `threads` ), users_root: join( base, `users` ), users_file: join( base, `users.json` ),
         sessions: [], live: new Set(), ops: [], clock: Date.now(), problem: null, throws: null,
-        published: null, pulls: [], asked: 0, slug: `octo/app`, open_unlisted: [],
+        published: null, pulls: [], asked: 0, slug: `octo/app`, open_unlisted: [], locked: new Set(),
         // What the launch child does: `up` (default), `fail`, `claude only`, or `hang`
         child: `up`,
         next_request: 1, next_id: 1,
@@ -84,7 +84,8 @@ const make_world = () => {
             colleague_accounts: () => [],
             slug_of: async () => world.slug,
             // GitHub's own word on one pull request, also for one the list left out
-            pull_closed: async ( slug, number ) => !world.open_unlisted.includes( number ),
+            confirm_closed: async ( slug, numbers ) => ( { closed: new Set( numbers.filter( number => !world.open_unlisted.includes( number ) ) ), doubts: new Map() } ),
+            launch_locked: id => world.locked.has( id ),
             list_pulls: async () => {
                 world.asked++
                 if( world.pulls instanceof Error ) throw world.pulls
@@ -121,6 +122,7 @@ const make_world = () => {
 
     world.ask = async ( body, user ) => {
         const request_id = ID( world.next_request++ )
+        if( body.kind === `queued_launch` ) body = { rev: world.entries().find( entry => entry.id === body.id )?.rev || 0, ...body }
         store.host_request( body, { request_id, user } )
         // Requests age by the world's clock, not the real one
         for( const name of readdirSync( paths.requests ) ) utimesSync( join( paths.requests, name ), world.clock / 1_000, world.clock / 1_000 )
@@ -314,7 +316,7 @@ describe( `launch queue`, () => {
         await world.settle()
         const [ op ] = world.launched()
         expect( world.launched() ).toHaveLength( 1 )
-        expect( world.entries()[ 0 ].when ).toEqual( { kind: `threads`, entry_ids: [], thread_ids: [ op.babysit_id ] } )
+        expect( world.entries()[ 0 ].when ).toEqual( { kind: `threads`, thread_ids: [ op.babysit_id ] } )
 
         world.close( op.babysit_id )
         await world.settle()
@@ -540,12 +542,102 @@ describe( `starting a queued launch`, () => {
         expect( late.entries() ).toEqual( [] )
         expect( late.launched() ).toHaveLength( 1 )
 
+        // Or by itself, once it shows up
+        const healed = await lose()
+        healed.thread( healed.launched()[ 0 ].babysit_id )
+        await healed.settle()
+        expect( healed.entries() ).toEqual( [] )
+
+        // Its agents keep their places meanwhile; a message taken away stays away
+        const quiet = await lose()
+        const [ { id } ] = quiet.entries()
+        const soon = { kind: `at`, at: new Date( quiet.clock ).toISOString() }
+        expect( await quiet.queue( soon, { agents: [ { agent: `codex` } ], replaces: id } ) ).toMatchObject( { state: `failed` } )
+        quiet.child = `up`
+        await quiet.queue( soon, { replaces: id } )
+        await quiet.settle()
+        expect( read_queue( quiet.launched()[ 1 ].babysit_id, { root: quiet.threads_root } ).items ).toEqual( [] )
+
         const never = await lose()
         never.child = `up`
         await never.queue( { kind: `at`, at: new Date( never.clock ).toISOString() }, { message: `New words`, replaces: never.entries()[ 0 ].id } )
         await never.settle()
         const { items } = read_queue( never.launched()[ 1 ].babysit_id, { root: never.threads_root } )
         expect( items.map( item => item.text ) ).toEqual( [ `New words` ] )
+    } )
+
+    it( `keeps waiting past the grace period while the launch lock is held, also for a direct launch`, async () => {
+        const world = make_world()
+        world.child = `hang`
+        const { ref } = await world.ask( { kind: `launch`, repo_key: repo_key_for( world.repos.app ), agent: `claude` } )
+        world.locked.add( ref.babysit_id )
+        world.boot()
+        world.clock += 60 * 60_000
+        await world.queue( ALL )
+        await world.settle()
+        expect( world.launched() ).toHaveLength( 1 )
+        expect( world.published.entries[ 0 ].waiting_on ).toMatchObject( [ { state: `starting` } ] )
+
+        // The queue's own: a big clone still copying is not "could not confirm"
+        world.locked.clear()
+        await world.settle( 1 )
+        const id = world.launched()[ 1 ].babysit_id
+        world.locked.add( id )
+        world.boot()
+        world.clock += 60 * 60_000
+        await world.settle()
+        expect( world.entries() ).toMatchObject( [ { state: `launching` } ] )
+        world.thread( id )
+        await world.settle()
+        expect( world.entries() ).toEqual( [] )
+    } )
+
+    it( `queues once when only the answer was lost`, async () => {
+        const world = make_world()
+        world.thread( `t1` )
+        const { request_id } = await world.queue( ALL )
+        const path = join( world.host_root, `receipts`, `${ request_id }.json` )
+        const receipt = JSON.parse( await globalThis.Bun.file( path ).text() )
+        writeFileSync( path, JSON.stringify( { ...receipt, state: `claimed`, ref: null, finished_at: null } ) )
+        // The claim file a dispatcher that died here leaves behind
+        const { inflight } = web_bridge_paths( world.bridge )
+        mkdirSync( inflight, { recursive: true } )
+        writeFileSync( join( inflight, `host--${ request_id }.json` ), `{}` )
+        world.boot()
+        await world.settle()
+        // Told so, the sheet does not queue it again
+        expect( read_receipt( request_id, { root: world.host_root } ) ).toMatchObject( { state: `done`, ref: { queued_id: world.entries()[ 0 ].id } } )
+        expect( world.entries() ).toHaveLength( 1 )
+    } )
+
+    it( `refuses Launch now and Remove sent before an edit`, async () => {
+        const world = make_world()
+        world.thread( `t1` )
+        const { queued_id } = ( await world.queue( ALL ) ).ref
+        const { rev } = world.entries()[ 0 ]
+        await world.queue( ALL, { name: `edited`, replaces: queued_id } )
+        for( const op of [ `run`, `remove` ] ) expect( await world.ask( { kind: `queued_launch`, id: queued_id, op, rev } ) ).toMatchObject( { state: `failed`, message: expect.stringContaining( `changed` ) } )
+        expect( world.entries() ).toMatchObject( [ { state: `waiting`, launch: { name: `edited` } } ] )
+    } )
+
+    it( `counts a loop that was switched off`, async () => {
+        const world = make_world()
+        world.thread( `was-a-loop`, { modifiers: [ `loop` ] } )
+        writeFileSync( join( web_bridge_paths( world.bridge ).state, `was-a-loop.json` ), JSON.stringify( { babysit_id: `was-a-loop`, loop: false } ) )
+        await world.queue( ALL )
+        await world.settle()
+        expect( world.launched() ).toHaveLength( 0 )
+    } )
+
+    it( `holds when a picked thread has no record left`, async () => {
+        const world = make_world()
+        world.thread( `t1` )
+        await world.queue( { kind: `threads`, thread_ids: [ `t1` ] } )
+        world.sessions = []
+        world.live.clear()
+        await world.settle()
+        expect( world.launched() ).toHaveLength( 0 )
+        expect( world.published.entries[ 0 ].note ).toContain( `no record` )
     } )
 
     it( `still counts a start left behind by a restart under many newer requests`, async () => {
@@ -598,11 +690,14 @@ describe( `pull requests`, () => {
         await world.settle( 15 )
         expect( world.launched() ).toHaveLength( 1 )
 
-        const answer = ( status, body ) => ( { token: async () => `t`, fetch: async () => ( { ok: status === 200, status, json: async () => body } ) } )
-        expect( await is_pull_closed( `o/r`, 1, answer( 200, { state: `closed` } ) ) ).toBe( true )
-        expect( await is_pull_closed( `o/r`, 1, answer( 200, { state: `open` } ) ) ).toBe( false )
-        expect( await is_pull_closed( `o/r`, 1, answer( 200, null ) ) ).toBe( false )
-        await expect( is_pull_closed( `o/r`, 7, answer( 404 ) ) ).rejects.toThrow( `#7 is not a pull request` )
+        const answers = { 1: [ 200, { state: `closed` } ], 2: [ 200, { state: `open` } ], 3: [ 200, null ], 7: [ 404 ] }
+        const fetch = async url => {
+            const [ status, body ] = answers[ url.split( `/` ).at( -1 ) ]
+            return { ok: status === 200, status, json: async () => body }
+        }
+        const { closed, doubts } = await closed_pulls( `o/r`, [ 1, 2, 3, 7 ], { token: async () => `t`, fetch } )
+        expect( [ ...closed ] ).toEqual( [ 1 ] )
+        expect( [ ...doubts ] ).toEqual( [ [ 7, expect.stringContaining( `#7 is not a pull request` ) ] ] )
     } )
 
     it( `holds when the repo points at another GitHub repo since`, async () => {

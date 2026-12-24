@@ -13,7 +13,7 @@ import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, ne
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
-import { draft_of, draft_when, missing_from, when_label, when_of } from '../../modules/launch_when.js'
+import { RIGHT_AWAY, draft_of, missing_from, when_label, when_of } from '../../modules/launch_when.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
 import { ADMIN_ID, grants_of, granted_repos, owner_of } from '../../modules/users.js'
@@ -1110,7 +1110,7 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
  */
 export function NewThreadSheet( { prefill } ) {
 
-    const { fleet, usage, rows, history, prefs, me, queued } = use_model()
+    const { fleet, usage, rows, history, prefs, me, queued, users } = use_model()
     // Edit: the queued launch as it was when the sheet opened
     const [ editing ] = useState( () => prefill?.queued || null )
     const { pathname } = useLocation()
@@ -1198,15 +1198,21 @@ export function NewThreadSheet( { prefill } ) {
     const last_prompt_id = separate_prompt ? prefs?.last_launch_prompt : prefs?.last_prompt
     const current_prompt = prompts.find( prompt => prompt.id === last_prompt_id ) || prompts[ 0 ]
 
-    // Another repo: what it waits for was picked in the old one, so back to all of it.
-    // Pull requests need a single repo with a remote
+    // Another repo. Picked threads stay: they are the same threads. Its pull requests are
+    // other ones, so picked numbers are asked for again; "all" follows the repo
+    const last_repo_ref = useRef( null )
+    useEffect( () => {
+        if( known_repo ) last_repo_ref.current = known_repo.key
+    }, [ known_repo?.key ] )
     const pick_repo = repo => {
         const makes_new = is_new( repo )
         set_fresh( makes_new ? repo : null )
         set_repo_key( makes_new ? null : repo?.key || null )
-        if( !when || when.kind === `at` || ( repo?.key || null ) === known_repo?.key ) return
-        const kind = when.kind === `pulls` && ( makes_new || is_workspace( repo ) ) ? `threads` : when.kind
-        set_when( { ...draft_when( kind ), ...kind === `threads` && { everywhere: Boolean( when.everywhere || makes_new ) } } )
+        // Cleared to pick again: nothing changes until something else is picked
+        if( !when || !repo || repo.key === last_repo_ref.current ) return
+        const no_place = makes_new || is_workspace( repo )
+        if( when.kind === `threads` && when.all ) set_when( { ...when, everywhere: makes_new || Boolean( when.everywhere && last_repo_ref.current && !fresh ) } )
+        if( when.kind === `pulls` && ( no_place || !when.all ) ) set_when( { ...when, all: false, numbers: [] } )
     }
 
     // A pick fills the message (appended below anything typed); Launch starts it
@@ -1282,7 +1288,7 @@ export function NewThreadSheet( { prefill } ) {
     const now = Date.now()
     const stored_when = when && when_of( when, now )
     // Edited to start now: due at once, through the same queue
-    const sized = when || editing ? queue_fields( stored_when || { kind: `at`, at: new Date( now ).toISOString() } ) : fields
+    const sized = when || editing ? queue_fields( stored_when || RIGHT_AWAY ) : fields
     const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( when || editing ? `queue_launch` : `launch`, { ...sized, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
@@ -1308,13 +1314,14 @@ export function NewThreadSheet( { prefill } ) {
     // but not live (crashed, restarting), so saving it never lets one go unseen
     const can_queue = Boolean( fleet?.host_features?.includes( `launch_queue` ) )
     const owner = editing ? owner_of( editing ) : me?.admin === false ? me.id : ADMIN_ID
+    const owner_grants = owner === ADMIN_ID ? null : owner === me?.id ? grants : grants_of( users.find( user => user.id === owner ) )
     // A colleague's launch can only wait for their own threads, whoever edits it
     const theirs = record => owner === ADMIN_ID || owner_of( record ) === owner
     const live_threads = waitable_threads( ( rows || [] ).filter( row => theirs( row.session ) ), session => owner_of( session ) === owner )
     const open_threads = [
         ...live_threads,
         ...( editing?.waiting_on || [] ).filter( blocker => blocker.kind === `thread` && !live_threads.some( thread => thread.thread_id === blocker.thread_id ) )
-            .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: `Not running`, mine: true } ) ),
+            .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: blocker.state || `Not running`, mine: true } ) ),
     ]
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
@@ -1352,7 +1359,7 @@ export function NewThreadSheet( { prefill } ) {
         if( when || editing ) {
             try {
                 const sent_at = Date.now()
-                const stored = when ? when_of( when, sent_at ) : { kind: `at`, at: new Date( sent_at ).toISOString() }
+                const stored = when ? when_of( when, sent_at ) : RIGHT_AWAY
                 // It read as a time when the button was drawn, and passed since
                 if( !stored ) throw new Error( `that time has passed` )
                 const body = queue_fields( stored )
@@ -1451,7 +1458,7 @@ export function NewThreadSheet( { prefill } ) {
                 </div>
                 <LaunchButton
                     busy={ busy } change={ set_when } count={ agents.length } disabled={ !known_repo || invalid } draft={ when } editing={ Boolean( editing ) }
-                    no_pulls={ fresh ? `Not for a new project` : workspace ? `Not for a folder of repos` : grants && !grants.env ? `Needs the env grant` : null }
+                    no_pulls={ !known_repo ? `Pick a repo first` : fresh ? `Not for a new project` : workspace ? `Not for a folder of repos` : owner_grants && !owner_grants.env ? `Needs the env grant` : null }
                     offered={ can_queue } queued={ queued.filter( entry => entry.id !== editing?.id && entry.state !== `launching` && theirs( entry ) ) }
                     repo={ known_repo && { key: fresh ? null : known_repo.key, name: known_repo.name } } threads={ open_threads }
                 />

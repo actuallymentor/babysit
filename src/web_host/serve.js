@@ -1,5 +1,4 @@
 import { spawn } from 'child_process'
-import { basename } from 'path'
 
 import { resolve_checker_command } from '../cli/auth.js'
 import { list_sessions } from '../tmux/session.js'
@@ -135,7 +134,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
             return {
                 records: records.map( ( { session } ) => session ),
                 live,
-                problem: invalid_files.length ? `A session record cannot be read: ${ basename( invalid_files[ 0 ] ) }` : null,
+                problem: invalid_files.length ? `A session record on the host cannot be read (babysit recover --dry-run names it)` : null,
             }
         },
         publish_launch_queue: body => publisher.publish_launch_queue( body ),

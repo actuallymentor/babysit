@@ -101,7 +101,7 @@ function ThreadsPanel( { draft, change, repo, threads, queued } ) {
     ]
     // Picked and closed (or started) since: still shown, so it can be let go
     const gone = [
-        ...draft.thread_ids.filter( id => !threads.some( thread => thread.thread_id === id ) ).map( id => [ `thread_ids`, id, `Closed since` ] ),
+        ...draft.thread_ids.filter( id => !threads.some( thread => thread.thread_id === id ) ).map( id => [ `thread_ids`, id, `Not running any more` ] ),
         ...draft.entry_ids.filter( id => !queued.some( entry => entry.id === id ) ).map( id => [ `entry_ids`, id, `Left the queue` ] ),
     ]
     const running = threads.filter( thread => !thread.loop && thread.mine && ( draft.everywhere || here( thread ) ) ).length
@@ -286,7 +286,8 @@ export function LaunchButton( { offered, disabled, busy, count, editing, draft, 
             </header>
             { draft.kind === `threads` && <ThreadsPanel change={ change } draft={ draft } queued={ queued } repo={ repo } threads={ threads } /> }
             { draft.kind === `pulls` && repo?.key && <PullsPanel change={ change } draft={ draft } repo={ repo } /> }
-            { draft.kind === `at` && <div data-pad=""><WhenField id="launch-when" initial={ draft.initial || draft.read( Date.now() ) } set_read={ make => change( { kind: `at`, read: make() } ) } verb="Starts" /></div> }
+            { draft.kind === `pulls` && !repo?.key && <p>Pick a repo first.</p> }
+            { draft.kind === `at` && <div data-pad=""><WhenField id="launch-when" initial={ draft.field } set_read={ ( make, field ) => change( { kind: `at`, read: make(), field } ) } verb="Starts" /></div> }
         </Panel> }
 
     </Split>

@@ -8,7 +8,7 @@ Queue a thread for later, and close one when it is safe to. Web 0.95.0.
 - Web: ▾ beside **Launch** in New thread starts it later: when no threads are running in the repo, after the threads you pick (queued ones too), after pull requests are merged or closed, or at a date or time
 - Web: a **Queued** section in the sidebar, and dashed cards at the end of Idle on the board, say what each one waits for. Click to edit; ⋯ launches it now or removes it
 - Web: a queued thread that could not start shows under Needs you with the reason
-- Web: Close offers **Cancel · When safe · Close now**, for one thread, a selection or a whole group. "When safe" lets the agent finish: the thread closes itself once the safe-to-close check is green. Until then it wears a "Closes when safe" badge, and Close offers **Keep open**. Follow-up messages keep the mark; a restart or resume drops it. Loops and sandboxes never read as safe, so they stay open. Sessions started before 2.69 need a restart to offer it
+- Web: Close offers **Cancel · When safe · Close now**, for one thread, a selection or a whole group. "When safe" lets the agent finish: the thread closes itself once the safe-to-close check is green. Until then it wears a "Closes when safe" badge, and Close offers **Keep open**. Follow-up messages keep the mark; a restart or resume drops it. Loops and sandboxes never read as safe, so they stay open. Sessions started before 2.70 need a restart to offer it
 - Dispatcher: `close_when_safe` host request. Right before closing it re-reads git, the queue, open asks and messages still on their way; any doubt leaves the thread open and it looks again five minutes later. The thread's history says when it closed itself, or why that failed
 
 ### Changed

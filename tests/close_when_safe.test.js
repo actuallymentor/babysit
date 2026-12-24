@@ -61,9 +61,9 @@ const make_world = ( { record = {}, run_op = null } = {} ) => {
     // Real time: requests expire by their file's own mtime
     const clock = { now: Date.now() }
     const now = () => clock.now
-    const publish = ( { verdict = `safe`, age_ms = 0, epoch = `e1`, capabilities = [ `close_when_safe` ] } = {} ) => writeFileSync( join( paths.state, `${ ID }.json` ), JSON.stringify( {
+    const publish = ( { verdict = `safe`, age_ms = 0, epoch = `e1`, attaching = false, capabilities = [ `close_when_safe` ] } = {} ) => writeFileSync( join( paths.state, `${ ID }.json` ), JSON.stringify( {
         protocol: 1, session_id: ID, babysit_id: ID, epoch, updated_at: new Date( now() - age_ms ).toISOString(),
-        capabilities, close_check: verdict && { verdict, reasons: [], at: new Date( now() ).toISOString() },
+        capabilities, attaching, close_check: verdict && { verdict, reasons: [], at: new Date( now() ).toISOString() },
     } ) )
     publish()
 
@@ -81,7 +81,7 @@ const make_world = ( { record = {}, run_op = null } = {} ) => {
         clock.now += ms
         // The monitor's heartbeat goes on
         const state = JSON.parse( readFileSync( join( paths.state, `${ ID }.json` ), `utf8` ) )
-        publish( { verdict: state.close_check?.verdict || null, epoch: state.epoch } )
+        publish( { verdict: state.close_check?.verdict || null, epoch: state.epoch, attaching: state.attaching } )
         await dispatcher.tick()
         await Promise.all( dispatcher.running.values() )
     }
@@ -152,6 +152,9 @@ describe( `close when safe: the trigger`, () => {
         world.publish( { verdict: null } )
         await world.tick()
         world.publish( { verdict: `unsafe` } )
+        await world.tick()
+        // Messages behind a file copy wait to be typed, whatever the verdict says
+        world.publish( { attaching: true } )
         await world.tick()
         expect( world.ops ).toHaveLength( 0 )
 
