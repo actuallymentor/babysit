@@ -1,33 +1,30 @@
 import { useEffect, useState } from 'react'
-import { Archive, Check, CircleCheck, Plus, Users } from 'lucide-react'
+import { Plus, Users } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Chip } from '../atoms/Chip.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
-import { archive, can_snooze, mark_read, snooze } from '../../modules/actions.js'
+import { can_snooze, snooze } from '../../modules/actions.js'
 import { order_by_repo } from '../../modules/repos.js'
 import { set_all_users, set_ui, use_store } from '../../modules/store.js'
 import { board_items, column_of, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
-import { use_swipe } from '../../hooks/use_swipe.js'
 
-// Desktop: one viewport tall, header then the columns, each column scrolls on
-// its own so moving cards never resize the board. Phone: a normal scrolling page.
+// Wide: one viewport tall, header then the columns, each column scrolls on its
+// own so moving cards never resize the board. Below 64rem: a normal scrolling page.
 const Page = styled.div`
     display: grid;
     gap: 1.25rem;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100%;
     margin: 0 auto;
-    max-width: ${ ( { $wide } ) => $wide ? `90rem` : `52rem` };
+    max-width: 90rem;
     padding: 1rem;
     width: 100%;
 
-    ${ ( { $wide } ) => $wide ? `
-        grid-template-rows: auto minmax(0, 1fr);
-        height: 100%;
-        @media (max-width: 64rem) { align-content: start; grid-template-rows: none; height: auto; }
-    ` : `align-content: start;` }
+    @media (max-width: 64rem) { align-content: start; grid-template-rows: none; height: auto; }
 
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
@@ -215,85 +212,10 @@ export function BoardColumns() {
     </Columns>
 }
 
-const Deck = styled.div`
-    display: grid;
-    gap: 1rem;
-    justify-items: stretch;
-`
-
-const Stack = styled.div`
-    display: grid;
-    position: relative;
-
-    > * { grid-area: 1 / 1; }
-    > div:not(:last-child) { opacity: 0.6; pointer-events: none; transform: translateY(0.5rem) scale(0.97); }
-`
-
-const Top = styled.div`
-    touch-action: pan-y;
-    transition: ${ ( { $dragging } ) => $dragging ? `none` : `transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1)` };
-
-    > a { min-height: 12rem; }
-`
-
-const DeckActions = styled.div`
-    display: grid;
-    gap: 0.75rem;
-    grid-template-columns: 1fr 1fr;
-
-    button { justify-content: center; }
-    p { color: var(--muted); font-size: 0.8125rem; grid-column: 1 / -1; margin: 0; text-align: center; }
-`
-
-const Empty = styled.div`
-    align-items: center;
-    display: grid;
-    gap: 0.5rem;
-    justify-items: center;
-    padding: 3rem 1rem;
-    text-align: center;
-
-    svg { color: var(--primary); height: 2rem; width: 2rem; }
-    h2 { font-size: 1.25rem; margin: 0; }
-    p { color: var(--muted); margin: 0; }
-`
-
-/** Phone: one card at a time. Swipe right = done (mark read), left = archive (asks first). */
-function SwipeDeck( { rows } ) {
-    const [ skipped, set_skipped ] = useState( [] )
-    const queue = rows.filter( row => !skipped.includes( row.thread_id ) )
-    const top = queue[ 0 ]
-    const done = () => {
-        if( !top ) return
-        set_skipped( [ ...skipped, top.thread_id ] )
-        mark_read( top.session )
-    }
-    // Archive asks first (with an optional note); an archived thread leaves
-    // Needs you on its own, a cancelled one stays on top
-    const put_away = () => top && archive( top.session )
-    const { offset, bind } = use_swipe( { right: done, left: put_away } )
-
-    if( !top ) return <Empty><CircleCheck aria-hidden="true" strokeWidth={ 1.5 } /><h2>All clear</h2><p>Nothing needs you right now.</p></Empty>
-
-    return <Deck aria-label="Needs you" aria-roledescription="card deck">
-        <Stack>
-            { queue.slice( 1, 3 ).reverse().map( row => <div aria-hidden="true" key={ row.thread_id }><ThreadCard lines={ 4 } menu={ false } row={ row } tabIndex={ -1 } /></div> ) }
-            <Top $dragging={ offset !== 0 } style={ { transform: `translateX(${ offset }px) rotate(${ offset / 30 }deg)` } } { ...bind }>
-                <ThreadCard lines={ 6 } row={ top } />
-            </Top>
-        </Stack>
-        <DeckActions>
-            <Button $quiet onClick={ put_away } type="button"><Archive aria-hidden="true" strokeWidth={ 1.5 } />Archive</Button>
-            <Button onClick={ done } type="button"><Check aria-hidden="true" strokeWidth={ 1.5 } />Done</Button>
-            <p>{ queue.length } waiting · swipe right for done, left to archive</p>
-        </DeckActions>
-    </Deck>
-}
-
 /**
- * Home, the Board. Phone: a swipe deck of Needs-you cards. Desktop: every
- * live thread as full-height status columns (Needs you first). Usage and
- * host live in Settings → System (and the sidebar footer).
+ * Home, the Board: every live thread by status, Needs you first. Full-height
+ * columns when wide; phones and narrow windows stack them in one scrolling page.
+ * Usage and host live in Settings → System (and the sidebar footer).
  */
 export function BoardPage() {
     const model = use_model()
@@ -304,12 +226,13 @@ export function BoardPage() {
     const all_users = use_store( state => state.all_users )
     const live = `${ model.rows.length } live${ loops ? ` · ${ loops } ${ loops === 1 ? `loop` : `loops` } running` : `` }`
 
-    return <Page $wide={ desktop }>
+    return <Page>
         <header>
             <div>
                 <h1>Board</h1>
                 <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
+            { /* Phones have New in the tab bar */ }
             { desktop && <div className="actions">
                 { /* Admin, once colleagues exist: everyone's threads (default) or only yours */ }
                 { all_users_shown && <Chip icon={ Users } label="All users" on={ all_users } title={ all_users ? `Showing every user's threads: show only yours` : `Showing only your threads: show every user's` } toggle={ () => set_all_users( !all_users ) } /> }
@@ -317,6 +240,6 @@ export function BoardPage() {
             </div> }
         </header>
 
-        { desktop ? <BoardColumns /> : <SwipeDeck rows={ model.needs } /> }
+        <BoardColumns />
     </Page>
 }

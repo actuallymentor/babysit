@@ -1,7 +1,7 @@
 /**
  * Thread app end-to-end against the dev fixture server (no host bridge):
  * triage, thread page, queue, asks, new thread, close confirm, keyboard,
- * capability gating, phone tabs + swipe, polling fallback.
+ * capability gating, phone tabs + board, polling fallback.
  * Run: `npm run build --prefix web && node web/test/app.e2e.js`
  */
 import assert from 'node:assert/strict'
@@ -3368,31 +3368,51 @@ try {
         await tablet.close()
     } )
 
-    await step( `phone: tabs, inbox deck, thread stack, swipe, long-press`, async () => {
+    await step( `phone: tabs, stacked board, thread stack, long-press, no swipe`, async () => {
         const phone = await open_page( { width: 390, height: 844, mobile: true } )
         assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
-        await phone.waitForSelector( `[aria-roledescription="card deck"]` )
-        await click_text( phone, `button`, `Done` )
+
+        // Home is the whole board: the three columns stacked, Needs you first, scrolling as one page
+        await phone.waitForSelector( `section[aria-label="Needs you"] [data-thread="th-question"]` )
+        const columns = await phone.$$eval( `main section[aria-label]`, sections => sections.map( section => {
+            const { top, bottom } = section.getBoundingClientRect()
+            return { name: section.getAttribute( `aria-label` ), top, bottom, clipped: section.scrollHeight > section.clientHeight + 1 }
+        } ) )
+        assert.deepEqual( columns.map( ( { name } ) => name ), [ `Needs you`, `Working`, `Idle` ] )
+        assert.ok( columns.every( ( { top, clipped }, index ) => !clipped && ( !index || top >= columns[ index - 1 ].bottom ) ), JSON.stringify( columns ) )
+        await phone.waitForSelector( `section[aria-label="Working"] [data-thread="th-run"]` )
+        await shot( phone, `phone-board` )
+
+        // Mark read moved to the card's always-visible ⋯
+        await phone.click( `section[aria-label="Needs you"] [data-thread="th-question"] [aria-haspopup="menu"]` )
+        await phone.click( `[role="menu"] [data-item="read"]` )
         await posted( request => request.path === `/api/sessions/bs-question/actions` && request.body.action === `read` )
 
         await phone.click( `nav[aria-label="Main"] a[aria-label="Threads"]` )
-        await phone.waitForSelector( `[data-thread="th-run"]` )
+        // The board has this thread too: wait for the list's row
+        await phone.waitForSelector( `[data-thread="th-run"] [data-row-link]` )
         assert.equal( await phone.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
 
-        // Swipe right on a row = mark read
+        // Dragging sideways over a row does nothing: no action, no menu, no navigation
         const box = await ( await phone.$( `[data-thread="th-dry"] a` ) ).boundingBox()
         const y = box.y + box.height / 2
+        const before = fixture.requests.filter( request => request.path === `/api/sessions/bs-dry/actions` ).length
         await phone.touchscreen.touchStart( box.x + 20, y )
         for( let x = 40; x <= 220; x += 30 ) await phone.touchscreen.touchMove( box.x + x, y )
+        await wait( 700 )
         await phone.touchscreen.touchEnd()
-        await posted( request => request.path === `/api/sessions/bs-dry/actions` && request.body.action === `read` )
+        assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-dry/actions` ).length, before )
+        assert.equal( await phone.$( `dialog[open]` ), null )
+        assert.equal( await phone.evaluate( () => location.pathname ), `/threads` )
 
         // Long-press = menu sheet, labels before acting
         const run = await ( await phone.$( `[data-thread="th-run"] a` ) ).boundingBox()
         await phone.touchscreen.touchStart( run.x + 40, run.y + 20 )
         await wait( 700 )
         await phone.touchscreen.touchEnd()
-        await phone.waitForSelector( `dialog[open] [role="menu"]` )
+        // The release never presses the menu item that opened under the finger
+        await wait( 200 )
+        await phone.waitForSelector( `dialog[open] [role="menu"]`, { timeout: 2_000 } )
         const items = await phone.$$eval( `dialog[open] [role="menuitem"]`, elements => elements.map( element => element.dataset.item ) )
         assert.ok( items.indexOf( `labels` ) < items.indexOf( `restart` ) )
         await phone.keyboard.press( `Escape` )

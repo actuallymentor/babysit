@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.68.0 — 2026-12-24
+
+Phones open on the full board; swiping is gone. Web 0.93.0.
+
+### Changed
+- Web: the Board on phones shows every thread like the desktop board, as stacked columns (Needs you · Working · Idle) in one scrolling page. It replaces the one-card-at-a-time swipe deck
+
+### Removed
+- Web: swipe gestures, both on the phone Board and on Threads rows (right = mark read, left = archive). Mark read and Archive are in the thread menu: ⋯ on a card, long-press on a row
+
+### Fixed
+- Web: lifting your finger after a long-press on a Threads row no longer presses the menu item that opened under it
+
 ## 2.67.0 — 2026-12-23
 
 What your agents' work would cost at API prices, on the Usage page. Web 0.92.0.

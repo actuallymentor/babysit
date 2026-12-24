@@ -99,21 +99,19 @@ const NoteChip = styled.span`
 const CARD_EDGES = { ...EDGES, question: `var(--warning)`, starting: `var(--accent)` }
 
 /**
- * A thread as a card (board columns, inbox deck): state as plain words with a left-edge stripe in its color, agent,
+ * A thread as a card (board columns): state as plain words with a left-edge stripe in its color, agent,
  * title (the slug is the tooltip), repo as a tinted pill, and the most useful line (open ask, else summary, else preview),
  * plus the note to self as a chip when there is one.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, and on right-click.
  * Snoozed cards show when they wake in a chip at the bottom corner.
  * @param {Object} props
  * @param {Object} props.row - Thread row
- * @param {number} [props.lines=2] - Preview lines
- * @param {boolean} [props.menu=true] - Offer the thread menu (decorative deck cards don't)
  * @param {boolean} [props.member=false] - Inside a group card: agent and state on one line, one line of text, no repo
  */
-export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = false, ...props } ) {
+export function ThreadCard( { row, member = false, ...props } ) {
 
     // A launch on its way is shown, never opened or acted on
-    const menu = with_menu && !row.pending
+    const menu = !row.pending
 
     const navigate = useNavigate()
     const { prefs, fleet } = use_model()
@@ -146,7 +144,7 @@ export function ThreadCard( { row, lines = 2, menu: with_menu = true, member = f
                 <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
             </div>
             { text && <p>{ text }</p> }
-        </Card> : <Card $lines={ lines } $chip_row={ Boolean( menu && row.snoozed && !row.repo ) } $snoozed={ Boolean( menu && row.snoozed ) } $stripe={ stripe } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+        </Card> : <Card $lines={ 2 } $chip_row={ Boolean( menu && row.snoozed && !row.repo ) } $snoozed={ Boolean( menu && row.snoozed ) } $stripe={ stripe } aria-disabled={ row.pending || undefined } to={ `/t/${ row.thread_id }` } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
             <div>
                 { /* Plain words beside a colored icon; the color itself is the stripe.
                      Snoozed: its real state, muted, so it reads as resting rather than idle */ }
