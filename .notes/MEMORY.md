@@ -53,3 +53,4 @@
 | [USAGE_STATS.md](USAGE_STATS.md) | Usage page: owner picks, how counting and attribution work, data findings | Before changing the Usage page or `src/usage_stats/` |
 | [MOBILE_THREAD_OPTIONS.md](MOBILE_THREAD_OPTIONS.md) | Roomier phone thread view (2.69.0): picks, measurements, what was checked on a real iPhone | Before changing the phone thread header, composer or card spacing |
 | [LAUNCH_QUEUE_PLAN.md](LAUNCH_QUEUE_PLAN.md) | Launch queue (launch when threads close / PRs close / at a time): rules, architecture, decision page; built in 2.70.0 | Before changing queued launches |
+| [VOICE_MESSAGES.md](VOICE_MESSAGES.md), [VOICE_PLAN.md](VOICE_PLAN.md) | Voice messages: decision page id, measured agent audio support and STT speed, council lessons, full plan | Before building voice input or any audio attachment |
