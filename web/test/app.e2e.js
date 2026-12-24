@@ -1987,6 +1987,8 @@ try {
 
         // Older dispatcher without launch_model hides model and effort
         fixture.set_fleet( { host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options` ] } )
+        // Landing mid-sheet, it would close the panel opened below
+        await wait( 300 )
         await page.keyboard.press( `c` )
         await page.waitForSelector( `dialog[open]` )
         await page.keyboard.press( `Enter` )
@@ -2683,7 +2685,9 @@ try {
         const close_button = () => page.$eval( `main header button[aria-label="Close"]`, button => ( { color: getComputedStyle( button ).color, tone: button.dataset.closeCheck || null, title: button.title } ) )
         const open = async thread => {
             await go( page, `/t/${ thread }` )
-            await page.waitForSelector( `[aria-label="Timeline"]` )
+            // The previous thread's header can still be up: wait for this one's title
+            const { title } = fixture.state.sessions.find( session => session.thread_id === thread )
+            await page.waitForFunction( wanted => document.querySelector( `main header h1` )?.textContent.includes( wanted ), {}, title )
             await page.waitForSelector( `main header button[aria-label="Close"]` )
         }
 

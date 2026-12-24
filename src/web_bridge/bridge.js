@@ -511,6 +511,8 @@ export const create_web_bridge = ( {
     const staged_sends = []
     // Text requests that arrived behind it, in order
     const held_sends = []
+    // One of these is being typed: a restart now would still cut it off
+    let delivering = false
     // Handled requests whose outcome is not in the published state yet
     const handled_claims = new Set()
     const capabilities = thread
@@ -832,7 +834,7 @@ export const create_web_bridge = ( {
 
     }
 
-    const sending_files = () => Boolean( staging || staged_sends.length || held_sends.length )
+    const sending_files = () => Boolean( staging || delivering || staged_sends.length || held_sends.length )
 
     // Claim uploads into the host store and copy them into the container, both in
     // the background: a big file must not hold up the monitor's own tick
@@ -883,6 +885,7 @@ export const create_web_bridge = ( {
 
     const deliver_staged = async () => {
         const { request_id, claimed_path, text } = staged_sends.shift()
+        delivering = true
         try {
             // Publish the cleared verdict, then look: a close either sees it or is seen here
             thread?.on_user_input?.()
@@ -897,6 +900,7 @@ export const create_web_bridge = ( {
             return false
         } finally {
             handled_claims.add( claimed_path )
+            delivering = false
             // Either way: the page may have stopped polling during a long copy
             revision += 1
             try {

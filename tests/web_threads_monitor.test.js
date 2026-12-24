@@ -1016,6 +1016,28 @@ describe( `keys and attachments`, () => {
         expect( claims() ).toBe( 0 )
     } )
 
+    it( `still reads as attaching while the delayed message is being typed`, async () => {
+        let typed = null
+        const { bridge, directory } = setup( {
+            stage_fn: async files => files.map( file => `/x/${ file.name }` ),
+            send_text_fn: () => new Promise( resolve => typed = resolve ),
+        } )
+        const attaching = () => JSON.parse( readFileSync( join( directory, `state`, `${ session.babysit_id }.json` ), `utf8` ) ).attaching
+        const id = randomUUID()
+        writeFileSync( join( directory, `requests`, `uploads`, `${ id }.bin` ), `a`, { mode: 0o600 } )
+        write( directory, request( { kind: `text`, text: `slow`, attachments: [ { id, name: `a.txt` } ] } ) )
+        await bridge.process_requests()
+
+        // Long enough for the copy; the next pass types it and waits
+        await Bun.sleep( 50 )
+        const delivery = bridge.process_requests()
+        for( let round = 0; round < 100 && !typed; round++ ) await Bun.sleep( 5 )
+        expect( attaching() ).toBe( true )
+        typed()
+        await delivery
+        expect( attaching() ).toBe( false )
+    } )
+
     it( `a message delayed by a copy never answers a question that opened meanwhile`, async () => {
         let question = null
         const thread = { state: () => ( { ready: true } ), current_question: () => question }

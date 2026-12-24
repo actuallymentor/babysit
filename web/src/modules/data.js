@@ -557,21 +557,27 @@ export const HOST_FILES = {
 let host_rounds = 0
 const host_landed = {}
 
-/**
- * Fetch some host files in parallel.
- * @param {string[]} names - Keys of HOST_FILES
- * @returns {Promise<Object>} `{ name: normalized }`
- */
-export const load_host_files = async names => {
+const fetch_host_files = async names => {
     const round = ++host_rounds
     const known = names.filter( name => HOST_FILES[ name ] )
     const values = await Promise.all( known.map( name => optional( ...HOST_FILES[ name ] ) ) )
+    return { round, files: known.map( ( name, index ) => [ name, values[ index ] ] ) }
+}
 
-    // Two changes in a row: the first, slower answer must not land over the newer one
-    const current = known.map( ( name, index ) => [ name, values[ index ] ] ).filter( ( [ name ] ) => !( host_landed[ name ] > round ) )
+// Two changes in a row: the first, slower answer must not land over the newer one.
+// Called right before the documents go on screen, never while something is still loading
+const land_host_files = ( { round, files } ) => {
+    const current = files.filter( ( [ name ] ) => !( host_landed[ name ] > round ) )
     current.forEach( ( [ name ] ) => host_landed[ name ] = round )
     return Object.fromEntries( current )
 }
+
+/**
+ * Fetch some host files in parallel.
+ * @param {string[]} names - Keys of HOST_FILES
+ * @returns {Promise<Object>} `{ name: normalized }`, without what a newer load already brought
+ */
+export const load_host_files = async names => land_host_files( await fetch_host_files( names ) )
 
 /** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
 export const load_usage_stats = () => optional( `/api/usage-stats`, normalize_usage_stats )
@@ -581,8 +587,8 @@ export const load_recent_threads = () => optional( `/api/recent-threads`, normal
 
 /** Every top-level resource in one parallel round, the polling fallback for SSE. */
 export const load_snapshot = async () => {
-    const [ status, host ] = await Promise.all( [ api( `/api/status` ).then( normalize_status ), load_host_files( Object.keys( HOST_FILES ) ) ] )
-    return { status, ...host }
+    const [ status, host ] = await Promise.all( [ api( `/api/status` ).then( normalize_status ), fetch_host_files( Object.keys( HOST_FILES ) ) ] )
+    return { status, ...land_host_files( host ) }
 }
 
 export const load_thread = async thread_id => normalize_thread( await api( `/api/threads/${ encodeURIComponent( thread_id ) }` ) )
