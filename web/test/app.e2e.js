@@ -4552,11 +4552,14 @@ try {
         const queued_post = async match => ( await posted( request => request.body?.kind === `queue_launch` && match( request.body ) ) ).body
         const queued = title => page.waitForFunction( wanted => [ ...document.querySelectorAll( `[data-sidebar] [data-queued]` ) ].find( row => row.textContent.includes( wanted ) ), {}, title )
 
-        // One press for "no threads running": the repo's own, and the button says what it does
+        // One press for "all threads are closed": the repo's own, and the button says what it does
         await open_sheet()
         assert.equal( await main_button(), `Launch` )
         await page.type( `#first-message`, `Write the release notes` )
-        await pick( `all` )
+        await page.click( `[aria-label="Launch options"]` )
+        // Says closed, not running: an idle thread still holds the queue
+        assert.match( await text_of( page, `[role="menu"] [data-item="all"]` ), /When all threads are closed/ )
+        await click_menu( page, `[role="menu"] [data-item="all"]` )
         assert.equal( await main_button(), `Queue` )
         // One pill: ▾ sits against the button, on the same line
         const [ main, arrow ] = await page.$$eval( `dialog[open] button[type="submit"], [aria-label="Launch options"]`, buttons => buttons.map( button => button.getBoundingClientRect().toJSON() ) )

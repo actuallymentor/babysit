@@ -33,6 +33,7 @@ test( `an unfinished draft is nothing, never "all"`, () => {
 test( `chips name one thing and count more`, () => {
     const name_of = ( kind, id ) => ( { t1: `Billing` } )[ id ] || null
     assert.equal( when_label( { kind: `all_closed`, scope: `repo` } ), `When all closed` )
+    assert.equal( when_label( { kind: `all_closed`, scope: `everywhere` } ), `When all closed in every repo` )
     assert.equal( when_label( { kind: `threads`, thread_ids: [ `t1` ] }, { name_of } ), `After Billing` )
     assert.equal( when_label( { kind: `threads`, thread_ids: [ `t1` ], entry_ids: [ `q1` ] }, { name_of } ), `After 2 threads` )
     assert.equal( when_label( { kind: `threads`, thread_ids: [ `gone` ] }, { name_of } ), `After 1 thread` )

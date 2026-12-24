@@ -733,7 +733,7 @@ const is_wait_list = ( value, valid ) => Array.isArray( value ) && value.length 
 
 /**
  * What a queued launch waits for. Four shapes, each with exactly its own keys:
- *   { kind: `all_closed`, scope }                  no thread runs in its repo, or anywhere
+ *   { kind: `all_closed`, scope }                  every thread in its repo, or anywhere, closed (idle is open)
  *   { kind: `threads`, thread_ids?, entry_ids? }   these threads and queued launches closed
  *   { kind: `pulls`, numbers }                     these pull requests closed; null = every one
  *   { kind: `at`, at }                             a moment
