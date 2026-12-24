@@ -315,9 +315,11 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
         }
     }
     // An answer can't leave the queue (that drops the ask): it turns due now
-    // with busy=now instead, so its ask is still marked delivered on typing
+    // with busy=now instead, so its ask is still marked delivered on typing.
+    // A voice message stays too: only the queue hands an agent the sound
+    const is_spoken = item => item.trigger !== `repeat` && Boolean( read_spoken( item.text ) )
     const send_answer_now = item => run( { op: `update`, item: { id: item.id, trigger: `at`, at: new Date().toISOString(), busy: `now` } }, `Send now`, () => unsnooze( thread_id ) )
-    const can_send_answer_now = item => session?.live && can( session, `queue_now` ) && item.source === `ask` && item.state === `pending` && item.busy !== `now`
+    const can_send_answer_now = item => session?.live && can( session, `queue_now` ) && ( item.source === `ask` || is_spoken( item ) ) && item.state === `pending` && item.busy !== `now`
     // Run now: the loop itself goes at the next settled idle (its === steps
     // and schedule intact). Shows exactly what will be typed first
     const can_run_loop = item => session?.live && can( session, `loop_timer` ) && !queue.paused && item.trigger === `repeat` && item.state === `pending` && !item.run_now
@@ -401,7 +403,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                             : <>
                                 { can_send_answer_now( item ) && <Button $bare $icon aria-label="Send now" onClick={ () => send_answer_now( item ) } title="Send now" type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 { can_run_loop( item ) && <Button $bare $icon aria-label="Run loop now" onClick={ () => run_loop( item ) } title="Run loop now" type="button"><FastForward aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-                                { can_send_now( item ) && !( item.trigger === `repeat` && can( session, `loop_timer` ) ) && <Button $bare $icon aria-label="Send now" disabled={ Boolean( skipping ) } onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+                                { can_send_now( item ) && !can_send_answer_now( item ) && !( item.trigger === `repeat` && can( session, `loop_timer` ) ) && <Button $bare $icon aria-label="Send now" disabled={ Boolean( skipping ) } onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 <Button $bare $icon aria-label="Move up" disabled={ index === 0 } onClick={ () => move( item, index - 1 ) } type="button"><ArrowUp aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Move down" disabled={ index === items.length - 1 } onClick={ () => move( item, index + 1 ) } type="button"><ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Edit" disabled={ item.state === `sending` } onClick={ () => set_editing( { id: item.id, text: item.text } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>

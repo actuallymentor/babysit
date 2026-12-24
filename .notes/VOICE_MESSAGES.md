@@ -23,4 +23,4 @@
 
 ## Council
 - Plan, 4 rounds: 5.5, 6.3, 6.3, 6.3.
-- Code: 6.7, 7.4, 7.3, then see TIMELINE. Most real finds were about launches: the clip must stay until the launch child has an outcome.
+- Code, 4 rounds: 6.7, 7.4, 7.3, 7.8 (cap reached; round 4's solid finds fixed, not re-scored). Left open: a wake whose resume fails shows as sent, its words wait in that thread's queue. Most real finds were about launches: the clip must stay until the launch child has an outcome.

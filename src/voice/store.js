@@ -52,11 +52,11 @@ export const publish_recording = ( file, id, owner, options ) => {
  * Delete a recording everywhere. The message it was sent in keeps its text.
  * Its id stays marked until `forget`: a browser that was offline may still offer it again.
  */
-export const remove_clip = ( id, { root = VOICE_DIR, bridge_dir = WEB_BRIDGE_DIR, forget = false } = {} ) => {
+export const remove_clip = ( id, { root = VOICE_DIR, bridge_dir = WEB_BRIDGE_DIR, forget = false, now = Date.now } = {} ) => {
     const { owner, created_at } = read_voice( { root } ).clips[ id ] || {}
     mutate_voice( index => {
         if( forget ) delete index.clips[ id ]
-        else index.clips[ id ] = { owner, thread_ids: [], state: `deleted`, created_at }
+        else index.clips[ id ] = { owner, thread_ids: [], state: `deleted`, created_at, deleted_at: new Date( now() ).toISOString() }
     }, { root } )
     for( const path of [ recording_path( id, { root } ), published_path( id, owner, { bridge_dir } ) ] ) rmSync( path, { force: true } )
 }

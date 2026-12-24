@@ -361,8 +361,9 @@ const upload_clip = async clip => {
 }
 
 const fail_clip = async ( clip, message ) => {
-    await change_clip( clip.id, `sending`, { state: `failed`, error: message || `The server refused it`, attempt: null } )
-    toast( `Voice message not sent: ${ message }`, { error: true } )
+    const failed = await change_clip( clip.id, `sending`, { state: `failed`, error: message || `The server refused it`, attempt: null } )
+    // Not when it was cancelled meanwhile
+    if( failed ) toast( `Voice message not sent: ${ message }`, { error: true } )
 }
 
 let flushing = false

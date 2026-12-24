@@ -245,7 +245,10 @@ export const create_dispatcher = ( {
     const queue_first = ( thread_id, text, id = `wake-${ randomUUID() }` ) => mutate_queue( thread_id, queue => {
         if( ( queue.items || [] ).some( item => item.id === id ) ) return queue
         apply_queue_op( queue, { op: `add`, item: { id, text, trigger: `idle` } }, { source: `web`, now } )
-        queue.items.unshift( queue.items.pop() )
+        // First, but after an earlier message that is waking the same thread
+        const added = queue.items.pop()
+        const ahead = queue.items.findLastIndex( item => item.id.startsWith( `wake-` ) && item.state === `pending` ) + 1
+        queue.items.splice( ahead, 0, added )
         return queue
     }, { root: threads_root } )
 
@@ -1376,7 +1379,9 @@ export const create_dispatcher = ( {
             const receipt = () => read_receipt( request_id, { root: host_root } )
             // Everything else is in the thread's queue by now, also when a restart lost the answer: safe there
             if( request.kind !== `launch` ) {
-                const queued = existsSync( op_paths( request_id ).log_path ) || thread_id && ( read_queue( thread_id, { root: threads_root } ).items || [] ).some( ( { id } ) => [ `wake-${ request_id }`, request.item?.id ].includes( id ) )
+                const queued = existsSync( op_paths( request_id ).log_path )
+                    || read_launch_queue( queue_store ).some( entry => entry.asked_by === request_id )
+                    || thread_id && ( read_queue( thread_id, { root: threads_root } ).items || [] ).some( ( { id } ) => [ `wake-${ request_id }`, request.item?.id ].includes( id ) )
                 return { settled: receipt().state === `claimed` && !fresh ? { state: queued ? `done` : `failed`, message: INTERRUPTED_MESSAGE } : receipt() }
             }
             // Started before a dispatcher restart: that child goes on, and adopt_results hears it finish

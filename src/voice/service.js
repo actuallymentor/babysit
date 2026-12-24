@@ -41,7 +41,7 @@ const MAX_UNSENT = 20
  */
 export const create_voice = ( { submit, engine = create_engine(), root = VOICE_DIR, bridge_dir = WEB_BRIDGE_DIR, threads_root = THREADS_DIR, now = Date.now } ) => {
 
-    const store = { root, bridge_dir }
+    const store = { root, bridge_dir, now }
     const clips = () => Object.entries( read_voice( store ).clips ).filter( ( [ , { state } ] ) => state !== `deleted` )
     const clip_of = id => clips().find( ( [ clip_id ] ) => clip_id === id )?.[ 1 ] || null
     // A deleted clip stays deleted: work that finishes later changes nothing
@@ -97,7 +97,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
 
         // The browser asked again after a lost answer (or another device cancelled it meanwhile)
         if( read_voice( store ).clips[ clip.id ] ) return discard_uploads( web_bridge_paths( bridge_dir ).uploads, [ clip.upload ] )
-        if( !installed() && !installing ) throw new VoiceError( `Voice messages are not set up on this server` )
+        if( !installed() && !installing && !read_voice( store ).wanted ) throw new VoiceError( `Voice messages are not set up on this server` )
 
         const unsent = clips().filter( ( [ , { owner, state } ] ) => owner === user && state !== `sent` )
         if( unsent.length >= MAX_UNSENT ) throw new VoiceError( `${ MAX_UNSENT } voice messages are still waiting or failed. Send or delete some first` )
@@ -118,6 +118,8 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
         }
 
         mutate_voice( index => {
+            // Offered twice at once, and one of them is already known
+            if( index.clips[ clip.id ] ) return
             index.clips[ clip.id ] = {
                 owner: user, thread_ids, seconds: clip.seconds, state: `waiting`,
                 created_at: new Date( now() ).toISOString(),
@@ -260,7 +262,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
                 && !thread_ids.some( thread_id => existsSync( thread_dir( thread_id, threads_root ) ) )
                 && !still_named( id )
             all.filter( orphaned ).forEach( ( { id } ) => remove_clip( id, store ) )
-            all.filter( ( { state, age } ) => state === `deleted` && age > FORGET_MS ).forEach( ( { id } ) => remove_clip( id, { ...store, forget: true } ) )
+            all.filter( ( { state, deleted_at } ) => state === `deleted` && now() - Date.parse( deleted_at ) > FORGET_MS ).forEach( ( { id } ) => remove_clip( id, { ...store, forget: true } ) )
         },
 
         /** What the web shows: the model, and every message that has not gone out yet. */

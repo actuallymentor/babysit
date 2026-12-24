@@ -116,8 +116,9 @@ export const create_engine = ( { name = `babysit-voice`, run_command = run, gpu 
     }
 
     const start = async () => {
-        const running = await docker( [ `inspect`, `--format`, `{{.State.Running}}`, name ] ).catch( () => `` )
-        if( running.trim() === `true` ) return
+        // Asks and puts off the idle stop in one go, or it could stop right after the answer
+        const running = await docker( [ `exec`, name, `touch`, `/tmp/used` ] ).then( () => true, () => false )
+        if( running ) return
         await docker( [ `rm`, `--force`, name ] ).catch( () => {} )
         const until_idle = `touch /tmp/used; while [ -n "$(find /tmp/used -mmin -${ IDLE_MINUTES })" ] || pidof whisper-cli whisper-vad-speech-segments ffmpeg >/dev/null; do sleep 20; done`
         await docker( [

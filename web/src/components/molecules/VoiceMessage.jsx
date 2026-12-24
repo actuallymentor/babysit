@@ -87,10 +87,16 @@ export function Player( { src, clip, length } ) {
                 set_local( url )
                 element.src = url
             }
+            // After a dropped connection it only plays when loaded again
+            if( element.error ) element.load()
             await element.play()
         } catch ( error ) {
             // Paused or replaced before it began: nothing went wrong
-            if( error.name !== `AbortError` ) set_gone( true )
+            if( error.name === `AbortError` ) return
+            // Only the server knows whether it is gone; offline it is just out of reach
+            const missing = src && await fetch( src, { method: `HEAD` } ).then( ( { status } ) => status === 404, () => false )
+            if( clip || missing ) set_gone( true )
+            else toast( `Can't play it right now`, { error: true } )
         }
     }
 
@@ -121,7 +127,7 @@ export function Player( { src, clip, length } ) {
 }
 
 const delete_recording = async id => {
-    const sure = await confirm( { title: `Delete this recording?`, body: `The text it was turned into stays in the conversation.`, action: `Delete`, danger: true } )
+    const sure = await confirm( { title: `Delete this recording?`, body: `The text it was turned into stays in the conversation. An agent that already got the recording keeps its copy.`, action: `Delete`, danger: true } )
     if( sure ) host( `voice_clip`, { id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
 }
 

@@ -182,7 +182,6 @@ describe( `engine cuts`, () => {
         const calls = []
         const engine = create_engine( { gpu: null, arch: `x64`, run_command: async ( command, args, options ) => {
             calls.push( { line: args.join( ` ` ), input: options.input } )
-            if( args.includes( `inspect` ) ) return `true`
             if( args.some( arg => arg.includes( `ffmpeg` ) ) ) throw new Error( `stop here` )
             return ``
         } } )
@@ -346,6 +345,16 @@ describe( `voice messages through the dispatcher`, () => {
         expect( world.queued().map( item => item.text ) ).toEqual( [ HEARD ] )
     } )
 
+    it( `keeps the order of two messages that wake the same thread`, async () => {
+        const world = await make_world()
+        const thread_id = `20261224-110000-eeeeeeeeeeee`
+        world.sessions.push( { babysit_id: thread_id, thread_id, tmux_session: `gone`, host: hostname(), original_pwd: world.repo, status: `completed`, archived_at: new Date().toISOString(), started_at: new Date().toISOString() } )
+        const other = CLIP.replace( /.$/, digit => digit === `0` ? `1` : `0` )
+        await world.speak( [ { kind: `wake`, thread_id, text: MARK } ] )
+        await world.speak( [ { kind: `wake`, thread_id, text: MARK.replace( CLIP, other ) } ], { clip: other } )
+        expect( read_queue( thread_id, { root: world.threads_root } ).items.map( item => item.text.match( /v[0-9a-f]{16}/ )[ 0 ] ) ).toEqual( [ CLIP, other ] )
+    } )
+
     it( `refuses more once twenty of one person's are stuck`, async () => {
         const world = await make_world()
         world.engine.answer = new VoiceError( `x` )
@@ -408,7 +417,9 @@ describe( `voice messages through the dispatcher`, () => {
         expect( world.playable() ).toBe( false )
         // Its id stays known for a month
         expect( world.clip().state ).toBe( `deleted` )
-        writeFileSync( index, readFileSync( index, `utf8` ).replace( world.clip().created_at, new Date( Date.now() - 31 * day ).toISOString() ) )
+        world.dispatcher.voice.sweep()
+        expect( world.clip().state ).toBe( `deleted` )
+        writeFileSync( index, readFileSync( index, `utf8` ).replace( world.clip().deleted_at, new Date( Date.now() - 31 * day ).toISOString() ) )
         world.dispatcher.voice.sweep()
         expect( world.clip() ).toBeUndefined()
     } )
