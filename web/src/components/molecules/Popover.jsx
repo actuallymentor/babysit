@@ -15,7 +15,9 @@ const Menu = styled.div`
     border-radius: 0.75rem;
     box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
     display: grid;
-    min-width: 13.5rem;
+    grid-template-columns: minmax(0, 1fr);
+    max-width: calc(100vw - 1rem);
+    min-width: min(13.5rem, 100vw - 1rem);
     /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */
     overscroll-behavior-y: contain;
     padding: 0.25rem;
@@ -299,7 +301,7 @@ export function Popover( { label, items, children, button = {}, nested = false, 
     // scrolling containers like the sidebar cannot clip it
     useLayoutEffect( () => {
         if( !open ) return set_position( null )
-        const update = () => trigger_ref.current && menu_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), menu_ref.current.scrollHeight ) )
+        const update = () => trigger_ref.current && menu_ref.current && set_position( place( trigger_ref.current.getBoundingClientRect(), menu_ref.current.scrollHeight, menu_ref.current.offsetWidth ) )
         update()
         // Only a scroll that moves the trigger closes it: a pane auto-following
         // new messages elsewhere must not shut the menu under the cursor

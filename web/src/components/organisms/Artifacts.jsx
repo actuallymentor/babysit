@@ -53,7 +53,7 @@ const Rows = styled.ul`
     > li > div:nth-child(2) { display: grid; flex: 1 1 12rem; gap: 0.125rem; min-width: 0; }
     h3 { font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.9375rem; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
     small { color: var(--muted); font-size: 0.75rem; }
-    > li > div:last-child { align-items: center; display: flex; gap: 0.5rem; margin-left: auto; }
+    > li > div:last-child { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-left: auto; }
 `
 
 const Empty = styled.p`

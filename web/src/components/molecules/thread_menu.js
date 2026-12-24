@@ -43,7 +43,7 @@ export const snooze_item = row => {
  * @param {boolean} [options.inline=in_thread] - Mark read and Pin live outside the menu
  * @param {Function} [options.info] - Thread page: opens the thread info sheet
  * @param {Function} [options.where] - Thread page: opens the where-we're-at sheet (top, ungrouped)
- * @param {Function} [options.search] - Thread page on phones: opens the thread search (the header pill on desktop)
+ * @param {Function} [options.search] - Thread page: opens the thread search (a wide header has a pill for it too)
  * @param {Function} [options.artifacts] - Thread page: opens the thread's artifacts list
  * @param {boolean} [options.terminal=true] - Offer Terminal…; the thread page has it as a header icon
  * @returns {Object[]} `{ id, label, icon, run, group, danger?, disabled?, hint? }`

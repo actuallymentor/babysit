@@ -46,7 +46,7 @@ const Rows = styled( Surface ).attrs( { as: `ul` } )`
 
     > li { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; min-height: 3.25rem; padding: 0.625rem 1rem; }
     > li + li { border-top: 1px solid var(--line); }
-    > li > div:first-child { display: grid; flex: 1; gap: 0.125rem; min-width: 12rem; }
+    > li > div:first-child { display: grid; flex: 1 1 12rem; gap: 0.125rem; min-width: 0; }
     > li strong { align-items: center; display: flex; font-weight: 600; gap: 0.5rem; }
     > li small { color: var(--muted); font-size: 0.8125rem; }
     > li a { color: inherit; font-weight: 600; text-decoration: none; }

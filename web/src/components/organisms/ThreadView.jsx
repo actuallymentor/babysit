@@ -50,12 +50,16 @@ const Page = styled.div`
     min-height: 0;
 `
 
+// The conversation keeps a few lines; where header and composer leave less
+// (small phone, enlarged text) the column itself scrolls, so Send stays reachable
 const Column = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(min(6rem, 25dvh), 1fr) auto;
     min-height: 0;
     min-width: 0;
+    overflow: hidden auto;
+    position: relative;
 `
 
 const Header = styled.header`
@@ -63,12 +67,16 @@ const Header = styled.header`
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--line);
     border-top: 3px solid ${ ( { $accent } ) => $accent };
+    container: thread-header / inline-size;
     display: grid;
     gap: 0.25rem;
     grid-template-columns: minmax(0, 1fr);
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
 `
+
+// No room for the word Outdated: a dot, the button's name says it
+const OUTDATED_DOT = `[data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }`
 
 const TitleRow = styled.div`
     align-items: center;
@@ -91,8 +99,17 @@ const TitleRow = styled.div`
         /* Back left, everything else right; with large text the actions wrap, still on the right */
         > a:first-child { margin-right: auto; }
         > div:last-child { flex-shrink: 1; flex-wrap: wrap; gap: 0.25rem; justify-content: flex-end; }
-        /* No room for the word: a dot, the button's name says it */
-        [data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }
+        ${ OUTDATED_DOT }
+    }
+
+    /* Beside a tablet's sidebar: the dot here too; with enlarged text the actions take their own row */
+    @container thread-header (max-width: 34rem) { ${ OUTDATED_DOT } }
+    @media (min-width: 48rem) {
+        @container thread-header (max-width: 26rem) {
+            flex-wrap: wrap;
+            h1 { flex: 1 1 0; }
+            > div:last-child { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-end; }
+        }
     }
 `
 
@@ -103,6 +120,9 @@ const Actions = styled.div`
     flex-shrink: 0;
     gap: 0.5rem;
     margin-left: auto;
+
+    /* Beside a tablet's sidebar the title needs the room: these live in ⋯ too */
+    @container thread-header (max-width: 40rem) { > [data-roomy] { display: none; } }
 `
 
 // Fixed-size icon pill: the name lives in aria-label, the hint in a native title
@@ -211,6 +231,7 @@ const Scroll = styled.div`
     mask-image: linear-gradient(to bottom, black calc(100% - ${ FADE }), transparent);
     min-height: 0;
     overflow-y: auto;
+    position: relative;
 
     /* Pinned to the bottom, the last card (the live one's working line, its halo) ends clear of the fade */
     > div { padding-bottom: calc(${ FADE } + 1.25rem); }
@@ -353,6 +374,9 @@ const Status = styled.span`
 
 const Dock = styled.div`
     background: linear-gradient(transparent, var(--background) 0.75rem);
+    /* Over the header: the / menu reaches up to it on a small screen */
+    position: relative;
+    z-index: 3;
     grid-row: 3;
     margin: 0 auto;
     max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
@@ -689,6 +713,11 @@ export function ThreadView( { thread_id } ) {
     // reading back, so it stops following until you scroll down again.
     const working = summary_session?.activity === `running`
     const [ scroll_element, set_scroll_element ] = useState( null )
+    // The column scrolls too on the smallest screens: each thread opens with its header in view
+    const column = useRef( null )
+    useLayoutEffect( () => {
+        if( column.current ) column.current.scrollTop = 0
+    }, [ thread_id ] )
     const pin = () => {
         if( !scroll_element ) return
         // Back where they were reading, refined as the timeline loads until it fits
@@ -822,7 +851,7 @@ export function ThreadView( { thread_id } ) {
     return <Page data-unsaved={ report.status === `pending` || undefined }>
         { /* A custom width is a desktop thing: phones and narrow windows keep the default.
             Desktop keeps a gutter each side for the resize grips, clear of the scrollbar */ }
-        <Column style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
+        <Column ref={ column } style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
             <Header $accent={ AGENT_ACCENTS[ agent ] || `var(--line)` }>
@@ -833,22 +862,22 @@ export function ThreadView( { thread_id } ) {
                     <Actions>
                         { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
                         { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
-                        { /* Phones keep the title readable: Search stays in ⋯ there */ }
-                        { desktop && <Pill $bare aria-label="Search thread" onClick={ () => set_modal( `search` ) } title="Search thread" type="button"><Search aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { /* Phones and narrow headers (data-roomy) keep the title readable: Search stays in ⋯ there */ }
+                        { desktop && <Pill $bare data-roomy aria-label="Search thread" onClick={ () => set_modal( `search` ) } title="Search thread" type="button"><Search aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
                             <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true" data-outdated>Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
-                        { /* Phones keep the title readable: Artifacts stays in ⋯ there */ }
-                        { artifact_count > 0 && desktop && <Pill $bare aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
+                        { /* The same: Artifacts stays in ⋯ there */ }
+                        { artifact_count > 0 && desktop && <Pill $bare data-roomy aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
                             <Counted><Files aria-hidden="true" strokeWidth={ 1.5 } /><b>{ artifact_count }</b></Counted>
                         </Pill> }
                         { can_ready && <Pill $bare aria-label="Ready to merge" aria-pressed={ session.ready_to_merge } onClick={ () => set_ready( session, !session.ready_to_merge ) } $tone={ session.ready_to_merge ? `var(--success)` : undefined } title={ session.ready_to_merge ? `Ready to merge: tap to take it back` : `Mark ready to merge` } type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_merge && session.ready_to_merge && <Pill $bare aria-label="Merge branch" onClick={ () => merge_branch( session, row?.owner_name || undefined ) } $tone="var(--success)" title="Merge branch" type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
-                        { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
+                        { /* The same: Close stays in ⋯ there (Archive always does) */ }
+                        { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } data-roomy aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
                     </Actions>
                 </TitleRow>
                 <Meta>
@@ -856,7 +885,7 @@ export function ThreadView( { thread_id } ) {
                     { agent && <span data-agent>{ [ AGENT_NAMES[ agent ] || agent, model_label( session?.model ) ].filter( Boolean ).join( ` ` ) }{ session?.effort && <Effort title="Reasoning effort">{ session.effort }</Effort> }</span> }
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
                     <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
-                    { row?.owner_name && <span><OwnerPill name={ row.owner_name } /></span> }
+                    { row?.owner_name && <span><OwnerPill name={ row.owner_name } style={ { maxWidth: `9rem` } } /></span> }
                     { session?.ready_to_merge && <span><ReadyBadge /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }

@@ -72,7 +72,9 @@ const Side = styled.nav`
     /* Five across on a phone; fewer when the text is larger */
     grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
     /* Large text or the keyboard: the grid scrolls before it squeezes the page out */
-    ${ ( { $desktop } ) => !$desktop && `max-height: 40dvh; overflow-y: auto;` }
+    ${ ( { $desktop } ) => !$desktop && `max-height: 40dvh;` }
+    min-height: 0;
+    overflow-y: auto;
     padding: ${ ( { $desktop } ) => $desktop ? `1rem 0.5rem` : `0.375rem 0.5rem` };
 
     > h2 { font-size: 1.0625rem; margin: 0 0 0.75rem; padding: 0 0.625rem; }
@@ -128,6 +130,7 @@ const Pane = styled.div`
     align-content: start;
     display: grid;
     gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr);
     min-height: 0;
     overflow-y: auto;
     padding: 1.25rem 1.5rem max(1.5rem, env(safe-area-inset-bottom));

@@ -169,6 +169,8 @@ try {
 
     await step( `thread page: slim header, latest card open and live, slim updates, where-we're-at modal, queue chip`, async () => {
         await go( page, `/t/th-run` )
+        // The previous thread's timeline can still be up: wait for this one's title
+        await page.waitForFunction( () => document.querySelector( `main` )?.textContent.includes( `Phone layout for thread view` ) )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         const body = await text_of( page, `main` )
         for( const expected of [ `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
@@ -3119,7 +3121,7 @@ try {
         const row_of = async name => ( await page.waitForSelector( `li span::-p-text(${ name })` ) ).evaluateHandle( element => element.closest( `li` ) )
         const row = await row_of( `stale-session` )
         assert.match( await row.evaluate( element => element.textContent ), /Docker daemon differs/ )
-        assert.equal( await row.$eval( `button::-p-text(Recover)`, button => button.disabled ), true )
+        assert.equal( await row.$eval( `button[aria-label="Recover stale-session"]`, button => button.disabled ), true )
         await ( await row.$( `button[aria-label="Dismiss stale-session"]` ) ).click()
         assert.equal( ( await posted( request => request.body?.kind === `dismiss` ) ).body.babysit_id, `bs-stale` )
         await page.waitForFunction( () => !document.body.textContent.includes( `stale-session` ) )
@@ -3127,7 +3129,7 @@ try {
 
         // Recoverable row keeps an enabled Recover beside its Dismiss
         const other = await row_of( `crashed-session` )
-        assert.equal( await other.$eval( `button::-p-text(Recover)`, button => button.disabled ), false )
+        assert.equal( await other.$eval( `button[aria-label^="Recover "]`, button => button.disabled ), false )
         assert.ok( await other.$( `button[aria-label="Dismiss crashed-session"]` ) )
     } )
 
@@ -3376,7 +3378,7 @@ try {
         await click_menu( page, `[aria-label="Thread actions"]` )
         const top = await page.$$eval( `[role="menu"] > [role="menuitem"]`, items => items.map( item => item.dataset.item || item.dataset.group ) )
         // th-ask published artifacts: their list sits up front, right after where we're at
-        assert.deepEqual( top, [ `where`, `artifacts`, `Organise`, `Session`, `archive`, `close` ] )
+        assert.deepEqual( top, [ `where`, `search`, `artifacts`, `Organise`, `Session`, `archive`, `close` ] )
         await page.click( `[role="menu"] [data-group="Organise"]` )
         await page.waitForSelector( `[role="menu"] [data-item="pin"]` )
         assert.ok( await page.$( `[role="menu"] [data-item="read"]` ) )
@@ -3445,6 +3447,237 @@ try {
         await tablet.waitForSelector( `dialog[open] pre[aria-label="Terminal output"]` )
         assert.equal( await tablet.evaluate( () => location.pathname ), `/` )
         await tablet.close()
+    } )
+
+    await step( `responsive: long names stay inside the sidebar, flyout, board and header (phone, tablet, desktop, large text)`, async () => {
+
+        const long = `Investigate the intermittent reconnect failure in the multi-tenant observability pipeline`
+        const slug = `platform-observability-pipeline-multi-tenant-experiments`
+        const seed_long_names = () => {
+            fixture.state.sessions.forEach( session => Object.assign( session, { title: long, directory: `northwind/${ slug }` } ) )
+            fixture.state.fleet.history.forEach( thread => Object.assign( thread, { name: slug, directory: `northwind/${ slug }` } ) )
+            fixture.state.fleet.recover.forEach( candidate => Object.assign( candidate, { name: slug } ) )
+        }
+
+        // What sticks out sideways of its pane (the collapse handle straddles the border on purpose),
+        // stacked board columns squashed below their cards, and a document that scrolls behind the app
+        const spills = tab => tab.evaluate( () => {
+            const panes = [ ...document.querySelectorAll( `[data-sidebar], main, #rail-flyout` ) ]
+            const outside = panes.flatMap( pane => {
+                const { left, right } = pane.getBoundingClientRect()
+                return [ ...pane.querySelectorAll( `li, summary, summary ~ *, h1, h2, h3, header, section, button, a` ) ]
+                    .filter( node => !node.closest( `[title$="sidebar"], pre, table` ) && node.checkVisibility() )
+                    .filter( node => pane.id === `rail-flyout` || !node.closest( `#rail-flyout` ) )
+                    .filter( node => {
+                        const box = node.getBoundingClientRect()
+                        return box.width > 1 && ( box.right > right + 1 || box.left < left - 1 )
+                    } )
+                    .map( node => `${ node.tagName } "${ node.textContent.slice( 0, 30 ) }"` )
+            } )
+            const squashed = [ ...document.querySelectorAll( `main section` ) ]
+                .filter( node => getComputedStyle( node ).overflowY === `visible` && node.scrollHeight > node.clientHeight + 12 )
+                .map( node => `squashed ${ node.textContent.slice( 0, 30 ) }` )
+            // Scrollers hide a spill from the document: ask them, and the tables, directly
+            const sideways = [ ...document.querySelectorAll( `[data-sidebar] > div, main, main table:not([data-transcript] *), main > *, main section[aria-label], [data-transcript], [role="dialog"][aria-label$="view options"]` ) ]
+                .filter( node => node.checkVisibility() && ( node.scrollWidth > node.clientWidth + 1 || node.tagName === `TABLE` && node.offsetWidth > node.parentElement.clientWidth + 1 ) )
+                .map( node => `sideways ${ node.tagName } ${ node.scrollWidth }>${ node.clientWidth } "${ node.textContent.slice( 0, 30 ) }"` )
+            const { scrollWidth, scrollHeight } = document.documentElement
+            const document_scrolls = scrollWidth > innerWidth || scrollHeight > innerHeight ? [ `document ${ scrollWidth }x${ scrollHeight }` ] : []
+            return [ ...outside, ...squashed, ...sideways, ...document_scrolls ]
+        } )
+
+        const sizes = [ [ 320, 568 ], [ 390, 844 ], [ 768, 1024 ], [ 820, 1180 ], [ 1024, 768 ], [ 1280, 820 ], [ 768, 1024, 130 ], [ 768, 1024, 150 ], [ 1024, 768, 150 ], [ 1280, 820, 150 ], [ 390, 844, 150 ], [ 320, 568, 150 ] ]
+        for( const [ width, height, text_size = 100 ] of sizes ) {
+
+            const at = `${ width }x${ height } at ${ text_size }%`
+            seed_long_names()
+            // Not on about:blank or in the sandboxed artifact frame: storage throws there
+            const init = `if( self.origin !== 'null' ) localStorage.setItem( 'babysit-reading-preferences', '${ JSON.stringify( { theme: `light`, text_size } ) }' )
+                if( self.origin !== 'null' ) localStorage.setItem( 'babysit.sections', '${ JSON.stringify( { archive: true, history: true } ) }' )`
+            const tab = await open_page( { width, height, mobile: width < 1280, init } )
+            const wide = width >= 768
+
+            // Every sidebar section open: on the board, or as the phone's Threads tab
+            if( !wide ) await go( tab, `/threads` )
+            await tab.waitForSelector( `summary::-p-text(History)` )
+            await tab.waitForSelector( `[data-thread="th-run"]` )
+            assert.deepEqual( await spills( tab ), [], `list, ${ at }` )
+
+            // A heading never runs under its corner tools
+            const covered = await tab.$$eval( `section > details > summary`, summaries => summaries.filter( summary => {
+                const tools = summary.parentElement.nextElementSibling?.getBoundingClientRect()
+                // All but the chevron; elements measure as drawn, so an ellipsis counts as cut
+                const parts = [ ...summary.childNodes ].slice( 0, -1 ).map( node => {
+                    const range = document.createRange()
+                    range.selectNode( node )
+                    return ( node.nodeType === Node.TEXT_NODE ? range : node ).getBoundingClientRect()
+                } )
+                return tools && parts.some( part => part.right > tools.left + 1 && part.bottom > tools.top + 8 )
+            } ).map( summary => summary.textContent ) )
+            assert.deepEqual( covered, [], `headings, ${ at }` )
+
+            // The section's view panel opens whole
+            await tab.click( `[aria-label="Threads view options"]` )
+            const panel = await tab.$eval( `[role="dialog"][aria-label="Threads view options"]`, node => {
+                const { left, right } = node.getBoundingClientRect()
+                const pane = ( node.closest( `[data-sidebar]` ) || document.documentElement ).getBoundingClientRect()
+                return left >= pane.left && right <= pane.right
+            } )
+            assert.equal( panel, true, `view panel, ${ at }` )
+            await tab.keyboard.press( `Escape` )
+
+            // Three sort orders, the widest panel: whole, between the list's header and footer
+            await tab.click( `[aria-label="Archive view options"]` )
+            await tab.waitForSelector( `[role="dialog"][aria-label="Archive view options"]` )
+            const clipped = await tab.$eval( `[role="dialog"][aria-label="Archive view options"]`, node => {
+                const { top, bottom } = node.getBoundingClientRect()
+                const pane = node.closest( `[data-list-scroll], main` ).getBoundingClientRect()
+                return top < pane.top - 1 || bottom > pane.bottom + 1
+            } )
+            assert.equal( clipped, false, `archive panel clipped, ${ at }` )
+            assert.deepEqual( await spills( tab ), [], `archive panel, ${ at }` )
+            await tab.keyboard.press( `Escape` )
+
+            // Tools never cover the first row
+            const under = await tab.$$eval( `section > details[open]`, all => all.filter( details => {
+                const tools = details.nextElementSibling?.getBoundingClientRect()
+                const summary = details.querySelector( `summary` ).getBoundingClientRect()
+                return tools && tools.bottom > summary.bottom + 1
+            } ).map( details => details.textContent.slice( 0, 30 ) ) )
+            assert.deepEqual( under, [], `tools over rows, ${ at }` )
+
+            // The thread's title keeps a readable width beside its actions
+            await go( tab, `/t/th-ask` )
+            await tab.waitForSelector( `[aria-label="Thread actions"]` )
+            await tab.waitForSelector( `[data-transcript] li button h3` )
+            assert.deepEqual( await spills( tab ), [], `thread, ${ at }` )
+            const title_width = await tab.$eval( `h1`, node => node.getBoundingClientRect().width )
+            assert.ok( title_width >= 72, `title is ${ title_width }px, ${ at }` )
+
+            // Reply titles too: beside a sidebar the length and time drop under them
+            const heading = await tab.$$eval( `[data-transcript] li button h3`, nodes => Math.min( ...nodes.map( node => node.getBoundingClientRect().width ) ) )
+            assert.ok( heading >= 5 * 0.16 * text_size, `reply title is ${ heading }px, ${ at }` )
+
+            // Send shows, or a real wheel brings it (scrollIntoView would also move boxes a finger cannot)
+            const header = await ( await tab.$( `main header` ) ).boundingBox()
+            await tab.mouse.move( header.x + 5, header.y + 5 )
+            await tab.mouse.wheel( { deltaY: 600 } )
+            await wait( 150 )
+            const send = await tab.$eval( `main form button[type="submit"]`, node => {
+                const { top, bottom, left, right } = node.getBoundingClientRect()
+                return node.contains( document.elementFromPoint( ( left + right ) / 2, ( top + bottom ) / 2 ) )
+            } )
+            assert.equal( send, true, `Send on screen, ${ at }` )
+            await tab.mouse.wheel( { deltaY: -600 } )
+            await wait( 150 )
+
+            // Whatever the narrow header drops, ⋯ has
+            const pills = await tab.$$eval( `main header [data-roomy]`, nodes => nodes.map( node => ( { name: node.ariaLabel, shown: node.checkVisibility() } ) ) )
+            if( wide ) assert.equal( pills.length, 3, `Search, Artifacts, Close, ${ at }` )
+            if( width === 1280 && text_size === 100 ) assert.ok( pills.every( ( { shown } ) => shown ), `wide header, ${ at }` )
+            if( width === 768 ) assert.ok( pills.every( ( { shown } ) => !shown ), `narrow header, ${ at }` )
+            await tab.click( `[aria-label="Thread actions"]` )
+            await tab.waitForSelector( `[role="menu"]`, { visible: true, timeout: 10_000 } ).catch( error => assert.fail( `⋯, ${ at }: ${ error.message }` ) )
+            const menu = await tab.$eval( `[role="menu"]`, node => {
+                const { left, right } = node.getBoundingClientRect()
+                return { inside: left >= 0 && right <= innerWidth, items: [ ...node.querySelectorAll( `[data-item]` ) ].map( item => item.dataset.item ) }
+            } )
+            assert.equal( menu.inside, true, `⋯ menu on screen, ${ at }` )
+            assert.ok( [ `search`, `artifacts`, `close` ].every( item => menu.items.includes( item ) ), `⋯ has ${ menu.items }, ${ at }` )
+            await tab.click( `[role="menu"] [data-item="search"]` )
+            await tab.waitForSelector( `dialog[open] input`, { visible: true } )
+            await tab.keyboard.press( `Escape` )
+
+            // An open queue: the message keeps its width beside its tools
+            await go( tab, `/t/th-run` )
+            await tab.waitForSelector( `[aria-controls="queue-panel"]` )
+            await tab.click( `[aria-controls="queue-panel"]` )
+            await tab.waitForSelector( `#queue-panel li p` )
+            assert.deepEqual( await spills( tab ), [], `queue, ${ at }` )
+            const message = await tab.$$eval( `#queue-panel li p`, nodes => Math.min( ...nodes.map( node => node.getBoundingClientRect().width ) ) )
+            assert.ok( message >= 5 * 0.16 * text_size, `queued message is ${ message }px, ${ at }` )
+
+            // The Usage tables fit the page beside the sidebar, not the window, and names stay readable
+            await go( tab, `/usage` )
+            await tab.waitForSelector( `main li time` )
+            await tab.waitForSelector( `main table .name span` )
+            assert.deepEqual( await spills( tab ), [], `usage, ${ at }` )
+            const name_width = await tab.$eval( `main table .name span`, node => node.getBoundingClientRect().width )
+            assert.ok( name_width >= 30, `ranking name is ${ name_width }px, ${ at }` )
+
+            // The board, stacked or in columns: nothing sticks out, and its last card can be reached
+            await go( tab, `/` )
+            await tab.waitForSelector( `main section [data-thread]` )
+            assert.equal( await tab.evaluate( () => parseFloat( getComputedStyle( document.documentElement ).fontSize ) ), 16 * text_size / 100, `text size, ${ at }` )
+            assert.deepEqual( await spills( tab ), [], `board, ${ at }` )
+            const main_box = await ( await tab.$( `main` ) ).boundingBox()
+            await tab.mouse.move( main_box.x + main_box.width / 2, main_box.y + main_box.height / 2 )
+            await tab.mouse.wheel( { deltaY: 20_000 } )
+            await wait( 150 )
+            const last_reached = await tab.$$eval( `main section`, sections => {
+                // In columns each one scrolls: the middle one is under the mouse
+                const columns = sections[ 0 ].getBoundingClientRect().top === sections.at( -1 ).getBoundingClientRect().top
+                const card = [ ...( columns ? sections[ 1 ] : sections.at( -1 ) ).querySelectorAll( `[data-thread]` ) ].at( -1 )
+                return card.getBoundingClientRect().bottom <= document.querySelector( `main` ).getBoundingClientRect().bottom + 1
+            } )
+            assert.equal( last_reached, true, `board scrolls to its end, ${ at }` )
+
+            await tab.close()
+
+        }
+
+        // An admin with colleagues also has a name by the brand, an All users toggle and owners on rows and cards; the server is busy
+        fixture.set_me( { role: `write`, user: { id: `admin`, name: `Alexandria Montgomery`, admin: true, grants: null } } )
+        fixture.set_users( [ { id: `u_0123456789ab`, name: `Bartholomew Featherstonehaugh`, disabled: false, invited: false, grants: {} } ] )
+        fixture.state.sessions.forEach( session => Object.assign( session, { title: long, owner: `u_0123456789ab`, ready_to_merge: true } ) )
+        // A note on every row as well: the most a row can hold
+        fixture.remote_prefs( { notes: Object.fromEntries( fixture.state.sessions.map( session => [ session.thread_id, `Check the reconnect first` ] ) ) } )
+        fixture.set_system( { cpu: { percent: 94, cores: 16, load_avg: [ 11.2, 9.4, 7.1 ] } } )
+        for( const text_size of [ 100, 150 ] ) {
+
+            const at = `admin at ${ text_size }%`
+            const init = `if( self.origin !== 'null' ) localStorage.setItem( 'babysit-reading-preferences', '{"theme":"light","text_size":${ text_size }}' )`
+            const admin = await open_page( { width: 768, height: 1024, mobile: true, init } )
+            await admin.waitForSelector( `[data-chips="users"]` )
+            await admin.waitForSelector( `[data-sidebar] [data-row-link] [data-owner]` )
+            await admin.waitForSelector( `main section [data-owner]` )
+            assert.deepEqual( await spills( admin ), [], at )
+            const titles = await admin.$$eval( `[data-sidebar] [data-row-link] strong`, nodes => Math.min( ...nodes.map( node => node.getBoundingClientRect().width ) ) )
+            assert.ok( titles >= 32, `row title is ${ titles }px, ${ at }` )
+            // On touch ⋯ always shows: a card's top line stays clear of it
+            const under_menu = await admin.$$eval( `main section [data-thread]`, cards => cards.filter( card => {
+                const dots = card.querySelector( `[aria-haspopup="menu"]` )?.getBoundingClientRect()
+                return dots && [ ...card.querySelectorAll( `a > div:first-child > *` ) ].some( part => part.getBoundingClientRect().right > dots.left + 8 )
+            } ).length )
+            assert.equal( under_menu, 0, `text under ⋯, ${ at }` )
+            const foot = await admin.$$eval( `[data-sidebar] [aria-label="Usage statistics"], [data-sidebar] [data-server-load], [data-sidebar] [aria-label^="Settings"]`, nodes => nodes.map( node => {
+                const { top, bottom } = node.getBoundingClientRect()
+                return Math.round( ( top + bottom ) / 2 )
+            } ) )
+            assert.ok( foot.length === 3 && Math.max( ...foot ) - Math.min( ...foot ) <= 2, `footer tools share a line: ${ foot }, ${ at }` )
+            const usage = await admin.$eval( `[data-sidebar] button[aria-label*="open usage"] > span`, node => node.getBoundingClientRect().width )
+            assert.ok( usage >= 32, `usage name is ${ usage }px, ${ at }` )
+            await admin.click( `[aria-label="Threads view options"]` )
+            await admin.waitForSelector( `[role="dialog"][aria-label="Threads view options"]` )
+            assert.deepEqual( await spills( admin ), [], `view panel, ${ at }` )
+            if( text_size === 100 ) assert.equal( await admin.$eval( `[data-sidebar] a[title="Board"] > span`, brand => brand.scrollWidth <= brand.clientWidth + 1 ), true, `brand` )
+            await admin.close()
+
+        }
+        fixture.set_me( { role: `write` } )
+        fixture.set_users( [] )
+
+        // Collapsed rail: its flyout holds the same rows
+        fixture.remote_prefs( { view: { ...fixture.state.prefs.view, rail: true } } )
+        const tab = await open_page( { width: 820, height: 1180, mobile: true } )
+        await tab.click( `[data-rail] [aria-label="Threads"]` )
+        await tab.waitForSelector( `#rail-flyout [data-thread]` )
+        assert.deepEqual( await spills( tab ), [], `rail flyout` )
+        // Later steps start from default storage
+        await tab.evaluate( () => localStorage.removeItem( `babysit.sections` ) )
+        await tab.evaluate( () => localStorage.removeItem( `babysit-reading-preferences` ) )
+        await tab.close()
+
     } )
 
     await step( `phone: tabs, stacked board, thread stack, long-press, no swipe`, async () => {
@@ -3826,6 +4059,7 @@ try {
         await page.click( `[aria-label="Expand sidebar"]` )
         await page.waitForFunction( () => document.querySelector( `[data-server-load]` )?.textContent.trim() === `CPU 94%` )
         assert.equal( await page.$eval( `[data-server-load]`, el => el.dataset.level ), `critical` )
+        await page.waitForFunction( () => document.querySelector( `[data-sidebar]` ).parentElement.getAnimations().length === 0 )
         await page.hover( `[data-server-load]` )
         await page.waitForSelector( `[data-server-load-popover]` )
         await page.click( `[data-server-load-popover] button` )

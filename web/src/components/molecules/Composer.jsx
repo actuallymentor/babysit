@@ -39,6 +39,7 @@ const Form = styled.form`
     box-shadow: 0 -4px 18px rgb(0 0 0 / 6%);
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: 0.5rem;
     /* The / menu hangs from it */
     position: relative;
@@ -64,16 +65,18 @@ const Form = styled.form`
 
 const Bar = styled.div`
     align-items: center;
+    container: composer-bar / inline-size;
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
 
     > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
     > small:empty { display: none; }
-    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; min-width: 0; }
+    /* A second row of buttons beats Send off screen */
+    > div:last-child { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-left: auto; min-width: 0; }
 
-    /* Phones: the status line takes its own row above the actions */
-    @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
+    /* Narrow: the status line takes its own row above the actions */
+    @container composer-bar (max-width: 26rem) { > small { flex-basis: 100%; order: -1; } }
 `
 
 // Send with its queue options on an attached ▾: one pill, two segments
@@ -130,13 +133,16 @@ const QueueMenu = styled.fieldset`
     border-radius: 0.5rem;
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     margin: 0;
+    /* A fieldset defaults to its content's width */
+    min-width: 0;
     padding: 0.75rem;
 
     legend { font-size: 0.8125rem; font-weight: 600; padding: 0 0.25rem; }
     label { align-items: center; display: flex; gap: 0.5rem; min-height: 2rem; }
     input[type='checkbox'] { accent-color: var(--primary); }
-    input[type='datetime-local'] { border: 1px solid var(--border); border-radius: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; }
+    input[type='datetime-local'] { border: 1px solid var(--border); border-radius: 0.5rem; min-height: 2.25rem; min-width: 0; padding: 0 0.5rem; }
     > div { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
 `
 
