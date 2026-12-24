@@ -1,7 +1,19 @@
 # Launch queue: "launch later" from the New thread sheet (plan, 2026-12-24)
 
-Status: PLAN. Nothing built; build only after the owner's answers. Open decisions are marked ❓.
+Status: approved, building. Open decisions are marked ❓.
 Decision page: babysit artifact `09d48612868fb5eff54d48acd7eb85a1` (`babysit artifact answers <id>`), source `artifacts/launch-queue-options/`. Keys: picker (★ sheet), where (★ section), loops (★ ignore), crash (★ wait).
+
+## Owner's picks (2026-12-24, submitted) — these override anything below
+- picker **panel** (not ★): a small panel at the arrow. Default = "All threads" of the PICKED REPO. Other repos are out of scope unless an extra switch in the panel ("Include other repos") is on. Queued threads are selectable too, visibly marked queued.
+- where **section**: own Queued list in the sidebar, last in Idle on the board
+- loops **ignore**; crash **wait** (until recovered or dismissed)
+
+Consequences:
+- `when` = `{ kind: 'all_closed', scope: 'repo'|'everywhere' }` | `{ kind: 'threads', thread_ids?, entry_ids? }` | pulls | at. Repo = same repo_key as the entry.
+- "One at a time, oldest first" holds per overlapping scope: per repo, or against everything for `everywhere`.
+- Waiting for a queued entry = until it launched AND its threads closed. When it launches, the same locked write swaps its entry id for the launched thread ids in every entry that waits for it (no tombstones).
+- Edit keeps the entry id, so waiters stay attached. A loop of entries waiting for each other is refused when queued. An entry that waits for a failed one keeps waiting.
+- Removing an entry others wait for: they stop with "the queued thread it waits for was removed", under Needs you. They never launch because of a removal.
 
 ## Ask (user's words, condensed)
 Next to Launch in the start dialog: a dropdown arrow with launch options.
