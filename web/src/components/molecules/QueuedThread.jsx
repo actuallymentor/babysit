@@ -1,6 +1,5 @@
 import { ListEnd, Pencil, Rocket, Trash2 } from 'lucide-react'
 import styled from 'styled-components'
-import { Monogram } from '../atoms/Monogram.jsx'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
@@ -65,9 +64,17 @@ const Wrap = styled.div`
     ${ ( { $card } ) => $card && `
         background: var(--surface);
         border: 1px dashed var(--border);
-        border-radius: 0.75rem;
-        > button { gap: 0.5rem; padding: 0.75rem 0.25rem 0.75rem 0.875rem; }
+        border-radius: 0.625rem;
+        font-size: 0.9375rem;
+        > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
+        [data-title] { width: 100%; }
+        [data-title] strong { flex: 0 9999 auto; min-width: 3rem; }
+        [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 40%; }
+        /* What it waits for, on one line where both fit; an error keeps its full text */
+        [data-why] { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem 0.375rem; width: 100%; }
+        [data-why] > :first-child { flex: 0 1 auto; }
+        &:not([data-state='failed']) [data-hold] { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
 `
 
@@ -104,18 +111,21 @@ export function QueuedThread( { entry, card = false } ) {
     const glyph = failed ? `queue_failed` : starting ? `starting` : `queued`
     const repo = entry.repo?.name || entry.launch.project || ``
 
+    const when_text = when_label( entry.when, { name_of } )
+    const hold_text = waiting_line( entry, { name_of, now } )
+    const when = <When title={ when_text }><ListEnd aria-hidden="true" strokeWidth={ 2 } /><span>{ when_text }</span></When>
+    const hold = <small data-hold="" title={ hold_text }>{ hold_text }{ !card && repo && ` · ${ repo }` }</small>
+
     return <Wrap $card={ card } $failed={ failed } data-queued={ entry.id } data-state={ entry.state }>
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
-            { card && <span data-title=""><StatusGlyph labelled quiet state={ glyph } /><OwnerPill name={ entry.owner_name } /></span> }
             <span data-title="">
-                { card ? <Monogram agent={ entry.agents[ 0 ].agent } /> : <StatusGlyph state={ glyph } /> }
+                <StatusGlyph state={ glyph } />
                 <strong>{ entry.title }</strong>
-                { !card && <OwnerPill name={ entry.owner_name } /> }
+                <OwnerPill name={ entry.owner_name } />
+                { card && <RepoPill row={ { repo } } /> }
             </span>
             { /* Reading order: when, then what holds it */ }
-            <When title={ when_label( entry.when, { name_of } ) }><ListEnd aria-hidden="true" strokeWidth={ 2 } /><span>{ when_label( entry.when, { name_of } ) }</span></When>
-            <small data-hold="">{ waiting_line( entry, { name_of, now } ) }{ !card && repo && ` · ${ repo }` }</small>
-            { card && <RepoPill row={ { repo } } /> }
+            { card ? <span data-why="">{ when }{ hold }</span> : <>{ when }{ hold }</> }
         </button>
         { !starting && <Popover items={ () => queued_menu( entry ) } label={ `Actions for queued ${ entry.title }` } /> }
     </Wrap>

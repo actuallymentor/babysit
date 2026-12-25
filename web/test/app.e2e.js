@@ -3000,6 +3000,53 @@ try {
         }
     } )
 
+    await step( `board: cards are one line, ⌄ unfolds the ask, the whole summary and the note in place (phone and desktop)`, async () => {
+        fixture.reset()
+        fixture.remote_prefs( { notes: { 'th-ask': { text: `Ask about tablets too`, at: new Date().toISOString() } } } )
+        const { summary } = fixture.state.sessions.find( session => session.thread_id === `th-ask` )
+
+        for( const view of [ { width: 390, height: 844, mobile: true }, { width: 1280, height: 820 } ] ) {
+
+            const at = `${ view.width }px`
+            const tab = await open_page( view )
+            const card = `main section[aria-label="Needs you"] [data-thread="th-ask"]`
+            const press = selector => view.mobile ? tab.tap( selector ) : tab.click( selector )
+            await tab.waitForSelector( `${ card } [data-note-mark]` )
+            const height = () => tab.$eval( card, node => node.offsetHeight )
+            assert.ok( await height() <= 54, `card is ${ await height() }px, ${ at }` )
+            assert.doesNotMatch( await text_of( tab, card ), /Should compact density/ )
+
+            // Unfolds where it is, in words, uncut; the thread stays closed
+            await press( `${ card } [aria-label^="Details of"]` )
+            await tab.waitForSelector( `${ card } [data-details]` )
+            assert.equal( await tab.evaluate( () => location.pathname ), `/`, at )
+            const details = await text_of( tab, `${ card } [data-details]` )
+            for( const said of [ `Asks you`, `Claude`, `Should compact density`, summary, `Ask about tablets too` ] ) assert.ok( details.includes( said ), `details lack "${ said }", ${ at }` )
+            assert.equal( await tab.$eval( `${ card } [data-summary]`, node => node.scrollHeight <= node.clientHeight + 1 ), true, `summary cut, ${ at }` )
+
+            // And folds again
+            await press( `${ card } [aria-label^="Details of"][aria-expanded="true"]` )
+            await tab.waitForFunction( selector => !document.querySelector( selector ), {}, `${ card } [data-details]` )
+
+            // A group's ⌄ gives every agent its whole text, an asking one its summary too
+            const agent_text = `main [data-group] [data-thread="th-grp-claude"] p`
+            const cut = () => tab.$eval( agent_text, node => node.scrollHeight > node.clientHeight + 1 )
+            await press( `main [data-group] > header [aria-label^="Details of"]` )
+            await tab.waitForSelector( `main [data-group] > header [aria-expanded="true"][aria-label^="Details of"]` )
+            assert.equal( await cut(), false, `agent text cut, ${ at }` )
+            await tab.waitForSelector( `main [data-group] [data-thread="th-grp-claude"] [data-summary]` )
+
+            // The details open the thread, like the line does
+            await press( `${ card } [aria-label^="Details of"]` )
+            await tab.waitForSelector( `${ card } [data-summary]` )
+            await press( `${ card } [data-summary]` )
+            await tab.waitForFunction( () => location.pathname === `/t/th-ask` )
+            await tab.close()
+
+        }
+        fixture.reset()
+    } )
+
     await step( `board: drag a card onto Idle snoozes it for 24 hours`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `main section[aria-label="Needs you"] [data-thread="th-question"]` )
@@ -3672,24 +3719,32 @@ try {
 
     await page.close()
 
-    await step( `touch board: card ⋯ always shows beside the time; Terminal opens in place`, async () => {
+    await step( `touch board: holding a card opens its menu, ⌄ is a full touch target; Terminal opens in place`, async () => {
         const tablet = await open_page( { width: 1024, height: 768, mobile: true } )
         assert.equal( await tablet.evaluate( () => matchMedia( `(pointer: coarse)` ).matches ), true )
-        await tablet.waitForSelector( `main [data-thread="th-run"] [aria-haspopup="menu"]` )
+        await tablet.waitForSelector( `main [data-thread="th-run"] [aria-expanded]` )
         const card = await tablet.$eval( `main [data-thread="th-run"]`, wrap => {
-            const menu = wrap.querySelector( `[aria-haspopup="menu"]` ).getBoundingClientRect()
-            const time = wrap.querySelector( `time` ).getBoundingClientRect()
-            return { opacity: getComputedStyle( wrap.querySelector( `[aria-haspopup="menu"]` ).parentElement ).opacity, clear: time.right <= menu.left, time_shown: getComputedStyle( wrap.querySelector( `time` ) ).opacity }
+            const fold = wrap.querySelector( `[aria-label^="Details of"]` )
+            const face = fold.getBoundingClientRect()
+            const reach = getComputedStyle( fold, `::before` )
+            return {
+                dots: wrap.querySelector( `[aria-haspopup="menu"]` ).checkVisibility( { opacityProperty: true } ),
+                clear: wrap.querySelector( `time` ).getBoundingClientRect().right <= face.left,
+                roomy: Math.min( parseFloat( reach.width ), parseFloat( reach.height ) ) >= 44,
+            }
         } )
-        assert.deepEqual( card, { opacity: `1`, clear: true, time_shown: `1` } )
+        assert.deepEqual( card, { dots: false, clear: true, roomy: true } )
 
-        // ⋯ → Terminal… opens the viewer without leaving the board
-        // Stacked columns run past the fold: scroll there first, since a menu closes when the page scrolls
+        // A real hold (iPhones fire no contextmenu) → Terminal… opens the viewer without leaving the board
+        // Stacked columns run past the fold: scroll there first, since scrolling cancels a hold
         await tablet.$eval( `main [data-thread="th-run"]`, card => card.scrollIntoView( { block: `center`, behavior: `instant` } ) )
         await wait( 200 )
-        await tablet.click( `main [data-thread="th-run"] [aria-haspopup="menu"]` )
-        await wait( 300 )
-        await tablet.click( `[role="menu"] [data-item="keys"]` )
+        const held = await ( await tablet.$( `main [data-thread="th-run"] a` ) ).boundingBox()
+        await tablet.touchscreen.touchStart( held.x + 60, held.y + held.height / 2 )
+        await tablet.waitForSelector( `dialog[open] [data-item="keys"]`, { visible: true } )
+        await tablet.touchscreen.touchEnd()
+        await wait( 700 )
+        await tablet.click( `dialog[open] [data-item="keys"]` )
         await tablet.waitForSelector( `dialog[open] pre[aria-label="Terminal output"]` )
         assert.equal( await tablet.evaluate( () => location.pathname ), `/` )
         await tablet.close()
@@ -3739,7 +3794,9 @@ try {
             seed_long_names()
             // Not on about:blank or in the sandboxed artifact frame: storage throws there
             const init = `if( self.origin !== 'null' ) localStorage.setItem( 'babysit-reading-preferences', '${ JSON.stringify( { theme: `light`, text_size } ) }' )
-                if( self.origin !== 'null' ) localStorage.setItem( 'babysit.sections', '${ JSON.stringify( { archive: true, history: true } ) }' )`
+                if( self.origin !== 'null' ) localStorage.setItem( 'babysit.sections', '${ JSON.stringify( { archive: true, history: true } ) }' )
+                // A phone's empty message box has a microphone where Send goes
+                if( self.origin !== 'null' ) localStorage.setItem( 'babysit-draft:th-ask', 'half typed' )`
             const tab = await open_page( { width, height, mobile: width < 1280, init } )
             const wide = width >= 768
 
@@ -3890,12 +3947,13 @@ try {
             assert.deepEqual( await spills( admin ), [], at )
             const titles = await admin.$$eval( `[data-sidebar] [data-row-link] strong`, nodes => Math.min( ...nodes.map( node => node.getBoundingClientRect().width ) ) )
             assert.ok( titles >= 32, `row title is ${ titles }px, ${ at }` )
-            // On touch ⋯ always shows: a card's top line stays clear of it
-            const under_menu = await admin.$$eval( `main section [data-thread]`, cards => cards.filter( card => {
-                const dots = card.querySelector( `[aria-haspopup="menu"]` )?.getBoundingClientRect()
-                return dots && [ ...card.querySelectorAll( `a > div:first-child > *` ) ].some( part => part.getBoundingClientRect().right > dots.left + 8 )
-            } ).length )
-            assert.equal( under_menu, 0, `text under ⋯, ${ at }` )
+            // A card's line, marks and all, stays clear of its ⌄, and its title stays readable
+            const lines = await admin.$$eval( `main section > [data-thread]`, cards => cards.map( card => {
+                const fold = card.querySelector( `[aria-label^="Details of"]` ).getBoundingClientRect()
+                const parts = [ ...card.querySelectorAll( `a > div > *` ) ].map( part => part.getBoundingClientRect() )
+                return { under: parts.some( part => part.right > fold.left + 1 ), title: card.querySelector( `strong` ).getBoundingClientRect().width }
+            } ) )
+            assert.ok( lines.length && lines.every( ( { under, title } ) => !under && title >= 48 ), `card lines ${ JSON.stringify( lines ) }, ${ at }` )
             const foot = await admin.$$eval( `[data-sidebar] [aria-label="Usage statistics"], [data-sidebar] [data-server-load], [data-sidebar] [aria-label^="Settings"]`, nodes => nodes.map( node => {
                 const { top, bottom } = node.getBoundingClientRect()
                 return Math.round( ( top + bottom ) / 2 )
@@ -3922,6 +3980,7 @@ try {
         // Later steps start from default storage
         await tab.evaluate( () => localStorage.removeItem( `babysit.sections` ) )
         await tab.evaluate( () => localStorage.removeItem( `babysit-reading-preferences` ) )
+        await tab.evaluate( () => localStorage.removeItem( `babysit-draft:th-ask` ) )
         await tab.close()
 
     } )
@@ -3943,19 +4002,14 @@ try {
 
         // Holding a card (Android fires contextmenu mid-hold) opens its menu; lifting neither opens the thread nor closes the menu
         const held = await ( await phone.$( `section[aria-label="Needs you"] [data-thread="th-question"] a` ) ).boundingBox()
-        await phone.touchscreen.touchStart( held.x + 60, held.y + 60 )
+        await phone.touchscreen.touchStart( held.x + 60, held.y + held.height / 2 )
         await phone.$eval( `section[aria-label="Needs you"] [data-thread="th-question"] a`, card => card.dispatchEvent( new PointerEvent( `contextmenu`, { bubbles: true, cancelable: true, pointerType: `touch` } ) ) )
-        await phone.waitForSelector( `[role="menu"] [data-item="read"]`, { visible: true } )
+        await phone.waitForSelector( `dialog[open] [data-item="read"]`, { visible: true } )
         await phone.touchscreen.touchEnd()
-        await wait( 200 )
+        await wait( 700 )
         assert.equal( await phone.evaluate( () => location.pathname ), `/` )
-        assert.ok( await phone.$( `[role="menu"] [data-item="read"]` ), `the card's menu survives the release` )
-        await phone.keyboard.press( `Escape` )
-        await phone.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
-
-        // Mark read moved to the card's always-visible ⋯
-        await phone.click( `section[aria-label="Needs you"] [data-thread="th-question"] [aria-haspopup="menu"]` )
-        await phone.click( `[role="menu"] [data-item="read"]` )
+        assert.ok( await phone.$( `dialog[open] [data-item="read"]` ), `the card's menu survives the release` )
+        await phone.click( `dialog[open] [data-item="read"]` )
         await posted( request => request.path === `/api/sessions/bs-question/actions` && request.body.action === `read` )
 
         await phone.click( `nav[aria-label="Main"] a[aria-label="Threads"]` )
