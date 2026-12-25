@@ -1373,6 +1373,8 @@ export const sync_default_branch = ( source, { pull = false, clones_dir = CLONES
     const root = realpathSync( resolve( source ) )
     // Plain folders, subfolders and linked worktrees (which clones refuse too)
     if( !path_entry( join( root, `.git` ) )?.isDirectory() ) return { remote: false }
+    // Throws when the repo's own config (core.worktree) puts its files somewhere else
+    inspect_git_source( root, () => {} )
 
     const clone_root = canonical_target_path( clones_dir )
     const { hooks: hooks_path } = clone_state_paths( clone_root )

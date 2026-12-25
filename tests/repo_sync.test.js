@@ -121,6 +121,16 @@ describe( `a repo's default branch against its remote`, () => {
         expect( head( `upstream/trunk` ) ).toBe( before )
     } )
 
+    it( `never writes outside the repo, whatever its config says`, () => {
+        push( `b.txt` )
+        const outside = join( root, `outside` )
+        mkdirSync( outside )
+        writeFileSync( join( outside, `a.txt` ), `a.txt\n` )
+        git( source, `config`, `core.worktree`, outside )
+        expect( () => sync( true ) ).toThrow( /another worktree/ )
+        expect( existsSync( join( outside, `b.txt` ) ) ).toBe( false )
+    } )
+
     it( `never moves a branch another worktree has checked out`, () => {
         push( `b.txt` )
         git( source, `switch`, `-q`, `-c`, `feature` )
