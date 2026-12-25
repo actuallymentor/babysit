@@ -5322,6 +5322,29 @@ try {
 
     } )
 
+    await step( `a launch that waited for the connection and is refused gives its words back`, async () => {
+
+        const page = await open_page()
+        page_ref.current = page
+        const refuse = request => request.method() === `POST` && /Waited offline/.test( request.postData() )
+            ? request.respond( { status: 400, contentType: `application/json`, body: JSON.stringify( { error: `Repo is gone` } ) } )
+            : request.continue()
+        await page.evaluate( () => localStorage.setItem( `babysit-outbox`, JSON.stringify( [ { path: `/api/host`, body: { kind: `launch`, request_id: `r-waited`, agent: `claude`, repo_key: `gone`, message: `Waited offline for this` }, label: `Launch Claude` } ] ) ) )
+        await page.setRequestInterception( true )
+        page.on( `request`, refuse )
+        try {
+            await page.reload( { waitUntil: `domcontentloaded` } )
+            await page.waitForSelector( `dialog[open] #first-message`, { timeout: 5_000 } )
+            assert.equal( await page.$eval( `#first-message`, field => field.value ), `Waited offline for this` )
+            await page.waitForFunction( () => localStorage.getItem( `babysit-outbox` ) === `[]`, { timeout: 3_000 } )
+        } finally {
+            page.off( `request`, refuse )
+            await page.setRequestInterception( false )
+            await page.close()
+        }
+
+    } )
+
     await step( `a thread opened by its address shows, on a slow phone too`, async () => {
         const page = await open_page()
         const device = await page.createCDPSession()
