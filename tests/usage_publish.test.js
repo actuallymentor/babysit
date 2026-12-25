@@ -103,3 +103,26 @@ it( `counts in the background, one pass at a time, and stops with the dispatcher
     expect( passes[0].options.signal.aborted ).toBe( true )
 
 } )
+
+it( `counts at once at fresh prices when asked, after the pass under way; people asking together share one`, async () => {
+
+    const files = {}
+    const passes = []
+    const publisher = publisher_with( files, { sessions: () => [], collect_usage: options => new Promise( resolve => passes.push( { options, resolve } ) ) } )
+    const later = () => new Promise( resolve => setTimeout( resolve, 1 ) )
+
+    await publisher.publish_all()
+    const asked = Promise.all( [ publisher.recount_usage(), publisher.recount_usage() ] )
+    await later()
+    expect( passes.map( ( { options } ) => options.fresh ) ).toEqual( [ false ] )
+
+    // Well within the ten minutes
+    passes[0].resolve( { document: { status: `ok`, rows: [ 1 ] }, errors: [] } )
+    await later()
+    expect( passes.map( ( { options } ) => options.fresh ) ).toEqual( [ false, true ] )
+    passes[1].resolve( { document: { status: `ok`, rows: [ 2 ] }, errors: [] } )
+    await asked
+    expect( files.usage_stats ).toEqual( { status: `ok`, rows: [ 2 ] } )
+    expect( passes ).toHaveLength( 2 )
+
+} )

@@ -5203,6 +5203,46 @@ try {
         await back.close()
     } )
 
+    await step( `usage: refresh has the host count again at current prices; thousands keep a decimal`, async () => {
+        const hour = Math.floor( Date.now() / 3_600_000 )
+        const page = await open_page()
+        const costs = dollars => ( { rows: [ [ hour, 0, 0, 0, 1_000, dollars ] ] } )
+        const says = text => page.waitForFunction( wanted => document.querySelector( `main` ).innerText.includes( wanted ), { timeout: 5_000 }, text )
+        const asked = () => fixture.requests.filter( ( { body } ) => body?.kind === `count_usage` ).length
+        const REFRESH = `[aria-label="Refresh usage"]`
+        const idle = () => page.waitForSelector( `${ REFRESH }:not(:disabled)` )
+        fixture.state.usage_stats = { ...fixture.state.usage_stats, ...costs( 13_000 ) }
+
+        await go( page, `/usage` )
+        await says( `$13.0K` )
+        assert.equal( asked(), 0, `opening the page counts nothing` )
+
+        // Only a new count knows this price
+        fixture.state.usage_recount = costs( 13_500 )
+        await page.click( REFRESH )
+        await says( `Counting…` )
+        await says( `$13.5K` )
+        await idle()
+        assert.equal( asked(), 1 )
+
+        // A count that fails says so and keeps the numbers
+        fixture.state.usage_error = `No python3`
+        await page.click( REFRESH )
+        await says( `Could not load usage: No python3` )
+        await idle()
+        await says( `$13.5K` )
+
+        // An older host cannot count on request: the button reads what it has
+        fixture.set_fleet( { host_kinds: fixture.state.fleet.host_kinds.filter( kind => kind !== `count_usage` ) } )
+        fixture.state.usage_stats = { ...fixture.state.usage_stats, ...costs( 14_200 ) }
+        await wait( 300 )
+        await page.click( REFRESH )
+        await says( `$14.2K` )
+        assert.equal( asked(), 2 )
+        fixture.reset()
+        await page.close()
+    } )
+
     await step( `slow line: sent messages, new threads and closes show before the server answers, and come back when refused`, async () => {
 
         const page = await open_page()

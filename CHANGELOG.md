@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.79.0 — 2026-12-26
+
+Refresh on the Usage page counts again at current prices. Web 0.104.0.
+
+### Changed
+- Web: the Usage page's refresh button has the host count right away, at newly fetched prices. It used to reload the last count, up to 10 minutes old, at prices up to a day old. Needs the host on 2.79 too
+- Web: thousands on the Usage page keep a decimal: `$13.5K`, not `$14K`
+
 ## 2.78.1 — 2026-12-25
 
 Calmer board cards. Web 0.103.1.

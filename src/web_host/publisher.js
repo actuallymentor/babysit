@@ -587,8 +587,10 @@ export const create_publisher = ( {
     }
 
     // Counting reads the whole archive: one pass at a time, never awaited by the publish loop
-    const refresh_usage = ( records, colleagues ) => {
-        if( !collect_usage || counting || now() - counted_at < USAGE_REFRESH_MS ) return
+    // `fresh`: someone asked, so not in ten minutes but now, at newly fetched prices
+    const refresh_usage = ( records, colleagues, { fresh = false } = {} ) => {
+        if( !collect_usage || counting ) return
+        if( !fresh && now() - counted_at < USAGE_REFRESH_MS ) return
         counted_at = now()
         counting = Promise.resolve()
             .then( () => collect_usage( {
@@ -596,6 +598,7 @@ export const create_publisher = ( {
                 index: usage_index,
                 sessions: records,
                 people: [ { id: ADMIN_ID, name: `Admin` }, ...colleagues ],
+                fresh,
                 signal: stopping.signal,
                 now,
             } ) )
@@ -751,6 +754,17 @@ export const create_publisher = ( {
             if( colleagues ) refresh_usage( records, colleagues )
             return written
 
+        },
+
+        /**
+         * Count usage now, at newly fetched prices, and publish it. A pass already under way
+         * may have its prices, so it ends first; people asking together share the next one.
+         * @returns {Promise<void>} Once published; a failed count is published as such, see refresh_usage
+         */
+        async recount_usage() {
+            await counting
+            refresh_usage( sessions(), users(), { fresh: true } )
+            await counting
         },
 
         /** Stop the usage reader: the service's children outlive it otherwise */

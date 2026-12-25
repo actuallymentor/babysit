@@ -58,6 +58,7 @@ const HOST_REQUIRED = {
     voice: [ `clip`, `sends` ],
     voice_clip: [ `id`, `op` ],
     voice_setup: [],
+    count_usage: [],
     update: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
@@ -685,7 +686,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage` ],
             // The last `babysit update`; none yet
             update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
@@ -1115,6 +1116,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 steps: Object.entries( labels ).map( ( [ id, label ], index ) => ( { id, label, state: index ? `waiting` : `running`, detail: `` } ) ),
             }
             return { message: `Updating…`, host: [ `fleet` ] }
+        }
+
+        // Tests set `state.usage_recount`: what the host finds when it counts again
+        if( body.kind === `count_usage` ) {
+            if( state.usage_error ) throw failure( 400, state.usage_error )
+            Object.assign( state.usage_stats, { generated_at: new Date().toISOString() }, state.usage_recount )
+            return { message: `Counted`, host: [ `usage_stats` ] }
         }
 
         if( body.kind === `voice_setup` ) {

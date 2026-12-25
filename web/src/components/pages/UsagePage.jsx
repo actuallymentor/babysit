@@ -127,7 +127,7 @@ function Charts( { stats, days, dimension, measure } ) {
 /** Usage statistics and the newest threads with who started them. */
 export function UsagePage() {
 
-    const { stats, recent, loading, error, reload } = use_usage_stats()
+    const { stats, recent, loading, error, counting, recount } = use_usage_stats()
 
     // Picks live in the address: they survive rotation, reloads and app updates
     const [ params, set_params ] = useSearchParams()
@@ -153,8 +153,8 @@ export function UsagePage() {
         <Header>
             <h1>Usage</h1>
             <span className="updated">
-                { stats?.generated_at ? `Counted ${ clock( stats.generated_at ) }` : `` }
-                <Button $bare $icon aria-label="Refresh usage" disabled={ loading } onClick={ reload } title="Refresh usage" type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                { counting ? `Counting…` : stats?.generated_at ? `Counted ${ clock( stats.generated_at ) }` : `` }
+                <Button $bare $icon aria-label="Refresh usage" disabled={ loading || counting } onClick={ recount } title="Count again at current prices" type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </span>
             <div className="controls">
                 { stats?.prices_at && <Segmented change={ value => pick( `show`, value ) } label="Measure" options={ MEASURES } value={ measure } /> }
@@ -163,7 +163,7 @@ export function UsagePage() {
             </div>
         </Header>
 
-        { error && <Notice $error role="alert">Could not load usage: { error }. <Button $quiet disabled={ loading } onClick={ reload } type="button">Try again</Button></Notice> }
+        { error && <Notice $error role="alert">Could not load usage: { error }. <Button $quiet disabled={ loading || counting } onClick={ recount } type="button">Try again</Button></Notice> }
         { notice && <Notice role="status">{ notice }</Notice> }
 
         { first_load && <Skeleton /> }

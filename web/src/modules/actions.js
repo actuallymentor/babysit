@@ -76,6 +76,19 @@ export const update_host = async () => {
     if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
 }
 
+// A big archive takes the host a while; it gives up on a count after five minutes
+const COUNT_MS = 6 * 60_000
+
+/** Whether this person can have the host count usage now; older hosts only count every 10 minutes. */
+export const can_recount = state => state.role === `write` && Boolean( select_model( state ).fleet?.host_kinds?.includes( `count_usage` ) )
+
+/** Have the host count usage again at newly fetched prices. Resolves once the numbers are there, throws why not. */
+export const recount_usage = async () => {
+    const { request_id } = await host( `count_usage`, {}, `Usage`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id, COUNT_MS )
+    if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
+}
+
 // ── Confirm dialog ──────────────────────────────────────────────────
 
 /**
