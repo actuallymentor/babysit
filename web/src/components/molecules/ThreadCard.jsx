@@ -51,8 +51,9 @@ const Head = styled.div`
     position: relative;
 
     /* Takes no room: it opens leftwards, over the time (the last line, clear of a long title), on hover, keyboard focus and while its menu is open */
-    > [data-thread-menu] { align-self: flex-end; opacity: 0; position: relative; transition: opacity 160ms ease; width: 0; }
-    > [data-thread-menu] > div { background: var(--surface); border-radius: 999px; bottom: 0.375rem; box-shadow: 0 0.375rem 0 var(--surface); position: absolute; right: 0; }
+    > [data-thread-menu] { align-self: stretch; opacity: 0; position: relative; transition: opacity 160ms ease; width: 0; }
+    /* Centered on a one-line card (2.75rem), at the bottom of a taller one; its backdrop hides the time, not the title above */
+    > [data-thread-menu] > div { background: linear-gradient(var(--surface), var(--surface)) center / 100% 1.25rem no-repeat; bottom: max(0rem, 3.125rem - 100%); position: absolute; right: 0; }
     &:hover > [data-thread-menu], &:has(:focus-visible) > [data-thread-menu], > [data-thread-menu]:has([aria-expanded='true']) { opacity: 1; z-index: 1; }
 
     /* Touch has no hover: holding the card opens its menu, as in the thread list. A keyboard still reaches ⋯ */
@@ -60,7 +61,6 @@ const Head = styled.div`
 
     /* A wake time is long: in a column it gets the line below, clear of ⋯ */
     > [data-snooze] { flex-shrink: 0; margin-left: 0.375rem; }
-    @container thread-card (max-width: 18.5rem) { > [data-thread-menu] > div { bottom: 0; } }
     @container thread-card (max-width: 20rem) {
         &:has(> [data-snooze]) { padding-bottom: 1.5rem; }
         > [data-snooze] { bottom: 0.3125rem; position: absolute; right: 2.5rem; }
@@ -80,11 +80,10 @@ const Line = styled( Link )`
 
     /* The title is never cut: too long to share its line, it takes as many as it needs and the rest goes below it */
     > div { align-items: center; display: flex; flex-wrap: wrap; gap: 0.0625rem 0.375rem; min-width: 0; }
-    strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-    [data-meta] { align-items: center; display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 0.0625rem 0.375rem; min-width: 0; }
+    > div > strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+    [data-meta] { align-items: center; display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 0.0625rem 0.375rem; justify-content: flex-end; min-width: 0; }
     time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; white-space: nowrap; }
-    [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 12rem; min-width: 0; }
-    time:not([data-repo-pill] + time) { margin-left: auto; }
+    [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 12rem; }
 
     /* Rare marks are icons here; their words are in the details */
     [data-merge-ready] > span, [data-close-when-safe] > span { clip-path: inset(50%); height: 1px; overflow: hidden; position: absolute; width: 1px; }
@@ -92,9 +91,8 @@ const Line = styled( Link )`
 
     /* Narrow columns (the board's narrowest included) and enlarged text: the title keeps its own line, everything else goes below it */
     @container thread-card (max-width: 18.5rem) {
-        strong { flex-basis: 100%; }
-        [data-repo-pill] { margin-left: 0; max-width: 60%; }
-        time { margin-left: auto; }
+        > div > strong { flex-basis: 100%; }
+        [data-repo-pill] { margin: 0 auto 0 0; max-width: 60%; }
     }
 `
 

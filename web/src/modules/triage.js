@@ -322,10 +322,14 @@ export const flat_items = items => items.flatMap( item => item.group ? item.rows
  */
 export const group_members = ( rows, id ) => rows.filter( row => group_of( row ) === id )
 
-/** The words a group goes by: its first member's title. */
-export const group_title = members => {
+/**
+ * The words a group goes by: its first member's prompt, else its title.
+ * @param {Object[]} members - Member rows
+ * @param {number} [max] - Longest prompt shown; the board has room for more
+ */
+export const group_title = ( members, max = 80 ) => {
     // Members title themselves apart and reorder as they work: the shared prompt stays put
-    const prompt = members.find( row => row.session?.first_message )?.session.first_message.trim().split( `\n` )[ 0 ].slice( 0, 80 )
+    const prompt = members.find( row => row.session?.first_message )?.session.first_message.trim().split( `\n` )[ 0 ].slice( 0, max )
     return prompt || members[ 0 ]?.title || members[ 0 ]?.name || `Group`
 }
 

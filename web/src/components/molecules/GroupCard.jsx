@@ -27,13 +27,13 @@ const Wrap = styled.div`
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
     /* The title is never cut: too long to share its line with the repo, it takes as many as it needs and the repo goes below it */
     > header > [data-title] { align-items: center; display: flex; flex: 1; flex-wrap: wrap; gap: 0.0625rem 0.375rem; min-width: 0; }
-    > header strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-    > header [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 12rem; }
+    > header > [data-title] > strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+    > header > [data-title] > [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 12rem; }
 
     /* Narrow columns and enlarged text: the repo starts below the title, as on a thread's card */
     @container thread-card (max-width: 18.5rem) {
-        > header strong { flex-basis: 100%; }
-        > header [data-repo-pill] { margin-left: 0; }
+        > header > [data-title] > strong { flex-basis: 100%; }
+        > header > [data-title] > [data-repo-pill] { margin-left: 0; }
     }
 `
 
@@ -97,7 +97,8 @@ function MemberRow( { row, open } ) {
 export function GroupCard( { group, rows } ) {
 
     const [ open, set_open ] = useState( false )
-    const title = group_title( rows )
+    // As long as a thread's title can be
+    const title = group_title( rows, 200 )
 
     return <Wrap aria-label={ `Group: ${ title }` } data-group={ group } role="group">
         <header>

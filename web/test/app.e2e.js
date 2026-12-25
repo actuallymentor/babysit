@@ -3055,7 +3055,7 @@ try {
         const long = `Investigate why the nightly dependency loop keeps reopening pull requests that were already merged and closed by hand`
         fixture.state.sessions.forEach( session => {
             if( session.thread_id === `th-ask` ) session.title = long
-            if( session.group ) session.first_message = `Find bugs in this repository and then verify the whole recovery flow end to end`
+            if( session.group ) session.first_message = long
         } )
 
         for( const [ width, height ] of [ [ 390, 844 ], [ 700, 900 ], [ 1280, 820 ], [ 1800, 1000 ] ] ) {
@@ -3068,18 +3068,28 @@ try {
                 const title = node.querySelector( `strong` )
                 const range = document.createRange()
                 range.selectNodeContents( title )
-                const [ text, box, card ] = [ range, title, node ].map( part => part.getBoundingClientRect() )
+                const [ text, box, meta, card ] = [ range, title, node.querySelector( `[data-meta], [data-repo-pill]` ), node ].map( part => part.getBoundingClientRect() )
                 return {
                     title: title.textContent,
                     lines: Math.round( text.height / parseFloat( getComputedStyle( title ).lineHeight ) ),
                     cut: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1 || text.right > card.right || box.bottom > card.bottom,
-                    height: card.height,
+                    beside: meta.top < box.bottom,
                 }
             } ) )
             assert.deepEqual( cards.filter( card => card.cut ), [], `cut titles, ${ at }` )
-            const [ asks, short ] = [ long, `PWA cache busting` ].map( name => cards.find( card => card.title === name ) )
-            assert.ok( asks.lines >= 2, `long title is on ${ asks.lines } line, ${ at }` )
-            assert.ok( short.lines === 1 && short.height <= 54, `short card ${ JSON.stringify( short ) }, ${ at }` )
+            const long_ones = cards.filter( card => card.title === long )
+            assert.ok( long_ones.length === 2 && long_ones.every( card => card.lines >= 2 && !card.beside ), `a thread's and a group's long title: ${ JSON.stringify( long_ones ) }, ${ at }` )
+            // Only the narrowest columns (1280px here) always give the title its own line
+            const short = cards.find( card => card.title === `PWA cache busting` )
+            assert.ok( short?.lines === 1 && short.beside === ( width !== 1280 ), `short card ${ JSON.stringify( short ) }, ${ at }` )
+
+            // ⋯ opens on the last line: its dots stay below a long title
+            if( width >= 1000 ) {
+                const card = `main section > [data-thread="th-ask"]`
+                await tab.hover( `${ card } a` )
+                const [ dots, title ] = await tab.$eval( card, node => [ `[data-thread-menu] svg`, `strong` ].map( part => node.querySelector( part ).getBoundingClientRect().toJSON() ) )
+                assert.ok( dots.top >= title.bottom - 2, `⋯ covers the title: ${ dots.top } < ${ title.bottom }, ${ at }` )
+            }
             await tab.close()
 
         }
