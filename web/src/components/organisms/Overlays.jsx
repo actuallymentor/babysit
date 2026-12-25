@@ -6,6 +6,7 @@ import { use_voice_failures } from '../molecules/VoiceMessage.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
+import { ImageSheet } from '../molecules/MessageImages.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
 import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
@@ -616,6 +617,7 @@ export function Overlays() {
     const publicize_id = use_store( state => state.ui.publicize )
     const protect_id = use_store( state => state.ui.protect )
     const confirm = use_store( state => state.ui.confirm )
+    const image = use_store( state => state.ui.image )
     use_artifact_links()
     use_voice_failures()
 
@@ -631,6 +633,7 @@ export function Overlays() {
         { labels && <Labels thread_id={ labels } /> }
         { notify && <Notify thread_id={ notify } /> }
         { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } protect_id={ protect_id } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
+        { image && <ImageSheet image={ image } /> }
         { confirm && <Confirm confirm={ confirm } /> }
         <Toasts />
     </>

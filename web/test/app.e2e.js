@@ -460,6 +460,11 @@ try {
         await page.click( `[aria-label="Open blue.png"]` )
         await page.waitForFunction( () => document.querySelector( `dialog[open] img[alt="blue.png"]` )?.naturalHeight === 600 )
         await animations_done( page )
+        // Still there when the turn ends and the message moves to another card
+        const { state } = fixture
+        state.sessions.find( session => session.thread_id === `th-run` ).activity = `idle`
+        fixture.touch_sessions()
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Timeline"] [data-live]` ) )
         const { bottom, screen } = await page.$eval( `dialog[open] img`, image => ( { bottom: image.getBoundingClientRect().bottom, screen: innerHeight } ) )
         assert.ok( bottom <= screen, `the whole image fits: ends at ${ bottom } of ${ screen }` )
         await page.keyboard.press( `Escape` )

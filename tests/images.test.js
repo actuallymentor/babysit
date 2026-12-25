@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Readable } from 'stream'
@@ -48,6 +48,20 @@ it( `takes no extra disk, and goes with the stored file`, async () => {
     prune_files( limits, { root } )
     sync()
     expect( existsSync( target ) ).toBe( false )
+} )
+
+it( `the same image from two people is one file on disk, and stays past the recent list's 500`, async () => {
+    const { sha256, path } = await store( PNG, { user: ADA, now: Date.now() - DAY } )
+    sync()
+    await store( PNG )
+    // Newer files push it off Ada's recent list, not out of the store
+    const index = JSON.parse( readFileSync( join( root, `index.json` ), `utf8` ) )
+    for( let number = 0; number < 501; number++ ) index.files[ number.toString( 16 ).padStart( 64, `0` ) ] = { size: 1, used_at: new Date().toISOString(), people: { [ ADA ]: { name: `x`, used_at: new Date().toISOString() } } }
+    writeFileSync( join( root, `index.json` ), JSON.stringify( index ) )
+    // Something else in the folder is no reason to stop
+    writeFileSync( join( images, `.DS_Store` ), `` )
+    sync()
+    for( const owner of [ `admin`, ADA ] ) expect( statSync( join( images, owner, sha256.slice( 0, 12 ) ) ).ino ).toBe( statSync( path ).ino )
 } )
 
 it( `an empty store is no error`, () => {

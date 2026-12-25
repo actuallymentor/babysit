@@ -30,8 +30,8 @@ export const serve_image = async ( request, response, { id, state_dir, sees } ) 
         if( !handle ) continue
 
         // The type comes from the bytes: nothing else is ever served as an image
-        const stat = await handle.stat()
-        const { buffer } = stat.isFile() ? await handle.read( Buffer.alloc( 12 ), 0, 12, 0 ) : {}
+        const stat = await handle.stat().catch( () => null )
+        const { buffer } = stat?.isFile() && await handle.read( Buffer.alloc( 12 ), 0, 12, 0 ).catch( () => null ) || {}
         const type = buffer && IMAGE_SIGNATURES.find( ( { matches } ) => matches( buffer ) )
         if( !type ) {
             await handle.close()
@@ -41,7 +41,8 @@ export const serve_image = async ( request, response, { id, state_dir, sees } ) 
         // Kept by the browser, but asked for each time: another login must not see it
         const etag = `"${ id }"`
         const headers = { ...security_headers, 'Cache-Control': `private, no-cache`, ETag: etag, 'Content-Type': type.mime }
-        const known = request.headers[ `if-none-match` ] === etag
+        // A proxy may have marked it weak
+        const known = request.headers[ `if-none-match` ]?.includes( etag )
         if( known || request.method === `HEAD` ) {
             await handle.close()
             response.writeHead( known ? 304 : 200, known ? headers : { ...headers, 'Content-Length': stat.size } ).end()

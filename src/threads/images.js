@@ -1,11 +1,12 @@
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, renameSync, rmSync } from 'fs'
+import { randomUUID } from 'crypto'
 import { dirname, join } from 'path'
 
 import { ADMIN_ID } from '../users/store.js'
 import { FILES_DIR } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { image_type_at } from './attachments.js'
-import { stored_files } from './files.js'
+import { every_stored_file } from './files.js'
 
 /**
  * Sent images, where the web can show them:
@@ -34,8 +35,13 @@ export const publish_image = ( { sha256, path }, owner = ADMIN_ID, { bridge_dir 
         // The monitor and the dispatcher may both offer it
         if( error.code === `EEXIST` ) return
         // A bridge directory on another disk: a copy, in one step
-        copyFileSync( path, `${ target }.tmp` )
-        renameSync( `${ target }.tmp`, target )
+        const temporary = `${ target }.${ randomUUID() }.tmp`
+        try {
+            copyFileSync( path, temporary )
+            renameSync( temporary, target )
+        } finally {
+            rmSync( temporary, { force: true } )
+        }
     }
 }
 
@@ -56,11 +62,11 @@ export const sync_images = ( { root = FILES_DIR, bridge_dir = WEB_BRIDGE_DIR } =
     // Listed before the store is read: an image a monitor adds meanwhile is never taken for a leftover
     const { images } = web_bridge_paths( bridge_dir )
     const offered = existsSync( images )
-        ? readdirSync( images ).flatMap( owner => readdirSync( join( images, owner ) ).map( name => join( images, owner, name ) ) )
+        ? readdirSync( images, { withFileTypes: true } ).filter( entry => entry.isDirectory() ).flatMap( ( { name: owner } ) => readdirSync( join( images, owner ) ).map( name => join( images, owner, name ) ) )
         : []
 
     const wanted = new Set()
-    for( const { sha256, owner } of stored_files( { root } ) ) {
+    for( const { sha256, owner } of every_stored_file( { root } ) ) {
         const path = join( root, sha256 )
         // Bytes that went missing are the store's to sort out
         if( !existsSync( path ) || !is_image( sha256, path ) ) continue

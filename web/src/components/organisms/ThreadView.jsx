@@ -29,7 +29,7 @@ import { effective_muted } from '../../modules/muted.js'
 import { artifacts_on } from '../../modules/artifacts.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
-import { forget_send, get_state, host, load_older, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, unheard_sends, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { drop_send, forget_send, get_state, host, load_older, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, unheard_sends, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
 import { close_look, close_title } from '../../modules/close_check.js'
 import { answer_question, clear_woke, close, mark_read, merge_branch, rename, resume, set_ready, unsnooze } from '../../modules/actions.js'
@@ -785,7 +785,7 @@ export function ThreadView( { thread_id } ) {
     // A failed send leaves the stream when dropped, or is sent again as a new request
     const resending = useRef( new Set() )
     const drop = useCallback( send => {
-        forget_send( send.request_id )
+        drop_send( send.request_id )
     }, [] )
     const session_ref = useRef( session )
     session_ref.current = session

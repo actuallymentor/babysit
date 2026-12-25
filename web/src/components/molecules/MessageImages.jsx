@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ImageOff } from 'lucide-react'
 import styled from 'styled-components'
 import { Sheet } from '../atoms/Sheet.jsx'
+import { set_ui } from '../../modules/store.js'
 
 // A fixed height: the conversation never jumps when a picture lands
 const Strip = styled.div`
@@ -38,8 +39,8 @@ const Whole = styled.img`
 
 function Thumbnail( { name, src, open } ) {
     const [ gone, set_gone ] = useState( false )
-    // The host keeps files for as long as Settings › Files says
-    if( gone ) return <span title="This image is no longer stored"><ImageOff aria-hidden="true" strokeWidth={ 1.5 } />{ name }</span>
+    // Mostly dropped by the host (Settings › Files), or the connection was gone
+    if( gone ) return <span title="Image not available"><ImageOff aria-hidden="true" strokeWidth={ 1.5 } />{ name }</span>
     return <button aria-label={ `Open ${ name }` } onClick={ open } title={ name } type="button">
         <img alt="" loading="lazy" onError={ () => set_gone( true ) } src={ src } />
     </button>
@@ -52,14 +53,16 @@ function Thumbnail( { name, src, open } ) {
  * @param {boolean} [props.small=false] - On a reply's card, where the message is only quoted
  */
 export function MessageImages( { images, small = false } ) {
-    const [ opened, set_opened ] = useState( null )
     if( !images.length ) return null
-    return <>
-        <Strip $small={ small } data-images>
-            { images.map( ( image, index ) => <Thumbnail key={ `${ index }-${ image.src }` } { ...image } open={ () => set_opened( image ) } /> ) }
-        </Strip>
-        { opened && <Sheet close={ () => set_opened( null ) } max_height="100dvh" title={ opened.name } width="60rem">
-            <Whole alt={ opened.name } src={ opened.src } />
-        </Sheet> }
-    </>
+    return <Strip $small={ small } data-images>
+        { images.map( ( image, index ) => <Thumbnail key={ `${ index }-${ image.src }` } { ...image } open={ () => set_ui( { image } ) } /> ) }
+    </Strip>
+}
+
+/** One image, whole. An overlay of its own: its message moves to another card when the turn ends. */
+export function ImageSheet( { image: { name, src } } ) {
+    const close = () => set_ui( { image: null } )
+    return <Sheet close={ close } max_height="100dvh" title={ name } width="60rem">
+        <Whole alt={ name } onError={ close } src={ src } />
+    </Sheet>
 }

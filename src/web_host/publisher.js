@@ -623,11 +623,19 @@ export const create_publisher = ( {
     const offer_files = limits => {
         try {
             prune_files( limits, { root: files_root, now: now() } )
-            sync_images( { root: files_root, bridge_dir } )
             return publish_if_changed( `files`, { files: stored_files( { root: files_root } ) } )
         } catch ( error ) {
             log.debug( `Uploaded files not published: ${ error.message }` )
             return false
+        }
+    }
+
+    // Apart from the list: a picture that can't be shown must not hold back what can be sent again
+    const offer_images = () => {
+        try {
+            sync_images( { root: files_root, bridge_dir } )
+        } catch ( error ) {
+            log.debug( `Images not offered to the web: ${ error.message }` )
         }
     }
 
@@ -723,6 +731,7 @@ export const create_publisher = ( {
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
             if( offer_files( prefs.files ) ) written.push( `files` )
+            offer_images()
 
             // Whole-host CPU, RAM, swap and disk usage (sampled every 10s; republished on change or every 60s)
             if( now() - system_at >= SYSTEM_REFRESH_MS ) {
