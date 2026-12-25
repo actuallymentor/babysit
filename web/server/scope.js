@@ -123,6 +123,8 @@ export const scope_host_document = ( name, document, identity ) => {
             skills: { user: document.skills?.shared ? document.skills.user : [], repos: Object.fromEntries( Object.entries( document.skills?.repos || {} ).filter( ( [ key ] ) => keys.has( key ) ) ) },
             // Babysit settings are the admin's (names and set-or-not only, still not theirs)
             settings: [],
+            // So is updating the host
+            update: null,
         }
     }
 

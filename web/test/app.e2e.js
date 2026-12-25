@@ -4910,6 +4910,53 @@ try {
         await page.close()
     } )
 
+    await step( `settings: Update runs the host's update and shows its steps, failures included`, async () => {
+        fixture.reset()
+        const page = await open_page()
+        const panel = `#settings [data-host-update]`
+        const says = text => page.waitForFunction( ( where, wanted ) => document.querySelector( `${ where } [role="status"]` )?.textContent.includes( wanted ), {}, panel, text )
+        const steps = () => page.$$eval( `${ panel } li`, rows => rows.map( row => [ row.dataset.state, row.textContent ] ) )
+        const move = change => fixture.set_fleet( { update: { ...fixture.state.fleet.update, ...change } } )
+
+        await go( page, `/` )
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `#settings nav button`, `System` )
+        await says( `Docker image, this web app` )
+
+        // One press, one request; no second one while it runs
+        await page.click( `${ panel } button` )
+        await says( `Updating Babysit (1 of 5)` )
+        assert.equal( fixture.requests.filter( ( { body } ) => body?.kind === `update` ).length, 1 )
+        assert.equal( await page.$eval( `${ panel } button`, button => button.disabled ), true )
+        assert.equal( ( await steps() ).length, 5 )
+
+        // The web app itself restarts halfway: a fresh page picks up where the host is
+        const ran = fixture.state.fleet.update.steps.map( step => ( { ...step, state: `done` } ) )
+        move( { steps: ran.map( step => step.id === `clis` ? { ...step, state: `running` } : step ) } )
+        await page.reload()
+        await page.waitForSelector( `[aria-label="Settings"]` )
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `#settings nav button`, `System` )
+        await says( `Updating Agent CLIs (5 of 5)` )
+
+        // Over: only what failed stays, with the reason
+        move( { state: `done`, finished_at: Date.now(), steps: ran.map( step => step.id === `agents_repo` ? { ...step, state: `failed`, detail: `git pull failed: Permission denied (publickey)` } : step ) } )
+        await says( `Updated just now, but 1 of 5 steps failed` )
+        assert.deepEqual( await steps(), [ [ `failed`, `~/.agentsgit pull failed: Permission denied (publickey)` ] ] )
+
+        // One that never starts says so, and can be pressed again
+        fixture.state.update_error = `The update did not start`
+        await page.click( `${ panel } button` )
+        await page.waitForFunction( () => document.body.textContent.includes( `Update: The update did not start` ) )
+        await page.waitForFunction( where => !document.querySelector( `${ where } button` ).disabled, {}, panel )
+
+        // An older dispatcher has no such button
+        fixture.set_fleet( { host_kinds: fixture.state.fleet.host_kinds.filter( kind => kind !== `update` ) } )
+        await page.waitForFunction( where => !document.querySelector( where ), {}, panel )
+        fixture.reset()
+        await page.close()
+    } )
+
     await step( `launch queue: ▾ queues instead of launching, rows wait, start, edit and leave`, async () => {
         const page = await open_page()
         const open_sheet = async () => {

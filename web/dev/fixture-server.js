@@ -58,6 +58,7 @@ const HOST_REQUIRED = {
     voice: [ `clip`, `sends` ],
     voice_clip: [ `id`, `op` ],
     voice_setup: [],
+    update: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
     repo_sync: [ `repo_key` ],
@@ -684,7 +685,9 @@ const seed_state = ( { no_roots = false } = {} ) => {
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update` ],
+            // The last `babysit update`; none yet
+            update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
@@ -1103,6 +1106,17 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             recordings.delete( body.id )
             return { message: `Recording deleted`, host: [ `voice` ] }
         }
+        // Starts the run; tests move `state.fleet.update` along with `set_fleet`
+        if( body.kind === `update` ) {
+            if( state.update_error ) throw failure( 400, state.update_error )
+            const labels = { babysit: `Babysit`, agents_repo: `~/.agents`, image: `Docker image`, web: `Babysit web`, clis: `Agent CLIs` }
+            state.fleet.update = {
+                state: `running`, started_at: Date.now(), finished_at: null,
+                steps: Object.entries( labels ).map( ( [ id, label ], index ) => ( { id, label, state: index ? `waiting` : `running`, detail: `` } ) ),
+            }
+            return { message: `Updating…`, host: [ `fleet` ] }
+        }
+
         if( body.kind === `voice_setup` ) {
             Object.assign( state.voice, { installing: true, done_bytes: state.voice.bytes / 2 } )
             later( () => {

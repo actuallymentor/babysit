@@ -55,6 +55,7 @@ export const KIND_POLICY = Object.freeze( {
     voice: `self`,
     voice_clip: `owner`,
     voice_setup: `admin`,
+    update: `admin`,
 
     // Monitor kinds (each launch's own consumer)
     text: `owner`,

@@ -1,4 +1,4 @@
-# Board column minimum width (2026-12-25): built in 2.76.0 / web 0.101.0
+# Board column minimum width (2026-12-25): built in 2.77.0 / web 0.102.0
 
 - Ask: "board width to have a minimum", and when the three columns are too wide on tablets, scroll sideways.
 - Page: https://babysit.mylentor.life/?artifact=7a136f60d0dc0476af8dea6654d28a26
@@ -28,3 +28,4 @@ Measured, 1180px tablet with the sidebar open (841px room):
 - Not tested: dragging a card to an off-screen Idle (headless Chrome cannot drive a native drag; browsers scroll near an edge by themselves), a real iPad.
 
 Page council, 2 rounds: 6.9, then 7.8; wording fixed after.
+Code council, 2 rounds: 7.6, then 8.25. Left: just above 320px (a 1360px laptop) cards go back to one line, where long titles are cut as on desktop.

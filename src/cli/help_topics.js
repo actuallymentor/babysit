@@ -811,6 +811,11 @@ limit), and the host agent CLIs, then shows the image version. Running sessions
 keep their image; babysit restart moves one over. A running babysit web container
 is pulled too and, on a new image, recreated through its Compose project.
 
+When ~/.agents cannot be pulled as its remote is set up (no ssh key, say) and it
+is on GitHub, it is pulled over https with GH_TOKEN, GITHUB_TOKEN or gh's login.
+
+In Babysit Web, Settings > System > Update Babysit (admin) runs the same update.
+
 Automatic updates are on by default for installed binaries: babysit update runs
 in the background at most once an hour, started by any babysit command and by
 the web dispatcher (babysit web init), logging to ~/.babysit/auto-update.log.

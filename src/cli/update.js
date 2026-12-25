@@ -20,6 +20,8 @@ import { SUPPORTED_AGENTS, get_agent } from '../agents/index.js'
 import { build_update_strategies } from '../deps/agent_update.js'
 import { forget_image_facts } from '../docker/facts.js'
 import { resolve_dispatcher_service } from '../web_host/service.js'
+import { git_reason, pull_checkout } from '../clone.js'
+import { create_update_report, process_alive } from './update_status.js'
 
 // Keep each remote operation bounded so a hung update cannot hold the user
 // hostage indefinitely.
@@ -51,11 +53,15 @@ const AUTO_UPDATE_LOG_MAX_BYTES = 1024 * 1024
 export const UPDATE_LOCK = join( BABYSIT_DIR, `update.lock` )
 const UPDATE_LOCK_STALE_MS = 2 * 60 * 60_000
 
+// Every step prints through this. `babysit update` swaps in its report, which also
+// keeps what happened for the web (update_status.js)
+let say = line => console.log( line )
+
 /**
  * `babysit update` — the only update path. Refreshes:
  *   1. babysit itself (git pull for source checkouts, GitHub release download
  *      for compiled installs — see scripts/install.sh)
- *   2. ~/.agents (git pull, if it's a git repo)
+ *   2. ~/.agents (fast-forward, if it's a git repo; GitHub over https with the host's token when its own remote refuses)
  *   3. the docker image (docker pull)
  *   4. a running babysit web container (docker pull, Compose recreate on a new image)
  *   5. host-installed coding agent CLIs (claude / codex / opencode)
@@ -84,13 +90,19 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
     // Any run counts for the hourly schedule: no background one right after a manual one
     stamp_auto_update()
 
+    const report = create_update_report()
+    const { step } = report
+    say = report.say
+
     try {
         // Only new code restarts the dispatcher: an hourly run that installed nothing (or failed) leaves it be
-        const changed = await update_self()
-        await update_agents_repo()
-        await update_docker_image()
-        await update_web_container( run, { restart: changed === true } )
-        await update_host_agent_clis()
+        const changed = await step( `babysit`, update_self )
+        await step( `agents_repo`, update_agents_repo )
+        await step( `image`, () => update_docker_image() )
+        await step( `web`, () => update_web_container( run, { restart: changed === true } ) )
+        await step( `clis`, update_host_agent_clis )
+        // Not in finally: one that broke off reads as stopped, once this process is gone
+        report.finish()
     } finally {
         release()
     }
@@ -117,17 +129,17 @@ const update_self = async () => {
     // node-installed copy run via `node src/index.js` from a non-git dir, or
     // an unusual install layout. We can't safely auto-update either, so
     // surface the situation rather than silently skipping.
-    console.log( `[1/5] babysit` )
-    console.log( `      ${ process.execPath }` )
-    console.log( `      → skipped (not a git checkout and not a compiled binary — install method unknown)\n` )
+    say( `[1/5] babysit` )
+    say( `      ${ process.execPath }` )
+    say( `      → skipped (not a git checkout and not a compiled binary — install method unknown)\n` )
     return false
 
 }
 
 const update_babysit_source = async () => {
 
-    console.log( `[1/5] babysit source` )
-    console.log( `      ${ BABYSIT_REPO_ROOT }` )
+    say( `[1/5] babysit source` )
+    say( `      ${ BABYSIT_REPO_ROOT }` )
 
     // New code only when HEAD moved: an up-to-date pull restarts nothing
     const head = async () => ( await run( `git`, [ `-C`, BABYSIT_REPO_ROOT, `rev-parse`, `HEAD` ] ).catch( () => `` ) ).toString().trim()
@@ -138,10 +150,10 @@ const update_babysit_source = async () => {
             run( `git`, [ `-C`, BABYSIT_REPO_ROOT, `pull`, `--ff-only` ] ),
             STEP_TIMEOUT_MS
         )
-        console.log( `      ✓ git pull --ff-only succeeded\n` )
+        say( `      ✓ git pull --ff-only succeeded\n` )
         return before !== await head()
     } catch ( e ) {
-        console.log( `      ✗ git pull failed: ${ e.message }\n` )
+        say( `      ✗ git pull failed: ${ e.message }\n` )
         return false
     }
 
@@ -174,13 +186,13 @@ const update_babysit_binary = async () => {
     const target = in_place ? running : USER_INSTALL_PATH
     const platform_tag = binary_platform_tag()
 
-    console.log( `[1/5] babysit binary` )
-    console.log( `      running: ${ running }` )
-    if( !in_place ) console.log( `      target:  ${ target } (running binary lives in a non-user-writable dir)` )
-    console.log( `      platform: ${ platform_tag }` )
+    say( `[1/5] babysit binary` )
+    say( `      running: ${ running }` )
+    if( !in_place ) say( `      target:  ${ target } (running binary lives in a non-user-writable dir)` )
+    say( `      platform: ${ platform_tag }` )
 
     if( !platform_tag ) {
-        console.log( `      → skipped (no published binary for ${ platform() }/${ arch() })\n` )
+        say( `      → skipped (no published binary for ${ platform() }/${ arch() })\n` )
         return false
     }
 
@@ -188,12 +200,12 @@ const update_babysit_binary = async () => {
     try {
         release = await promise_timeout( fetch_latest_release(), STEP_TIMEOUT_MS )
     } catch ( e ) {
-        console.log( `      ✗ fetching release metadata failed: ${ e.message }\n` )
+        say( `      ✗ fetching release metadata failed: ${ e.message }\n` )
         return false
     }
 
     const latest_version = ( release.tag_name || `` ).replace( /^v/, `` )
-    console.log( `      latest release: v${ latest_version || `?` } (current: v${ pkg.version })` )
+    say( `      latest release: v${ latest_version || `?` } (current: v${ pkg.version })` )
 
     // Install only a strictly newer release: never a downgrade of a newer or dev build.
     // A legacy install migrates once: when the user-local copy exists, it is skipped too
@@ -202,13 +214,13 @@ const update_babysit_binary = async () => {
     // the running legacy binary never changes and would otherwise re-download every hour)
     const installed = in_place ? pkg.version : installed_version( target )
     if( latest_version && installed && !is_newer_version( latest_version, installed ) ) {
-        console.log( `      → skipped (already on latest)\n` )
+        say( `      → skipped (already on latest)\n` )
         return false
     }
 
     const asset = ( release.assets || [] ).find( a => a.name === `babysit-${ platform_tag }` )
     if( !asset ) {
-        console.log( `      ✗ no binary named babysit-${ platform_tag } in release v${ latest_version }\n` )
+        say( `      ✗ no binary named babysit-${ platform_tag } in release v${ latest_version }\n` )
         return false
     }
 
@@ -217,7 +229,7 @@ const update_babysit_binary = async () => {
         await download_to_file( asset.browser_download_url, tmpfile )
         chmodSync( tmpfile, 0o755 )
     } catch ( e ) {
-        console.log( `      ✗ download failed: ${ e.message }\n` )
+        say( `      ✗ download failed: ${ e.message }\n` )
         return false
     }
 
@@ -228,10 +240,10 @@ const update_babysit_binary = async () => {
         mkdirSync( dirname( target ), { recursive: true } )
         await run( `mv`, [ tmpfile, target ] )
         link_short_name( target )
-        console.log( `      ✓ installed v${ latest_version } to ${ target }\n` )
+        say( `      ✓ installed v${ latest_version } to ${ target }\n` )
     } catch ( e ) {
-        console.log( `      ✗ install failed: ${ e.message }` )
-        console.log( `      (downloaded binary left at ${ tmpfile })\n` )
+        say( `      ✗ install failed: ${ e.message }` )
+        say( `      (downloaded binary left at ${ tmpfile })\n` )
         return false
     }
 
@@ -248,13 +260,13 @@ const update_babysit_binary = async () => {
  * use in the whole flow, and it's optional).
  */
 const print_migration_notice = ( old_path, new_path ) => {
-    console.log( `      The previous binary at ${ old_path } was NOT modified.` )
-    console.log( `      To remove the legacy copy (one-time, requires sudo):` )
-    console.log( `` )
-    console.log( `          sudo rm ${ old_path }` )
-    console.log( `` )
-    console.log( `      Make sure ${ dirname( new_path ) } comes before ${ dirname( old_path ) } on PATH,` )
-    console.log( `      otherwise the legacy binary will keep shadowing the new one.\n` )
+    say( `      The previous binary at ${ old_path } was NOT modified.` )
+    say( `      To remove the legacy copy (one-time, requires sudo):` )
+    say( `` )
+    say( `          sudo rm ${ old_path }` )
+    say( `` )
+    say( `      Make sure ${ dirname( new_path ) } comes before ${ dirname( old_path ) } on PATH,` )
+    say( `      otherwise the legacy binary will keep shadowing the new one.\n` )
 }
 
 /**
@@ -270,43 +282,48 @@ export const link_short_name = target => {
         rmSync( link, { force: true } )
         symlinkSync( basename( target ), link )
     } catch ( e ) {
-        console.log( `      (could not link ${ link }: ${ e.message })` )
+        say( `      (could not link ${ link }: ${ e.message })` )
     }
 
 }
 
 const print_path_warning = () => {
-    console.log( `      ⚠  ${ USER_INSTALL_DIR } is not on your PATH — the new binary won't be discoverable.` )
-    console.log( `      Add this line to your shell rc (~/.bashrc, ~/.zshrc, etc.):` )
-    console.log( `` )
-    console.log( `          export PATH="$HOME/.local/bin:$PATH"` )
-    console.log( `\n` )
+    say( `      ⚠  ${ USER_INSTALL_DIR } is not on your PATH — the new binary won't be discoverable.` )
+    say( `      Add this line to your shell rc (~/.bashrc, ~/.zshrc, etc.):` )
+    say( `` )
+    say( `          export PATH="$HOME/.local/bin:$PATH"` )
+    say( `\n` )
 }
 
 /**
  * Step 2 — `git pull` the user's `~/.agents` directory if it's a git repo.
  * Used by users who keep their per-agent prompts/skills under version control.
+ *
+ * The hardened pull, never `git pull`: agents can write this repo's config and hooks,
+ * and those must not run on the host, let alone see its token. It asks the remote as
+ * set up first; when that fails (no ssh key, port 22 blocked), GitHub over https with
+ * the host's token (GH_TOKEN, GITHUB_TOKEN or `gh`).
+ * @param {Object} [options]
+ * @param {string} [options.dir] - The repository
+ * @param {string} [options.clones_dir] - Clone root (pull lock)
  */
-const update_agents_repo = async () => {
+export const update_agents_repo = async ( { dir = AGENTS_DIR, clones_dir } = {} ) => {
 
-    const has_git = existsSync( join( AGENTS_DIR, `.git` ) )
+    const has_git = existsSync( join( dir, `.git` ) )
 
-    console.log( `[2/5] ~/.agents (per-agent prompts and skills)` )
-    console.log( `      ${ AGENTS_DIR }` )
+    say( `[2/5] ~/.agents (per-agent prompts and skills)` )
+    say( `      ${ dir }` )
 
     if( !has_git ) {
-        console.log( `      → skipped (no git repo at ~/.agents)\n` )
+        say( `      → skipped (no git repo at ~/.agents)\n` )
         return
     }
 
     try {
-        await promise_timeout(
-            run( `git`, [ `-C`, AGENTS_DIR, `pull`, `--ff-only` ] ),
-            STEP_TIMEOUT_MS
-        )
-        console.log( `      ✓ git pull --ff-only succeeded\n` )
-    } catch {
-        console.log( `      ✗ git pull failed\n` )
+        const { pulled, remote } = pull_checkout( dir, { clones_dir } )
+        say( remote ? `      ✓ ${ pulled || `nothing new to pull` }\n` : `      → skipped (no remote to pull from)\n` )
+    } catch ( e ) {
+        say( `      ✗ git pull failed: ${ e.reason ? git_reason( e ) : e.message }\n` )
     }
 
 }
@@ -321,8 +338,8 @@ export const update_docker_image = async ( run_command = run ) => {
 
     const image = get_image_name()
 
-    console.log( `[3/5] docker image` )
-    console.log( `      ${ image }` )
+    say( `[3/5] docker image` )
+    say( `      ${ image }` )
 
     // Missing images are normal on first install. Metadata failures must not
     // prevent a pull or turn a successful download into a reported failure.
@@ -341,7 +358,7 @@ export const update_docker_image = async ( run_command = run ) => {
         // Set the subprocess deadline itself; an outer promise cannot extend it.
         await run_command( `docker`, [ `pull`, image ], {}, DOCKER_PULL_TIMEOUT_MS )
     } catch ( e ) {
-        console.log( `      ✗ docker pull failed: ${ e.message }\n` )
+        say( `      ✗ docker pull failed: ${ e.message }\n` )
         return
     }
 
@@ -350,14 +367,14 @@ export const update_docker_image = async ( run_command = run ) => {
 
     const current = await inspect_image()
     if( !current?.Id ) {
-        console.log( `      ✓ docker pull succeeded (image version unavailable)\n` )
+        say( `      ✓ docker pull succeeded (image version unavailable)\n` )
         return
     }
 
     const version = current.Config?.Labels?.[ `org.opencontainers.image.version` ]
     const release = version && version !== `unknown` ? `v${ version.replace( /^v/, `` ) }` : `version unavailable`
     const status = previous?.Id === current.Id ? `already up to date` : `downloaded image`
-    console.log( `      ✓ ${ status }: ${ release }\n` )
+    say( `      ✓ ${ status }: ${ release }\n` )
 
 }
 
@@ -437,22 +454,22 @@ const recreate_web_container = async ( { Config, Mounts = [], NetworkSettings = 
 const refresh_web_container = async ( container, run_command ) => {
 
     const { Name: name, Image: running_id, Config: { Image: image } } = container
-    console.log( `      ${ name.replace( /^\//, `` ) } (${ image })` )
+    say( `      ${ name.replace( /^\//, `` ) } (${ image })` )
 
     try {
 
         await run_command( `docker`, [ `pull`, image ], {}, DOCKER_PULL_TIMEOUT_MS )
         const [ { Id: pulled_id } ] = JSON.parse( await run_command( `docker`, [ `image`, `inspect`, image ], {}, STEP_TIMEOUT_MS ) )
 
-        if( pulled_id === running_id ) return console.log( `      ✓ already up to date` )
+        if( pulled_id === running_id ) return say( `      ✓ already up to date` )
 
         const recreated = await recreate_web_container( container, run_command )
-        console.log( recreated
+        say( recreated
             ? `      ✓ restarted on the new image`
-            : `      → pulled, not started by Compose: recreate it by hand to use the new image` )
+            : `      ✗ pulled, but not started by Compose: recreate it by hand to use the new image` )
 
     } catch ( e ) {
-        console.log( `      ✗ web update failed: ${ e.message }` )
+        say( `      ✗ web update failed: ${ e.message }` )
     }
 
 }
@@ -467,21 +484,21 @@ const refresh_web_container = async ( container, run_command ) => {
  */
 export const update_web_container = async ( run_command = run, { restart = true } = {} ) => {
 
-    console.log( `[4/5] babysit web` )
+    say( `[4/5] babysit web` )
 
     try {
 
         const containers = await find_web_containers( run_command )
-        if( !containers.length ) console.log( `      → skipped (no running babysit web container)` )
+        if( !containers.length ) say( `      → skipped (no running babysit web container)` )
         for( const container of containers ) await refresh_web_container( container, run_command )
 
     } catch ( e ) {
-        console.log( `      ✗ listing containers failed: ${ e.message }` )
+        say( `      ✗ listing containers failed: ${ e.message }` )
     }
 
     if( restart ) await restart_web_dispatcher( { run_command } )
 
-    console.log( `` )
+    say( `` )
 
 }
 
@@ -502,10 +519,10 @@ export const restart_web_dispatcher = async ( { run_command = run, service = res
     try {
         if( service.kind === `systemd` ) await run_command( `systemctl`, [ `--user`, `try-restart`, service.label ] )
         else await run_command( `launchctl`, [ `kickstart`, `-k`, `gui/${ uid }/${ service.label }` ] )
-        console.log( `      ✓ web dispatcher restarted on the new version` )
+        say( `      ✓ web dispatcher restarted on the new version` )
     } catch ( e ) {
         const hint = service.kind === `systemd` ? `systemctl --user restart ${ service.label }` : `babysit web init`
-        console.log( `      ✗ web dispatcher restart failed (${ e.message }); run: ${ hint }` )
+        say( `      ✗ web dispatcher restart failed (${ e.message }); run: ${ hint }` )
     }
 
 }
@@ -525,20 +542,20 @@ const AGENT_UPDATE_TIMEOUT_MS = 60_000
  */
 const update_host_agent_clis = async () => {
 
-    console.log( `[5/5] host coding agent CLIs` )
+    say( `[5/5] host coding agent CLIs` )
 
     for( const name of SUPPORTED_AGENTS ) {
 
         const agent = get_agent( name )
 
         if( !command_exists( agent.bin ) ) {
-            console.log( `      ${ name }: → not installed on host, skipping` )
+            say( `      ${ name }: → not installed on host, skipping` )
             continue
         }
 
         const strategies = build_update_strategies( agent )
         if( strategies.length === 0 ) {
-            console.log( `      ${ name }: → no update strategies registered, skipping` )
+            say( `      ${ name }: → no update strategies registered, skipping` )
             continue
         }
 
@@ -554,7 +571,7 @@ const update_host_agent_clis = async () => {
                     run( strategy.cmd, strategy.args ),
                     AGENT_UPDATE_TIMEOUT_MS
                 )
-                console.log( `      ${ name }: ✓ updated via ${ strategy.name }` )
+                say( `      ${ name }: ✓ updated via ${ strategy.name }` )
                 succeeded = true
                 break
             } catch ( e ) {
@@ -565,12 +582,12 @@ const update_host_agent_clis = async () => {
 
         if( !succeeded ) {
             const detail = last_error ? `: ${ last_error.message }` : ` (no matching strategy)`
-            console.log( `      ${ name }: ✗ all strategies failed${ detail }` )
+            say( `      ${ name }: ✗ all strategies failed${ detail }` )
         }
 
     }
 
-    console.log( `` )
+    say( `` )
 
 }
 
@@ -620,14 +637,7 @@ export const configure_auto_update = async ( { ask = ask_yes, write_config = wri
 export const claim_update_lock = ( {
     path = UPDATE_LOCK,
     now = Date.now,
-    alive = pid => {
-        try {
-            process.kill( pid, 0 )
-            return true
-        } catch ( error ) {
-            return error.code === `EPERM`
-        }
-    },
+    alive = process_alive,
 } = {} ) => {
 
     mkdirSync( dirname( path ), { recursive: true } )

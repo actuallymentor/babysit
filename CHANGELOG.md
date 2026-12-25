@@ -1,13 +1,28 @@
 # Changelog
 
-## 2.76.0 — 2026-12-25
+## 2.77.0 — 2026-12-25
 
-Board columns keep a readable width. Web 0.101.0.
+Board columns keep a readable width. Web 0.102.0.
 
 ### Changed
-- Web: board columns are at least 320px wide. Where three do not fit, on tablets, small laptops and in narrow windows, the board scrolls sideways and its heading stays put
+- Web: board columns are at least 320px wide. Where three do not fit, on tablets and small laptops, the board scrolls sideways and its heading stays put
 - Web: upright tablets show the three columns too. Phones, and windows under 768px, still stack them
 - Web: cards in the narrowest columns keep the title on its own line, with the repo and time below it
+
+## 2.76.0 — 2026-12-25
+
+Update the whole host from the web, and `~/.agents` updates without an ssh key. Web 0.101.0.
+
+### Added
+- Web: Settings › System › **Update Babysit** runs `babysit update` on the host: Babysit, `~/.agents`, the Docker image, the web app and the agent CLIs. It shows each step as it goes, carries on after the web app restarts itself, and keeps what failed with the reason. The hourly background updates show there too. Admin only; running threads keep running
+- `babysit update`: when `~/.agents` can't be pulled the way its remote is set up (no ssh key, port 22 blocked), GitHub repos are pulled over https with the host's token (`GH_TOKEN`, `GITHUB_TOKEN` or `gh`). The remote stays as you set it
+
+### Changed
+- `babysit update` says why `~/.agents` could not be pulled, instead of only that it failed
+- `~/.agents` updates by clean fast-forward only. Shallow clones, linked worktrees and repos with LFS or git-crypt filters are no longer pulled; it says so (shallow: run `git fetch --unshallow` there once)
+
+### Security
+- `babysit update` no longer runs `git pull` in `~/.agents`. Agents can write that repo's git config and hooks, and the pull ran them on the host, with your environment
 
 ## 2.75.0 — 2026-12-25
 

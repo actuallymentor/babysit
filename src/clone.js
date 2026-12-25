@@ -982,7 +982,9 @@ const pull_transport_env = source => {
         GIT_ALLOW_PROTOCOL: `https:http:ssh:git:file`,
     }
 
-    const options = `-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=2 -o ControlMaster=no`
+    // Two addresses may each take the full connect time: that still leaves room before
+    // the fetch's own timeout, which would rule out https
+    const options = `-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2 -o ControlMaster=no`
     const openssh = command => /^\s*(\S*\/)?ssh(\s|$)/.test( command )
 
     // Git's order: GIT_SSH_COMMAND, core.sshCommand (host scopes only here), GIT_SSH.
@@ -1007,7 +1009,7 @@ const pull_transport_env = source => {
 
 // Short reason for a warning: what failed, never a credential. ssh banners
 // (`@@@@`, `Warning: Identity file ...`) come before the line that matters.
-const git_reason = error => {
+export const git_reason = error => {
 
     if( error.reason?.includes( `ETIMEDOUT` ) ) return `timed out`
 
@@ -1032,7 +1034,7 @@ const remote_fetch_url = ( source, url ) => {
 // The same login the web's pull request list uses (github_token), read synchronously
 const host_github_token = () => {
     if( process.env.GH_TOKEN || process.env.GITHUB_TOKEN ) return process.env.GH_TOKEN || process.env.GITHUB_TOKEN
-    const { status, stdout } = spawnSync( `gh`, [ `auth`, `token`, `--hostname`, `github.com` ], { encoding: `utf8`, stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 5_000 } )
+    const { status, stdout } = spawnSync( `gh`, [ `auth`, `token`, `--hostname`, `github.com` ], { encoding: `utf8`, env: process.env, stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 5_000 } )
     return status === 0 ? stdout.trim() : null
 }
 
@@ -1062,6 +1064,7 @@ const with_remote = ( source, url, run, memory ) => {
 
         const slug = slug_of_remote( url )
         const token = slug && host_github_token()
+        if( slug && !token ) throw Object.assign( error, { reason: `${ git_reason( error ) }; no GitHub login to try https with (gh auth login, or GH_TOKEN in ~/.babysitrc)` } )
         if( !token ) throw error
 
         // The empty helper drops the host's own ones, which just had their chance; insteadOf
@@ -1349,6 +1352,40 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
     } finally {
         git( [ `update-ref`, `-d`, scratch_ref ], { allow_failure: true } )
         if( !target ) scratch?.remove()
+    }
+
+}
+
+/**
+ * Fast-forward a repository's checked-out branch, outside of any clone: the
+ * hardened pull above, with its lock and its https way around a refused ssh.
+ * @param {string} source - Repository root
+ * @param {Object} [options]
+ * @param {string} [options.clones_dir] - Clone root (locks, empty hooks folder)
+ * @returns {{ pulled: string|null, remote: boolean }} `pulled` is the fast-forward summary, null when
+ *   nothing was new; `remote` is false when there is none to pull from
+ * @throws {Error} When it could not be updated; `reason` says why, when git did
+ */
+export const pull_checkout = ( source, { clones_dir = CLONES_DIR } = {} ) => {
+
+    const root = realpathSync( resolve( source ) )
+    if( !path_entry( join( root, `.git` ) )?.isDirectory() ) throw new Error( `not a plain repository` )
+    inspect_git_source( root, () => {} )
+
+    const clone_root = canonical_target_path( clones_dir )
+    const { hooks: hooks_path } = clone_state_paths( clone_root )
+
+    // Nothing to follow is no failure for a clone, but nothing was pulled here
+    const git = source_git( root, hooks_path )
+    if( !git( [ `symbolic-ref`, `--quiet`, `HEAD` ], { allow_failure: true } ) ) throw new Error( `no branch is checked out` )
+    if( !remote_url( git, `origin` ) && !git( [ `rev-parse`, `--abbrev-ref`, `@{upstream}` ], { allow_failure: true } ) ) return { pulled: null, remote: false }
+
+    const release = try_source_pull_lock( clone_root, root )
+    if( !release ) throw new Error( `a clone is copying this repository; try again shortly` )
+    try {
+        return { pulled: pull_source_branch( root, { hooks_path } ), remote: true }
+    } finally {
+        release()
     }
 
 }

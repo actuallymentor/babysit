@@ -20,6 +20,7 @@ import { sweep_orphans } from '../threads/files.js'
 import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
 import { create_skill_reader } from './skills.js'
 import { AUTO_UPDATE_LOG, maybe_auto_update } from '../cli/update.js'
+import { begin_update, read_update_status } from '../cli/update_status.js'
 import { create_system_sampler } from './system.js'
 import { codex_default_model, codex_models } from '../agents/codex_models.js'
 import { get_agent } from '../agents/index.js'
@@ -82,6 +83,9 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     const command = resolve_checker_command()
     const scope = await detect_scope()
 
+    // Its own scope: the update restarts this service after new code, which must not kill the update
+    const run_update = () => spawn_owned( [ ...command, `update` ], { scope, log_path: AUTO_UPDATE_LOG } )
+
     // The roots file is read at most every few seconds, so edits apply quickly
     let roots_cache = { at: -Infinity, value: [] }
     const roots = () => {
@@ -115,6 +119,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                 codex: { model: codex_default_model(), isolated_model: codex_default_model( { isolated: true } ), effort: get_agent( `codex` ).defaults.effort },
             }
         },
+        update_status: read_update_status,
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
         sample_system: create_system_sampler(),
         collect_usage: options => collect_usage_stats( { ...options, load_prices: current_prices } ),
@@ -129,6 +134,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
             if( error ) throw new Error( error )
             return status
         },
+        start_update: () => begin_update( { launch: run_update } ),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
         publish_fleet: () => publisher.publish_all(),
@@ -183,12 +189,11 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                     sweep_orphans()
                 }
                 // Hourly `babysit update` on an idle host too: asked every few minutes (the shared
-                // record keeps it hourly, whoever starts it). Its own scope: the update restarts
-                // this service after new code, which must not kill the update
+                // record keeps it hourly, whoever starts it)
                 if( Date.now() - update_checked_at >= UPDATE_CHECK_MS ) {
                     update_checked_at = Date.now()
                     maybe_auto_update( { quiet: true, start_update: () => {
-                        spawn_owned( [ ...command, `update` ], { scope, log_path: AUTO_UPDATE_LOG } )
+                        run_update()
                             .then( code => code !== 0 && log.warn( `Automatic babysit update ended with ${ code ?? `no exit code (not started or killed)` }; see ${ AUTO_UPDATE_LOG }` ) )
                             .catch( error => log.warn( `Automatic babysit update did not start: ${ error.message }` ) )
                     } } )
