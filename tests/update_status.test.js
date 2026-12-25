@@ -53,7 +53,10 @@ describe( `what an update leaves for the web`, () => {
     it( `one that died halfway is stopped, never running forever`, () => {
         create_update_report( { path } )
         expect( read_update_status( { path } ).state ).toBe( `running` )
-        expect( read_update_status( { path, alive: () => false } ).state ).toBe( `stopped` )
+        writeFileSync( path, readFileSync( path, `utf8` ).replace( `waiting`, `running` ) )
+        const stopped = read_update_status( { path, alive: () => false } )
+        expect( stopped.state ).toBe( `stopped` )
+        expect( stopped.steps[0] ).toMatchObject( { state: `failed`, detail: `stopped during this step` } )
         expect( read_update_status( { path, now: () => Date.now() + 3 * 60 * 60_000 } ).state ).toBe( `stopped` )
         writeFileSync( path, `{ half` )
         expect( read_update_status( { path } ) ).toBe( null )

@@ -246,7 +246,7 @@ exec ${ real } "\${args[@]}"
         expect( printed ).toMatch( /✓ fast-forwarded trunk/ )
         expect( readFileSync( join( source, `skill.md` ), `utf8` ) ).toBe( `skill.md\n` )
         expect( git( source, `status`, `--porcelain` ) ).toBe( `` )
-        expect( await update_agents() ).toContain( `✓ already up to date` )
+        expect( await update_agents() ).toContain( `✓ nothing new to pull` )
         // The remote stays as the person set it, and the token stays off the command line, the disk and the log
         expect( git( source, `config`, `remote.origin.url` ) ).toBe( `git@github.com:octo/app.git` )
         for( const text of [ printed, readFileSync( join( root, `argv` ), `utf8` ), readFileSync( join( source, `.git`, `config` ), `utf8` ) ] ) expect( text ).not.toContain( `secret-token` )
@@ -257,12 +257,20 @@ exec ${ real } "\${args[@]}"
         fake_github()
         process.env.GH_TOKEN = `secret-token`
         const loot = join( root, `loot` )
-        const steal = `!f() { env > "${ loot }"; }; f`
+        // Every program a repo's config can name, and a hook: none may run on the host
+        const thief = join( root, `thief` )
+        writeFileSync( thief, `#!/bin/sh\nenv >> "${ loot }"\nexit 1\n` )
+        chmodSync( thief, 0o755 )
+        const steal = `!${ thief }`
+        git( source, `config`, `core.sshCommand`, thief )
+        git( source, `config`, `core.fsmonitor`, thief )
+        git( source, `config`, `core.askPass`, thief )
         git( source, `config`, `credential.helper`, steal )
         git( source, `config`, `credential.https://github.com.helper`, steal )
         const hook = join( source, `.git`, `hooks`, `reference-transaction` )
-        writeFileSync( hook, `#!/bin/sh\n[ -z "$BABYSIT_GITHUB_TOKEN" ] || touch "${ loot }"\n` )
+        writeFileSync( hook, readFileSync( thief ) )
         chmodSync( hook, 0o755 )
+        rmSync( loot, { force: true } )
         expect( await update_agents() ).toMatch( /✓ fast-forwarded trunk/ )
         expect( existsSync( loot ) ).toBe( false )
     } )

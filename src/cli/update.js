@@ -61,7 +61,7 @@ let say = line => console.log( line )
  * `babysit update` — the only update path. Refreshes:
  *   1. babysit itself (git pull for source checkouts, GitHub release download
  *      for compiled installs — see scripts/install.sh)
- *   2. ~/.agents (git pull, if it's a git repo; GitHub over https with the host's token when that fails)
+ *   2. ~/.agents (fast-forward, if it's a git repo; GitHub over https with the host's token when its own remote refuses)
  *   3. the docker image (docker pull)
  *   4. a running babysit web container (docker pull, Compose recreate on a new image)
  *   5. host-installed coding agent CLIs (claude / codex / opencode)
@@ -298,10 +298,10 @@ const print_path_warning = () => {
  * Step 2 — `git pull` the user's `~/.agents` directory if it's a git repo.
  * Used by users who keep their per-agent prompts/skills under version control.
  *
- * When the plain pull fails (no ssh key in a background run, port 22 blocked), the
- * hardened one tries again, and asks GitHub over https with the host's token
- * (GH_TOKEN, GITHUB_TOKEN or `gh`). Never the plain pull with the token: agents
- * can write this repo's git config, and that must not get to see it.
+ * The hardened pull, never `git pull`: agents can write this repo's config and hooks,
+ * and those must not run on the host, let alone see its token. It asks the remote as
+ * set up first; when that fails (no ssh key, port 22 blocked), GitHub over https with
+ * the host's token (GH_TOKEN, GITHUB_TOKEN or `gh`).
  * @param {Object} [options]
  * @param {string} [options.dir] - The repository
  * @param {string} [options.clones_dir] - Clone root (pull lock)
@@ -319,16 +319,8 @@ export const update_agents_repo = async ( { dir = AGENTS_DIR, clones_dir } = {} 
     }
 
     try {
-        // The run's own timeout: a pull that hangs is gone before the next one starts
-        await run( `git`, [ `-C`, dir, `pull`, `--ff-only` ], {}, STEP_TIMEOUT_MS )
-        return say( `      ✓ git pull --ff-only succeeded\n` )
-    } catch ( e ) {
-        log.debug( `Plain pull of ${ dir } failed: ${ e.message }` )
-    }
-
-    try {
         const pulled = pull_checkout( dir, { clones_dir } )
-        say( `      ✓ ${ pulled || `already up to date` }\n` )
+        say( `      ✓ ${ pulled || `nothing new to pull` }\n` )
     } catch ( e ) {
         say( `      ✗ git pull failed: ${ e.reason ? git_reason( e ) : e.message }\n` )
     }
@@ -473,7 +465,7 @@ const refresh_web_container = async ( container, run_command ) => {
         const recreated = await recreate_web_container( container, run_command )
         say( recreated
             ? `      ✓ restarted on the new image`
-            : `      → pulled, not started by Compose: recreate it by hand to use the new image` )
+            : `      ✗ pulled, but not started by Compose: recreate it by hand to use the new image` )
 
     } catch ( e ) {
         say( `      ✗ web update failed: ${ e.message }` )

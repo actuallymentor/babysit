@@ -133,7 +133,10 @@ export const read_update_status = ( { path = UPDATE_STATUS_PATH, now = Date.now,
     try {
         const { pid, started_at, finished_at, steps } = JSON.parse( readFileSync( path, `utf8` ) )
         const running = alive( pid ) && now() - started_at < MAX_RUN_MS
-        return { state: finished_at ? `done` : running ? `running` : `stopped`, started_at, finished_at, steps }
+        const state = finished_at ? `done` : running ? `running` : `stopped`
+        // It died during this step
+        const cut_short = step => state === `stopped` && step.state === `running` ? { ...step, state: `failed`, detail: `stopped during this step` } : step
+        return { state, started_at, finished_at, steps: steps.map( cut_short ) }
     } catch {
         return null
     }

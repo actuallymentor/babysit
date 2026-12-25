@@ -40,7 +40,6 @@ const Steps = styled.ul`
 `
 
 const ICONS = { waiting: Circle, running: LoaderCircle, done: Check, skipped: Minus, failed: CircleAlert }
-const WORDS = { waiting: `waiting`, running: `running`, done: `done`, skipped: `skipped`, failed: `failed` }
 
 /**
  * Updates the whole host: Babysit, ~/.agents, the image, this web app and the
@@ -56,8 +55,9 @@ export function HostUpdate( { update } ) {
     const starting = Boolean( pressed ) && update?.started_at === pressed.after
     const busy = starting || update?.state === `running`
 
-    // Recomputed each second, so its age never goes stale; a string, so only a change renders
-    const summary = JSON.parse( use_clock( now => JSON.stringify( update_summary( update, now ) ) ) )
+    // Its age ticks; the rest moves with the host
+    const text = use_clock( now => update_summary( update, now ).text )
+    const { tone, steps } = update_summary( update )
 
     const start = async () => {
         set_pressed( { after: update?.started_at } )
@@ -69,18 +69,18 @@ export function HostUpdate( { update } ) {
         }
     }
 
-    return <Panel data-host-update data-tone={ starting ? undefined : summary.tone }>
+    return <Panel data-host-update data-tone={ starting ? undefined : tone }>
         <div>
             <Button aria-busy={ busy } disabled={ busy } onClick={ start } type="button">
                 <RefreshCw aria-hidden="true" data-spins={ busy || undefined } strokeWidth={ 1.5 } />{ busy ? `Updating…` : `Update Babysit` }
             </Button>
-            <span role="status">{ starting ? `Starting…` : summary.text || `Babysit, ~/.agents, Docker image, this web app and the agent CLIs` }</span>
+            <span role="status">{ starting ? `Starting…` : text || `Babysit, ~/.agents, Docker image, this web app and the agent CLIs` }</span>
         </div>
-        { !starting && summary.steps.length > 0 && <Steps aria-label="Update steps">
-            { summary.steps.map( ( { id, label, state, detail } ) => {
+        { !starting && steps.length > 0 && <Steps aria-label="Update steps">
+            { steps.map( ( { id, label, state, detail } ) => {
                 const Icon = ICONS[ state ] || Circle
                 return <li data-state={ state } key={ id }>
-                    <Icon aria-label={ WORDS[ state ] || state } data-spins={ state === `running` || undefined } role="img" strokeWidth={ 1.5 } />
+                    <Icon aria-label={ state } data-spins={ state === `running` || undefined } role="img" strokeWidth={ 1.5 } />
                     <span>{ label }</span>
                     { detail && <small>{ detail }</small> }
                 </li>
