@@ -2369,6 +2369,8 @@ try {
         const steps = lefts.slice( 1 ).map( ( left, index ) => left - lefts[ index ] )
         assert.ok( steps.length >= 2 && Math.max( ...steps ) - Math.min( ...steps ) <= 1, JSON.stringify( lefts ) )
 
+        // The opened header takes focus a frame later: typing before that goes to the page, where / is search
+        await phone.waitForFunction( () => document.activeElement?.matches( `header` ) )
         await phone.type( `textarea[aria-label="Message"]`, `/` )
         await phone.waitForSelector( `#slash-menu` )
         const menu = await phone.$eval( `#slash-menu`, list => ( { left: list.getBoundingClientRect().left, right: list.getBoundingClientRect().right, top: list.getBoundingClientRect().top, inner: list.scrollWidth <= list.clientWidth } ) )
