@@ -9,14 +9,10 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
 import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
-import { ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog } from './Artifacts.jsx'
-import { ForkSheet, NewThreadSheet } from './NewThreadSheet.jsx'
-import { GroupMessageSheet } from './GroupMessageSheet.jsx'
 import { Palette } from './Palette.jsx'
-import { PromptsSheet } from './PromptsSheet.jsx'
-import { RestartSheet } from './RestartSheet.jsx'
 import { SnoozeSheet } from './SnoozeSheet.jsx'
 import { LoopMoveSheet } from './LoopMove.jsx'
+import { later } from '../../later.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { close_look } from '../../modules/close_check.js'
@@ -27,6 +23,9 @@ import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.
 import { use_remembered_open } from '../../hooks/use_section_open.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
+
+const [ ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog ] = [ `ArtifactViewer`, `ArtifactsSheet`, `LinkPasswordDialog`, `PublicDialog` ].map( name => later( `artifacts`, name ) )
+const [ ForkSheet, NewThreadSheet, GroupMessageSheet, PromptsSheet, RestartSheet ] = [ `ForkSheet`, `NewThreadSheet`, `GroupMessageSheet`, `PromptsSheet`, `RestartSheet` ].map( name => later( `sheets`, name ) )
 
 // ── Toasts ──────────────────────────────────────────────────────────
 

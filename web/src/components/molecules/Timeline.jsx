@@ -621,6 +621,7 @@ const Terminal = ( { live } ) => {
  * @param {string} [props.thread_id] - Thread whose reading position is remembered
  * @param {Object[]} props.entries - Thread entries, oldest first
  * @param {boolean} props.truncated - Older entries live only on the host
+ * @param {Function} [props.load_older] - Fetches older entries; none when they are all here
  * @param {Object[]} [props.sends] - This page's sends, with server status
  * @param {string} [props.fallback] - Latest reply when nothing is journaled yet
  * @param {Object|null} [props.live] - Running turn: `{ agent, step?, started_at?, session_id?, typing? }`
@@ -637,7 +638,7 @@ const Terminal = ( { live } ) => {
  * @param {boolean} [props.searching] - The thread search sheet is open
  * @param {Function} [props.end_search] - Closes the search sheet
  */
-export const Timeline = memo( function Timeline( { thread_id, entries, truncated, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [], searching = false, end_search } ) {
+export const Timeline = memo( function Timeline( { thread_id, entries, truncated, load_older = null, sends = [], fallback = ``, live = null, plan = [], plan_at = null, now = ``, hidden_asks, resend, drop, hold, settled = true, jump_slot = null, muted = [], searching = false, end_search } ) {
 
     const [ open, set_open ] = useState( {} )
     const [ limit, set_limit ] = useState( 30 )
@@ -652,6 +653,17 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
     // New since you left: decided before the window, which must reach its divider
     const newest = items.at( -1 )?.at || null
     const { unseen, pill, top_ref, divider_ref, end_ref, jump } = use_unseen( { thread_id, flow, newest, settled, hold } )
+
+    // Older entries still on the server: asked for by the button, or by a search
+    const [ asked_older, set_asked_older ] = useState( false )
+    const ask_older = () => {
+        set_asked_older( true )
+        set_limit( limit + 30 )
+        load_older()
+    }
+    useEffect( () => {
+        if( searching ) load_older?.()
+    }, [ searching, load_older ] )
 
     // The last search hit you landed on: `{ node, key, kind, probe, query, at }`
     const [ found, set_found ] = useState( null )
@@ -885,7 +897,8 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
 
     return <>
         { flow.length > size && <More><button onClick={ () => set_limit( size + 30 ) } type="button">Show older entries</button></More> }
-        { truncated && flow.length <= size && <More>Older history lives on the host (<code>babysit</code> transcript archive).</More> }
+        { load_older && flow.length <= size && <More><button disabled={ asked_older } onClick={ ask_older } type="button">{ asked_older ? `Loading older entries…` : `Show older entries` }</button></More> }
+        { truncated && !load_older && flow.length <= size && <More>Older history lives on the host (<code>babysit</code> transcript archive).</More> }
 
         <List aria-label="Timeline" ref={ top_ref }>
 

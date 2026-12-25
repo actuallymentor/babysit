@@ -5139,6 +5139,95 @@ try {
         await back.close()
     } )
 
+    await step( `slow line: sent messages, new threads and closes show before the server answers, and come back when refused`, async () => {
+
+        const page = await open_page()
+        page_ref.current = page
+        // Every write waits until the test lets it through (or refuses it)
+        const held = []
+        const hold = request => request.method() === `POST` ? held.push( request ) : request.continue()
+        const answer = async refuse => {
+            const until = Date.now() + 5_000
+            while( !held.length && Date.now() < until ) await wait( 20 )
+            const request = held.shift()
+            assert.ok( request, `no write to answer` )
+            if( refuse ) await request.respond( { status: 400, contentType: `application/json`, body: JSON.stringify( { error: refuse } ) } )
+            else await request.continue()
+        }
+        const COMPOSER = `textarea[aria-label="Message"]`
+        const box = () => page.$eval( COMPOSER, field => field.value )
+        const in_stream = text => page.waitForFunction( wanted => document.querySelector( `[data-transcript]` ).textContent.includes( wanted ), { timeout: 3_000 }, text )
+
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await page.waitForSelector( COMPOSER )
+        await wait( 500 )
+        await page.setRequestInterception( true )
+        page.on( `request`, hold )
+        try {
+
+            // The message is in the stream and out of the box while its request waits
+            await page.type( COMPOSER, `Straight into the stream` )
+            await click_text( page, `form button[type="submit"]`, `Send` )
+            await in_stream( `Straight into the stream` )
+            assert.equal( await box(), `` )
+            // Refused: out of the stream and back in the box, ahead of what was typed since
+            await page.type( COMPOSER, `And one more` )
+            while( !held.some( request => request.url().endsWith( `/messages` ) ) ) await answer()
+            await answer( `Refused for the test` )
+            await page.waitForFunction( css => document.querySelector( css ).value === `Straight into the stream\n\nAnd one more`, { timeout: 3_000 }, COMPOSER )
+            await page.waitForFunction( () => !document.querySelector( `[data-transcript]` ).textContent.includes( `Straight into the stream` ), { timeout: 3_000 } )
+
+            // Sent for real, it stays through the server's own word for it
+            await click_text( page, `form button[type="submit"]`, `Send` )
+            await in_stream( `And one more` )
+            while( !held.some( request => request.url().endsWith( `/messages` ) ) ) await answer()
+            await answer()
+            await posted( request => request.path.endsWith( `/messages` ) )
+            await wait( 1_000 )
+            await in_stream( `And one more` )
+
+            // Launch: the sheet is gone and the row there; a refusal brings the sheet back as it was
+            held.splice( 0 ).forEach( request => request.continue() )
+            await go( page, `/` )
+            await page.keyboard.press( `Escape` )
+            await page.evaluate( () => document.activeElement?.blur() )
+            await page.keyboard.press( `c` )
+            await page.waitForSelector( `dialog[open] #first-message` )
+            await page.type( `#first-message`, `Start without waiting` )
+            await page.keyboard.down( `Meta` )
+            await page.keyboard.press( `KeyS` )
+            await page.keyboard.up( `Meta` )
+            await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) && document.body.innerText.includes( `Start without waiting` ), { timeout: 3_000 } )
+            while( !held.some( request => /"launch"/.test( request.postData() ) ) ) await answer()
+            held.splice( 0, held.findIndex( request => /"launch"/.test( request.postData() ) ) ).forEach( request => request.continue() )
+            await answer( `No room for the test` )
+            await page.waitForSelector( `dialog[open] #first-message`, { timeout: 3_000 } )
+            assert.equal( await page.$eval( `#first-message`, field => field.value ), `Start without waiting` )
+            await page.click( `dialog[open] [aria-label="Close"]` )
+
+            // Close: its row fades at once, and is back to normal when the host won't
+            held.splice( 0 ).forEach( request => request.continue() )
+            const closing = `[data-thread="th-done"][data-leaving]`
+            await go( page, `/t/th-done` )
+            await page.click( `header [aria-label="Close"]` )
+            await page.waitForSelector( `dialog[open] [data-confirm]` )
+            await page.click( `dialog[open] [data-confirm]` )
+            await page.waitForSelector( closing, { timeout: 3_000 } )
+            while( !held.some( request => /"close"/.test( request.postData() ) ) ) await answer()
+            held.splice( 0, held.findIndex( request => /"close"/.test( request.postData() ) ) ).forEach( request => request.continue() )
+            await answer( `Kept for the test` )
+            await page.waitForFunction( css => !document.querySelector( css ), { timeout: 3_000 }, closing )
+
+        } finally {
+            page.off( `request`, hold )
+            held.forEach( request => request.continue().catch( () => {} ) )
+            await page.setRequestInterception( false )
+            await page.close()
+        }
+
+    } )
+
     assert.deepEqual( errors, [] )
     console.log( `app e2e: all passed` )
 

@@ -8,10 +8,18 @@
         <meta name="description" content="A focused mobile interface for Babysit sessions" />
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
         <link rel="apple-touch-icon" href="/icon-192.png" />
+        <!-- Asked while the scripts are still on their way (App.jsx reads it) -->
+        <link rel="preload" href="/api/me" as="fetch" crossorigin />
         <title>Babysit</title>
+        <style>
+            /* Until the app draws: its own background, never a white flash */
+            html { background: #fafbfc; color: #5f6672; }
+            @media (prefers-color-scheme: dark) { html { background: #002b36; color: #aab6c1; } }
+            #opening { font: 1rem/1.5 system-ui, sans-serif; margin: 0; padding: 1rem; }
+        </style>
     </head>
     <body>
-        <div id="root"></div>
+        <div id="root"><p id="opening" role="status">Opening Babysit…</p></div>
         <script type="module" src="/src/index.jsx"></script>
     </body>
 </html>

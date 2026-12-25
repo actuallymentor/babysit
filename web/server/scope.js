@@ -176,6 +176,8 @@ export const scope = ( bridge, identity ) => {
     // Colleague prefs live in prefs-<id>.json; the admin keeps prefs.json
     const prefs_name = admin ? `prefs` : `prefs-${ user }`
 
+    const grants_mark = admin ? `` : createHash( `sha256` ).update( JSON.stringify( identity.grants ?? null ) ).digest( `hex` ).slice( 0, 12 )
+
     // Thread id → owner, from what the host published: fleet history (closed
     // threads) and live sessions. Thread frames on the stream use it, so a
     // colleague's snapshot never needs to parse every thread doc.
@@ -233,7 +235,8 @@ export const scope = ( bridge, identity ) => {
         sessions_marker: ( base = bridge.session_files_marker() ) => `${ base }|prefs@${ bridge.host_marker( prefs_name ) }`,
 
         host_markers: ( base = bridge.host_markers() ) => ( {
-            ...base,
+            // A colleague's copy also depends on their grants, and the app keeps copies between visits
+            ...admin ? base : Object.fromEntries( Object.entries( base ).map( ( [ name, marker ] ) => [ name, marker && `${ marker }|${ grants_mark }` ] ) ),
             prefs: bridge.host_marker( prefs_name ),
             // The file's own marker moves (and grows) when anyone stores something: use one of just their list
             files: base.files && createHash( `sha256` ).update( JSON.stringify( view.host_file( `files` )?.files || [] ) ).digest( `hex` ).slice( 0, 16 ),

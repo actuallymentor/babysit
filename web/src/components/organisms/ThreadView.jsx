@@ -10,6 +10,7 @@ import { AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
+import { Skeleton } from './ThreadWaiting.jsx'
 import { ArchivedBanner } from './ArchivedBanner.jsx'
 import { Composer } from '../molecules/Composer.jsx'
 import { NoteSticky } from '../molecules/NoteSticky.jsx'
@@ -28,7 +29,7 @@ import { effective_muted } from '../../modules/muted.js'
 import { artifacts_on } from '../../modules/artifacts.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
-import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { forget_send, get_state, host, load_older, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, unheard_sends, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
 import { close_look, close_title } from '../../modules/close_check.js'
 import { answer_question, clear_woke, close, mark_read, merge_branch, rename, resume, set_ready, unsnooze } from '../../modules/actions.js'
@@ -142,7 +143,7 @@ const TitleRow = styled.div`
 
     h1 { font-size: 1.375rem; line-height: 1.25; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     form { display: flex; flex: 1; gap: 0.5rem; min-width: 0; }
-    form input { border: 1px solid var(--accent); border-radius: 0.5rem; flex: 1; font-family: 'Montserrat Variable', system-ui, sans-serif; font-size: 1.25rem; min-width: 0; padding: 0.125rem 0.5rem; }
+    form input { border: 1px solid var(--accent); border-radius: 0.5rem; flex: 1; font-family: 'Montserrat', system-ui, sans-serif; font-size: 1.25rem; min-width: 0; padding: 0.125rem 0.5rem; }
     > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
 
     /* Phones: Back and every action on the first line, the title below at full width */
@@ -466,13 +467,6 @@ const Dock = styled.div`
     }
 `
 
-const Skeleton = styled.div`
-    background: linear-gradient(90deg, var(--soft) 25%, var(--hover) 50%, var(--soft) 75%) 0 0 / 200% 100%;
-    border-radius: 0.75rem;
-    height: ${ ( { $height } ) => $height };
-    animation: sweep 1800ms linear infinite;
-    @keyframes sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-`
 
 const BLOCKED = {
     auth: `Logged out on the host. Re-login there (babysit auth), then restart.`,
@@ -704,7 +698,6 @@ export function ThreadView( { thread_id } ) {
     // Thread info (name, account, uptime, tokens, tags): ⋯ → Thread info…
     const [ info, set_info ] = use_draft( `info:${ thread_id }`, false )
     const [ queue_open, set_queue_open ] = use_draft( `queue:${ thread_id }`, false )
-    const [ dropped, set_dropped ] = useState( [] )
     // A row's loop countdown was clicked: open this thread on its queue
     const queue_asked = use_store( state => state.ui.queue_for === thread_id )
     useEffect( () => {
@@ -748,6 +741,13 @@ export function ThreadView( { thread_id } ) {
     const where_stamp = `${ ( session?.where || thread?.doc?.where )?.at || session?.summary_at || `` }|${ session?.summary || `` }`
     const refresh = use_where_refresh( session, where_stamp, detail?.pending )
     const doc = thread?.doc
+    // Only the newest entries are here: how to get the rest
+    const partial = doc?.partial === true
+    const older = useMemo( () => partial ? () => load_older( thread_id ) : null, [ partial, thread_id ] )
+    // Thread info lists the tool calls, which come with the whole document
+    useEffect( () => {
+        if( info ) older?.()
+    }, [ info, older ] )
     const asks = model.asks.filter( ask => ask.thread_id === thread_id && ask.status === `open` )
     const answer = asks.find( ask => ask.id === answer_id ) || null
     // Asks shown as cards below the stream drop their "Asked:" line from it. One Set per
@@ -757,9 +757,12 @@ export function ThreadView( { thread_id } ) {
 
     // Text sends from this page, with the server's delivery status
     const pending_entries = detail?.pending || EMPTY_ENTRIES
-    const sends = useMemo( () => pending_entries
-        .filter( entry => sent_send( entry.request_id ) && !dropped.includes( entry.request_id ) )
-        .map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) ), [ pending_entries, dropped ] )
+    // and before it has any, straight from the tap
+    const sent_tick = use_store( state => state.sent_tick )
+    const sends = useMemo( () => [
+        ...pending_entries.filter( entry => sent_send( entry.request_id ) ).map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) ),
+        ...unheard_sends( session_id ).filter( ( { request_id } ) => !pending_entries.some( entry => entry.request_id === request_id ) ),
+    ], [ pending_entries, session_id, sent_tick ] )
     // ↑/↓ recall in the composer: what you said here (journal + sends not echoed yet); the composer orders them
     const doc_entries = doc?.entries || EMPTY_ENTRIES
     const history = useMemo( () => [ ...doc_entries.filter( entry => entry.kind === `user` ).map( entry => ( { ...entry, text: spoken_words( entry.text ) } ) ), ...sends ], [ doc_entries, sends ] )
@@ -782,7 +785,6 @@ export function ThreadView( { thread_id } ) {
     const resending = useRef( new Set() )
     const drop = useCallback( send => {
         forget_send( send.request_id )
-        set_dropped( current => [ ...current, send.request_id ] )
     }, [] )
     const session_ref = useRef( session )
     session_ref.current = session
@@ -1115,7 +1117,7 @@ export function ThreadView( { thread_id } ) {
                     { /* The conversation: oldest first, latest reply last. Keyed by thread so a switch
                         starts a fresh visit (unseen marker, landing); open cards and paging reset with it */ }
                     { doc || last_reply || thread?.error
-                        ? <Timeline drop={ drop } end_search={ end_search } entries={ doc_entries } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } muted={ muted_patterns } now={ where?.now || `` } plan={ plan } plan_at={ plan_at } resend={ resend } searching={ modal === `search` } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
+                        ? <Timeline load_older={ older } drop={ drop } end_search={ end_search } entries={ doc_entries } fallback={ last_reply } hidden_asks={ hidden_asks } hold={ hold_follow } jump_slot={ jump_slot } key={ thread_id } live={ live } muted={ muted_patterns } now={ where?.now || `` } plan={ plan } plan_at={ plan_at } resend={ resend } searching={ modal === `search` } sends={ sends } settled={ !thread?.stale } thread_id={ thread_id } truncated={ Boolean( doc?.truncated ) } />
                         : <Skeleton $height="12rem" /> }
 
                     { /* A dialog on the pane: answer it right here */ }

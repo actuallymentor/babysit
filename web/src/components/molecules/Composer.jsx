@@ -6,7 +6,7 @@ import { Popover } from './Popover.jsx'
 import { HeldClip, MicButton, Recorder, use_can_speak } from './VoiceMessage.jsx'
 import { SLASH_MENU_ID, SlashMenu, slash_option_id } from './SlashMenu.jsx'
 import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, discard_upload, find_stored, host_op, message_op, new_request_id, queue_op, upload_file } from '../../modules/data.js'
-import { patch_prefs, refresh_detail, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
+import { forget_send, patch_prefs, refresh_detail, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, disk_size, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
@@ -448,8 +448,35 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             reset( ...sent )
             if( engage ) unsnooze( thread_id )
             clear_answer?.()
+            return true
         } catch ( error ) {
             toast( `${ label }: ${ error.message }`, { error: true } )
+            return false
+        } finally {
+            set_sending( false )
+        }
+    }
+
+    // Text only: the message is in the stream and the box is empty from the tap on. Refused, it comes back
+    const send_at_once = async operation => {
+        const sent_id = request_ref.current
+        set_sending( true )
+        set_slash_open( false )
+        reset( text, [], Date.now() )
+        try {
+            await submit( operation, { label: `Send` } )
+            unsnooze( thread_id )
+            clear_answer?.()
+            return true
+        } catch ( error ) {
+            toast( `Send: ${ error.message }`, { error: true } )
+            // Ahead of what was typed since; also when this thread was left meanwhile
+            const typed = editor.current ? editor.current.value : read_draft( thread_id )
+            const back = [ text, typed ].filter( Boolean ).join( `\n\n` )
+            set_text( back )
+            write_draft( thread_id, back )
+            if( !typed ) request_ref.current = sent_id
+            return false
         } finally {
             set_sending( false )
         }
@@ -514,7 +541,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         operation.body.request_id = request_id()
         remember_send( operation.body.request_id, text, session.session_id, files.length )
         // Pull the server's delivery status for the bubble right away
-        return attempt( operation, `Send` ).then( () => refresh_detail( session.session_id ) )
+        const send = files.length ? attempt( operation, `Send` ) : send_at_once( operation )
+        return send.then( sent => sent ? refresh_detail( session.session_id ) : forget_send( operation.body.request_id ) )
     }
 
     // Archived: the message rides the wake as its first queue item

@@ -3,6 +3,7 @@
  * app reads the normalized objects below, so a server shape tweak stays here.
  */
 import { api } from './api.js'
+import { held_document, read_document } from './held.js'
 import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
 import { MODEL_ID } from './launch_options.js'
@@ -238,6 +239,8 @@ export const normalize_thread = raw => ( {
         } ) )
         .sort( ( first, second ) => ( first.at || 0 ) - ( second.at || 0 ) ),
     truncated: raw?.truncated === true,
+    // Only the newest entries so far (load_thread)
+    partial: raw?.partial === true,
     // Host tool records are `{ name, target }`
     tools: list( raw?.tools ).map( tool => ( { name: text( tool?.name ), summary: text( tool?.summary || tool?.target ), at: time( tool?.at ) } ) ),
     // Dormant threads only (the dispatcher publishes the host queue); live ones use their session
@@ -553,7 +556,7 @@ export const normalize_system = raw => {
 // Host files answer 404 until the dispatcher publishes them: that is "none"
 const optional = async ( path, normalize ) => {
     try {
-        return normalize( await api( path ) )
+        return normalize( await read_document( path ) )
     } catch ( error ) {
         if( error.status_code === 404 ) return normalize( null )
         throw error
@@ -606,15 +609,33 @@ export const load_recent_threads = () => optional( `/api/recent-threads`, normal
 
 /** Every top-level resource in one parallel round, the polling fallback for SSE. */
 export const load_snapshot = async () => {
-    const [ status, host ] = await Promise.all( [ api( `/api/status` ).then( normalize_status ), fetch_host_files( Object.keys( HOST_FILES ) ) ] )
+    const [ status, host ] = await Promise.all( [ read_document( `/api/status` ).then( normalize_status ), fetch_host_files( Object.keys( HOST_FILES ) ) ] )
     return { status, ...land_host_files( host ) }
 }
 
-export const load_thread = async thread_id => normalize_thread( await api( `/api/threads/${ encodeURIComponent( thread_id ) }` ) )
+const thread_path = thread_id => `/api/threads/${ encodeURIComponent( thread_id ) }`
+
+/** This browser's own copy of a thread, or null: something to read while load_thread asks the server. */
+export const held_thread = async thread_id => {
+    const held = await held_document( thread_path( thread_id ) )
+    return held && normalize_thread( held )
+}
+
+/**
+ * Fetch a thread: its newest entries (`partial` when there are more), or all of it.
+ * @param {string} thread_id - Thread
+ * @param {Object} [options]
+ * @param {Function} [options.whole] - Whether someone wants the older entries too
+ * @param {number} [options.since] - Last read (epoch ms): everything newer comes along
+ */
+export const load_thread = async ( thread_id, { whole = () => false, since = null } = {} ) => normalize_thread( await read_document( thread_path( thread_id ), held => {
+    if( whole() || held && !held.partial ) return ``
+    return `?${ new URLSearchParams( { newest: ``, ...since && { since }, ...held?.entries?.[ 0 ]?.id && { from: held.entries[ 0 ].id } } ) }`
+} ) )
 
 /** Full session detail: queue items, plan, last reply, terminal, pending sends. */
 export const load_session = async session_id => {
-    const { session, pending } = await api( `/api/sessions/${ encodeURIComponent( session_id ) }` )
+    const { session, pending } = await read_document( `/api/sessions/${ encodeURIComponent( session_id ) }` )
     return { session: normalize_session( session ), pending: list( pending ) }
 }
 

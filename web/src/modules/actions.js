@@ -4,7 +4,7 @@
  */
 import { hold_updates } from './api.js'
 import { action_op, can, can_act, host_op, keys_op, launch_ref, send_op } from './data.js'
-import { get_state, host, override_session, patch_prefs, set_ui, submit, toast, wait_for_result } from './store.js'
+import { get_state, host, host_at_once, override_session, patch_prefs, set_ui, submit, toast, wait_for_result } from './store.js'
 import { select_model } from './triage.js'
 import { MAX_KEYS_PER_REQUEST } from './terminal_keys.js'
 import { note_of, set_note } from './notes.js'
@@ -201,7 +201,7 @@ export const close = async ( sessions, { verdict = false } = {} ) => {
         list.filter( session => session.close_when_safe === waiting ).forEach( session => set_close_when_safe( session, !waiting ) )
         return true
     }
-    list.forEach( session => host( `close`, launch_ref( session ), `Close ${ session.name }` ).catch( report ) )
+    list.forEach( session => host_at_once( session, { leaving: true }, `close`, launch_ref( session ), `Close ${ session.name }` ).catch( report ) )
     return true
 }
 
@@ -225,7 +225,7 @@ export const archive = async sessions => {
     const ok = await confirm( { title: `Archive ${ names }?`, body, action: `Archive`, ...single && { note: current } } )
     if( !ok ) return false
     if( single && ok.note.trim() !== current ) set_note( single.thread_id, ok.note )
-    list.forEach( session => host( `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
+    list.forEach( session => host_at_once( session, closes ? { leaving: true } : {}, `archive`, launch_ref( session ), `Archive ${ session.name }` ).catch( report ) )
     // The host drops the thread's snooze once the archive succeeds (op.js)
     return true
 }
@@ -253,7 +253,11 @@ export const close_for_good = async thread => {
     if( ok ) return host( `unarchive`, { thread_id: thread.thread_id }, `Close ${ thread.name || `thread` } for good` ).catch( report )
 }
 
-export const rename = ( thread_id, name ) => host( `rename`, { thread_id, name }, `Rename` ).catch( report )
+export const rename = ( thread_id, name ) => {
+    const session = select_model( get_state() ).sessions.find( candidate => candidate.thread_id === thread_id )
+    const sent = session ? host_at_once( session, { name }, `rename`, { thread_id, name }, `Rename` ) : host( `rename`, { thread_id, name }, `Rename` )
+    return sent.catch( report )
+}
 
 export const move_account = ( session, account ) => host( `account`, { ...launch_ref( session ), account }, `Move ${ session.name } to ${ account }` ).catch( report )
 

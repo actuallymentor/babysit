@@ -84,8 +84,8 @@ const can_swap = () => {
 
 /*
  * A waiting worker takes over at once: the open page keeps running its
- * already-loaded bundle (a single file, no lazy chunks, checked in the update
- * e2e), so nothing breaks under it. Only the reload into the new version waits
+ * already-loaded bundle (its lazy parts too: later.jsx fetches them all right after
+ * the first screen, and reloads if one is gone after all), so nothing breaks under it. Only the reload into the new version waits
  * for a break. Every tab hears the takeover through controllerchange, also
  * tabs that never saw the worker waiting.
  */
@@ -114,8 +114,12 @@ export const navigated = () => {
     attempt()
 }
 
-/** Registers the service worker; new versions take over and reload at a natural break, keeping the open page. */
-export const register_pwa = () => {
+/**
+ * Registers the service worker; new versions take over and reload at a natural break, keeping the open page.
+ * @param {Object} [options]
+ * @param {Promise} [options.first_visit] - A browser without a worker gets one only after this: it downloads the whole app
+ */
+export const register_pwa = async ( { first_visit = null } = {} ) => {
 
     track_activity()
     document.addEventListener( `visibilitychange`, attempt )
@@ -137,6 +141,8 @@ export const register_pwa = () => {
             else want_reload()
         } )
     }
+
+    if( `serviceWorker` in navigator && !navigator.serviceWorker.controller ) await first_visit
 
     update_app = registerSW( {
         immediate: true,

@@ -1,15 +1,16 @@
 import { useEffect } from 'react'
 import { Navigate, Route, Routes as RouterRoutes, useParams } from 'react-router-dom'
-import { AdminPage } from '../components/pages/AdminPage.jsx'
-import { ApiDocsPage } from '../components/pages/ApiDocsPage.jsx'
 import { BoardPage } from '../components/pages/BoardPage.jsx'
-import { ArtifactTab } from '../components/organisms/Artifacts.jsx'
-import { UsagePage } from '../components/pages/UsagePage.jsx'
+import { ThreadWaiting } from '../components/organisms/ThreadWaiting.jsx'
 import { ThreadList } from '../components/organisms/ThreadList.jsx'
-import { ThreadView } from '../components/organisms/ThreadView.jsx'
+import { later } from '../later.jsx'
 import { set_ui } from '../modules/store.js'
 import { use_model } from '../modules/triage.js'
 import { use_desktop } from '../hooks/use_media.js'
+
+const ThreadView = later( `thread`, `ThreadView`, ThreadWaiting )
+const ArtifactTab = later( `artifacts`, `ArtifactTab` )
+const [ AdminPage, ApiDocsPage, UsagePage ] = [ `AdminPage`, `ApiDocsPage`, `UsagePage` ].map( page => later( `pages`, page ) )
 
 // Remount the thread view when navigation changes the thread
 const ThreadRoute = () => {

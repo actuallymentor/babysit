@@ -14,7 +14,7 @@ const Circle = styled.span`
     color: ${ ( { $accent } ) => $accent };
     display: inline-flex;
     flex-shrink: 0;
-    font-family: 'Montserrat Variable', system-ui, sans-serif;
+    font-family: 'Nunito Variable', system-ui, sans-serif;
     font-size: 0.6875rem;
     font-weight: 600;
     height: 1.375rem;

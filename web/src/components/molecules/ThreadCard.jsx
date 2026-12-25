@@ -214,7 +214,7 @@ export function ThreadCard( { row, ...props } ) {
         if( !event.defaultPrevented ) context_menu( event )
     }
 
-    return <Wrap $stripe={ stripe } data-thread={ row.thread_id } { ...bind } onContextMenu={ open_menu }>
+    return <Wrap $stripe={ stripe } data-leaving={ row.session?.leaving || undefined } data-thread={ row.thread_id } { ...bind } onContextMenu={ open_menu }>
         <Head>
             <Line aria-disabled={ row.pending || undefined } to={ to } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
                 { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }

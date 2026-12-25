@@ -1,9 +1,9 @@
-import '@fontsource-variable/montserrat'
-import '@fontsource-variable/nunito'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createGlobalStyle } from 'styled-components'
 import { App } from './App.jsx'
+import { load_part } from './later.jsx'
+import { first_data } from './modules/store.js'
 
 // Solarized-style deep blue; the brand accent doubles as primary on dark
 const dark_colors = `
@@ -104,7 +104,7 @@ const GlobalStyle = createGlobalStyle`
 
     button, input, textarea, select { font: inherit; }
     input, textarea, select { background: var(--surface); color: var(--text); }
-    h1, h2, h3 { font-family: 'Montserrat Variable', system-ui, -apple-system, 'Segoe UI', sans-serif; font-weight: 400; }
+    h1, h2, h3 { font-family: 'Montserrat', system-ui, -apple-system, 'Segoe UI', sans-serif; font-weight: 400; }
     a { color: var(--primary); }
 
     /* Soft halo instead of a hard rim; the transparent outline survives forced colors */
@@ -120,10 +120,19 @@ const GlobalStyle = createGlobalStyle`
         width: 1px;
     }
 
+    /* Closing or archiving, until the host has done it */
+    [data-leaving] { opacity: 0.45; transition: opacity 160ms ease; }
+
     @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { animation-duration: 0.01ms !important; scroll-behavior: auto !important; transition: none !important; }
     }
 `
+
+// What this address needs, before anything else asks for the line
+const part = { t: `thread`, artifact: `artifacts` }[ window.location.pathname.split( `/` )[ 1 ] ]
+if( part ) load_part( part ).catch( () => {} )
+// Fonts are as big as the first screen's data: that goes first
+first_data().then( () => import( './fonts.js' ) ).catch( () => {} )
 
 createRoot( document.getElementById( `root` ) ).render(
     <StrictMode>

@@ -514,6 +514,7 @@ docker compose -f examples/compose.web.yml up -d
 - Proxy → `http://babysit-web:3000` on the shared network; forward host, `X-Forwarded-Proto`, `X-Forwarded-For`
 - Keep the bridge directory private (custom path: same absolute `BABYSIT_WEB_BRIDGE_DIR` for Babysit and Compose). The companion has no Docker/tmux/home access
 - Login lasts 30 days (`BABYSIT_WEB_SESSION_TTL_MS`); token rotation and logout end sessions
+- Turn on HTTP/2 in the proxy (nginx: `http2 on`): requests then share one connection, which shows on slow lines
 - Live updates use SSE (`GET /api/stream`): the proxy must not buffer it (`X-Accel-Buffering: no` is sent; nginx `proxy_buffering off`) and needs a long read timeout (`proxy_read_timeout 1h`); a heartbeat comment goes out every 25 s. Max 16 streams (`BABYSIT_WEB_STREAM_MAX_CLIENTS`); the app falls back to polling when the stream fails
 - After upgrades, exit/resume old sessions to load updated helpers
 

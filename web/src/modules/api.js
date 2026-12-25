@@ -15,24 +15,42 @@ export const hold_updates = () => {
     return () => held && ( held = false, writes-- )
 }
 
+// A slow line still brings something within this; a dead one is given up, and tried again
+const ANSWER_MS = 20_000
+const BODY_MS = 60_000
+
+/**
+ * One same-origin request: the parsed body along with its response.
+ * @param {string} path - API path
+ * @param {RequestInit} options - Fetch options; `signal` replaces the time limits
+ * @returns {Promise<{ body: Object, response: Response }>}
+ */
+export const request = async ( path, options={} ) => {
+    const headers = options.body ? { 'Content-Type': `application/json`, ...options.headers } : options.headers
+    const writing = Boolean( options.method ) && options.method !== `GET`
+    if( writing ) writes++
+
+    const limit = new AbortController()
+    const give_up = () => limit.abort( new DOMException( `The connection is too slow`, `TimeoutError` ) )
+    let timer = setTimeout( give_up, ANSWER_MS )
+
+    // Counted until the body is in: the reply is what clears the composer
+    try {
+        const response = await fetch( path, { signal: limit.signal, ...options, credentials: `same-origin`, headers } )
+        clearTimeout( timer )
+        timer = setTimeout( give_up, BODY_MS )
+        if( response.status === 401 && ![ `/api/login`, `/api/invite` ].includes( path ) && typeof window !== `undefined` ) window.dispatchEvent( new Event( `babysit-auth-expired` ) )
+        return { body: await parse_response( response ), response }
+    } finally {
+        clearTimeout( timer )
+        if( writing ) writes--
+    }
+}
+
 /**
  * Calls a same-origin Babysit Web API endpoint.
  * @param {string} path - API path
  * @param {RequestInit} options - Fetch options
  * @returns {Promise<Object>} Parsed response body
  */
-export const api = async ( path, options={} ) => {
-    const headers = options.body ? { 'Content-Type': `application/json`, ...options.headers } : options.headers
-    const writing = Boolean( options.method ) && options.method !== `GET`
-    if( writing ) writes++
-
-    // Counted until the body is in: the reply is what clears the composer
-    try {
-        // Bound stalled mobile connections so polling can report failure and retry.
-        const response = await fetch( path, { signal: AbortSignal.timeout( 10_000 ), ...options, credentials: `same-origin`, headers } )
-        if( response.status === 401 && ![ `/api/login`, `/api/invite` ].includes( path ) && typeof window !== `undefined` ) window.dispatchEvent( new Event( `babysit-auth-expired` ) )
-        return await parse_response( response )
-    } finally {
-        if( writing ) writes--
-    }
-}
+export const api = async ( path, options={} ) => ( await request( path, options ) ).body

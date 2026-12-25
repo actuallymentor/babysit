@@ -29,9 +29,12 @@ mkdirSync( request_dir )
 cpSync( resolve( `dist` ), static_dir, { recursive: true } )
 
 // Tabs keep running their loaded bundle under a newer worker until a break (pwa.js):
-// that is only safe while the app is one file with no lazy chunks (workbox-window loads at boot)
-const chunks = readdirSync( join( static_dir, `assets` ) ).filter( name => name.endsWith( `.js` ) && !name.startsWith( `workbox-window` ) )
-assert.equal( chunks.length, 1, `web build must stay a single JS bundle, found ${ chunks.join( `, ` ) }` )
+// that is only safe once the page holds every part of the app (later.jsx fetch_rest)
+const chunks = readdirSync( join( static_dir, `assets` ) ).filter( name => name.endsWith( `.js` ) )
+const holds_every_part = page => page.waitForFunction( names => {
+    const fetched = performance.getEntriesByType( `resource` ).map( ( { name } ) => name.split( `/` ).at( -1 ) )
+    return names.every( name => fetched.includes( name ) )
+}, { polling: 100, timeout: 10_000 }, chunks )
 
 writeFileSync( access_file, JSON.stringify( {
     protocol: 1,
@@ -127,6 +130,7 @@ try {
     await page.type( `input[name="access-key"]`, `update-secret` )
     await page.click( `button[type="submit"]` )
     await page.waitForSelector( `[data-sidebar]` )
+    await holds_every_part( page )
     await page.waitForFunction( () => Boolean( navigator.serviceWorker.controller ), { polling: 100, timeout: 10_000 } )
 
     // The restore must hold up under a streaming timeline: churn the DOM every 50 ms from the next load on

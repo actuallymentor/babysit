@@ -38,6 +38,7 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createGzip } from 'node:zlib'
 import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
@@ -47,6 +48,10 @@ import { opens_lock } from './link_lock.js'
 import { ARTIFACT_ID } from './protocol.js'
 import { security_headers } from './headers.js'
 import { visible } from './scope.js'
+
+// Text that shrinks, and is big enough to be worth it
+const PACKABLE = /^(text\/|application\/(json|javascript|xml)|image\/svg)/
+const PACK_MIN_BYTES = 1_024
 
 
 // ── Constants ────────────────────────────────────────────────────────
@@ -478,9 +483,13 @@ ${ body }
 
             const { start, end } = range || { end: size - 1, start: 0 }
             const length = size === 0 ? 0 : end - start + 1
+            // A page's text, whole: a fifth of the size. Never a part of a file (a seek counts plain bytes) or a download (its size shows progress)
+            const packable = !attachment && size >= PACK_MIN_BYTES && PACKABLE.test( type )
+            const packed = packable && !range && request.method === `GET` && /(^|[,\s])gzip\s*(,|$)/i.test( request.headers[ `accept-encoding` ] || `` )
             response.writeHead( range ? 206 : 200, {
                 ...base,
-                'Content-Length': length,
+                ...packable && { Vary: [ base.Vary, `Accept-Encoding` ].filter( Boolean ).join( `, ` ) },
+                ...packed ? { 'Content-Encoding': `gzip` } : { 'Content-Length': length },
                 ...range && { 'Content-Range': `bytes ${ start }-${ end }/${ size }` },
             } )
 
@@ -497,7 +506,8 @@ ${ body }
                 response.destroy()
             } )
             response.on( `close`, () => stream.destroy() )
-            stream.pipe( response )
+            if( packed ) stream.pipe( createGzip() ).pipe( response )
+            else stream.pipe( response )
         } catch ( error ) {
             await handle?.close().catch( () => undefined )
             if( NOT_FOUND_CODES.has( error.code ) ) throw http_error( 404, `Not found` )
