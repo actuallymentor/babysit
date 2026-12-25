@@ -1,48 +1,107 @@
-import { Layers } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { ChevronDown, Layers } from 'lucide-react'
 import styled from 'styled-components'
 import { RepoPill } from '../atoms/RepoPill.jsx'
+import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
-import { ThreadCard } from './ThreadCard.jsx'
+import { FoldButton, use_card } from './ThreadCard.jsx'
 import { group_menu } from './group_menu.js'
+import { thread_menu } from './thread_menu.js'
+import { AGENT_NAMES } from '../../modules/format.js'
 import { group_title } from '../../modules/triage.js'
 
-// A card holding cards: the shared prompt on top, one small card per agent
+// The shared prompt on top, one row per agent under it: no boxes inside the box
 const Wrap = styled.div`
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    box-shadow: inset 3px 0 0 var(--accent);
+    border-radius: 0.625rem;
+    container: thread-card / inline-size;
     display: grid;
-    gap: 0.375rem;
+    font-size: 0.9375rem;
     grid-template-columns: minmax(0, 1fr);
-    padding: 0.625rem 0.625rem 0.75rem 0.75rem;
+    line-height: 1.4;
 
-    > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2rem; min-width: 0; }
-    > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
-    > header > strong { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; flex: 1; font-weight: 600; line-height: 1.3; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
-    > header > small { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; }
-    > footer { display: flex; min-width: 0; padding: 0.125rem 0.125rem 0; }
+    > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem 0.75rem; }
+    /* As wide as the glyphs below it, so titles and names line up */
+    > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
+    > header > strong { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > header > [data-repo-pill] { flex-shrink: 0; font-size: 0.6875rem; max-width: 40%; }
+
+    /* Narrow columns and enlarged text: a second line for the title before it is cut, the repo below it */
+    @container thread-card (max-width: 17rem) {
+        > header > strong { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
+        > header { flex-wrap: wrap; row-gap: 0; }
+        > header > strong { flex-basis: calc(100% - 8rem); }
+        > header > [data-repo-pill] { margin: 0 0 0.125rem 2rem; order: 1; }
+    }
 `
 
+const Member = styled.div`
+    align-items: center;
+    border-top: 1px solid var(--line);
+    box-shadow: inset 3px 0 0 ${ ( { $stripe } ) => $stripe };
+    display: flex;
+    min-height: 2.75rem;
+    padding-right: 0.25rem;
+
+    &:last-child { border-radius: 0 0 0.5625rem 0.5625rem; }
+    &:hover { background: var(--hover); }
+    &:has(> a:focus-visible) { box-shadow: inset 0 0 0 3px var(--halo); }
+
+    > a { align-items: center; color: inherit; display: grid; flex: 1; gap: 0.5rem; grid-template-columns: auto minmax(0, 1fr); min-width: 0; outline: none; padding: 0.375rem 0.25rem 0.375rem 0.75rem; text-decoration: none; }
+    p { -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; color: ${ ( { $asks } ) => $asks ? `var(--text)` : `var(--muted)` }; display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
+    strong { color: var(--text); font-weight: 600; margin-right: 0.375rem; }
+
+    /* ⋯ shows on hover, keyboard focus and while its menu is open; always on touch */
+    > [data-thread-menu] { opacity: 0; transition: opacity 160ms ease; }
+    &:hover > [data-thread-menu], &:has(:focus-visible) > [data-thread-menu], > [data-thread-menu]:has([aria-expanded='true']) { opacity: 1; }
+    @media (pointer: coarse) { > [data-thread-menu] { opacity: 1; } }
+`
+
+// Unfolded, a member shows as much as a card's details do; folded, a question still gets three lines
+const LINES = { open: 12, asks: 3, rest: 1 }
+
+/** One agent of the group: state, name and what it says, on one line unless it asks you something. */
+function MemberRow( { row, open } ) {
+
+    const navigate = useNavigate()
+    const { state, stripe, ask, summary, context_menu } = use_card( row )
+    const agent = AGENT_NAMES[ row.session?.agent ] || row.session?.agent
+    const asks = Boolean( ask ) && !row.snoozed
+
+    return <Member $asks={ asks } $lines={ open ? LINES.open : asks ? LINES.asks : LINES.rest } $stripe={ stripe } data-member="" data-thread={ row.thread_id } onContextMenu={ context_menu }>
+        <Link aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
+            <StatusGlyph hollow={ Boolean( row.snoozed ) } state={ state } />
+            <p><strong title={ row.session?.model || undefined }>{ agent }</strong>{ ask || summary }</p>
+        </Link>
+        { !row.pending && <div data-thread-menu=""><Popover items={ () => thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
+    </Member>
+
+}
+
 /**
- * A thread group on the board: one card with each agent's thread as a small
- * card inside (agent, state, one line). The group ⋯ menu sits in its header;
+ * A thread group on the board: one card, one row per agent (state, name, what it says).
+ * ⌄ in its header unfolds what every agent says. The group ⋯ menu sits beside it;
  * each member keeps its own thread menu.
  * @param {Object} props
  * @param {string} props.group - Group id
  * @param {Object[]} props.rows - Member rows
  */
 export function GroupCard( { group, rows } ) {
+
+    const [ open, set_open ] = useState( false )
     const title = group_title( rows )
+
     return <Wrap aria-label={ `Group: ${ title }` } data-group={ group } role="group">
         <header>
             <Layers aria-hidden="true" strokeWidth={ 1.5 } />
             <strong title={ title }>{ title }</strong>
-            <small>{ rows.length } agents</small>
+            <RepoPill row={ rows[ 0 ] } />
             <Popover items={ group_menu( group, rows ) } label={ `Actions for group ${ title }` } />
+            <FoldButton aria-expanded={ open } aria-label={ `Details of ${ title }` } onClick={ () => set_open( !open ) }><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></FoldButton>
         </header>
-        { rows.map( row => <ThreadCard key={ row.thread_id } member row={ row } /> ) }
-        { /* No repo, no footer: an empty one would still take a row */ }
-        { rows[ 0 ]?.repo && <footer><RepoPill row={ rows[ 0 ] } /></footer> }
+        { rows.map( row => <MemberRow key={ row.thread_id } open={ open } row={ row } /> ) }
     </Wrap>
+
 }

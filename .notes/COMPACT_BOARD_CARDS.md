@@ -1,4 +1,4 @@
-# Compact board cards (2026-12-25): options stage
+# Compact board cards (2026-12-25): built in 2.74.0 / web 0.99.0
 
 - Ask: denser card for the board on phones and tablets, perhaps desktop. Resize, collapse or hide text; those are starting points, not limits.
 - Page (`babysit artifact --ask`): https://babysit.mylentor.life/?artifact=44fea857ad843cb46f165e2972cdde4f
@@ -17,3 +17,8 @@ Build notes: narrow columns (sideways tablet, 246px cards) need the title on two
 
 Council, 3 rounds (avg 7.2, ~7.4, 7.3; plateau): cut a desktop setting (not asked) and a tablet side-by-side layout (saved little, cut titles). Known tradeoff left to the user: the repo pill shares the text line, because a line of its own costs 20px per card.
 Not built: ⋯ tap area in the mock is 36×24, the build needs 44px. Keyboard focus and badge rows (owner, Ready to merge, Closing) are not in the mock.
+
+## Picked and built (2026-12-25)
+- User picked `line` · `slim` · `flat` · `all`, not the ★ `urgent`. Comment: "I want an expand chevron that shows the summary (which may have more lines visible than today)" → ⌄ on every card and group header.
+- Unfolded state is per card and not remembered (reload folds it).
+- Rare marks are icons on the line, words in the details. Title shrinks before the repo pill.

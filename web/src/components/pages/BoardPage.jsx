@@ -41,12 +41,22 @@ const Page = styled.div`
     padding: 1rem;
     width: 100%;
 
-    ${ stacked( `align-content: start; grid-template-rows: none; height: auto;` ) }
-
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
     > header p { color: var(--muted); margin: 0.125rem 0 0; }
     > header > .actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+    /* Stacked: slim margins, and the heading shares one line with its counts */
+    ${ stacked( `
+        align-content: start;
+        gap: 0.5rem;
+        grid-template-rows: none;
+        height: auto;
+        padding: 0.5rem 0.75rem 1rem;
+        > header > div:first-child { align-items: baseline; display: flex; flex-wrap: wrap; gap: 0 0.625rem; }
+        > header h1 { font-size: 1.25rem; }
+        > header p { font-size: 0.875rem; margin: 0; }
+    ` ) }
 `
 
 // Three full-height columns, or stacked and content-sized
@@ -57,7 +67,7 @@ const Columns = styled.div`
     min-height: 0;
 
     /* Stacked: as tall as its cards (min-height 0 would squash them on a short landscape phone) */
-    ${ stacked( `grid-template-columns: minmax(0, 1fr); min-height: auto;` ) }
+    ${ stacked( `gap: 0.5rem; grid-template-columns: minmax(0, 1fr); min-height: auto;` ) }
 `
 
 const Column = styled.section`
@@ -71,8 +81,6 @@ const Column = styled.section`
     min-height: 0;
     overflow-y: auto;
     padding: 0 0.75rem 0.75rem;
-
-    ${ stacked( `min-height: auto; overflow-y: visible;` ) }
 
     /* Idle as a drop target while a card is dragged: dashed, solid once the card is over it */
     outline: 2px dashed transparent;
@@ -97,8 +105,19 @@ const Column = styled.section`
         text-transform: uppercase;
         white-space: nowrap;
         top: 0;
-        z-index: 1;
+        z-index: 2;
     }
+
+    /* Stacked: no panel, the cards sit on the page */
+    ${ stacked( `
+        background: none;
+        border-radius: 0;
+        gap: 0.375rem;
+        min-height: auto;
+        overflow-y: visible;
+        padding: 0;
+        h2 { background: var(--background); padding: 0.5rem 0.125rem 0.125rem; }
+    ` ) }
 `
 
 /** Board columns, left to right; running and waiting share Working (each card keeps its own glyph). */
@@ -180,8 +199,9 @@ export function BoardColumns() {
         // Still a link: dropping it on the tab strip keeps opening the thread
         event.dataTransfer.effectAllowed = `all`
         // The whole card follows the pointer (Safari would show the link's URL)
-        const box = event.currentTarget.getBoundingClientRect()
-        event.dataTransfer.setDragImage( event.currentTarget, event.clientX - box.left, event.clientY - box.top )
+        const card = event.currentTarget.closest( `[data-thread]` )
+        const box = card.getBoundingClientRect()
+        event.dataTransfer.setDragImage( card, event.clientX - box.left, event.clientY - box.top )
         set_dragged( spot( column, row.thread_id ) )
         set_over( false )
     }
@@ -250,13 +270,13 @@ export function BoardPage() {
     const loops = model.loops.length
     const all_users_shown = use_store( state => Boolean( state.me?.admin && state.users.length ) )
     const all_users = use_store( state => state.all_users )
-    const live = `${ model.rows.length } live${ loops ? ` · ${ loops } ${ loops === 1 ? `loop` : `loops` } running` : `` }`
+    const live = `${ model.rows.length } live${ loops ? ` · ${ loops } ${ loops === 1 ? `loop` : `loops` }` : `` }`
 
     return <Fit><Page>
         <header>
             <div>
                 <h1>Board</h1>
-                <p>{ count ? `${ count } ${ count === 1 ? `thread needs` : `threads need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
+                <p>{ count ? `${ count } ${ count === 1 ? `needs` : `need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
             </div>
             { /* Phones have New in the tab bar, All users on the Threads page */ }
             { desktop && <div className="actions">

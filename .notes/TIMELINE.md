@@ -538,3 +538,4 @@
 - 2026-12-25: monstermerge: #102 + #103 + #104 as one 2.72.0 (#105). Council R1 avg 7.7, R2 8.0 (8,9,8,8,7,8). Fixed on the way: Fork's agent menu off screen on phones, a tap past the open Devices list missing, the pencil reopening a rename, Settings resetting on rotation. #74 and #76 stay open.
 - 2026-12-25: monstermerge #106 as 2.73.0 / web 0.98.0 (built as 2.60.0 on a 13-release-old base): Artifacts list Open → new tab, Open here icon = in-app viewer (user voice request; matches the thread card). Merged keeping main's `tab_url` (over plain HTTP the PR's raw `/a/` link would lose Submit). Council avg 8.7 (9,8,8,9,9,9).
 - 2026-12-25: Compact board cards: options page published (4 choices), nothing built yet. See COMPACT_BOARD_CARDS.md.
+- 2026-12-25: Compact board built as 2.74.0 / web 0.99.0: one-line cards + ⌄ details, one row per agent in groups, no panels when stacked. See COMPACT_BOARD_CARDS.md.

@@ -601,3 +601,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Lists in a phone sheet close on the click, never on the press** (`hooks/use_outside.js`): folding on `pointerdown` moves the tapped button away. Shared by New thread, agent panels and Devices; a tap test needs a real `touchStart`, ~100 ms, `touchEnd`.
 - `MessageBox` is shared by New thread and Fork: scope a CSS rule to the control it means (`:only-child` once pulled Fork's agent menu off screen).
 - `tests/effort_completion.test.js` "lets a slow notification finish" (100 ms lookup limit) can fail on a busy CI runner; rerun with `--failed`.
+- `web/test/app.e2e.js`: steps up to `capability gating` share one page and only pass in order. From `touch board` on, steps open their own tabs: `ONLY=<regex>` can run those in parallel processes.
+- Flaky before 2.74.0 too: app.e2e step `phone: / menu fits…` sometimes times out on `#slash-menu`. Rerun it alone.

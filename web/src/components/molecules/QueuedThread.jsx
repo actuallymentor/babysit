@@ -1,6 +1,5 @@
 import { ListEnd, Pencil, Rocket, Trash2 } from 'lucide-react'
 import styled from 'styled-components'
-import { Monogram } from '../atoms/Monogram.jsx'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
@@ -65,8 +64,9 @@ const Wrap = styled.div`
     ${ ( { $card } ) => $card && `
         background: var(--surface);
         border: 1px dashed var(--border);
-        border-radius: 0.75rem;
-        > button { gap: 0.5rem; padding: 0.75rem 0.25rem 0.75rem 0.875rem; }
+        border-radius: 0.625rem;
+        font-size: 0.9375rem;
+        > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
     ` }
 `
@@ -106,11 +106,10 @@ export function QueuedThread( { entry, card = false } ) {
 
     return <Wrap $card={ card } $failed={ failed } data-queued={ entry.id } data-state={ entry.state }>
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
-            { card && <span data-title=""><StatusGlyph labelled quiet state={ glyph } /><OwnerPill name={ entry.owner_name } /></span> }
             <span data-title="">
-                { card ? <Monogram agent={ entry.agents[ 0 ].agent } /> : <StatusGlyph state={ glyph } /> }
+                <StatusGlyph state={ glyph } />
                 <strong>{ entry.title }</strong>
-                { !card && <OwnerPill name={ entry.owner_name } /> }
+                <OwnerPill name={ entry.owner_name } />
             </span>
             { /* Reading order: when, then what holds it */ }
             <When title={ when_label( entry.when, { name_of } ) }><ListEnd aria-hidden="true" strokeWidth={ 2 } /><span>{ when_label( entry.when, { name_of } ) }</span></When>

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.74.0 — 2026-12-25
+
+A compact board: every thread is one line, and a chevron unfolds the rest. Web 0.99.0.
+
+### Added
+- Web: ⌄ on a board card unfolds it in place: state and agent in words, the open question, the summary (up to 12 lines, it was 2) and your note to self. On a group's card it unfolds what every agent says
+
+### Changed
+- Web: board cards are one line on every device: state icon, title, repo, time. A note, Ready to merge and Closes when safe are icons there. In narrow columns the repo and time sit below the title
+- Web: a group's card has one row per agent; one that asks you something shows three lines
+- Web, touch: hold a board card for its menu, as in the thread list. Its ⋯ is gone there; groups keep theirs
+- Web, phones and upright tablets: the board's columns lose their tinted panels, and "Board" shares a line with shorter counts ("7 need you · 14 live · 2 loops")
+
+### Fixed
+- Web, iPhone and iPad: holding a board card did nothing; it opens the menu now
+
 ## 2.73.0 — 2026-12-25
 
 The Artifacts list opens pages in a new tab, like the card in the thread. Web 0.98.0.
