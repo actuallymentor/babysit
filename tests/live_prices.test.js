@@ -35,35 +35,57 @@ afterEach( () => {
 } )
 
 const at = time => current_prices( { path, url: `http://127.0.0.1:${ server.address().port }`, now: () => time } )
-const catalog = models => () => ( { body: JSON.stringify( { anthropic: { models } } ) } )
+// The three makers every real catalog has
+const with_makers = ( { anthropic = {}, ...others } ) => ( {
+    openai: { models: { 'gpt-9': listed( 1, 1 ) } },
+    google: { models: { 'gemini-9': listed( 1, 1 ) } },
+    ...others,
+    anthropic: { models: { 'claude-9': listed( 1, 1 ), ...anthropic } },
+} )
+const catalog = anthropic => () => ( { body: JSON.stringify( with_makers( { anthropic } ) ) } )
 
 describe( `live model prices`, () => {
 
-    it( `reads makers' prices: long prompts, missing discounts, plain names, no free or resold ones`, () => {
+    it( `reads makers' own models: long prompts, plain names, no free, broken or resold ones`, () => {
 
         const prices = parse_prices( {
+            ...with_makers( { anthropic: {
+                'claude-new-1': listed( 4, 20, { cache_read: 0.2 } ), broken: listed( `4`, 20 ), 'claude-typo': listed( 1e308, 1 ), 'claude-null': null,
+                // No cached price listed: the one we knew, not the full price
+                'claude-opus-5-6': listed( 3, 15 ),
+            } } ),
             reseller: { models: { 'claude-new-1': listed( 1, 1 ) } },
-            alibaba: { models: { 'glm-9': listed( 7, 7 ), 'qwen-9': listed( 1, 2 ) } },
-            zai: { models: { 'glm-9': listed( 3, 6 ), 'glm-free': listed( 0, 0 ) } },
-            anthropic: { models: { 'claude-new-1': listed( 4, 20, { cache_read: 0.2 } ), image: {}, broken: listed( `4`, 20 ) } },
+            // Hosts Z.ai's models at its own price, also one that is free or a preview there
+            alibaba: { models: { 'glm-9': listed( 7, 7 ), 'glm-free': listed( 7, 7 ), 'qwen-9': listed( 1, 2, { cache_read: 0 } ) } },
+            zai: { models: { 'glm-9-preview': listed( 3, 6 ), 'glm-free': listed( 0, 0 ) } },
             google: { models: {
                 'gemini-9-pro-preview': listed( 2, 12, { cache_read: 0.2, tiers: [
+                    null,
                     { input: 8, output: 30, cache_read: 0.8, tier: { type: `context`, size: 500_000 } },
                     { input: 4, output: 18, cache_read: 0.4, tier: { type: `context`, size: 200_000 } },
                 ] } ),
+                'gemini-8-2026-08-06': listed( 5, 5 ),
+                'gemini-8-2026-02-01': listed( 6, 6 ),
                 'gemini-9-2026-08-06': listed( 5, 5 ),
                 'gemini-9': listed( 1, 1 ),
             } },
         } )
         const pro = [ 2, 0.2, 12, [ 200_000, 4, 0.4, 18 ], [ 500_000, 8, 0.8, 30 ] ]
         expect( prices ).toEqual( {
+            'claude-9': [ 1, 1, 1 ],
             'claude-new-1': [ 4, 0.2, 20 ],
+            'claude-opus-5-6': [ 3, 0.2, 15 ],
+            'gpt-9': [ 1, 1, 1 ],
             'gemini-9-pro-preview': pro,
             'gemini-9-pro': pro,
             'gemini-9-2026-08-06': [ 5, 5, 5 ],
             'gemini-9': [ 1, 1, 1 ],
+            'gemini-8': [ 5, 5, 5 ],
+            'gemini-8-2026-08-06': [ 5, 5, 5 ],
+            'gemini-8-2026-02-01': [ 6, 6, 6 ],
             'glm-9': [ 3, 3, 6 ],
-            'qwen-9': [ 1, 1, 2 ],
+            'glm-9-preview': [ 3, 3, 6 ],
+            'qwen-9': [ 1, 0, 2 ],
         } )
 
     } )
@@ -73,16 +95,16 @@ describe( `live model prices`, () => {
         answer = catalog( { 'claude-opus-5-6': listed( 3, 15 ), 'claude-old': listed( 1, 2 ) } )
         const first = await at( START )
         expect( first.prices_at ).toBe( day( START ) )
-        expect( first.prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 3, 15 ] )
+        expect( first.prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
         // Not in the catalog: the built-in list fills in
         expect( first.prices[ `claude-sonnet-4-5` ] ).toEqual( PRICES[ `claude-sonnet-4-5` ] )
 
         answer = catalog( { 'claude-opus-5-6': listed( 2, 10 ) } )
-        expect( ( await at( START + 23 * HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 3, 15 ] )
+        expect( ( await at( START + 23 * HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
         expect( requests ).toBe( 1 )
 
         const next = await at( START + 24 * HOUR )
-        expect( next.prices[ `claude-opus-5-6` ] ).toEqual( [ 2, 2, 10 ] )
+        expect( next.prices[ `claude-opus-5-6` ] ).toEqual( [ 2, 0.2, 10 ] )
         expect( next.prices[ `claude-old` ] ).toEqual( [ 1, 1, 2 ] )
         expect( next.prices_at ).toBe( day( START + 24 * HOUR ) )
 
@@ -96,15 +118,15 @@ describe( `live model prices`, () => {
         expect( requests ).toBe( 1 )
 
         answer = catalog( { 'claude-opus-5-6': listed( 3, 15 ) } )
-        expect( ( await at( START + HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 3, 15 ] )
+        expect( ( await at( START + HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
 
-        for( const broken of [ `<html>`, `{}`, `null` ] ) {
+        for( const broken of [ `<html>`, `{}`, `null`, JSON.stringify( { openai: { models: {} } } ), ` `.repeat( 33 * 1024 ** 2 ) ] ) {
             answer = () => ( { body: broken } )
             const kept = await at( START + ( 30 + requests ) * HOUR )
-            expect( kept.prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 3, 15 ] )
+            expect( kept.prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
             expect( kept.prices_at ).toBe( day( START + HOUR ) )
         }
-        expect( requests ).toBe( 5 )
+        expect( requests ).toBe( 7 )
 
     } )
 
@@ -119,10 +141,25 @@ describe( `live model prices`, () => {
         expect( prices[ `claude-old` ] ).toEqual( [ 1, 1, 2 ] )
         expect( prices_at ).toBe( PRICES_AT )
 
-        writeFileSync( path, `{ half` )
-        answer = catalog( { 'claude-opus-5-6': listed( 3, 15 ) } )
-        expect( ( await at( START + 2 * HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 3, 15 ] )
-        expect( JSON.parse( readFileSync( path, `utf8` ) ).prices ).toEqual( { 'claude-opus-5-6': [ 3, 3, 15 ] } )
+        for( const damaged of [ `{ half`, `null`, `[]`, `{ "prices": "bad", "fetched_at": 1 }`, `{ "prices": {} }` ] ) {
+            writeFileSync( path, damaged )
+            answer = catalog( { 'claude-opus-5-6': listed( 3, 15 ) } )
+            expect( ( await at( START + 2 * HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
+            expect( JSON.parse( readFileSync( path, `utf8` ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
+        }
+
+    } )
+
+    it( `stops with the dispatcher, and the next start tries again right away`, async () => {
+
+        const stopping = new AbortController()
+        answer = () => {
+            stopping.abort()
+            return catalog( {} )()
+        }
+        const stopped = await current_prices( { path, url: `http://127.0.0.1:${ server.address().port }`, now: () => START, signal: stopping.signal } ).catch( error => error )
+        expect( stopped.name ).toBe( `AbortError` )
+        expect( existsSync( path ) ).toBe( false )
 
     } )
 

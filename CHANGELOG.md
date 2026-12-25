@@ -5,8 +5,8 @@
 The Usage page keeps itself current: live model prices, and no more tapping refresh. Web 0.98.0.
 
 ### Changed
-- Usage: the estimated API cost uses current list prices. The host fetches them once a day from [models.dev](https://models.dev) (a plain download, nothing about you is sent), so price changes and new models no longer wait for a Babysit release. A price change applies to all 90 days
-- Usage: offline or models.dev down? The last known prices stay in use, it retries every hour, and the page shows the day its prices are from
+- Usage: the estimated API cost uses current list prices. The host fetches them once a day from [models.dev](https://models.dev) (a plain download: no usage, model names or account data are sent), so price changes and new models no longer wait for a Babysit release. A price change applies to all 90 days
+- Usage: offline or models.dev down? The last known prices stay in use, it retries every hour, and the page shows the day its prices are from. Nothing is fetched while the transcript archive is off
 - Usage: costs now cover xAI, DeepSeek, Moonshot, Z.ai, MiniMax, Meta, Xiaomi, Mistral and Alibaba models too, at their maker's own price
 - Web: an open Usage page updates every 5 minutes and when you come back to it
 

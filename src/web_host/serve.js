@@ -117,7 +117,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         },
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
         sample_system: create_system_sampler(),
-        collect_usage: async options => collect_usage_stats( { ...options, pricing: await current_prices( { signal: options.signal } ) } ),
+        collect_usage: options => collect_usage_stats( { ...options, load_prices: current_prices } ),
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
