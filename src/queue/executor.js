@@ -8,7 +8,8 @@ import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS } from '../web_bridge/protocol.js'
  * next and walks it through pending → sending → delivered.
  *
  *   1. first eligible one-off, in the person's order:
- *        idle  once ready for IDLE_SETTLE_S
+ *        idle  once ready for IDLE_SETTLE_S; a message (MESSAGE_SOURCES) also
+ *              while background work outlives the turn (readiness.turn_over)
  *        at    once due; busy=wait waits for ready, busy=interrupt types into
  *              work in progress but never into a dialog; busy=now (a
  *              person's Send now) also skips the settle and unreadable
@@ -22,6 +23,11 @@ import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS } from '../web_bridge/protocol.js'
 
 // Ready this long before an idle item goes out: redraws settle, a person can grab the pane
 export const IDLE_SETTLE_S = 5
+
+// Someone is waiting for the agent to read these, so a background shell or subagent
+// doesn't hold them: a watcher can run for days, or wait on this very message.
+// yaml and loop items are scripted steps: they follow finished work
+const MESSAGE_SOURCES = new Set( [ `web`, `cli`, `ask`, `thread` ] )
 
 /**
  * Seconds of readiness before the repeat item goes: the settle for a later
@@ -53,18 +59,21 @@ export const moved_to = ( repeat, now = Date.now() ) => {
 /**
  * @param {Object} queue - Queue document
  * @param {Object} context
- * @param {Object} context.readiness - `{ ready, blocked }`
+ * @param {Object} context.readiness - `{ ready, blocked, turn_over? }`
  * @param {number} context.ready_for_s - Seconds the thread has been ready
+ * @param {number} [context.open_for_s=ready_for_s] - Seconds it has been ready or turn_over
  * @param {number} context.loop_idle_s - Repeat item's idle timeout (its own idle_s wins)
  * @param {number} [context.now=Date.now()] - Epoch ms
  * @param {boolean} [context.frozen=false] - Frozen panes never take input
  * @returns {{ item: Object, interrupt: boolean }|null}
  */
-export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s, now = Date.now(), frozen = false } ) => {
+export const select_queue_item = ( queue, { readiness, ready_for_s, open_for_s = ready_for_s, loop_idle_s, now = Date.now(), frozen = false } ) => {
 
     if( !queue || frozen ) return null
 
     const settled = readiness.ready && ready_for_s >= IDLE_SETTLE_S
+    const open_to_messages = ( readiness.ready || readiness.turn_over ) && open_for_s >= IDLE_SETTLE_S
+    const may_go = item => settled || open_to_messages && MESSAGE_SOURCES.has( item.source )
     const pending = ( queue.items || [] ).filter( item => item.state === `pending` && !held_by_pause( queue, item ) )
 
     for( const item of pending ) {
@@ -75,7 +84,7 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
             continue
         }
 
-        if( item.trigger === `idle` && settled ) return { item, interrupt: false }
+        if( item.trigger === `idle` && may_go( item ) ) return { item, interrupt: false }
         if( item.trigger !== `at` ) continue
 
         // A timed item that is not due yet blocks nothing behind it
@@ -83,7 +92,7 @@ export const select_queue_item = ( queue, { readiness, ready_for_s, loop_idle_s,
         if( !due ) continue
         if( item.busy === `now` && forceable( readiness ) ) return { item, interrupt: !readiness.ready }
         if( item.busy === `interrupt` && !readiness.ready && interruptible( readiness ) ) return { item, interrupt: true }
-        if( settled ) return { item, interrupt: false }
+        if( may_go( item ) ) return { item, interrupt: false }
 
     }
 

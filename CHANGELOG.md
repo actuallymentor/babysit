@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.72.1 — 2026-12-25
+
+Queued messages no longer wait for background shells.
+
+### Fixed
+- Queue: a message or answer queued for the next idle never arrived while a background shell or subagent outlived the turn. A watcher waiting on you could hold your own answer forever. Messages from the web, `babysit queue`, answers and other threads now go out 5 seconds after the turn ends, background work or not. Loops, `on: idle` rules and `babysit.yaml` queue steps still wait for that work
+
+### Notes
+- Running sessions need `babysit restart` to pick this up; until then use **Send now** on the queued item
+- Needs an agent that reports when its turns end; otherwise messages wait for the background work as before
+
 ## 2.72.0 — 2026-12-25
 
 Calmer phones: threads open with a one-line header, and New thread keeps to one line per thing. Launch later says what it waits for. Web 0.97.0.

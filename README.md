@@ -167,7 +167,7 @@ A share remounted while a session runs is not visible inside it until a restart.
 
 ## Sessions
 
-Status: `running` (foreground work), `waiting` (background shells/subagents), `idle`. Idle rules don't fire while waiting.
+Status: `running` (foreground work), `waiting` (background shells/subagents), `idle`. Idle rules, loops and yaml queue steps don't fire while waiting; queued messages and answers do, once the turn has ended.
 
 | Command | Effect |
 |---|---|
