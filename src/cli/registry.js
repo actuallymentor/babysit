@@ -311,6 +311,7 @@ export const COMMANDS = [
     ] },
     { name: `__monitor`, quiet: true, hidden: true },
     { name: `__web-op`, quiet: true, hidden: true },
+    { name: `__repo-sync`, quiet: true, hidden: true },
 
     // In-session helpers: dispatched before parse_args, text lives in the container assets
     { name: `effort`, context: `container`, usage: [ [ `babysit effort [level]`, `Inspect/change effort inside a managed agent session` ] ] },

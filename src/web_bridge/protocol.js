@@ -110,7 +110,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, ...USER_KINDS ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -646,6 +646,9 @@ const HOST_SHAPES = {
     queued_launch: [ [ `id`, `op`, `rev` ], [] ],
     // A repo's open pull requests, answered in the receipt's `ref.pulls`
     pulls: [ [ `repo_key` ], [] ],
+    // Admin: how a repo's default branch compares to its remote, in the receipt's `ref`;
+    // `pull: true` fast-forwards it first when that is clean
+    repo_sync: [ [ `repo_key` ], [ `pull` ] ],
     // A recording and the requests to run with its transcript: one per agent on a group
     // launch, else one. `clip` is `{ id, upload, seconds }`, `upload` its spool id
     voice: [ [ `clip`, `sends` ], [] ],
@@ -822,7 +825,7 @@ export const validate_host_request = request => {
     for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id`, `group` ] ) {
         if( request[ key ] !== undefined && !is_identifier( request[ key ] ) ) fail( `Invalid ${ key.replace( `_`, ` ` ) }` )
     }
-    for( const key of [ ...LAUNCH_SWITCHES, `force`, `unfreeze`, `continue` ] ) {
+    for( const key of [ ...LAUNCH_SWITCHES, `force`, `unfreeze`, `continue`, `pull` ] ) {
         if( request[ key ] !== undefined && typeof request[ key ] !== `boolean` ) fail( `Invalid ${ key.replaceAll( `_`, ` ` ) }` )
     }
     // A fork takes only mode/account/dns of these (its shape has no ports or env)

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.74.0 — 2026-12-25
+
+New clones start from the latest main again, and New thread shows whether a repo is up to date. Web 0.99.0.
+
+### Added
+- Web: New thread says under the picked repo how its default branch (main, master, whatever the remote calls it) compares to the remote: up to date, how many commits behind, commits not pushed. **⟳** pulls. Only a clean fast-forward goes through; diverged history, uncommitted edits or untracked files in the way, or a merge in progress leave the repo as it was and say why. With another branch checked out, only the default branch moves and your files stay. Admin only, git repos only
+
+### Fixed
+- Clone: the update before cloning (2.59) silently did nothing for `git@github.com:…` repos on a host without an ssh key, so clones started from an outdated main. A GitHub remote that refuses is now asked again over https with the host's GitHub login (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login`). The token goes to github.com only and never into a command line
+- Clone: files that were only touched (new timestamp, same contents) no longer block that update; a refusal names the file with uncommitted edits
+
 ## 2.73.0 — 2026-12-25
 
 The Artifacts list opens pages in a new tab, like the card in the thread. Web 0.98.0.

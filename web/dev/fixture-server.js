@@ -60,6 +60,7 @@ const HOST_REQUIRED = {
     voice_setup: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
+    repo_sync: [ `repo_key` ],
     // `repo_key`, or `project` + `root` for a new project (checked in the launch handler)
     launch: [ `agent` ],
     fork: [ `babysit_id`, `epoch`, `agent` ],
@@ -679,11 +680,12 @@ const seed_state = ( { no_roots = false } = {} ) => {
         voice: { supported: true, ready: true, installing: false, done_bytes: 0, bytes: 3_095_033_483, error: null, clips: [] },
         voice_answer: `Make the login button blue, and run the tests again.`,
         voice_ms: 1_500,
+        remotes: {},
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -1225,6 +1227,15 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { message: `${ state.pulls.length } open`, ref: { pulls: state.pulls } }
         }
 
+        // `state.remotes[ repo_key ]`: that repo's status (a string fails the check); others are up to date
+        if( body.kind === `repo_sync` ) {
+            const status = state.remotes[ body.repo_key ] || { remote: true, branch: `main`, on: `main`, ahead: 0, behind: 0 }
+            if( typeof status === `string` ) throw failure( 400, status )
+            if( !body.pull || !status.behind || status.problem ) return { message: `Checked`, ref: body.pull ? status : { ...status, problem: undefined } }
+            state.remotes[ body.repo_key ] = { ...status, behind: 0 }
+            return { message: `Checked`, ref: { ...status, behind: 0, pulled: status.behind } }
+        }
+
         if( body.kind === `dismiss` ) {
             state.fleet.recover = state.fleet.recover.filter( ( { id } ) => id !== body.babysit_id )
             return { message: `Dismissed ${ body.babysit_id }`, host: [ `fleet` ] }
@@ -1606,7 +1617,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             // Only for the web server, which checks it against the login
             const { signed_in_as: _, ...host_body } = body
             // Queue requests too: a wrong shape here is a wrong shape on the host
-            if( [ `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip` ].includes( body.kind ) ) {
+            if( [ `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip` ].includes( body.kind ) ) {
                 try {
                     validate_host_request( { ...host_body, request_id } )
                 } catch ( error ) {

@@ -183,6 +183,8 @@ export const create_dispatcher = ( {
     slug_of = github_slug,
     list_pulls = open_pulls,
     confirm_closed = closed_pulls,
+    // A repo's default branch against its remote (repo_sync.js): `{ path, pull }` → status
+    sync_repo = async () => refuse( `Not available` ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -543,6 +545,8 @@ export const create_dispatcher = ( {
     // `owner/repo` → the last answer from GitHub; asked in the background, never awaited by the tick
     const polls = new Map()
     const jobs = new Set()
+    // Repo syncs under way, so the same question is asked once
+    const syncs = new Map()
     let launches_scanned_at = -Infinity
     // Claims a dispatcher before this one left open; null until first asked
     let left_behind = null
@@ -1239,6 +1243,17 @@ export const create_dispatcher = ( {
                 if( error ) refuse( error )
                 return { message: `${ pulls.length } open`, ref: { slug, total: pulls.length, pulls: pulls.slice( 0, MAX_PULLS_SHOWN ) } }
             } ) }
+        }
+
+        case `repo_sync`: {
+            const repo = find_repo( request.repo_key )
+            if( repo.kind === `workspace` ) refuse( `A folder of repos has no branch of its own` )
+            const path = authorized( repo.path )
+            const pull = request.pull === true
+            // Picked twice in a row (or in two tabs): one look answers both
+            const key = `${ pull }:${ path }`
+            if( !syncs.has( key ) ) syncs.set( key, sync_repo( { path, pull } ).finally( () => syncs.delete( key ) ) )
+            return { message: pull ? `Pulling…` : `Checking the remote…`, job: syncs.get( key ).then( status => ( { message: `Checked`, ref: status } ) ) }
         }
 
         // ── Voice messages ──────────────────────────────────────────

@@ -10,6 +10,7 @@ import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { LaunchButton, waitable_threads } from '../molecules/LaunchButton.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
+import { RemoteStatus } from '../molecules/RemoteStatus.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_outside } from '../../hooks/use_outside.js'
@@ -1429,6 +1430,8 @@ export function NewThreadSheet( { prefill } ) {
     const picked_options = no_clone ? { ...options, clone: false } : options
     // Only dispatchers that advertise it can mkdir + git init a new project
     const can_create = !grants && Boolean( fleet?.host_features?.includes( `new_project` ) )
+    // The admin's own checkouts, one repo at a time
+    const has_remote = !grants && known_repo && !no_clone && Boolean( fleet?.host_features?.includes( `repo_sync` ) )
     const preset = presets.find( entry => entry.id === preset_id )
 
     // Saved prompts, as in the thread composer — tracked separately via `last_launch_prompt`
@@ -1728,6 +1731,7 @@ export function NewThreadSheet( { prefill } ) {
             <Pair>
                 { repo_field }
                 { !desktop && <AgentField add={ can_group && !group ? add_agent : undefined } agents={ agents } busy={ busy } change={ change_agent } isolated={ isolated } remove={ remove_agent } tune={ can_tune } /> }
+                { has_remote && <RemoteStatus key={ known_repo.key } repo={ known_repo } /> }
             </Pair>
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }

@@ -50,6 +50,22 @@ export const load_pulls = async repo_key => {
     return { pulls, total: result.ref?.total || pulls.length }
 }
 
+// The host bounds its own network calls: a slow remote with its https retry can take a while
+const REPO_SYNC_MS = 4 * 60_000
+
+/**
+ * How a repo's default branch compares to its remote; `pull` fast-forwards it first when that is clean.
+ * @param {string} repo_key - Fleet repo
+ * @param {boolean} [pull=false] - Bring it up to date
+ * @returns {Promise<Object>} `{ remote, branch, on, ahead, behind, problem? }`; throws why it could not be told
+ */
+export const sync_repo = async ( repo_key, pull = false ) => {
+    const { request_id } = await host( `repo_sync`, { repo_key, ...pull && { pull } }, `Repo status`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id, REPO_SYNC_MS )
+    if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
+    return result.ref
+}
+
 // ── Confirm dialog ──────────────────────────────────────────────────
 
 /**

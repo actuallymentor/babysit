@@ -49,6 +49,8 @@ export const KIND_POLICY = Object.freeze( {
     queued_launch: `owner`,
     // The dispatcher also asks for the folder and the host env grant
     pulls: `self`,
+    // Moves the admin's own checkout; a colleague's clone never pulls it either
+    repo_sync: `admin`,
     // The requests inside are each checked under their own rule
     voice: `self`,
     voice_clip: `owner`,

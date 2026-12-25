@@ -4760,6 +4760,40 @@ try {
         await page.close()
     } )
 
+    await step( `new thread: the picked repo says how its main compares to the remote, and ⟳ pulls it`, async () => {
+        // Steps before this one leave an older dispatcher's features behind
+        fixture.reset()
+        const page = await open_page()
+        const { key } = fixture.state.fleet.repos.find( ( { name } ) => name === `babysit` )
+        const says = text => page.waitForFunction( wanted => document.querySelector( `[data-remote-status] [role="status"]` )?.textContent.includes( wanted ), {}, text )
+        const syncs = () => fixture.requests.filter( ( { body } ) => body?.kind === `repo_sync` ).map( ( { body } ) => Boolean( body.pull ) )
+        const refresh = `[aria-label="Pull from the remote"]`
+
+        // Looking never pulls; the button does
+        fixture.state.remotes[ key ] = { remote: true, branch: `main`, on: `main`, ahead: 0, behind: 12 }
+        await go( page, `/` )
+        const before = syncs().length
+        await page.click( `[aria-label="New thread in babysit"]` )
+        await says( `main is 12 commits behind` )
+        await page.click( refresh )
+        await says( `main is up to date` )
+        assert.deepEqual( syncs().slice( before ), [ false, true ] )
+
+        // Refused: still behind, with the reason
+        fixture.state.remotes[ key ] = { remote: true, branch: `main`, on: `main`, ahead: 2, behind: 3, problem: `merge it by hand` }
+        await page.click( refresh )
+        await says( `main is 3 commits behind, 2 ahead. Not pulled: merge it by hand` )
+        fixture.state.remotes[ key ] = `Permission denied (publickey)`
+        await page.click( refresh )
+        await says( `Can't check the remote: Permission denied (publickey)` )
+
+        // No repo picked: nothing to say
+        await page.click( `[aria-label="Clear repo"]` )
+        await page.waitForFunction( () => !document.querySelector( `[data-remote-status]` ) )
+        fixture.reset()
+        await page.close()
+    } )
+
     await step( `launch queue: ▾ queues instead of launching, rows wait, start, edit and leave`, async () => {
         const page = await open_page()
         const open_sheet = async () => {

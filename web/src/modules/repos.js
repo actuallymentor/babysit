@@ -78,3 +78,30 @@ export const repo_of = item => {
  * @returns {Object[]} A sorted copy
  */
 export const order_by_repo = items => [ ...items ].sort( ( first, second ) => repo_of( first ).localeCompare( repo_of( second ) ) )
+
+/**
+ * What the New thread sheet says about a repo's default branch and its remote.
+ * @param {Object} answer
+ * @param {Object|null} answer.status - From sync_repo: `{ remote, branch, on, ahead, behind, problem? }`
+ * @param {string|null} answer.error - Why there is no status
+ * @param {string|null} answer.busy - `check` or `pull` while the host works on it
+ * @returns {{ text: string, tone: string|undefined }} `tone` is `warning` when it needs a person
+ */
+export const remote_label = ( { status, error, busy } ) => {
+
+    if( busy ) return { text: busy === `pull` ? `Pulling from the remote…` : `Checking the remote…` }
+    if( error ) return { text: `Can't check the remote: ${ error }`, tone: `warning` }
+    if( !status?.remote ) return { text: `No git remote` }
+
+    const { branch, on, ahead, behind, problem } = status
+    // Threads start from what is checked out, which may not be the branch compared here
+    const elsewhere = on === branch ? `` : on ? ` · ${ on } is checked out` : ` · no branch is checked out`
+    if( ahead === null ) return { text: `No local ${ branch }${ elsewhere }` }
+
+    const commits = count => `${ count } commit${ count === 1 ? `` : `s` }`
+    if( !behind ) return { text: `${ branch } is up to date${ ahead ? ` · ${ commits( ahead ) } not pushed` : `` }${ elsewhere }` }
+
+    const gap = `${ branch } is ${ commits( behind ) } behind${ ahead ? `, ${ ahead } ahead` : `` }`
+    return { text: `${ gap }${ problem ? `. Not pulled: ${ problem }` : elsewhere }`, tone: `warning` }
+
+}

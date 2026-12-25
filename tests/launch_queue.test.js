@@ -92,6 +92,11 @@ const make_world = () => {
                 if( world.pulls instanceof Error ) throw world.pulls
                 return world.pulls
             },
+            sync_repo: async options => {
+                world.syncs = [ ...world.syncs || [], options ]
+                if( world.remote instanceof Error ) throw world.remote
+                return world.remote
+            },
             publish_launch_queue: body => world.published = body,
         } )
     }
@@ -738,6 +743,18 @@ describe( `pull requests`, () => {
         await world.settle()
         expect( world.launched() ).toHaveLength( 0 )
         expect( world.published.entries[ 0 ].note ).toContain( `no longer octo/app` )
+    } )
+
+    it( `answers how a repo compares to its remote, and pulls only when asked`, async () => {
+        const world = make_world()
+        const repo_key = repo_key_for( world.repos.app )
+        world.remote = { remote: true, branch: `main`, on: `main`, ahead: 0, behind: 3 }
+        expect( await world.ask( { kind: `repo_sync`, repo_key } ) ).toMatchObject( { state: `done`, ref: world.remote } )
+        await world.ask( { kind: `repo_sync`, repo_key, pull: true } )
+        expect( world.syncs ).toEqual( [ { path: world.repos.app, pull: false }, { path: world.repos.app, pull: true } ] )
+        world.remote = new Error( `Permission denied (publickey)` )
+        expect( await world.ask( { kind: `repo_sync`, repo_key } ) ).toMatchObject( { state: `failed`, message: `Permission denied (publickey)` } )
+        expect( await world.ask( { kind: `repo_sync`, repo_key: `nope` } ) ).toMatchObject( { state: `failed` } )
     } )
 
     it( `never takes an error or an old answer for "none open"`, async () => {
