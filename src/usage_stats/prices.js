@@ -1,8 +1,10 @@
 /*
- * List prices in USD per million tokens, for the estimated API cost on the Usage page.
+ * Built-in list prices in USD per million tokens, for the estimated API cost on the Usage page.
+ * Only the fallback: live_prices.js fetches current ones daily, these fill in for a host
+ * without internet and for models the catalog no longer lists.
  *
- *   model: [ input, cached input, output ], then for long prompts [ over, input, cached, output ]:
- *   once a request reads more than `over` tokens, all of it costs the second set
+ *   model: [ input, cached input, output ], then for long prompts [ over, input, cached, output ], lowest first:
+ *   once a request reads more than `over` tokens, all of it costs that set
  *
  * Copied by hand; update PRICES_AT with it. Sources:
  *   https://platform.claude.com/docs/en/about-claude/pricing

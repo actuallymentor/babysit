@@ -29,8 +29,17 @@
 - Council on the build: 6.3 → 7.2 → 6.9 → 7.3 (4 rounds, the maximum); no leak found from round 2 on
 
 ## API cost estimate (2.67.0, 2026-12-23)
-- Prices live by hand in `src/usage_stats/prices.js`: update them and `PRICES_AT` when a model launches (models.dev/api.json is a quick cross-check). No index rebuild needed: prices apply on the way out
+- Prices: fetched daily since 2.74.0 (below); `src/usage_stats/prices.js` is only the fallback. No index rebuild needed: prices apply on the way out
 - Input means different things: Codex `input_tokens` includes cached, Antigravity's excludes it (checked on 6,378 real replies), Claude lists input, reads and writes apart
 - Checked: Claude cost on real transcripts equals an independent calculation to the cent, per model
 - Index VERSION 1 → 2 migrates in place (columns added, files read again): dropping it would lose sandbox work already moved to a remote archive. Do the same next time
 - Council on the cost estimate: 7.3 → 7.4 → 7.4 → 7.3 (4 rounds, the maximum); no leak found. OpenCode multi-step undercount was claimed, unverified: no OpenCode data on chonki
+
+## Live prices (2.74.0, 2026-12-25)
+- Ask (voice): prices fetched live, tokens from local usage, nothing on the page updated by hand
+- models.dev matched the hand-written list on every shared model, long-prompt tiers included. It lacks `claude-sonnet-4-5` and lists `gemini-3.1-pro` only as `-preview`
+- Only model makers' own entries count: the catalog also holds ~200 resellers with other or zero prices
+- Chosen on purpose: a price change reprices all 90 days (no dated price history), and the cache-write and fast-mode factors stay constants
+- A model gone from the catalog keeps its last price for good; a known tier list is lost if the catalog drops it. Accepted as rare
+- Council: 6.5 → 6.7 → 7.3 (3 rounds). Stopped there: what was left was rare malformed data
+- Existing flakes in `web/test/app.e2e.js`, seen on untouched main 2.72.0 in a container: "phone: / menu fits" (~1 in 10; the box loses focus right after typing) and "responsive: long names" (failed 3 of 3 alone)

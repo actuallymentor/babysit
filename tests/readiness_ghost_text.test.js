@@ -26,6 +26,14 @@ describe( `readiness over Claude's suggested prompt`, () => {
         expect( ready( without_ghost_text( styled ) ) ).toEqual( { ready: true, blocked: null } )
     } )
 
+    it( `finds the suggestion above a long subagent list`, () => {
+        const agents = [ `  ● main`, ...Array.from( { length: 9 }, ( _, i ) => `  ◯ general-purpose  Task ${ i }   2m 59s · ↓ 35.6k tokens` ) ].join( `\n` )
+        const turn = { reports_turns: true, state: `closed` }
+        const read = composer => assess_readiness( { agent: get_agent( `claude` ), screen: without_ghost_text( `${ pane( composer ) }\n${ agents }` ), activity: `waiting`, turn } )
+        expect( read( `\x1b[2mcat hello.txt\x1b[0m` ).turn_over ).toBe( true )
+        expect( read( `my own draft` ).turn_over ).toBe( false )
+    } )
+
     it( `handles the › prompt newer Claude builds draw`, () => {
         const styled = pane( `\x1b[2mrun the tests\x1b[0m` ).replace( `❯`, `›` )
         expect( ready( without_ghost_text( styled ) ) ).toEqual( { ready: true, blocked: null } )

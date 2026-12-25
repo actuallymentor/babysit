@@ -1,8 +1,8 @@
 # Changelog
 
-## 2.74.0 — 2026-12-25
+## 2.75.0 — 2026-12-25
 
-A compact board: every thread is one line, and a chevron unfolds the rest. Web 0.99.0.
+A compact board: every thread is one line, and a chevron unfolds the rest. Web 0.100.0.
 
 ### Added
 - Web: ⌄ on a board card unfolds it in place: state and agent in words, the open question, the summary (up to 12 lines, it was 2) and your note to self. On a group's card it unfolds what every agent says
@@ -10,12 +10,36 @@ A compact board: every thread is one line, and a chevron unfolds the rest. Web 0
 ### Changed
 - Web: board cards are one line on every device: state icon, title, repo, time. A note, Ready to merge and Closes when safe are icons there. In narrow columns the repo and time sit below the title
 - Web: a group's card has one row per agent; one that asks you something shows three lines
-- Web: a queued launch on the board takes two lines, it was four; one that failed keeps its full error
+- Web: a queued launch on the board takes two lines where they fit, it was four; one that failed keeps its full error
 - Web, touch: hold a board card for its menu, as in the thread list. Its ⋯ is gone there; groups keep theirs
 - Web, phones and upright tablets: the board's columns lose their tinted panels, and "Board" shares a line with shorter counts ("7 need you · 14 live · 2 loops")
 
 ### Fixed
 - Web, iPhone and iPad: holding a board card did nothing; it opens the menu now
+
+## 2.74.0 — 2026-12-25
+
+Clones start from an up-to-date branch again, queued messages no longer wait for background shells, and the Usage page keeps itself current. Web 0.99.0.
+
+### Added
+- Web: New thread says under the picked repo how its default branch (main, master, whatever the remote calls it) compares to the remote: up to date, how many commits behind, commits not pushed. **⟳** pulls. Only a clean fast-forward goes through; diverged history, uncommitted edits or untracked files in the way, or a merge in progress leave the repo as it was and say why. With another branch checked out, only the default branch moves and your files stay. Admin only, git repos only
+
+### Changed
+- Usage: the estimated API cost uses current list prices. The host fetches them once a day from [models.dev](https://models.dev) (a plain download: no usage, model names or account data are sent), so price changes and new models no longer wait for a Babysit release. A price change applies to all 90 days
+- Usage: offline or models.dev down? The last known prices stay in use, it retries every hour, and the page shows the day its prices are from. Nothing is fetched while the transcript archive is off
+- Usage: costs now cover xAI, DeepSeek, Moonshot, Z.ai, MiniMax, Meta, Xiaomi, Mistral and Alibaba models too, at their maker's own price
+- Web: an open Usage page updates every 5 minutes and when you come back to it
+
+### Fixed
+- Queue: a message or answer queued for the next idle never arrived while a background shell or subagent outlived the turn. A watcher waiting on you could hold your own answer forever. Messages from the web, `babysit queue`, answers and other threads now go out 5 seconds after the turn ends, background work or not. Loops, `on: idle` rules and `babysit.yaml` `idle` queue steps still wait for that work, and so do later `===` steps of a message
+- Queue, Codex 0.180: messages queued for the next idle were never delivered, even with nothing running. Codex now draws lines around its input box and Babysit read the lower one as unsent text. A background terminal shows as waiting again too
+- Clone: the update before cloning (2.59) silently did nothing for `git@github.com:…` repos on a host without an ssh key, so clones started from outdated history. The branch that is checked out is the one updated. A GitHub remote that refuses is now asked again over https with the host's GitHub login (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login`). The token goes to github.com only and never into a command line
+- Clone: a branch pushed without `-u` is updated from origin's branch of the same name instead of being skipped without a word
+- Clone: files that were only touched (new timestamp, same contents) no longer block that update; a refusal names the file with uncommitted edits
+
+### Notes
+- Running sessions need `babysit restart` for the queue fixes; until then use **Send now** on the queued item
+- After an Escape, and on Antigravity (which reports a turn's end only once its tasks finish), a message goes out once the screen has been still for 2 minutes; a running subagent's timer keeps it moving, so there it waits for the subagent. Agents that report no turns at all still wait for the background work
 
 ## 2.73.0 — 2026-12-25
 

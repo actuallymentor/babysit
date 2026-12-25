@@ -293,10 +293,11 @@ Examples:
     queue: () => `${ QUEUE_USAGE }
 
 Queues messages per thread on the host. The session's monitor types them in
-order once the agent is ready (idle, empty composer, no dialog): idle items
-after the previous one, --at items once due (they wait for idle unless
---interrupt), the --repeat item (the loop; one per thread) only when nothing
-else is due, after the idle timeout. Queues survive restart, resume and recover.
+order once the agent's turn is over (empty composer, no dialog), even while its
+background shells or subagents run on: idle items after the previous one, --at
+items once due (they wait for the turn unless --interrupt). Later === steps and
+the --repeat item (the loop; one per thread; only when nothing else is due,
+after the idle timeout) also wait for that background work. Queues survive restart, resume and recover.
 Numbers match babysit list; a thread id reaches a closed thread's queue.
 
 Options:

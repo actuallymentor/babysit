@@ -311,6 +311,38 @@ describe( `background shell waiting`, () => {
         expect( next_turns ).toEqual( [ `waiting`, 1_012 ] )
     } )
 
+    it( `readiness sees how long a waiting pane has been still, so an abandoned turn goes stale`, async () => {
+        // Escape fires no hook: the turn stays open while its shell runs on
+        const original_now = Date.now
+        let now = 1_000_000
+        let tick = 0
+        const seen = []
+        Date.now = () => now
+        try {
+            await start_monitor( {
+                session_name: `babysit_still`,
+                config: { idle_timeout_s: 2 },
+                rules: [],
+                agent: { name: `claude` },
+                launch_channel: { tick: () => {}, reports_turns: () => true, turn: () => ( { state: `open` } ), exit: () => null },
+                thread: { observe: ( { activity, idle_seconds } ) => seen.push( [ activity, idle_seconds ] ), next_delivery: () => null },
+                has_session_fn: async () => tick < 3,
+                capture_pane_fn: async () => `❯\n⏵⏵ bypass permissions on · 1 shell · ← for agents`,
+                publish_agent_status_fn: async ( { agent_status } ) => agent_status,
+                write_loop_deadline_fn: () => {},
+                set_next_turn_fn: async () => true,
+                wait_fn: async () => {
+                    await Promise.resolve()
+                    tick++
+                    now += 60_000
+                },
+            } )
+        } finally {
+            Date.now = original_now
+        }
+        expect( seen ).toEqual( [ [ `waiting`, 0 ], [ `waiting`, 60 ], [ `waiting`, 120 ] ] )
+    } )
+
 } )
 
 describe( `named command wiring`, () => {

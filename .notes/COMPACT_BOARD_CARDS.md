@@ -1,4 +1,4 @@
-# Compact board cards (2026-12-25): built in 2.74.0 / web 0.99.0
+# Compact board cards (2026-12-25): built in 2.75.0 / web 0.100.0
 
 - Ask: denser card for the board on phones and tablets, perhaps desktop. Resize, collapse or hide text; those are starting points, not limits.
 - Page (`babysit artifact --ask`): https://babysit.mylentor.life/?artifact=44fea857ad843cb46f165e2972cdde4f

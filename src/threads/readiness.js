@@ -10,6 +10,10 @@ import { is_esc_footer, parse_question } from '../agents/question.js'
  *   blocked = why not, when the reason is something other than "working":
  *             dialog | auth | limit | continuation | background | unknown | null
  *
+ *   turn_over = only with `background`: the turn itself ended and the composer
+ *             is empty, so a message may go in while a shell or subagent runs on.
+ *             Loops and scripted steps still wait for that work
+ *
  * Unknown screens are never ready: typing into a dialog Babysit does not
  * recognise answers it. Pure on purpose; the monitor feeds it each tick.
  */
@@ -78,7 +82,7 @@ export const shows_composer = ( agent, screen = `` ) => Boolean( agent?.screen?.
  * @param {boolean} [input.input_allowed=true] - Continuation settled
  * @param {boolean} [input.logout=false] - Pane shows a lost login
  * @param {boolean} [input.limit=false] - Pane shows a usage limit
- * @returns {{ ready: boolean, blocked: string|null }}
+ * @returns {{ ready: boolean, blocked: string|null, turn_over?: boolean }}
  */
 export const assess_readiness = ( {
     agent,
@@ -108,7 +112,16 @@ export const assess_readiness = ( {
     const fresh = idle_seconds < OPEN_TURN_STALE_S
     if( turn?.reports_turns && turn.state === `blocked` && fresh ) return not( `dialog` )
 
-    if( activity === `waiting` ) return not( `background` )
+    // Only launch events prove the turn ended: without them the pane alone could be
+    // a silent tool. A stale open turn is an Escape that fired no hook, or Antigravity,
+    // which reports the end only once its background tasks are done too
+    if( activity === `waiting` ) {
+        const empty = shows_composer( agent, screen )
+        // A permission wait never ages into typeable background work without its composer back
+        if( turn?.reports_turns && turn.state === `blocked` && !empty ) return not( `dialog` )
+        const ended = Boolean( turn?.reports_turns ) && ( turn.state === `closed` || !fresh )
+        return { ...not( `background` ), turn_over: ended && empty }
+    }
     if( activity !== `idle` ) return not( null )
 
     // An open root turn is still working (Codex subagents show nothing in the pane, gotcha 169)
