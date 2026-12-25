@@ -4785,7 +4785,7 @@ try {
         await says( `main is 3 commits behind, 2 ahead. Not pulled: merge it by hand` )
         fixture.state.remotes[ key ] = `Permission denied (publickey)`
         await page.click( refresh )
-        await says( `Can't check the remote: Permission denied (publickey)` )
+        await says( `Pull failed: Permission denied (publickey)` )
 
         // No repo picked: nothing to say
         await page.click( `[aria-label="Clear repo"]` )

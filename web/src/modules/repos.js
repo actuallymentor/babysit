@@ -84,13 +84,14 @@ export const order_by_repo = items => [ ...items ].sort( ( first, second ) => re
  * @param {Object} answer
  * @param {Object|null} answer.status - From sync_repo: `{ remote, branch, on, ahead, behind, problem? }`
  * @param {string|null} answer.error - Why there is no status
+ * @param {boolean} [answer.pulled] - The error came from a pull
  * @param {string|null} answer.busy - `check` or `pull` while the host works on it
  * @returns {{ text: string, tone: string|undefined }} `tone` is `warning` when it needs a person
  */
-export const remote_label = ( { status, error, busy } ) => {
+export const remote_label = ( { status, error, pulled, busy } ) => {
 
     if( busy ) return { text: busy === `pull` ? `Pulling from the remote…` : `Checking the remote…` }
-    if( error ) return { text: `Can't check the remote: ${ error }`, tone: `warning` }
+    if( error ) return { text: `${ pulled ? `Pull failed` : `Can't check the remote` }: ${ error }`, tone: `warning` }
     if( !status?.remote ) return { text: `No remote to compare with` }
 
     const { branch, on, ahead, behind, problem } = status

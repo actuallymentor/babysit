@@ -139,6 +139,17 @@ describe( `a repo's default branch against its remote`, () => {
         expect( sync( true ) ).toEqual( { remote: false } )
     } )
 
+    it( `clones a branch pushed without -u from fresh history, and a local-only one without a warning`, () => {
+        git( source, `branch`, `--unset-upstream` )
+        push( `b.txt` )
+        const warnings = []
+        const clone = clone_id => prepare_clone_workspace( { source, clone_id, clones_dir, warn: message => warnings.push( message ) } )
+        expect( existsSync( join( clone( `no-upstream` ).clone_path, `b.txt` ) ) ).toBe( true )
+        git( source, `switch`, `-q`, `-c`, `never-pushed` )
+        clone( `local-only` )
+        expect( warnings ).toEqual( [] )
+    } )
+
     it( `pulls and clones past files that were only touched`, () => {
         commit( upstream, `a.txt`, `theirs\n` )
         git( upstream, `push`, `-q` )
@@ -198,6 +209,9 @@ exec ${ real } "\${args[@]}"
 it( `takes only github.com for GitHub`, () => {
     expect( slug_of_remote( `git@github.com-work:o/r.git` ) ).toBe( `o/r` )
     expect( slug_of_remote( `https://github.com-mirror.example/o/r.git` ) ).toBe( null )
+    expect( slug_of_remote( `https://mirror.example/github.com/o/r.git` ) ).toBe( null )
+    expect( slug_of_remote( `https://mirror.example//github.com/o/r.git` ) ).toBe( null )
+    expect( slug_of_remote( `https://me:token@github.com/o/r` ) ).toBe( `o/r` )
 } )
 
 describe( `the repo_sync request`, () => {

@@ -1050,8 +1050,8 @@ const TOKEN_HELPER = `!f() { test "$1" = get && echo username=x-access-token && 
  */
 const with_remote = ( source, url, run, memory ) => {
 
-    const env = pull_transport_env( source )
     if( memory.https ) return memory.https( run )
+    const env = pull_transport_env( source )
 
     try {
         return run( remote_fetch_url( source, url ), [], env )
@@ -1222,7 +1222,10 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
     const branch = target?.branch || checked_out
     const in_place = branch === checked_out
     const config = key => branch && git( [ `config`, `--get`, `branch.${ branch }.${ key }` ], { allow_failure: true } )
-    const { remote, merge } = target || { remote: config( `remote` ), merge: config( `merge` ) }
+
+    // Pushed without -u, a branch has no upstream: origin's branch of that name then, if there is one
+    const guessed = !target && branch && !config( `remote` ) && Boolean( remote_url( git, `origin` ) )
+    const { remote, merge } = target || ( guessed ? { remote: `origin`, merge: `refs/heads/${ branch }` } : { remote: config( `remote` ), merge: config( `merge` ) } )
 
     const abort = reason => {
         const error = new Error( `Could not update ${ branch || `HEAD` } from ${ remote || `its remote` } (${ reason }); cloning from local history instead. Your checkout was not changed.` )
@@ -1238,7 +1241,6 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
     const branch_ref = `refs/heads/${ branch }`
     const branch_commit = () => branch && git( [ `rev-parse`, `--verify`, `--quiet`, branch_ref ], { allow_failure: true } )
     const head = branch_commit()
-    if( head && !remote && remote_url( git, `origin` ) ) log.info( `${ branch } has no upstream; using it as it is` )
     if( !head || !remote || !merge || remote === `.` ) return null
 
     if( !/^refs\/[^\s:]+$/.test( merge ) ) abort( `unsupported upstream ${ merge }` )
@@ -1265,6 +1267,8 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
             scratch = target?.scratch || open_scratch( source, { git, hooks_path, timeout } )
             upstream = target ? scratch.fetched() : scratch.fetch( url, merge )
         } catch ( error ) {
+            // Never pushed: nothing to be behind of
+            if( guessed && /couldn't find remote ref/i.test( error.reason ) ) return null
             abort( `fetch failed: ${ git_reason( error ) }` )
         }
 
@@ -1295,7 +1299,7 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
 
         // read-tree would replace ignored files (.env) the update adds; refuse instead.
         // Paths tracked now are read-tree's own business (file<->dir swaps, case renames).
-        const names = args => ( git( args, { raw: true } ) || `` ).split( `\0` ).filter( Boolean )
+        const names = args => !in_place ? [] : ( git( args, { raw: true } ) || `` ).split( `\0` ).filter( Boolean )
         const fold = git( [ `config`, `--bool`, `core.ignoreCase` ], { allow_failure: true } ) === `true` ? path => path.toLowerCase() : path => path
         const tracked = new Set( names( [ `ls-tree`, `-r`, `-t`, `-z`, `--name-only`, head ] ).map( fold ) )
         const added = names( [ `diff-tree`, `-r`, `-z`, `--name-only`, `--no-renames`, `--diff-filter=A`, head, upstream ] )
@@ -1367,7 +1371,8 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
 export const sync_default_branch = ( source, { pull = false, clones_dir = CLONES_DIR, timeout = PULL_FETCH_TIMEOUT_MS } = {} ) => {
 
     const root = realpathSync( resolve( source ) )
-    if( inspect_git_source( root, () => {} ).kind !== `root` ) return { remote: false }
+    // Plain folders, subfolders and linked worktrees (which clones refuse too)
+    if( !path_entry( join( root, `.git` ) )?.isDirectory() ) return { remote: false }
 
     const clone_root = canonical_target_path( clones_dir )
     const { hooks: hooks_path } = clone_state_paths( clone_root )

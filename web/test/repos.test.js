@@ -68,5 +68,6 @@ test( `a repo's remote in one line: only what needs a person is a warning`, () =
     assert.equal( label( { ahead: null, behind: null } ).text, `No local main` )
     assert.equal( remote_label( { status: { remote: false } } ).text, `No remote to compare with` )
     assert.equal( remote_label( { error: `timed out` } ).text, `Can't check the remote: timed out` )
+    assert.equal( remote_label( { error: `timed out`, pulled: true } ).text, `Pull failed: timed out` )
     assert.equal( remote_label( { status: main, busy: `pull` } ).text, `Pulling from the remote…` )
 } )

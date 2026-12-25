@@ -9,6 +9,7 @@ New clones start from the latest main again, and New thread shows whether a repo
 
 ### Fixed
 - Clone: the update before cloning (2.59) silently did nothing for `git@github.com:…` repos on a host without an ssh key, so clones started from an outdated main. A GitHub remote that refuses is now asked again over https with the host's GitHub login (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login`). The token goes to github.com only and never into a command line
+- Clone: a branch pushed without `-u` is updated from origin's branch of the same name instead of being skipped without a word
 - Clone: files that were only touched (new timestamp, same contents) no longer block that update; a refusal names the file with uncommitted edits
 
 ## 2.73.0 — 2026-12-25
