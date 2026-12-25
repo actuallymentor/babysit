@@ -174,7 +174,9 @@ const ME_TRUST_MS = 7 * 24 * 60 * 60_000
 /** Who was signed in here last, when their snapshot is here too; null otherwise. */
 export const last_identity = () => {
     const { found = null, at = 0 } = read_storage( ME_KEY, null ) || {}
-    return state.loaded && Date.now() - at < ME_TRUST_MS ? found : null
+    // A 2.77 tab may have signed in somebody else since, without noting who
+    const same = found?.user?.id === read_storage( IDENTITY_KEY, null )
+    return same && state.loaded && Date.now() - at < ME_TRUST_MS ? found : null
 }
 
 /**
@@ -205,6 +207,9 @@ export const adopt_identity = found => {
 // theirs to see, nor to be saved again
 globalThis.addEventListener?.( `storage`, ( { key, newValue: value, oldValue: before } ) => {
     if( key !== IDENTITY_KEY || !before || value === before ) return
+    // Until the page is gone, nothing of theirs goes back into storage
+    person++
+    stop_live()
     clearTimeout( save_timer )
     drop_documents()
     window.location.reload()
@@ -384,10 +389,10 @@ const start_stream = () => {
         if( !data.delta ) return data
         const next = decode( data.delta.body, data.delta.check, held )
         held = next?.chunks || []
-        // It doesn't add up: a new connection starts from a whole list
+        // It doesn't add up: a new connection starts from a whole list, after a breath
         if( !next && stream === source ) {
             stop_live()
-            start_stream()
+            stream_timer = setTimeout( () => !source && start_stream(), RETRY_MS )
         }
         return next && { ...data, ...next.document }
     }
@@ -519,7 +524,7 @@ export const refresh_thread = async thread_id => {
         // Nothing to read yet: this browser's copy first, still `stale`
         if( !state.threads[ thread_id ]?.doc ) {
             held_thread( thread_id ).then( held => {
-                if( held && thread_watchers.has( thread_id ) && !state.threads[ thread_id ]?.doc ) set_thread( thread_id, { doc: held, error: null } )
+                if( held && thread_watchers.has( thread_id ) && !state.threads[ thread_id ]?.doc && !state.threads[ thread_id ]?.error ) set_thread( thread_id, { doc: held, error: null } )
             } )
         }
         const doc = await load_thread( thread_id, {
@@ -699,12 +704,15 @@ const add_to_outbox = entry => change_outbox( list => list.some( other => other.
 // Network failures and server hiccups retry; a 4xx is the server's final word
 export const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
 
-/** A launch that waited for the connection was refused: its words come back in a New thread sheet. */
-const reopen_launch = ( { body } ) => {
-    if( body.kind !== `launch` || !body.message ) return
-    const { repo_key, message } = body
-    if( !state.ui.sheet ) return set_ui( { sheet: { repo_key, message } } )
-    toast( `Not launched: "${ message }"`, { error: true } )
+// What the person typed into a write: a message, a first message, a queued item
+const words_of = body => body.text || body.message || body.item?.text
+
+/** Refused after it waited for the connection: its words come back, in a New thread sheet or else in the toast. */
+const give_back = ( { body, label }, message ) => {
+    const words = words_of( body )
+    if( body.kind === `launch` && words && !state.ui.sheet ) set_ui( { sheet: { repo_key: body.repo_key, message: words } } )
+    else if( words ) message = `${ message }: "${ words }"`
+    toast( `${ label }: ${ message }`, { error: true } )
 }
 
 let retrying = false
@@ -730,8 +738,7 @@ const retry_outbox = async () => {
                 settle_outbox( entry.body.request_id )
                 forget_launch( entry.body.request_id )
                 refuse_send( entry, error.message )
-                reopen_launch( entry )
-                toast( `${ entry.label }: ${ error.message }`, { error: true } )
+                give_back( entry, error.message )
             }
         }
     } finally {

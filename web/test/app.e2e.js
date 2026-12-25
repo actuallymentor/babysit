@@ -5329,13 +5329,15 @@ try {
         const refuse = request => request.method() === `POST` && /Waited offline/.test( request.postData() )
             ? request.respond( { status: 400, contentType: `application/json`, body: JSON.stringify( { error: `Repo is gone` } ) } )
             : request.continue()
-        await page.evaluate( () => localStorage.setItem( `babysit-outbox`, JSON.stringify( [ { path: `/api/host`, body: { kind: `launch`, request_id: `r-waited`, agent: `claude`, repo_key: `gone`, message: `Waited offline for this` }, label: `Launch Claude` } ] ) ) )
+        await page.evaluate( () => localStorage.setItem( `babysit-outbox`, JSON.stringify( [ { path: `/api/host`, body: { kind: `launch`, request_id: `r-waited`, agent: `claude`, repo_key: `gone`, message: `Waited offline for this` }, label: `Launch Claude` }, { path: `/api/host`, body: { kind: `fork`, request_id: `r-fork`, message: `Waited offline too` }, label: `Fork` } ] ) ) )
         await page.setRequestInterception( true )
         page.on( `request`, refuse )
         try {
             await page.reload( { waitUntil: `domcontentloaded` } )
             await page.waitForSelector( `dialog[open] #first-message`, { timeout: 5_000 } )
             assert.equal( await page.$eval( `#first-message`, field => field.value ), `Waited offline for this` )
+            // A fork has no sheet to come back to by itself: the toast has its words
+            await page.waitForSelector( `::-p-text(Waited offline too)`, { timeout: 3_000 } )
             await page.waitForFunction( () => localStorage.getItem( `babysit-outbox` ) === `[]`, { timeout: 3_000 } )
         } finally {
             page.off( `request`, refuse )

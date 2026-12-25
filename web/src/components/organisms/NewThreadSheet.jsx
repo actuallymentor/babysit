@@ -1583,7 +1583,8 @@ export function NewThreadSheet( { prefill } ) {
     // Speak the first message instead of typing it
     const { recording, held } = use_voice( NEW_THREAD )
     const can_speak = use_can_speak()
-    useEffect( () => () => leave_place( NEW_THREAD ), [] )
+    // Put away it has left already: by the time it closes, another sheet may be recording
+    useEffect( () => away ? undefined : () => leave_place( NEW_THREAD ), [ away ] )
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
     // Phones: one ⚡ that opens the list

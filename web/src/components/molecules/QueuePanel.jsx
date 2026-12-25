@@ -293,7 +293,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                     if( !retryable( error ) ) throw error
                 } )
                 const removed = await await_request( session.session_id, removal.body.request_id )
-                if( removed.status !== `accepted` ) return fail( removed.message || `the queue didn't confirm; nothing was sent` )
+                if( removed.status !== `accepted` ) return fail( removed.message || `the queue didn't confirm, so nothing was sent. If it is gone from the queue, send it again: "${ item.text }"` )
             }
             const message = message_op( session, item.text )
             remember_send( message.body.request_id, item.text, session.session_id )
