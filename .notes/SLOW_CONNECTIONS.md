@@ -27,4 +27,9 @@ Goal (user, 2026-12-25): feel instant at 50 KB/s; at least 50% better on every a
 - An iPhone showed threads stuck on their placeholder in 3 of 5 opens: a part that lands between React's drawing and its effect. Desktop Chrome never reproduces it, so recheck `later.jsx` changes on a phone: open threads by their address, with the code cached.
 - A benchmark that swallows navigation errors times the old page: the first reload figure published was too good.
 - The benchmark's proxy must hang up only after everything it holds was delivered, and not much later: a 5 s wait there made the old version's first visit look 4 s worse than it is.
+- Every page opened through WebDriver on the iPhone is a new Safari tab: they pile up between the owner's own. Close them one by one, checking the address each time.
 - Browser tests are flaky when the host is busy (load over 100 on 32 cores): look at `uptime` before hunting a one-off, and use fewer workers.
+
+## Ideas left for later
+- A closed or archived thread that is resumed or woken could show Starting… at once, as New thread does (Neon).
+- The outbox deserves its own file before `store.js` gets another feature (three reviewers).

@@ -48,3 +48,9 @@ test( `newest: back after a long run, what was on screen no longer pulls in ever
     // Reading along, nothing on screen goes away
     assert.equal( first_id( newest( thread( 500 ), { from: `entry-10`, since: start + 495_000 } ) ), `entry-10` )
 } )
+
+test( `newest: numeric times (OpenCode) count as unread too`, () => {
+    const numeric = thread( 500 )
+    numeric.entries.forEach( entry => entry.at = Date.parse( entry.at ) )
+    assert.deepEqual( newest( numeric, { since: start + 440_000 } ).entries.length, newest( thread( 500 ), { since: start + 440_000 } ).entries.length )
+} )

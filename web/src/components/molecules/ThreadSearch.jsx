@@ -94,7 +94,7 @@ export function ThreadSearch( { nodes, key_of, pick, close, truncated = false, l
         </form>
 
         { typed && !hits.length && <Quiet role="status">{ loading ? `Searching older messages…` : truncated ? `Nothing in the loaded history matches.` : `Nothing in this thread matches.` }</Quiet> }
-        { truncated && !typed && <Quiet>Searches the loaded history; older entries live on the host.</Quiet> }
+        { truncated && !loading && !typed && <Quiet>Searches the loaded history; older entries live on the host.</Quiet> }
         { capped && <Quiet>Newest { SEARCH_LIMIT } matches: type more to narrow.</Quiet> }
 
         { hits.length > 0 && <Hits aria-label="Search results">

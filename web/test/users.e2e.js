@@ -428,6 +428,25 @@ try {
         await page.close()
     } )
 
+    await step( `identity: a message sent just as the login ended goes out once the same person is back`, async () => {
+        const page = await open_as( ADMIN, `/t/th-done`, { fresh: true } )
+        const composer = `textarea[aria-label="Message"]`
+        await page.waitForSelector( composer )
+        let ended = true
+        await page.setRequestInterception( true )
+        page.on( `request`, request => ended && request.url().endsWith( `/messages` ) ? request.respond( { status: 401, contentType: `application/json`, body: `{"error":"Sign in"}` } ) : request.continue() )
+        await page.type( composer, `Sent at the last moment` )
+        await click_text( page, `form button[type="submit"]`, `Send` )
+        await page.waitForSelector( `input[name="access-key"]` )
+        assert.match( await page.evaluate( () => localStorage.getItem( `babysit-outbox` ) ), /last moment/ )
+
+        ended = false
+        await page.type( `input[name="access-key"]`, `fixture` )
+        await page.click( `button[type="submit"]` )
+        await posted( request => request.body?.text === `Sent at the last moment`, 8_000 )
+        await page.close()
+    } )
+
     await step( `identity: logging out clears this browser too when the server had already ended the login`, async () => {
         const page = await open_as( ADMIN, `/`, { fresh: true } )
         await page.waitForFunction( () => localStorage.getItem( `babysit-snapshot` ), { timeout: 6_000 } )

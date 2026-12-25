@@ -638,7 +638,7 @@ export const forget_thread = thread_id => forget_document( thread_path( thread_i
  * @param {number} [options.since] - Last read (epoch ms): everything newer comes along
  */
 export const load_thread = async ( thread_id, { whole = () => false, since = null } = {} ) => normalize_thread( await read_document( thread_path( thread_id ), held => {
-    if( whole() || held && !held.partial ) return ``
+    if( whole() ) return ``
     return `?${ new URLSearchParams( { newest: ``, ...since && { since }, ...held?.entries?.[ 0 ]?.id && { from: held.entries[ 0 ].id } } ) }`
 } ) )
 

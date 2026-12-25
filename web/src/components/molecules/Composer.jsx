@@ -477,8 +477,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             const typed = editor.current.value
             const back = [ text, typed ].filter( Boolean ).join( `\n\n` )
             set_text( back )
-            // Signed out by this very answer: the box is gone before it can save
-            write_draft( thread_id, back )
             if( !typed ) request_ref.current = sent_id
         }
     }

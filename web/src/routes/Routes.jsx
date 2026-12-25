@@ -4,7 +4,7 @@ import { BoardPage } from '../components/pages/BoardPage.jsx'
 import { ThreadWaiting } from '../components/organisms/ThreadWaiting.jsx'
 import { ThreadList } from '../components/organisms/ThreadList.jsx'
 import { later } from '../later.jsx'
-import { set_ui } from '../modules/store.js'
+import { set_ui, watch_thread } from '../modules/store.js'
 import { use_model } from '../modules/triage.js'
 import { use_desktop } from '../hooks/use_media.js'
 
@@ -15,6 +15,8 @@ const [ AdminPage, ApiDocsPage, UsagePage ] = [ `AdminPage`, `ApiDocsPage`, `Usa
 // Remount the thread view when navigation changes the thread
 const ThreadRoute = () => {
     const { thread_id } = useParams()
+    // Its messages come along while the page's code is still on its way
+    useEffect( () => watch_thread( thread_id ), [ thread_id ] )
     return <ThreadView key={ thread_id } thread_id={ thread_id } />
 }
 

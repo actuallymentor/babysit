@@ -1925,7 +1925,8 @@ export function ForkSheet( { sheet } ) {
             // As in New thread: gone at once, back when refused
             put_sheet_away( sheet )
             set_away( true )
-            await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
+            const answer = await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
+            if( answer.signed_out ) return
             toast( `Forking ${ parent.name }…` )
             close()
         } catch ( error ) {

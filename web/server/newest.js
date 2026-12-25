@@ -17,7 +17,8 @@ const MAX_TURN = 12
 export const newest = ( thread, { from = null, since = null } = {} ) => {
 
     const entries = Array.isArray( thread.entries ) ? thread.entries : []
-    const unseen = entry => since > 0 && Date.parse( entry.at ) > since
+    // OpenCode journals epoch ms, the others ISO strings
+    const unseen = ( { at } ) => since > 0 && ( typeof at === `number` ? at : Date.parse( at ) ) > since
     let start = entries.length
     let chars = 0
     while( start > 0 ) {

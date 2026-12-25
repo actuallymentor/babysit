@@ -356,7 +356,11 @@ const accept_host = ( names, markers = {} ) => Promise.all( names.map( async nam
         const files = markers[ name ] === null ? empty_host_files( [ name ] ) : await load_host_files( [ name ] )
         accept( { ...files, ...name in markers && name in files && { markers: { ...state.snapshot?.markers, [ name ]: markers[ name ] } } } )
     } catch ( error ) {
-        if( error.status_code !== 401 ) set_state( { stale: true } )
+        if( error.status_code === 401 ) return
+        set_state( { stale: true } )
+        // The stream names a version once: ask again, as long as it is the same connection
+        const live = source
+        if( name in markers ) setTimeout( () => live && source === live && accept_host( [ name ], markers ), RETRY_MS )
     }
 } ) )
 
@@ -515,7 +519,11 @@ export const refresh_thread = async thread_id => {
                 if( held && thread_watchers.has( thread_id ) && !state.threads[ thread_id ]?.doc ) set_thread( thread_id, { doc: held, error: null } )
             } )
         }
-        const doc = await load_thread( thread_id, { whole: () => whole_threads.has( thread_id ), since: read_last_read( thread_id ) } )
+        const doc = await load_thread( thread_id, {
+            whole: () => whole_threads.has( thread_id ),
+            // Only on coming back: while reading along, nothing on screen may go
+            since: state.threads[ thread_id ]?.stale === false ? null : read_last_read( thread_id ),
+        } )
         // Don't resurrect an unwatched thread that was already LRU-evicted while in flight
         if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
         set_thread( thread_id, { doc, error: null, stale: !thread_watchers.has( thread_id ) } )
@@ -761,12 +769,14 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
     // Can't wait in the outbox: the server refuses it when the login turns out to be someone else's
     const signed_in_as = !state.confirmed && operation.path === `/api/host` ? state.me?.id : undefined
 
-    const finish = keep ? await take_turn( operation.path ) : null
+    // Messages with files and saved prompts are not kept, but wait their turn like the others
+    const in_line = keep || operation.path.endsWith( `/messages` )
+    const finish = in_line ? await take_turn( operation.path ) : null
 
     try {
         if( asked_by !== person ) return { signed_out: true }
         // The one before it is waiting for the connection: line up behind it
-        if( keep && state.outbox.some( other => other.path === entry.path && !other.sending && other.at < entry.at ) ) {
+        if( in_line && queue && state.outbox.some( other => other.path === entry.path && !other.sending && other.at < entry.at ) ) {
             add_to_outbox( entry )
             return { queued: true }
         }
@@ -778,6 +788,11 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
     } catch ( error ) {
         // Signed out since: not a word of it to the next person, and never under their name
         if( asked_by !== person ) return { signed_out: true }
+        // The login ended (the login page says so): it waits for the same person to be back
+        if( queue && error.status_code === 401 ) {
+            add_to_outbox( entry )
+            return { queued: true }
+        }
         if( !queue || !retryable( error ) ) {
             if( keep ) settle_outbox( request_id )
             throw error
