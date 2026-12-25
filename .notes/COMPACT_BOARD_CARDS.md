@@ -1,0 +1,19 @@
+# Compact board cards (2026-12-25): options stage
+
+- Ask: denser card for the board on phones and tablets, perhaps desktop. Resize, collapse or hide text; those are starting points, not limits.
+- Page (`babysit artifact --ask`): https://babysit.mylentor.life/?artifact=44fea857ad843cb46f165e2972cdde4f
+- Read answers: `babysit artifact answers 44fea857ad843cb46f165e2972cdde4f` → `{ picks: { card, group, frame, where }, comments, general }`
+- Source: `artifacts/compact-board-cards/` (`board.css` + `board.js` = working mock of every option, checked against the real app within 2px on phones; reuse its CSS when building)
+- Measured today: phone card 152px, 3-agent group 312px, 56 of 390px lost to page margin + panel
+
+| Decision | ★ | Others |
+| --- | --- | --- |
+| `card` | `urgent`: Needs you 2 text lines, Working 1, Idle none | `two`, `line`, `tidy` |
+| `group` | `slim`: one row per agent, 3 text lines for the one that asks | `fold`, `today` |
+| `frame` (stacked boards) | `flat`: no panel, one-line heading | `edge`, `today` |
+| `where` | `all` | `small` |
+
+Build notes: narrow columns (sideways tablet, 246px cards) need the title on two lines, and one-line cards must drop repo + time below the title. `line` removes ⋯ on touch: ThreadCard only opens its menu on `contextmenu`, which iPhones never fire, so it needs ThreadRow's long-press.
+
+Council, 3 rounds (avg 7.2, ~7.4, 7.3; plateau): cut a desktop setting (not asked) and a tablet side-by-side layout (saved little, cut titles). Known tradeoff left to the user: the repo pill shares the text line, because a line of its own costs 20px per card.
+Not built: ⋯ tap area in the mock is 36×24, the build needs 44px. Keyboard focus and badge rows (owner, Ready to merge, Closing) are not in the mock.
