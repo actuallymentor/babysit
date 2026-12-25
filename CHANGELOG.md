@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.60.0 — 2026-12-25
+
+The Artifacts list opens pages in a new tab. Web 0.85.0.
+
+### Changed
+- Web: **Open** in a thread's Artifacts list now opens a new tab; the **Open here** icon is the in-app viewer (use it to Submit `--ask` answers). Same pair as the artifact card in the thread
+
 ## 2.59.1 — 2026-12-17
 
 Clones no longer fail when the source can't be updated, and the update never runs programs chosen by the repo's own git config.
