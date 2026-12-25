@@ -2,7 +2,7 @@
 
 ## 2.74.0 — 2026-12-25
 
-New clones start from the latest main again, queued messages no longer wait for background shells, and the Usage page keeps itself current. Web 0.99.0.
+Clones start from an up-to-date branch again, queued messages no longer wait for background shells, and the Usage page keeps itself current. Web 0.99.0.
 
 ### Added
 - Web: New thread says under the picked repo how its default branch (main, master, whatever the remote calls it) compares to the remote: up to date, how many commits behind, commits not pushed. **⟳** pulls. Only a clean fast-forward goes through; diverged history, uncommitted edits or untracked files in the way, or a merge in progress leave the repo as it was and say why. With another branch checked out, only the default branch moves and your files stay. Admin only, git repos only
@@ -14,9 +14,9 @@ New clones start from the latest main again, queued messages no longer wait for 
 - Web: an open Usage page updates every 5 minutes and when you come back to it
 
 ### Fixed
-- Queue: a message or answer queued for the next idle never arrived while a background shell or subagent outlived the turn. A watcher waiting on you could hold your own answer forever. Messages from the web, `babysit queue`, answers and other threads now go out 5 seconds after the turn ends, background work or not. Loops, `on: idle` rules and `babysit.yaml` `idle` queue steps still wait for that work
+- Queue: a message or answer queued for the next idle never arrived while a background shell or subagent outlived the turn. A watcher waiting on you could hold your own answer forever. Messages from the web, `babysit queue`, answers and other threads now go out 5 seconds after the turn ends, background work or not. Loops, `on: idle` rules and `babysit.yaml` `idle` queue steps still wait for that work, and so do later `===` steps of a message
 - Queue, Codex 0.180: messages queued for the next idle were never delivered, even with nothing running. Codex now draws lines around its input box and Babysit read the lower one as unsent text. A background terminal shows as waiting again too
-- Clone: the update before cloning (2.59) silently did nothing for `git@github.com:…` repos on a host without an ssh key, so clones started from an outdated main. A GitHub remote that refuses is now asked again over https with the host's GitHub login (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login`). The token goes to github.com only and never into a command line
+- Clone: the update before cloning (2.59) silently did nothing for `git@github.com:…` repos on a host without an ssh key, so clones started from outdated history. The branch that is checked out is the one updated. A GitHub remote that refuses is now asked again over https with the host's GitHub login (`GH_TOKEN`, `GITHUB_TOKEN` or `gh auth login`). The token goes to github.com only and never into a command line
 - Clone: a branch pushed without `-u` is updated from origin's branch of the same name instead of being skipped without a word
 - Clone: files that were only touched (new timestamp, same contents) no longer block that update; a refusal names the file with uncommitted edits
 

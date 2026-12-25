@@ -275,6 +275,11 @@ export const start_monitor = async ( {
     // How long the pane itself has sat still. Background work never resets it: that holds the
     // idle clock at zero, but readiness must still see an abandoned turn go stale
     const pane_tracker = new IdleTracker()
+    // Something was typed or changed: both clocks start over
+    const reset_idle = () => {
+        idle_tracker.reset()
+        pane_tracker.reset()
+    }
     let session_id_captured = false
     let last_written_deadline = null
     let last_next_turn = null
@@ -413,8 +418,7 @@ export const start_monitor = async ( {
                 frozen = false
                 acked_mark = null
                 await on_frozen?.( null )
-                idle_tracker.reset()
-                pane_tracker.reset()
+                reset_idle()
                 watchdog?.restart()
                 approval_ready_at = Date.now() + APPROVAL_COOLDOWN_MS
                 dialog_seen = { key: null, at: 0 }
@@ -422,14 +426,12 @@ export const start_monitor = async ( {
 
             on_tick?.()
             if( control_bridge && control_bridge.revision !== control_revision ) {
-                idle_tracker.reset()
-                pane_tracker.reset()
+                reset_idle()
                 control_revision = control_bridge.revision
             }
 
             if( reset_after_action ) {
-                idle_tracker.reset()
-                pane_tracker.reset()
+                reset_idle()
                 reset_after_action = false
                 action_task = null
             }
@@ -612,7 +614,7 @@ export const start_monitor = async ( {
                 await send_keys_fn( agent_target, `Down` )
                 await send_keys_fn( agent_target, `Enter` )
                 thread?.event( `dialog`, `Trusted the session scratch dir` )
-                idle_tracker.reset()
+                reset_idle()
                 await wait_fn( POLL_INTERVAL_MS )
                 continue
             }
@@ -645,7 +647,7 @@ export const start_monitor = async ( {
                 await send_keys_fn( agent_target, `Enter` )
                 thread?.event( `dialog`, `Answered "${ dialog.answer }" to "${ dialog.question }"`.slice( 0, 300 ) )
                 approval_ready_at = Date.now() + APPROVAL_COOLDOWN_MS
-                idle_tracker.reset()
+                reset_idle()
                 await wait_fn( POLL_INTERVAL_MS )
                 continue
             }
@@ -678,7 +680,7 @@ export const start_monitor = async ( {
                 on_user_input?.()
                 thread?.on_user_input()
                 watchdog?.restart()
-                idle_tracker.reset()
+                reset_idle()
                 await wait_fn( POLL_INTERVAL_MS )
                 continue
             }
@@ -687,7 +689,7 @@ export const start_monitor = async ( {
             // bridge I/O. Reset before evaluating the captured pre-finish
             // screen so it cannot immediately trigger another rule.
             if( reset_after_action || control_bridge && control_bridge.revision !== control_revision ) {
-                idle_tracker.reset()
+                reset_idle()
                 control_revision = control_bridge?.revision || 0
                 reset_after_action = false
                 action_task = null

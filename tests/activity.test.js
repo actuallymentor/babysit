@@ -2,6 +2,8 @@ import { describe, it, expect } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { agent_activity, agent_status, OPEN_TURN_STALE_S } from '../src/babysit/activity.js'
+import { claude } from '../src/agents/claude.js'
+import { shows_composer } from '../src/threads/readiness.js'
 
 describe( `agent activity controls`, () => {
 
@@ -164,6 +166,10 @@ describe( `agent activity controls`, () => {
         const screen = hint => [ `❯ `, `────────────`, `  ⏵⏵ bypass permissions on${ hint } · ↓ to manage`, `  ● main`, ...agents ].join( `\n` )
         expect( agent_status( screen( ` · esc to interrupt` ), `claude`, 300 ) ).toBe( `running` )
         expect( agent_status( screen( `` ), `claude`, 300 ) ).toBe( `waiting` )
+        // and its empty composer is still found, so queued messages go out
+        const pane = `● Done.\n────────────\n${ screen( `` ) }`
+        expect( shows_composer( claude, pane ) ).toBe( true )
+        expect( shows_composer( claude, pane.replace( `❯ `, `❯ my draft` ) ) ).toBe( false )
     } )
 
     it( `reads Claude shell counts followed by extra footer segments`, () => {

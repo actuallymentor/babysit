@@ -87,7 +87,8 @@ const SOLID_BORDER = /^\s*─{10,}/
 // `❯ 1. Yes`) sits on its bottom border and holds nothing but Claude's own
 // `Try "…"` suggestion. Queue delivery waits on it (threads/readiness.js).
 const composer = screen => {
-    const lines = screen.trimEnd().split( `\n` ).slice( -12 )
+    // As far up as composer_visible looks: a subagent list below pushes the prompt up
+    const lines = screen.trimEnd().split( `\n` ).slice( -24 )
     const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
     // The live prompt sits right under its top border; a `❯` further down is part of a draft
     if( prompt < 1 || !COMPOSER_BORDER.test( lines[ prompt - 1 ] ) ) return false
