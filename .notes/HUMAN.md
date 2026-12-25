@@ -176,3 +176,10 @@ Known, not fixed (reviewers' remaining items, judged lower risk than the hotfix 
 
 ## 2026-12-24: long-press needs one check on a real iPhone (2.68.0)
 - Threads rows have no ⋯ on phones, so long-press is the only way to their menu there. It was only tested in Chromium touch emulation: hold a row on an iPhone, check that the menu opens (no Safari link preview) and that lifting the finger presses nothing.
+
+## 2.72.0 council: left open (2026-12-25)
+- Editing a launch that waits on every repo, then picking the already-checked "When all threads are closed" again, narrows the wait to one repo: it can start early (`LaunchButton.jsx`, reported by one reviewer, not reproduced).
+- Phones: two repos with the same name look alike in New thread once picked; the path is only in the footer, which truncates.
+- Phones, 200% text: a picked repo's × may overlap the Agent button (from reading the CSS, not reproduced).
+- Phones: after picking a search hit, or when a note saves slowly, keyboard focus is lost as the full header folds.
+- Agent radios in New thread: arrow keys move focus without changing the pick.
