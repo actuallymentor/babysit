@@ -40,4 +40,6 @@
 - models.dev matched the hand-written list on every shared model, long-prompt tiers included. It lacks `claude-sonnet-4-5` and lists `gemini-3.1-pro` only as `-preview`
 - Only model makers' own entries count: the catalog also holds ~200 resellers with other or zero prices
 - Chosen on purpose: a price change reprices all 90 days (no dated price history), and the cache-write and fast-mode factors stay constants
+- A model gone from the catalog keeps its last price for good; a known tier list is lost if the catalog drops it. Accepted as rare
+- Council: 6.5 → 6.7 → 7.3 (3 rounds). Stopped there: what was left was rare malformed data
 - Existing flakes in `web/test/app.e2e.js`, seen on untouched main 2.72.0 in a container: "phone: / menu fits" (~1 in 10; the box loses focus right after typing) and "responsive: long names" (failed 3 of 3 alone)

@@ -50,7 +50,7 @@ describe( `live model prices`, () => {
 
         const prices = parse_prices( {
             ...with_makers( { anthropic: {
-                'claude-new-1': listed( 4, 20, { cache_read: 0.2 } ), broken: listed( `4`, 20 ), 'claude-typo': listed( 1e308, 1 ), 'claude-null': null,
+                'claude-new-1': listed( 4, 20, { cache_read: 0.2 } ), broken: listed( `4`, 20 ), 'claude-typo': listed( 1e308, 1 ), 'claude-null': null, [ `claude-${ `x`.repeat( 80 ) }` ]: listed( 1, 1 ),
                 // No cached price listed: the discount we knew, not the full price
                 'claude-opus-5-6': listed( 2, 15 ),
             } } ),
@@ -142,10 +142,12 @@ describe( `live model prices`, () => {
         answer = () => ( { status: 503, body: `down` } )
         await at( START )
         expect( existsSync( path ) ).toBe( true )
-        writeFileSync( path, JSON.stringify( { fetched_at: `2026-01-01T00:00:00Z`, prices: { 'claude-opus-5-6': [ 9, 9, 9 ], 'claude-old': [ 1, 1, 2 ] } } ) )
+        writeFileSync( path, JSON.stringify( { fetched_at: `2026-01-01T00:00:00Z`, prices: { 'claude-opus-5-6': [ 9, 9, 9 ], 'claude-old': [ 1, 1, 2 ], 'claude-half': [ 1 ], 'claude-text': `4` } } ) )
         const { prices, prices_at } = await at( START + HOUR )
         expect( prices[ `claude-opus-5-6` ] ).toEqual( PRICES[ `claude-opus-5-6` ] )
         expect( prices[ `claude-old` ] ).toEqual( [ 1, 1, 2 ] )
+        expect( Object.keys( prices ) ).not.toContain( `claude-half` )
+        expect( Object.keys( prices ) ).not.toContain( `claude-text` )
         expect( prices_at ).toBe( PRICES_AT )
 
         for( const damaged of [ `{ half`, `null`, `[]`, `{ "prices": "bad", "fetched_at": 1 }`, `{ "prices": {} }`, `{ "prices": {}, "fetched_at": 2026 }` ] ) {

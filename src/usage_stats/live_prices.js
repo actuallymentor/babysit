@@ -16,6 +16,8 @@ const RETRY_MS = 60 * 60_000
 const TIMEOUT_MS = 60_000
 // About four times the catalog of late 2026
 const MAX_BYTES = 32 * 1024 ** 2
+// The reader cuts model names here too
+const MAX_NAME = 80
 
 // Who makes the model sets its list price. Resellers and coding plans charge their own, and
 // makers host each other's models too: each one counts for its own names only
@@ -76,7 +78,7 @@ export const parse_prices = ( catalog, known = PRICES ) => {
     const listed = Object.entries( MAKERS ).flatMap( ( [ maker, own_names ] ) => {
         const prices = Object.entries( catalog?.[ maker ]?.models || {} )
             .map( ( [ name, model ] ) => [ name.toLowerCase(), model ] )
-            .filter( ( [ name ] ) => own_names.test( name ) )
+            .filter( ( [ name ] ) => name.length <= MAX_NAME && own_names.test( name ) )
             .map( ( [ name, model ] ) => [ name, model_price( model?.cost, known[ name ] || known[ plain_name( name ) ] ) ] )
             .filter( ( [ , price ] ) => price )
         if( !prices.length && EXPECTED.includes( maker ) ) throw new Error( `no prices for ${ maker }` )
@@ -106,10 +108,12 @@ const fetch_catalog = async ( url, signal ) => {
 
 }
 
+const is_saved_price = price => Array.isArray( price ) && price.length >= 3 && price.slice( 0, 3 ).every( is_number )
+
 const read_saved = path => {
     try {
         const { tried_at, fetched_at, prices } = JSON.parse( readFileSync( path, `utf8` ) )
-        return Date.parse( fetched_at ) && prices?.constructor === Object ? { tried_at, fetched_at: new Date( fetched_at ).toISOString(), prices } : { tried_at }
+        return Date.parse( fetched_at ) && prices?.constructor === Object ? { tried_at, fetched_at: new Date( fetched_at ).toISOString(), prices: Object.fromEntries( Object.entries( prices ).filter( ( [ , price ] ) => is_saved_price( price ) ) ) } : { tried_at }
     } catch {
         // None yet, or damaged: the next fetch replaces it
         return {}
@@ -139,16 +143,16 @@ export const current_prices = async ( { path = USAGE_PRICES_PATH, signal, now = 
     }
     const age = at => Math.abs( now() - ( Date.parse( at ) || 0 ) )
     const save = document => {
-        saved = document
         mkdirSync( dirname( path ), { recursive: true, mode: 0o700 } )
         write_atomic_json( path, document )
+        saved = document
     }
 
     if( age( saved.fetched_at ) >= REFRESH_MS && age( saved.tried_at ) >= RETRY_MS ) try {
         const { prices: known } = best()
         const fetched = parse_prices( await fetch_catalog( url, signal ), known )
         // Models that left the catalog keep their last price: their work still counts for 90 days
-        save( { fetched_at: new Date( now() ).toISOString(), prices: { ...known, ...fetched } } )
+        save( { fetched_at: new Date( now() ).toISOString(), prices: { ...saved.prices, ...fetched } } )
     } catch ( error ) {
         signal?.throwIfAborted()
         log.warn( `Model prices not refreshed, using the last known ones: ${ error.message }` )
