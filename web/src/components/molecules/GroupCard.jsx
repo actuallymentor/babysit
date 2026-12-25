@@ -25,15 +25,15 @@ const Wrap = styled.div`
     > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem 0.75rem; }
     /* As wide as the glyphs below it, so titles and names line up */
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
-    > header > strong { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    > header > [data-repo-pill] { flex-shrink: 0; font-size: 0.6875rem; max-width: 40%; }
+    /* The title is never cut: too long to share its line with the repo, it takes as many as it needs and the repo goes below it */
+    > header > [data-title] { align-items: center; display: flex; flex: 1; flex-wrap: wrap; gap: 0.0625rem 0.375rem; min-width: 0; }
+    > header strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+    > header [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 12rem; }
 
-    /* Narrow columns and enlarged text: a second line for the title before it is cut, the repo below it */
+    /* Narrow columns and enlarged text: the repo starts below the title, as on a thread's card */
     @container thread-card (max-width: 18.5rem) {
-        > header > strong { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
-        > header { flex-wrap: wrap; row-gap: 0; }
-        > header > strong { flex-basis: calc(100% - 8rem); }
-        > header > [data-repo-pill] { margin: 0 0 0.125rem 2rem; max-width: 60%; order: 1; }
+        > header strong { flex-basis: 100%; }
+        > header [data-repo-pill] { margin-left: 0; }
     }
 `
 
@@ -102,8 +102,10 @@ export function GroupCard( { group, rows } ) {
     return <Wrap aria-label={ `Group: ${ title }` } data-group={ group } role="group">
         <header>
             <Layers aria-hidden="true" strokeWidth={ 1.5 } />
-            <strong title={ title }>{ title }</strong>
-            <RepoPill row={ rows[ 0 ] } />
+            <div data-title="">
+                <strong>{ title }</strong>
+                <RepoPill row={ rows[ 0 ] } />
+            </div>
             <Popover items={ group_menu( group, rows ) } label={ `Actions for group ${ title }` } />
             <FoldButton aria-expanded={ open } aria-label={ `Details of ${ title }` } onClick={ () => set_open( !open ) }><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></FoldButton>
         </header>

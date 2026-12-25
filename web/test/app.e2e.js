@@ -3002,7 +3002,7 @@ try {
         }
     } )
 
-    await step( `board: cards are one line, ⌄ unfolds the ask, the whole summary and the note in place (phone and desktop)`, async () => {
+    await step( `board: cards are compact, ⌄ unfolds the ask, the whole summary and the note in place (phone and desktop)`, async () => {
         fixture.reset()
         fixture.remote_prefs( { notes: { 'th-ask': { text: `Ask about tablets too`, at: new Date().toISOString() } } } )
         const { summary } = fixture.state.sessions.find( session => session.thread_id === `th-ask` )
@@ -3043,6 +3043,43 @@ try {
             await tab.waitForSelector( `${ card } [data-summary]` )
             await press( `${ card } [data-summary]` )
             await tab.waitForFunction( () => location.pathname === `/t/th-ask` )
+            await tab.close()
+
+        }
+        fixture.reset()
+    } )
+
+    await step( `board: long titles show in full, on as many lines as they need; short ones stay on one`, async () => {
+
+        fixture.reset()
+        const long = `Investigate why the nightly dependency loop keeps reopening pull requests that were already merged and closed by hand`
+        fixture.state.sessions.forEach( session => {
+            if( session.thread_id === `th-ask` ) session.title = long
+            if( session.group ) session.first_message = `Find bugs in this repository and then verify the whole recovery flow end to end`
+        } )
+
+        for( const [ width, height ] of [ [ 390, 844 ], [ 700, 900 ], [ 1280, 820 ], [ 1800, 1000 ] ] ) {
+
+            const at = `${ width }px`
+            const tab = await open_page( { width, height, mobile: width < 1000 } )
+            await tab.waitForSelector( `main [data-group]` )
+
+            const cards = await tab.$$eval( `main section > [data-thread], main [data-group] > header`, nodes => nodes.map( node => {
+                const title = node.querySelector( `strong` )
+                const range = document.createRange()
+                range.selectNodeContents( title )
+                const [ text, box, card ] = [ range, title, node ].map( part => part.getBoundingClientRect() )
+                return {
+                    title: title.textContent,
+                    lines: Math.round( text.height / parseFloat( getComputedStyle( title ).lineHeight ) ),
+                    cut: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1 || text.right > card.right || box.bottom > card.bottom,
+                    height: card.height,
+                }
+            } ) )
+            assert.deepEqual( cards.filter( card => card.cut ), [], `cut titles, ${ at }` )
+            const [ asks, short ] = [ long, `PWA cache busting` ].map( name => cards.find( card => card.title === name ) )
+            assert.ok( asks.lines >= 2, `long title is on ${ asks.lines } line, ${ at }` )
+            assert.ok( short.lines === 1 && short.height <= 54, `short card ${ JSON.stringify( short ) }, ${ at }` )
             await tab.close()
 
         }
@@ -4013,7 +4050,7 @@ try {
             // A card's line, marks and all, stays clear of its ⌄, and its title stays readable
             const lines = await admin.$$eval( `main section > [data-thread]`, cards => cards.map( card => {
                 const fold = card.querySelector( `[aria-label^="Details of"]` ).getBoundingClientRect()
-                const parts = [ ...card.querySelectorAll( `a > div > *` ) ].map( part => part.getBoundingClientRect() )
+                const parts = [ ...card.querySelectorAll( `a > div > strong, [data-meta] > *` ) ].map( part => part.getBoundingClientRect() )
                 return { under: parts.some( part => part.right > fold.left + 1 ), title: card.querySelector( `strong` ).getBoundingClientRect().width }
             } ) )
             assert.ok( lines.length && lines.every( ( { under, title } ) => !under && title >= 48 ), `card lines ${ JSON.stringify( lines ) }, ${ at }` )

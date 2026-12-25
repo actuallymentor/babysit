@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.78.0 — 2026-12-25
+
+Full titles on the board. Web 0.103.0.
+
+### Changed
+- Web: board cards show their whole title, on as many lines as it needs, on every device. Where the repo and time no longer fit beside it, they go below. Short titles keep their one-line card. Groups too
+- Web: a card's ⋯ opens over the time, clear of the title
+
 ## 2.77.0 — 2026-12-25
 
 Board columns keep a readable width. Web 0.102.0.

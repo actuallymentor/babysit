@@ -22,3 +22,7 @@ Not built: ⋯ tap area in the mock is 36×24, the build needs 44px. Keyboard fo
 - User picked `line` · `slim` · `flat` · `all`, not the ★ `urgent`. Comment: "I want an expand chevron that shows the summary (which may have more lines visible than today)" → ⌄ on every card and group header.
 - Unfolded state is per card and not remembered (reload folds it).
 - Rare marks are icons on the line, words in the details. Title shrinks before the repo pill.
+
+## Full titles (2026-12-25, 2.78.0)
+- User: board titles must be readable in full, over more than one line. No clamp, no ellipsis; this replaces "title shrinks before the repo pill". Sidebar rows still truncate.
+- A group's title is the first prompt's first line, capped at 80 characters in `group_title` (triage.js), not by the card.
