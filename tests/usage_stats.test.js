@@ -228,7 +228,7 @@ describe( `usage statistics`, () => {
             use( `m2`, `claude-opus-5-5`, { input_tokens: M, output_tokens: M, speed: `fast` } ),
             // Up to 100K short, above it everything at the long price
             use( `m3`, `claude-haiku-5-5`, { input_tokens: 100_000, output_tokens: 1_000 } ),
-            use( `m4`, `claude-haiku-4-5-20251001`, { cache_read_input_tokens: M, output_tokens: 1_000 } ),
+            use( `m4`, `anthropic/Claude-Haiku-4.5-20251001`, { cache_read_input_tokens: M, output_tokens: 1_000 } ),
             use( `m7`, `gemini-3.1-pro-high`, { input_tokens: 100_000, output_tokens: 1_000 } ),
             use( `m5`, `claude-mystery-9`, { input_tokens: M, output_tokens: 7 } ),
         ] )
@@ -261,7 +261,7 @@ describe( `usage statistics`, () => {
             'claude-opus-5-6': 37.2,
             'claude-opus-5-5': 48,
             'claude-haiku-5-5': 0.0105 + 0.013,
-            'claude-haiku-4-5-20251001': 0.105,
+            'anthropic/Claude-Haiku-4.5-20251001': 0.105,
             'gemini-3.1-pro-high': 0.212,
             'claude-mystery-9': null,
             // 100K fresh, 100K cached, 1K out; then a 300K prompt: 10K fresh, 290K cached, 2K out at the long price

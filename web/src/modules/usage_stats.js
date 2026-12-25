@@ -61,7 +61,7 @@ export const normalize_usage_stats = raw => {
         generated_at: Date.parse( raw.generated_at ) || null,
         names,
         people,
-        // Day the list prices were copied; null without estimates
+        // Day the list prices are from; null without estimates
         prices_at: Date.parse( raw.prices_at ) || null,
         // Set when a very busy host could not fit all 90 days
         counted_from: Number.isInteger( raw.counted_from ) ? raw.counted_from * HOUR_MS : null,

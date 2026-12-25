@@ -351,7 +351,7 @@ def thread_of(source):
 # Agents add effort and dates to a name: gemini-4-neon-high, claude-haiku-4-5-20251001
 DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max|-preview|-customtools|\\[1m\\])+$')
 def price_of(model):
-    name = model.rsplit('/', 1)[-1]
+    name = model.rsplit('/', 1)[-1].lower()
     # OpenRouter writes claude-opus-4.6
     if name.startswith('claude'): name = name.replace('.', '-')
     return job['prices'].get(name) or job['prices'].get(DRESSED.sub('', name))
@@ -359,7 +359,8 @@ def price_of(model):
 
 def dollars(price, output, input, cached, stored, stored_long, fast):
     fresh, reread, written, *long = price
-    if long and input + cached + stored > long[0][0]: _, fresh, reread, written = long[0]
+    for over, *more in long:
+        if input + cached + stored > over: fresh, reread, written = more
     cost = (input + max(0, stored - stored_long) * ${ CACHE_WRITE } + stored_long * ${ CACHE_WRITE_LONG }) * fresh + cached * reread + output * written
     return cost / 1e6 * (${ FAST } if fast else 1)
 

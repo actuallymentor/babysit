@@ -36,6 +36,8 @@ export const VOICE_DIR = join( BABYSIT_DIR, `voice` )
 export const WEB_HOST_DIR = join( BABYSIT_DIR, `web-host` )
 // Usage statistics: one row per agent reply, rebuilt from the transcript archive when missing
 export const USAGE_INDEX_PATH = join( BABYSIT_DIR, `usage-stats`, `index.db` )
+// Model prices fetched for its cost estimate
+export const USAGE_PRICES_PATH = join( BABYSIT_DIR, `usage-stats`, `prices.json` )
 
 export const WEB_PREFS_PATH = join( BABYSIT_DIR, `web-prefs.json` )
 export const CREDENTIAL_RECOVERY_DIR = join( BABYSIT_DIR, `credential-recovery` )
