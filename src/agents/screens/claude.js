@@ -36,7 +36,7 @@ const activity = ( { screen, footer } ) => {
     const composer = screen.findLastIndex( line => /^\s*[❯›]/.test( line ) )
     const controls = composer < 0 ? `` : screen.slice( composer + 1 ).join( `\n` )
     // A long agent list pushes the footer's hint out of the shared scan's last 8 rows
-    if( /[·•]\s*esc to interrupt\b/.test( controls ) ) return `running`
+    if( /(?:^|[·•])\s*esc to interrupt\b/im.test( controls ) ) return `running`
     const counts = controls.match( /(?:^|[·•])\s*(\d+ [a-z]+(?:,\s*\d+ [a-z]+)*)\s*[·•]\s*← for agents\s*(?:[·•].*)?$/m )
     if( counts && /\b[1-9]\d* [a-z]+/.test( counts[ 1 ] ) ) return `waiting`
 
@@ -89,7 +89,8 @@ const SOLID_BORDER = /^\s*─{10,}/
 const composer = screen => {
     const lines = screen.trimEnd().split( `\n` ).slice( -12 )
     const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
-    if( prompt < 0 ) return false
+    // The live prompt sits right under its top border; a `❯` further down is part of a draft
+    if( prompt < 1 || !COMPOSER_BORDER.test( lines[ prompt - 1 ] ) ) return false
     const border = lines.findIndex( ( line, index ) => index > prompt && COMPOSER_BORDER.test( line ) )
     if( border < 0 ) return false
     const text = lines.slice( prompt, border ).join( `\n` ).replace( /^\s*[❯›]/, `` ).trim()

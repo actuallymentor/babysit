@@ -34,6 +34,9 @@ describe( `readiness`, () => {
     it( `a person's draft or an unknown screen is not ready`, () => {
         const draft = CLAUDE_IDLE.replace( /❯\u00a0?[ ]*\n(─)/, `❯ half typed thought\n$1` )
         expect( draft ).not.toBe( CLAUDE_IDLE )
+        // A pasted terminal transcript that ends on a bare prompt is still a draft
+        const pasted = CLAUDE_IDLE.replace( /❯\u00a0?[ ]*\n(─)/, `❯ see this\n  ❯\n$1` )
+        expect( assess_readiness( { agent: claude, screen: pasted, activity: `idle` } ).blocked ).toBe( `unknown` )
         expect( assess_readiness( { agent: claude, screen: draft, activity: `idle` } ).blocked ).toBe( `unknown` )
         expect( assess_readiness( { agent: claude, screen: `some output\nno composer`, activity: `idle` } ).blocked ).toBe( `unknown` )
     } )
