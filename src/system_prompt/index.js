@@ -80,6 +80,15 @@ export const sandbox_host = scratch => `Sandbox: ${ scratch } is an empty scratc
 
 export const clone = `Clone: /workspace is a copy of /original. Work in /workspace. Modify /original only when explicitly instructed. Dependencies and ignored build output are not copied; install them before use.`
 
+// A Babysit Web colleague's clone: /original is mounted read-only
+export const clone_readonly = `Clone: /workspace is a copy of /original, which is read-only. Work in /workspace. Dependencies and ignored build output are not copied; install them before use.`
+
+// Every Babysit Web colleague session: shared ~/.agents read-only, no GitHub login from Babysit
+export const colleague = `~/.agents is read-only. Babysit gives you no GitHub credentials. You can push only if the repo's own local .env files hold a GitHub token. Otherwise commit to your branch and mark it ready to merge.`
+
+// A colleague holding the host env grant: the host's GitHub login is in the container
+export const colleague_github = `~/.agents is read-only. The host's GitHub login is available in this session (gh, GH_TOKEN). Push to your own branch, never to the default branch, and mark it ready to merge.`
+
 /**
  * Host mode clone fragment: the same contract as `clone`, with real paths.
  * @param {string} workspace - The clone the agent works in
@@ -88,7 +97,7 @@ export const clone = `Clone: /workspace is a copy of /original. Work in /workspa
  */
 export const clone_host = ( workspace, original ) => `Clone: ${ workspace } is a copy of ${ original }. Work in ${ workspace }. Modify ${ original } only when explicitly instructed. Dependencies and ignored build output are not copied; install them before use.`
 
-export const docker_mode = `Host Docker access enabled: containers run as siblings. Use BABYSIT_HOST_WORKSPACE for host workspace mounts. Docker access bypasses filesystem isolation.`
+export const docker_mode = `Host Docker access enabled: containers run as siblings. Use BABYSIT_HOST_WORKSPACE for host workspace mounts; other container paths (/tmp, scratchpads) do not exist on the host, so mount them via a /workspace path. Docker access bypasses filesystem isolation.`
 
 export const adb_mode = `ADB enabled: ~/.android holds the adb key pair shared by every --adb session, so a device authorises it once. Recorded devices reconnect at launch; check with \`adb devices\`, retry with \`babysit adb\`, list with \`babysit adb list\`. Pair a new phone with \`babysit adb pair HOST:PAIRPORT CODE\` so every session can reach it. USB is not passed through. The Docker host is host.docker.internal. Control devices with \`adb shell input\`, \`adb exec-out screencap -p\`, \`adb shell uiautomator dump\`, or Python uiautomator2.`
 

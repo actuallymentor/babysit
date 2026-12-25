@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
-import { reset_ui, set_state } from './modules/store.js'
+import { adopt_identity, forget_identity_data, reset_ui, set_state } from './modules/store.js'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
+import { flush_clips, start_voice } from './modules/voice.js'
 import { discard_resume, restore_caret } from './modules/resume.js'
 import { use_install } from './hooks/use_install.js'
 import { Shell } from './components/organisms/Shell.jsx'
 import { use_reading_preferences } from './hooks/use_reading_preferences.js'
 import { Notice } from './components/atoms/Notice.jsx'
+import { InvitePage } from './components/pages/InvitePage.jsx'
 import { LoginPage } from './components/pages/LoginPage.jsx'
+import { load_users, normalize_me } from './modules/users.js'
 import { Routes } from './routes/Routes.jsx'
 
 // Signed out: nothing from an update snapshot or open overlays carries to the next sign-in
@@ -31,15 +34,31 @@ function NavigationSignal() {
     return null
 }
 
+// Someone signed in: another person's cached snapshot, prefs and outbox go first
+const signed_in = found => {
+    adopt_identity( found?.user?.id )
+    return found
+}
+
 /** Owns authentication and the PWA lifecycle (updates reload themselves, see pwa.js). */
 export function App() {
     const [ identity, set_identity ] = useState( null )
     const [ is_loading, set_is_loading ] = useState( true )
     const [ unreachable, set_unreachable ] = useState( null )
+    // A colleague's invite link: its own page, signed in or not, until the key is set
+    const [ inviting, set_inviting ] = useState( () => window.location.pathname === `/invite` )
     const { can_install, install } = use_install()
 
-    // The role gates write-only controls (artifact Submit, Make public, Delete)
-    useEffect( () => set_state( { role: identity?.role || null } ), [ identity ] )
+    // The role gates write-only controls (artifact Submit, Make public, Delete);
+    // who it is (admin or a colleague) gates what lists and sheets offer
+    useEffect( () => {
+        const me = identity ? normalize_me( identity ) : null
+        set_state( { role: identity?.role || null, me, users: [] } )
+        // Voice messages an earlier page could not send
+        if( me ) flush_clips()
+        // The admin's owner pills and console name colleagues
+        if( me?.admin && me.multi ) load_users().then( users => set_state( { users } ) )
+    }, [ identity ] )
     const reading = use_reading_preferences()
 
     useEffect( () => {
@@ -53,7 +72,7 @@ export function App() {
         // stalled mobile connection keeps retrying instead of showing login.
         const load_identity = ( attempt = 0 ) => api( `/api/me` )
             .then( found => {
-                set_identity( found )
+                set_identity( signed_in( found ) )
                 set_unreachable( null )
                 set_is_loading( false )
                 // After an update reload: the caret goes back into the field it was in
@@ -74,6 +93,7 @@ export function App() {
 
         load_identity()
         register_pwa()
+        start_voice()
         window.addEventListener( `babysit-auth-expired`, expire_authentication )
         return () => {
             clearTimeout( retry_timer )
@@ -81,13 +101,21 @@ export function App() {
         }
     }, [] )
 
-    const login = async token => set_identity( await api( `/api/login`, { body: JSON.stringify( { token } ), method: `POST` } ) )
+    const login = async token => set_identity( signed_in( await api( `/api/login`, { body: JSON.stringify( { token } ), method: `POST` } ) ) )
     const logout = async () => {
         await api( `/api/logout`, { body: `{}`, method: `POST` } )
         forget_open_state()
+        // Nothing of theirs stays in this browser for the next person
+        forget_identity_data()
         set_identity( null )
     }
 
+    const invited = found => {
+        set_identity( signed_in( found ) )
+        set_inviting( false )
+    }
+
+    if( inviting ) return <InvitePage done={ invited } />
     if( is_loading && unreachable ) return <Notice $error role="alert">{ unreachable }. Retrying…</Notice>
     if( is_loading ) return <Notice role="status">Opening Babysit…</Notice>
     if( !identity ) return <LoginPage login={ login } />

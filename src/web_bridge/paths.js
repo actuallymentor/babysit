@@ -14,9 +14,10 @@ export const WEB_BRIDGE_DIR = process.env.BABYSIT_WEB_BRIDGE_DIR
  * requests mount. No compose change is needed.
  * Artifact files (state/artifacts/<id>/) and frozen public snapshots
  * (state/public/<public_id>/) ride the same read-only state mount.
+ * Recordings of voice messages (state/voice/<owner>/<id>.m4a) do too.
  * The companion notes its public origin in requests/origin.json (it can only
  * write there); `babysit artifact` reads it to print full links.
- * @returns {{ root: string, access_dir: string, access: string, api_keys: string, state: string, threads: string, host: string, artifacts: string, public: string, requests: string, uploads: string, origin: string, inflight: string }}
+ * @returns {{ root: string, access_dir: string, access: string, api_keys: string, state: string, threads: string, host: string, artifacts: string, public: string, voice: string, requests: string, uploads: string, origin: string, inflight: string }}
  */
 export const web_bridge_paths = ( root = WEB_BRIDGE_DIR ) => ( {
     root,
@@ -28,6 +29,7 @@ export const web_bridge_paths = ( root = WEB_BRIDGE_DIR ) => ( {
     host: join( root, `state`, `host` ),
     artifacts: join( root, `state`, `artifacts` ),
     public: join( root, `state`, `public` ),
+    voice: join( root, `state`, `voice` ),
     requests: join( root, `requests` ),
     uploads: join( root, `requests`, `uploads` ),
     origin: join( root, `requests`, `origin.json` ),

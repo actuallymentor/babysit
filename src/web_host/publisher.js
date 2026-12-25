@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { existsSync, readdirSync, rmSync, statSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'fs'
 import { basename, join, sep } from 'path'
 
 import pkg from '../../package.json' with { type: 'json' }
@@ -11,12 +11,16 @@ import { thread_id_of } from '../threads/identity.js'
 import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
 import { read_queue } from '../threads/queue.js'
-import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, WEB_PREFS_PATH } from '../utils/paths.js'
+import { ARTIFACTS_DIR, ASKS_DIR, FILES_DIR, THREADS_DIR, USAGE_INDEX_PATH, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
+import { prune_files, stored_files } from '../threads/files.js'
+import { prefs_path_for } from '../users/files.js'
+import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
+import { leaf_of, thread_state } from './launch_when.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 
 /**
@@ -25,9 +29,12 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *   state/host/fleet.json   roots, repos, presets, closed-thread history (archived ones
  *                           flagged, with clone size), recover candidates, version,
  *                           host_kinds (request kinds this dispatcher runs)
- *   state/host/prefs.json   web preferences
+ *   state/host/prefs.json   the admin's web preferences
+ *   state/host/prefs-<id>.json  each colleague's own web preferences
  *   state/host/asks.json    every repo's open asks + the last 50 closed
  *   state/host/artifacts.json  every artifact (+ whether it is served) and live public links
+ *   state/host/files.json      uploaded files the host still stores, last used first
+ *   state/host/locked_links.json  live public links behind a password, with their verifiers
  *   state/host/system.json     whole-host CPU, memory, swap and disk usage
  *   state/threads/<id>.json closed threads (monitors publish live ones)
  *
@@ -38,6 +45,8 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
 
 const MAX_HISTORY = 200
 const MAX_CLOSED_ASKS = 50
+// Per owner, so a colleague's list is as long as the admin's
+const MAX_RECENT = 30
 const MAX_THREAD_DOCS_PER_PASS = 25
 const RECOVER_REFRESH_MS = 60_000
 // Clone sizes for the archive drawer: measured in the background, one at a time
@@ -47,6 +56,8 @@ const DISK_TIMEOUT_MS = 60_000
 // figures republish at most once per minute so freshness stays alive without SSE churn
 const SYSTEM_REFRESH_MS = 10_000
 const SYSTEM_HEARTBEAT_MS = 60_000
+// The transcript archive itself is refreshed every 10 minutes
+const USAGE_REFRESH_MS = 10 * 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
@@ -91,6 +102,27 @@ export const group_threads = sessions => {
     return threads
 }
 
+// Between a restart's close and its next launch lies a moment, not minutes
+const RESTART_GRACE_MS = 2 * 60_000
+
+/**
+ * Threads a restart closed and never brought back. They count as open for a
+ * queued launch, so they must be visible: Resume or Dismiss settles each.
+ * @param {Map<string, Object[]>} threads - Launches per thread, newest first
+ * @param {Set<string>} live - Live tmux names
+ * @param {number} now_ms - Epoch ms
+ * @returns {Object[]} Rows for the web's Recover list
+ */
+export const failed_restarts = ( threads, live, now_ms ) => {
+    const by_id = new Map( [ ...threads.values() ].flat().map( session => [ session.babysit_id, session ] ) )
+    return [ ...threads ].flatMap( ( [ thread_id, launches ] ) => {
+        const leaf = leaf_of( launches )
+        if( thread_state( launches, { live, load: id => by_id.get( id ) || null } ) !== `restarting` ) return []
+        if( leaf.status !== `failed` && now_ms - Date.parse( leaf.closed_at ) < RESTART_GRACE_MS ) return []
+        return [ { id: leaf.babysit_id, thread_id, name: leaf.name || null, owner: owner_of( leaf ), status: `restart_failed`, blockers: [] } ]
+    } )
+}
+
 /**
  * Allocated size of a directory in bytes (`du -sk`, async so a big clone
  * never stalls the dispatcher loop). Null when it cannot be measured.
@@ -128,7 +160,7 @@ export const archived_mark = ( meta, latest ) => {
  * @param {Set<string>} live - Live tmux session names
  * @param {string} threads_root - Thread store root
  * @param {Function} [disk_bytes] - ( clone_path ) => bytes | null (cached sizes)
- * @returns {Object[]} Newest closed first, ≤ 200
+ * @returns {Object[]} Newest closed first, ≤ 200 plus the newest 30 of each owner
  */
 export const build_history = ( threads, live, threads_root, disk_bytes = () => null, cache = null ) => {
     const get_meta = thread_id => {
@@ -146,6 +178,7 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
 
     // Sort closed threads by closed_at first and check archived status before
     // reading queue.json, skipping queue I/O for non-archived rows past MAX_HISTORY.
+    const per_owner = new Map()
     const candidates = [ ...threads ]
         .filter( ( [ , launches ] ) => !live.has( launches[0].tmux_session ) )
         .map( ( [ thread_id, launches ] ) => {
@@ -158,7 +191,12 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
         } )
         .sort( ( a, b ) => ( b.closed_at || `` ).localeCompare( a.closed_at || `` ) )
         // The cap is for History; archived threads always publish, or their wake controls vanish
-        .filter( ( item, index ) => item.archived || index < MAX_HISTORY )
+        // The newest of each owner stay too: a busy admin must not push out a colleague's
+        .filter( ( item, index ) => {
+            const owner = owner_of( item.latest )
+            per_owner.set( owner, ( per_owner.get( owner ) || 0 ) + 1 )
+            return item.archived || index < MAX_HISTORY || per_owner.get( owner ) <= MAX_RECENT
+        } )
 
     return candidates.map( ( { thread_id, launches, latest, known, meta, archived, closed_at } ) => {
         const queue = known ? get_queue( thread_id ) : { items: [] }
@@ -166,11 +204,18 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
         const workspace = session_original_workspace( latest )
         return {
             thread_id,
+            // Who owns it (missing on the record = admin); the web filters on it
+            owner: owner_of( latest ),
+            // A colleague's clone flagged for the admin to merge (`ready` host kind)
+            ready_to_merge: latest.ready_to_merge === true,
             name: meta.name || latest.name || null,
             agent: latest.agent || null,
             repo_key: workspace ? repo_key_for( workspace ) : null,
             directory: compact_directory( workspace ),
             workspace_kind: session_workspace_kind( latest ),
+            // Kept on resume: which skills it will have (isolated: no home skills, sandbox: no repo)
+            isolated: latest.modifiers?.includes( `ignore-host-agents-md` ) === true,
+            sandbox: latest.modifiers?.includes( `sandbox` ) === true,
             closed_at,
             summary: meta.summary || null,
             // Thread group (multi-agent launch); meta changes bump meta.rev, so the doc follows
@@ -184,6 +229,51 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             disk_bytes: archived && typeof latest.clone_path === `string` ? disk_bytes( latest.clone_path ) : null,
         }
     } )
+}
+
+// The numbers a previous dispatcher left, so an error after a restart keeps them
+const published_usage = bridge_dir => {
+    try {
+        const { published_at: _at, ...document } = JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).host, `usage_stats.json` ), `utf8` ) )
+        return document
+    } catch {
+        return { models: [], repos: [], people: [], rows: [] }
+    }
+}
+
+/**
+ * The newest threads by first launch, live or closed, with whose they are.
+ * @param {Map<string, Object[]>} threads - From group_threads
+ * @param {Object} cache - `{ meta }` of this pass
+ * @param {string} threads_root - Thread store root
+ * @param {Function} opens - `( thread_id, latest )` → whether the web has a page for it
+ * @returns {Object[]} ≤ 30 per owner, newest first
+ */
+export const recent_threads = ( threads, cache, threads_root, opens = () => true ) => {
+
+    const listed = new Map()
+    return [ ...threads ]
+        .filter( ( [ thread_id, launches ] ) => IDENTIFIER.test( thread_id ) && typeof launches.at( -1 ).started_at === `string` && opens( thread_id, launches[0] ) )
+        .sort( ( [ , a ], [ , b ] ) => b.at( -1 ).started_at.localeCompare( a.at( -1 ).started_at ) )
+        .filter( ( [ , [ latest ] ] ) => {
+            const owner = owner_of( latest )
+            listed.set( owner, ( listed.get( owner ) || 0 ) + 1 )
+            return listed.get( owner ) <= MAX_RECENT
+        } )
+        .map( ( [ thread_id, launches ] ) => {
+            const [ latest ] = launches
+            if( !cache.meta.has( thread_id ) ) cache.meta.set( thread_id, read_thread_meta( thread_id, { root: threads_root } ) )
+            const workspace = session_original_workspace( latest )
+            return {
+                thread_id,
+                name: cache.meta.get( thread_id ).name || latest.name || null,
+                repo: workspace ? basename( workspace ) : null,
+                agent: latest.agent || null,
+                started_at: launches.at( -1 ).started_at,
+                owner: owner_of( latest ),
+            }
+        } )
+
 }
 
 /**
@@ -214,10 +304,11 @@ export const thread_states = ( threads, live, threads_root, cache = null ) => th
 
 /**
  * The web's artifacts document (contract: .notes/ARTIFACTS_CONTRACT.md).
+ * Links behind a password come apart: they go to `locked_links.json`, never into this one.
  * @param {Object} index - Host artifact index
  * @param {Function} state_of - From thread_states
  * @param {Object} options - `{ now, root }` (answers store root)
- * @returns {{ artifacts: Object[], public: Object[] }}
+ * @returns {{ artifacts: Object[], public: Object[], locked: Object[] }} `artifacts` + `public` = the document
  */
 export const build_artifacts = ( index, state_of, { now = Date.now(), root = ARTIFACTS_DIR } = {} ) => {
 
@@ -226,6 +317,7 @@ export const build_artifacts = ( index, state_of, { now = Date.now(), root = ART
         .sort( ( a, b ) => b.created_at.localeCompare( a.created_at ) )
         .map( artifact => ( {
             id: artifact.id,
+            owner: owner_of( artifact ),
             thread_id: artifact.thread_id,
             babysit_id: artifact.babysit_id,
             agent: artifact.agent || null,
@@ -239,12 +331,20 @@ export const build_artifacts = ( index, state_of, { now = Date.now(), root = ART
             ask_id: artifact.ask_id || null,
             answers: !artifact.ask_id ? `none` : read_answers( artifact.id, { root } )?.status === `submitted` ? `submitted` : `waiting`,
             serving: [ `live`, `archived` ].includes( state_of( artifact.thread_id ) ),
-            public_id: links.find( link => link.artifact_id === artifact.id )?.public_id || null,
+            // Open links only; the companion fills in the locked ones (bridge.js with_locked_links)
+            public_id: links.find( link => link.artifact_id === artifact.id && !link.lock )?.public_id || null,
         } ) )
 
+    // A link belongs to its artifact's owner (a link outliving its artifact keeps the admin's)
+    const link_owner = link => owner_of( index.artifacts.find( artifact => artifact.id === link.artifact_id ) )
+    const entries = links.map( link => {
+        const { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at, lock } = link
+        return { public_id, artifact_id, thread_id, owner: link_owner( link ), title, kind, entry, files, bytes, version, created_at, expires_at, ...lock && { lock } }
+    } )
     return {
         artifacts,
-        public: links.map( ( { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at } ) => ( { public_id, artifact_id, thread_id, title, kind, entry, files, bytes, version, created_at, expires_at } ) ),
+        public: entries.filter( link => !link.lock ),
+        locked: entries.filter( link => link.lock ),
     }
 
 }
@@ -282,6 +382,8 @@ export const build_asks = asks_root => {
         const repo_name = document.repo ? basename( document.repo ) : null
         return ( document.asks || [] ).map( ask => ( {
             id: ask.id,
+            // The asking thread's owner (missing = admin)
+            owner: owner_of( ask ),
             repo_key,
             repo_name,
             thread_id: ask.thread_id || null,
@@ -330,14 +432,26 @@ export const create_publisher = ( {
     asks_root = ASKS_DIR,
     threads_root = THREADS_DIR,
     artifacts_root = ARTIFACTS_DIR,
+    files_root = FILES_DIR,
     prefs_path = WEB_PREFS_PATH,
+    // Colleagues: each gets their own prefs-<id>.json (src/users/files.js)
+    users = () => read_users( { path: users_path( bridge_dir ) } ),
+    users_root = undefined,
     now = Date.now,
     roots = () => [],
     sessions = () => list_stored_sessions(),
     live_tmux = async () => new Set(),
     catalog = () => ( { repos: [], presets: [] } ),
     env_groups = () => [],
+    mounts = () => [],
+    // Babysit settings: names and whether each is set, never a value (src/settings/store.js)
+    settings = () => [],
     models = () => ( {} ),
+    usage_index = USAGE_INDEX_PATH,
+    // Off unless given (serve.js): tests must never count the real archive
+    collect_usage = null,
+    // Skills per repo and from the user's home (src/web_host/skills.js)
+    skills = () => ( { user: [], shared: false, repos: {} } ),
     defaults = () => ( {} ),
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
@@ -362,6 +476,10 @@ export const create_publisher = ( {
     let system_published_at = -Infinity
     const disk_cache = new Map()
     let measuring = null
+    let counting = null
+    let counted_at = -Infinity
+    let last_usage = null
+    const stopping = new AbortController()
 
     // Write only when the body changed (published_at alone is no change)
     const publish_if_changed = ( name, body ) => {
@@ -377,12 +495,13 @@ export const create_publisher = ( {
         if( recovering || now() - recover_at < RECOVER_REFRESH_MS ) return
         recover_at = now()
         const names = new Map( records.map( session => [ session.babysit_id, session.name || null ] ) )
+        const owners = new Map( records.map( session => [ session.babysit_id, owner_of( session ) ] ) )
         recovering = Promise.resolve()
             .then( recover_candidates )
             .then( results => {
                 recover = ( results || [] )
                     .filter( result => result && result.status !== `active` && IDENTIFIER.test( result.id || `` ) )
-                    .map( result => ( { id: result.id, name: names.get( result.id ) ?? null, status: result.status, blockers: result.reason ? [ result.reason ] : [] } ) )
+                    .map( result => ( { id: result.id, name: names.get( result.id ) ?? null, owner: owners.get( result.id ) || owner_of( null ), status: result.status, blockers: result.reason ? [ result.reason ] : [] } ) )
             } )
             .catch( error => log.debug( `Recover candidates unavailable: ${ error.message }` ) )
             .finally( () => recovering = null )
@@ -416,6 +535,7 @@ export const create_publisher = ( {
             publish_thread_fn( {
                 thread_id: entry.thread_id,
                 launches: entry.launches,
+                owner: entry.owner,
                 name: entry.name,
                 summary: meta.summary,
                 where: meta.where || null,
@@ -457,7 +577,54 @@ export const create_publisher = ( {
             log.debug( `Expired public links not pruned: ${ error.message }` )
         }
         const index = read_artifact_index( { root: artifacts_root } )
-        return publish_if_changed( `artifacts`, build_artifacts( index, thread_states( threads, live, threads_root, cache ), { now: now(), root: artifacts_root } ) )
+        const { locked, ...document } = build_artifacts( index, thread_states( threads, live, threads_root, cache ), { now: now(), root: artifacts_root } )
+        // This order: a link that just got a password leaves the open list first. Stopped
+        // halfway it is a 404, for companions of any version, never still open
+        const changed = publish_if_changed( `artifacts`, document )
+        return publish_if_changed( `locked_links`, { links: locked } ) || changed
+    }
+
+    // Counting reads the whole archive: one pass at a time, never awaited by the publish loop
+    const refresh_usage = ( records, colleagues ) => {
+        if( !collect_usage || counting || now() - counted_at < USAGE_REFRESH_MS ) return
+        counted_at = now()
+        counting = Promise.resolve()
+            .then( () => collect_usage( {
+                archive: archive_root(),
+                index: usage_index,
+                sessions: records,
+                people: [ { id: ADMIN_ID, name: `Admin` }, ...colleagues ],
+                signal: stopping.signal,
+                now,
+            } ) )
+            .then( ( { document, errors } ) => {
+                errors.forEach( error => log.warn( `Usage statistics, not counted: ${ error }` ) )
+                last_usage = document
+                publish_if_changed( `usage_stats`, document )
+                // A cut-short first pass goes on right away
+                if( document.status === `building` ) counted_at = -Infinity
+            } )
+            .catch( error => {
+                if( stopping.signal.aborted ) return
+                log.warn( `Usage statistics unavailable: ${ error.message }` )
+                // The page keeps the last numbers and says they stopped
+                last_usage ||= published_usage( bridge_dir )
+                publish_if_changed( `usage_stats`, { ...last_usage, status: `error` } )
+            } )
+            // A full disk fails the notice too; the next pass tries again
+            .catch( error => log.warn( `Usage statistics not published: ${ error.message }` ) )
+            .finally( () => counting = null )
+    }
+
+    // Pruned first, so the web never offers a file that is gone. A failing store never stops the pass
+    const offer_files = limits => {
+        try {
+            prune_files( limits, { root: files_root, now: now() } )
+            return publish_if_changed( `files`, { files: stored_files( { root: files_root } ) } )
+        } catch ( error ) {
+            log.debug( `Uploaded files not published: ${ error.message }` )
+            return false
+        }
     }
 
     return {
@@ -491,13 +658,15 @@ export const create_publisher = ( {
                 repos: current.repos.map( ( { key, path, name, recent_at, kind, repo_count } ) => ( { key, path, name, recent_at: recent_at || null, kind: kind || `repo`, ...kind === `workspace` ? { repo_count } : {} } ) ),
                 presets: current.presets.map( ( { id, repo_key, label } ) => ( { id, repo_key, label } ) ),
                 history,
-                recover: recover.filter( candidate => !settled.has( candidate.id ) ),
+                recover: [ ...recover.filter( candidate => !settled.has( candidate.id ) ), ...failed_restarts( threads, live, now() ) ],
                 version,
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project` ],
+                // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
+                // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {
@@ -506,15 +675,49 @@ export const create_publisher = ( {
                         return []
                     }
                 } )(),
+                // Babysit settings for the admin's Settings › Babysit pane: set or not, never the value
+                settings: ( () => {
+                    try {
+                        return settings()
+                    } catch {
+                        return []
+                    }
+                } )(),
+                // Named host mounts (babysit mounts) for the launch chips; a failing read publishes none
+                mounts: ( () => {
+                    try {
+                        return mounts()
+                    } catch {
+                        return []
+                    }
+                } )(),
+                // Skill names per agent for the composer's / menu; a failing read publishes none
+                skills: safely( () => skills( current.repos ) ),
                 // Model suggestions per agent for the pickers (Codex's own catalog), and the
                 // model each agent's "default" runs; a failing source publishes none
                 models: safely( models ),
                 defaults: launch_defaults_of( safely( defaults ) ),
             } )
+            // Not in fleet: a web server from before 2.66 would hand colleagues the whole list
+            const closed = new Set( history.map( ( { thread_id } ) => thread_id ) )
+            offer( `recent_threads`, { threads: recent_threads( threads, pass_cache, threads_root, ( thread_id, latest ) => closed.has( thread_id ) || live.has( latest.tmux_session ) ) } )
             // Top-level fields: the web server reads `notify`, `pins`, … directly
             offer( `prefs`, prefs )
+            // A broken users.json publishes no colleague prefs this pass, never someone else's
+            let colleagues = null
+            try {
+                colleagues = users()
+            } catch ( error ) {
+                log.warn( `Colleague prefs not published: ${ error.message }` )
+            }
+            for( const user of colleagues || [] ) offer( `prefs-${ user.id }`, {
+                ...read_prefs( { path: prefs_path_for( user.id, { root: users_root } ) } ),
+                // The admin's file limits hold for everybody
+                files: prefs.files,
+            } )
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
+            if( offer_files( prefs.files ) ) written.push( `files` )
 
             // Whole-host CPU, RAM, swap and disk usage (sampled every 10s; republished on change or every 60s)
             if( now() - system_at >= SYSTEM_REFRESH_MS ) {
@@ -541,8 +744,15 @@ export const create_publisher = ( {
             if( system_sample ) offer( `system`, system_sample )
 
             publish_closed_threads( history, threads, pass_cache )
+            // Without the names everyone would read as a former user: the next pass counts
+            if( colleagues ) refresh_usage( records, colleagues )
             return written
 
+        },
+
+        /** Stop the usage reader: the service's children outlive it otherwise */
+        close() {
+            stopping.abort()
         },
 
         /**
@@ -556,6 +766,16 @@ export const create_publisher = ( {
         /** @param {Object} body - From results_body */
         publish_results( body ) {
             publish_if_changed( `results`, body )
+        },
+
+        /** Publish the queued launches (the dispatcher knows what each waits for). */
+        publish_launch_queue( body ) {
+            publish_if_changed( `launch_queue`, body )
+        },
+
+        /** Publish voice messages still under way, and whether the speech model is there. */
+        publish_voice( body ) {
+            publish_if_changed( `voice`, body )
         },
 
         /** Background work still in flight (tests await it). */

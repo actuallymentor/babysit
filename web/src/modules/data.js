@@ -6,6 +6,7 @@ import { api } from './api.js'
 import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
 import { MODEL_ID } from './launch_options.js'
+import { normalize_recent, normalize_usage_stats } from './usage_stats.js'
 
 // Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
 export const MAX_TEXT_BYTES = 16_384
@@ -13,6 +14,10 @@ export const MAX_TEXT_BYTES = 16_384
 export const MAX_REQUEST_BYTES = 17 * 1_024
 // Control and text-direction characters the host refuses in a message
 export const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
+
+// Uploaded file limits until the host publishes its own (protocol FILE_LIMITS fallbacks)
+const DEFAULT_FILE_LIMITS = { max_mb: 100, keep_days: 30, store_gb: 5 }
+const FILE_SHA256 = /^[0-9a-f]{64}$/
 
 // ── Small helpers ───────────────────────────────────────────────────
 
@@ -87,6 +92,13 @@ export const normalize_report = raw => {
 
 const first_line = markdown => text( markdown ).split( `\n` ).map( line => line.replace( /^[#>*\-\s`]+/, `` ).trim() ).find( Boolean ) || ``
 
+// Safe to close? (2.60.0 monitors): `{ verdict, reasons, at }`, null while busy or unchecked
+const CLOSE_VERDICTS = [ `safe`, `unsure`, `unsafe` ]
+const normalize_close_check = raw => raw && typeof raw === `object` && CLOSE_VERDICTS.includes( raw.verdict )
+    // Same limits as the server: at most 6 distinct one-line reasons of 120 characters
+    ? { verdict: raw.verdict, reasons: [ ...new Set( list( raw.reasons ).filter( reason => typeof reason === `string` ).map( reason => reason.replace( new RegExp( UNSAFE_TEXT, `gu` ), `` ).replace( /\s+/g, ` ` ).trim().slice( 0, 120 ) ).filter( Boolean ) ) ].slice( 0, 6 ), at: time( raw.at ) }
+    : null
+
 /**
  * One live session (a launch of a thread). Old monitors miss most fields; the
  * defaults keep every panel renderable.
@@ -122,6 +134,8 @@ export const normalize_session = raw => {
             dns: text( raw.launch.dns ) || null,
             env_exclude: Array.isArray( raw.launch.env_exclude ) ? raw.launch.env_exclude.filter( key => typeof key === `string` ) : null,
             env_known: Array.isArray( raw.launch.env_known ) ? raw.launch.env_known.filter( key => typeof key === `string` ) : null,
+            // Named host mounts it binds; null from monitors before 2.61 (unknown, kept as launched)
+            mounts: Array.isArray( raw.launch.mounts ) ? raw.launch.mounts.filter( name => typeof name === `string` ) : null,
         } : null,
         directory: text( raw?.directory ),
         // `workspace` is the repo hash (= repo_key), never a path; `directory` is the label
@@ -137,6 +151,11 @@ export const normalize_session = raw => {
         // null = a monitor before 2.18.2; is_loop falls back to the modifier
         loop: typeof raw?.loop === `boolean` ? raw.loop : null,
         ready: raw?.ready === true,
+        // Multi-user: who launched it (missing = the admin), and a colleague's clone flagged ready to merge
+        owner: text( raw?.owner ) || `admin`,
+        ready_to_merge: raw?.ready_to_merge === true,
+        // Waiting to close itself once the safe-to-close check says so (2.70+)
+        close_when_safe: raw?.close_when_safe === true,
         unread: raw?.unread === true,
         parked: raw?.parked === true,
         last_opened: Number.isFinite( raw?.last_opened ) ? raw.last_opened : null,
@@ -157,6 +176,8 @@ export const normalize_session = raw => {
         where: normalize_where( raw?.where ),
         summary_at: time( raw?.summary_at ),
         report: normalize_report( raw?.report ),
+        // Safe to close? null while busy, unchecked, or from monitors before 2.60.0
+        close_check: normalize_close_check( raw?.close_check ),
         stats: object( raw?.stats ),
         versions: object( raw?.versions ),
         // Summaries carry counts only; /api/sessions/:id carries the items
@@ -234,6 +255,13 @@ const normalize_archived = thread => ( {
     disk_bytes: Number.isFinite( thread.disk_bytes ) ? thread.disk_bytes : null,
 } )
 
+/** Skill rows for the composer's / menu: `{ name, description, agents }`. */
+const normalize_skills = rows => list( rows ).filter( skill => typeof skill?.name === `string` ).map( skill => ( {
+    name: skill.name,
+    description: text( skill.description ),
+    agents: list( skill.agents ),
+} ) )
+
 /** fleet.json: allowed roots, repos, presets, closed threads, recoverables. */
 export const normalize_fleet = raw => raw ? {
     version: text( raw.version ),
@@ -247,6 +275,25 @@ export const normalize_fleet = raw => raw ? {
         keys: group.keys.filter( key => typeof key === `string` ),
         default: group.default !== false,
     } ) ),
+    // Named host mounts (2.61+, `mounts` feature): `{ name, target, readonly }`, never host paths
+    mounts: list( raw.mounts ).filter( mount => typeof mount?.name === `string` ).map( mount => ( {
+        name: mount.name,
+        target: text( mount.target ) || null,
+        readonly: mount.readonly === true,
+    } ) ),
+    // Babysit settings (2.63+, `setting` kind): set or not, never a value
+    settings: list( raw.settings ).filter( setting => typeof setting?.name === `string` ).map( setting => ( {
+        name: setting.name,
+        label: text( setting.label ) || setting.name,
+        hint: text( setting.hint ),
+        set: setting.set === true,
+        on_host: setting.on_host === true,
+    } ) ),
+    // Skills (2.64+): the user's own, plus each repo's by repo key
+    skills: {
+        user: normalize_skills( raw.skills?.user ),
+        repos: Object.fromEntries( Object.entries( object( raw.skills?.repos ) ).map( ( [ key, rows ] ) => [ key, normalize_skills( rows ) ] ) ),
+    },
     // Model suggestions per agent (2.50+): Codex's own catalog, newest first
     models: Object.fromEntries( Object.entries( object( raw.models ) )
         .map( ( [ agent, slugs ] ) => [ agent, [ ...new Set( list( slugs ).filter( slug => typeof slug === `string` && MODEL_ID.test( slug ) ) ) ] ] ) ),
@@ -326,6 +373,8 @@ export const normalize_artifacts = raw => ( {
         version: text( link.version ),
         created_at: time( link.created_at ),
         expires_at: time( link.expires_at ),
+        // Behind a password (the companion keeps its hash to itself)
+        locked: link.locked === true,
     } ) ),
 } )
 
@@ -367,10 +416,49 @@ export const normalize_prefs = raw => {
         last_launch_prompt: text( raw?.last_launch_prompt ) || null,
         // Muted reply patterns. The host fills in its default (`idle`); hosts before 2.35 send none and mute nothing
         muted: list( raw?.muted ).filter( pattern => typeof pattern === `string` && pattern.trim() ),
+        // Uploaded files: largest upload (MB), days kept since last use, store size (GB)
+        files: { ...DEFAULT_FILE_LIMITS, ...object( raw?.files ) },
     }
 }
 
+/** files.json: uploaded files the host still stores, last used first. */
+export const normalize_stored_files = raw => list( raw?.files )
+    .filter( file => FILE_SHA256.test( file?.sha256 ) && text( file.name ) && file.size > 0 )
+    .map( ( { sha256, name, size, used_at } ) => ( { sha256, name, size, used_at: time( used_at ) } ) )
+
 export const normalize_results = raw => list( raw?.results ?? raw )
+
+/** launch_queue.json: launches waiting for their moment, oldest first (`launch_queue` host feature). */
+export const normalize_launch_queue = raw => list( raw?.entries )
+    .filter( entry => typeof entry?.id === `string` && typeof entry.when?.kind === `string` && list( entry.agents ).length )
+    .map( entry => ( {
+        id: entry.id,
+        // The version an edit is made from
+        rev: Number( entry.rev ) || 0,
+        owner: entry.owner,
+        state: [ `launching`, `failed` ].includes( entry.state ) ? entry.state : `waiting`,
+        when: entry.when,
+        launch: object( entry.launch ),
+        agents: entry.agents,
+        // Null for a new project: its folder is made when it starts
+        repo: entry.repo?.key ? entry.repo : null,
+        created_at: time( entry.created_at ),
+        waiting_on: list( entry.waiting_on ),
+        waiting_count: Number( entry.waiting_count ) || 0,
+        note: text( entry.note ),
+        error: text( entry.error ),
+    } ) )
+
+/** voice.json: whether the host can transcribe, and the voice messages that have not gone out yet. */
+export const normalize_voice = raw => raw && {
+    supported: raw.supported === true,
+    ready: raw.ready === true,
+    installing: raw.installing === true,
+    done_bytes: Number( raw.done_bytes ) || 0,
+    bytes: Number( raw.bytes ) || 0,
+    error: text( raw.error ),
+    clips: list( raw.clips ).map( clip => ( { ...clip, thread_ids: list( clip.thread_ids ), created_at: time( clip.created_at ), text: text( clip.text ), error: text( clip.error ) } ) ),
+}
 
 const finite_number = value => typeof value === `number` && Number.isFinite( value ) ? value : null
 const non_negative = value => typeof value === `number` && Number.isFinite( value ) && value >= 0 ? value : null
@@ -472,23 +560,47 @@ export const HOST_FILES = {
     results: [ `/api/results`, normalize_results ],
     artifacts: [ `/api/artifacts`, normalize_artifacts ],
     system: [ `/api/system`, normalize_system ],
+    files: [ `/api/files`, normalize_stored_files ],
+    launch_queue: [ `/api/launch-queue`, normalize_launch_queue ],
+    voice: [ `/api/voice`, normalize_voice ],
+}
+
+// Which load of host files each document on screen came from
+let host_rounds = 0
+const host_landed = {}
+
+const fetch_host_files = async names => {
+    const round = ++host_rounds
+    const known = names.filter( name => HOST_FILES[ name ] )
+    const values = await Promise.all( known.map( name => optional( ...HOST_FILES[ name ] ) ) )
+    return { round, files: known.map( ( name, index ) => [ name, values[ index ] ] ) }
+}
+
+// Two changes in a row: the first, slower answer must not land over the newer one.
+// Called right before the documents go on screen, never while something is still loading
+const land_host_files = ( { round, files } ) => {
+    const current = files.filter( ( [ name ] ) => !( host_landed[ name ] > round ) )
+    current.forEach( ( [ name ] ) => host_landed[ name ] = round )
+    return Object.fromEntries( current )
 }
 
 /**
  * Fetch some host files in parallel.
  * @param {string[]} names - Keys of HOST_FILES
- * @returns {Promise<Object>} `{ name: normalized }`
+ * @returns {Promise<Object>} `{ name: normalized }`, without what a newer load already brought
  */
-export const load_host_files = async names => {
-    const known = names.filter( name => HOST_FILES[ name ] )
-    const values = await Promise.all( known.map( name => optional( ...HOST_FILES[ name ] ) ) )
-    return Object.fromEntries( known.map( ( name, index ) => [ name, values[ index ] ] ) )
-}
+export const load_host_files = async names => land_host_files( await fetch_host_files( names ) )
+
+/** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
+export const load_usage_stats = () => optional( `/api/usage-stats`, normalize_usage_stats )
+
+/** The newest threads and whose they are; null on hosts that don't publish them (before 2.66). */
+export const load_recent_threads = () => optional( `/api/recent-threads`, normalize_recent )
 
 /** Every top-level resource in one parallel round, the polling fallback for SSE. */
 export const load_snapshot = async () => {
-    const [ status, host ] = await Promise.all( [ api( `/api/status` ).then( normalize_status ), load_host_files( Object.keys( HOST_FILES ) ) ] )
-    return { status, ...host }
+    const [ status, host ] = await Promise.all( [ api( `/api/status` ).then( normalize_status ), fetch_host_files( Object.keys( HOST_FILES ) ) ] )
+    return { status, ...land_host_files( host ) }
 }
 
 export const load_thread = async thread_id => normalize_thread( await api( `/api/threads/${ encodeURIComponent( thread_id ) }` ) )
@@ -598,17 +710,45 @@ export const await_report = async ( session_id, request_id, { timeout_ms = 120_0
 /** Run a write operation now (the outbox wraps this with retries). */
 export const send_op = ( { path, body } ) => api( path, { body: JSON.stringify( body ), method: `POST` } )
 
+// Hashing reads the whole file into memory: past this, uploading again is the safer choice
+const MAX_HASH_BYTES = 256 * 1_024 ** 2
+
 /**
- * Upload one image to the attachment spool.
- * @param {File} file - png, jpg, webp or gif, ≤5 MB
+ * A stored copy of this exact file, so it need not be uploaded again. Only
+ * hashed when a stored file has the same size; never fails, it just finds nothing.
+ * @param {File} file - Picked file
+ * @param {Object[]} stored - From normalize_stored_files
+ * @returns {Promise<Object|null>} The stored file
+ */
+export const find_stored = async ( file, stored ) => {
+    const same_size = stored.filter( ( { size } ) => size === file.size )
+    // crypto.subtle only exists on https and localhost
+    if( !same_size.length || file.size > MAX_HASH_BYTES || !globalThis.crypto?.subtle ) return null
+    try {
+        const digest = await crypto.subtle.digest( `SHA-256`, await file.arrayBuffer() )
+        const sha256 = [ ...new Uint8Array( digest ) ].map( byte => byte.toString( 16 ).padStart( 2, `0` ) ).join( `` )
+        return same_size.find( candidate => candidate.sha256 === sha256 ) || null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Upload one file to the attachment spool.
+ * @param {File} file - Any file within the host's size limit
+ * @param {AbortSignal} [signal] - Cancels the upload
  * @returns {Promise<string>} Attachment id to send with a message
  */
-export const upload_image = async file => {
-    const response = await fetch( `/api/uploads`, { body: file, credentials: `same-origin`, headers: { 'Content-Type': file.type }, method: `POST` } )
+export const upload_file = async ( file, signal ) => {
+    const response = await fetch( `/api/uploads`, { body: file, credentials: `same-origin`, headers: { 'Content-Type': file.type || `application/octet-stream` }, method: `POST`, signal } )
     const body = await response.json().catch( () => ( {} ) )
-    if( !response.ok ) throw Object.assign( new Error( body.error || `Upload failed` ), { status_code: response.status } )
+    // A reverse proxy with a lower limit answers 413 itself, without our message
+    if( !response.ok ) throw Object.assign( new Error( body.error || ( response.status === 413 ? `Your proxy refuses files this large` : `Upload failed` ) ), { status_code: response.status } )
     return body.id
 }
+
+/** Free an upload that won't be sent after all. Best effort: the server expires it within the hour anyway. */
+export const discard_upload = id => api( `/api/uploads/${ id }/discard`, { method: `POST` } ).catch( () => {} )
 
 // ── Capabilities ────────────────────────────────────────────────────
 

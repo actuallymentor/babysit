@@ -1,17 +1,26 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Bot, Check, ChevronDown, FolderGit2, FolderPlus, Folders, GitFork, Layers, Pencil, Plus, Rocket, Search, Sparkles, X, Zap } from 'lucide-react'
+import { Bot, Check, ChevronDown, FolderGit2, FolderPlus, Folders, GitFork, Pencil, Plus, Search, Sparkles, X, Zap } from 'lucide-react'
+import { HeldClip, MicButton, OutgoingVoice, Recorder, use_can_speak } from '../molecules/VoiceMessage.jsx'
+import { NEW_THREAD, leave_place, read_spoken, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
+import { LaunchButton, waitable_threads } from '../molecules/LaunchButton.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
+import { use_desktop } from '../../hooks/use_media.js'
+import { use_outside } from '../../hooks/use_outside.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
-import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
+import { queue_launch } from '../../modules/actions.js'
+import { use_name_of } from '../molecules/QueuedThread.jsx'
+import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, when_label, when_of } from '../../modules/launch_when.js'
+import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
+import { ADMIN_ID, grants_of, granted_repos, owner_of } from '../../modules/users.js'
 import { AGENT_NAMES, ago, prompt_hint, shortcut_hint } from '../../modules/format.js'
 
 const Field = styled.div`
@@ -58,7 +67,8 @@ const Combo = styled.div`
         left: 0;
         list-style: none;
         margin: 0.25rem 0 0;
-        max-height: 15rem;
+        /* About a dozen repos; a short window keeps it inside the sheet */
+        max-height: max(8rem, min(28rem, 100dvh - 15rem));
         overflow-y: auto;
         padding: 0.25rem;
         position: absolute;
@@ -71,15 +81,21 @@ const Combo = styled.div`
        spilling under the footer or the soft keyboard */
     @media (max-width: 47.99rem) {
         > label { scroll-margin-top: 4.5rem; }
-        ul { box-shadow: none; max-height: min(15rem, var(--visible, 100dvh) * 0.35); position: static; }
+        ul { box-shadow: none; max-height: max(9rem, var(--visible, 100dvh) - 10.5rem); position: static; }
     }
     li > small { color: var(--muted); display: block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; padding: 0.375rem 0.5rem 0.125rem; text-transform: uppercase; }
-    li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: grid; gap: 0 0.5rem; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 2.5rem; padding: 0.25rem 0.5rem; text-align: left; width: 100%; }
+    li button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; gap: 0.5rem; min-height: 2rem; padding: 0 0.5rem; text-align: left; width: 100%; }
+    @media (pointer: coarse) { li button { min-height: 2.75rem; } }
     li button:hover, li button[data-active='true'] { background: var(--hover); }
-    li button svg { color: var(--muted); height: 1rem; width: 1rem; }
-    li button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    li button small { color: var(--muted); font-size: 0.75rem; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    li button > svg:last-child { color: var(--primary); grid-row: 1 / 3; grid-column: 3; }
+    /* Safari draws its own magnifier next to ours */
+    input::-webkit-search-decoration { display: none; }
+    li button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+    li button span, li button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* One line: the name, then the path in whatever room is left, the age at the end */
+    li button span { flex: 0 1 auto; min-width: 0; }
+    li button small { color: var(--muted); flex: 1 1 0; font-size: 0.8125rem; min-width: 0; }
+    li button small + small { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+    li button > svg:last-child { color: var(--primary); }
 
     /* "Create new project" stays in view at the foot of a long list */
     li[data-create] { background: var(--surface); border-top: 1px solid var(--line); bottom: -0.25rem; margin-top: 0.25rem; padding: 0.25rem 0; position: sticky; }
@@ -143,6 +159,8 @@ const MenuBox = styled.div`
         ${ ( { $up } ) => $up ? `bottom: calc(100% + 0.25rem); max-height: 16rem; overflow-y: auto;` : `top: calc(100% + 0.25rem);` }
         z-index: 2;
     }
+    /* Phones: no higher than the room between the message bar and the sheet's sticky header, and clear of it */
+    ${ ( { $up } ) => $up && `@media (max-width: 47.99rem) { > [role='menu'] { max-height: 13rem; } > [role='menu'] button { scroll-margin-top: 4rem; } }` }
     /* Focusable (tabIndex -1): a click on the scrollbar or padding keeps focus inside the menu */
     > [role='menu']:focus { outline: none; }
     > [role='menu'] button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; gap: 0.5rem; min-height: 2.5rem; padding: 0 0.5rem; text-align: left; white-space: nowrap; }
@@ -174,7 +192,7 @@ const MessageBox = styled.div`
         color: var(--text);
         font: inherit;
         line-height: 1.5;
-        min-height: 9.5rem;
+        min-height: 16rem;
         outline: none;
         padding: 0.5rem 0.75rem;
         resize: vertical;
@@ -184,8 +202,32 @@ const MessageBox = styled.div`
     /* The box draws the one focus halo */
     textarea:focus-visible { box-shadow: none; }
     > div { align-items: center; display: flex; gap: 0.5rem; padding: 0 0.375rem 0.375rem; }
+    /* Phones: just ⚡, as in a thread, or the microphone pushes the agents onto a second line */
+    @media (max-width: 47.99rem) { > div > button[aria-label='Prompts'] > span { display: none; } }
     /* Agent ▾ sits right, with or without prompts on the left */
     > div > :last-child { margin-left: auto; }
+    > div:empty { display: none; }
+    @media (max-width: 47.99rem) {
+        /* ⚡ alone (no voice here) stays left. Only ⚡: Fork's lone agent menu opens leftwards from the right edge */
+        > div > :is(button[aria-label='Prompts'], :has(> button[aria-label='Saved prompts'])):only-child { margin-left: 0; }
+        /* A clip fills the one line; recording never changes the box's height */
+        > div > [data-voice-held] { flex: 1; }
+        > div > [data-recording] { min-height: 2rem; }
+    }
+`
+
+// The recorder, or the clip waiting to go with the message
+const Spoken = styled.div``
+
+// Voice messages that did not start their thread yet
+const OutgoingList = styled.ul`
+    display: grid;
+    gap: 0.75rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    &:empty { display: none; }
 `
 
 // Saved prompt pill: the composer's ⚡ name + ▾, outline, the name gives way first
@@ -215,15 +257,19 @@ const Footer = styled.div`
     position: sticky;
     z-index: 1;
 
-    > div { display: grid; min-width: 0; }
-    > div > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* The note on the left; the buttons bring their own layout */
+    > div:first-child { display: grid; min-width: 0; }
+    > div:first-child > span { color: var(--muted); font-size: 0.875rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* A message problem wraps on phones: it says why Launch is off */
-    > div > span[role='status'] { white-space: normal; }
+    > div:first-child > span[role='status'] { white-space: normal; }
     kbd { font: inherit; font-size: 0.75rem; }
     i { font-style: normal; }
 
     /* Phones have no ⌘ */
     @media (max-width: 47.99rem) { i, kbd { display: none; } }
+
+    /* Phone, picking a repo: Launch waits below, the list needs the room above the keyboard */
+    @media (max-width: 47.99rem) { dialog:has(#repo-list) & { position: static; } }
 `
 
 const Code = styled.pre`
@@ -352,22 +398,6 @@ const REQUEST_ID_SIZED = `00000000-0000-0000-0000-000000000000`
 // Recents first, then alphabetical
 const by_recency = ( first, second ) => ( second.recent_at || 0 ) - ( first.recent_at || 0 ) || first.name.localeCompare( second.name )
 
-/** Close a floating list on outside pointer-down; Escape is handled by its owner. */
-const use_outside = ( open, ref, close ) => {
-
-    // Latest close in a ref: it reads the render's state, the listener lives across renders
-    const close_ref = useRef( close )
-    close_ref.current = close
-
-    useEffect( () => {
-        if( !open ) return
-        const outside = event => !ref.current?.contains( event.target ) && close_ref.current()
-        document.addEventListener( `pointerdown`, outside )
-        return () => document.removeEventListener( `pointerdown`, outside )
-    }, [ open ] )
-
-}
-
 /** A fleet repo that is really a folder of repos. */
 const is_workspace = repo => repo?.kind === `workspace`
 // A "Create new project" pick (made on the host at Launch)
@@ -391,15 +421,16 @@ const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 const START_ROW = { key: `new:`, kind: `start`, name: `Create new project` }
 
 /**
- * A list row's second line: path and facts for repos, where a new project goes.
+ * What a list row says after the name: where it is, and a short fact for the row's end.
  * @param {Object} repo - Picker entry
  * @param {string[]} roots - Launch roots
- * @returns {string}
+ * @returns {string[]} `[ where, fact ]`, fact may be empty
  */
 const row_detail = ( repo, roots ) => {
-    if( repo.kind === `start` ) return roots.length === 1 ? `New git repo in ${ roots[0] }` : `New git repo in a launch root`
-    if( is_new( repo ) ) return `new git repo · ${ repo.path }`
-    return `${ repo.path }${ is_workspace( repo ) ? ` · all repos · ${ repo.repo_count }` : `` }${ repo.recent_at ? ` · ${ ago( repo.recent_at ) } ago` : `` }`
+    if( repo.kind === `start` ) return [ roots.length === 1 ? `New git repo in ${ roots[0] }` : `New git repo in a launch root`, `` ]
+    if( is_new( repo ) ) return [ repo.path, `new git repo` ]
+    if( is_workspace( repo ) ) return [ repo.path, `all ${ repo.repo_count } repos` ]
+    return [ repo.path, repo.recent_at ? ago( repo.recent_at ) : `` ]
 }
 
 // New-project keys carry a root path (spaces and all): encoded, they stay valid element ids
@@ -450,20 +481,14 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
     const ref = useRef( null )
     const input_ref = useRef( null )
 
-    // Empty query: recent repos only (all of them when none are recent), plus the
-    // preselected repo if it is older; typing searches everything
+    // Every repo, recent ones first; typing narrows it
     const found = useMemo( () => {
         // Workspaces (a folder of repos, ~/dev) are pinned first, whatever the query
         const workspaces = repos.filter( is_workspace ).sort( by_recency )
         const sorted = repos.filter( repo => !is_workspace( repo ) ).sort( by_recency )
-        if( query ) {
-            const needle = query.toLowerCase()
-            return [ ...workspaces, ...sorted ].filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) ).slice( 0, 40 )
-        }
-        const recent = sorted.some( repo => repo.recent_at ) ? sorted.filter( repo => repo.recent_at ).slice( 0, 6 ) : sorted.slice( 0, 6 )
-        const missing = value && !is_workspace( value ) && !is_new( value ) && !recent.some( repo => repo.key === value.key )
-        return [ ...workspaces, ...missing ? [ value, ...recent.slice( 0, 5 ) ] : recent ]
-    }, [ repos, query, value?.key ] )
+        const needle = query.toLowerCase()
+        return [ ...workspaces, ...sorted ].filter( repo => `${ repo.name } ${ repo.path }`.toLowerCase().includes( needle ) )
+    }, [ repos, query ] )
 
     // Searching: one last row, "Create new project" (it carries the typed text over as the name,
     // so a mistyped repo never becomes a folder on one Enter). Naming: one row per root for a
@@ -481,6 +506,9 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
 
     // Index of the first plain repo with a recency stamp (where the "Recent" label sits)
     const first_recent = shown.findIndex( repo => !is_workspace( repo ) && repo.recent_at )
+
+    // Where the never-used repos start; only worth a label below recent ones
+    const first_other = first_recent < 0 ? -1 : shown.findIndex( repo => !is_workspace( repo ) && !repo.recent_at && repo.kind !== `start` )
 
     // Highlight the picked repo when the list opens without a query
     // (none picked: the most recent plain repo, since pinned workspaces sit above it)
@@ -679,13 +707,14 @@ function RepoPicker( { repos, value, pick, roots, can_create = false, start_on_c
             { shown.map( ( repo, index ) => <Fragment key={ repo.key }>
                 { /* "Recent" labels the repos only: workspace rows above it carry no header */ }
                 { !query && index === first_recent && <li role="presentation"><small>Recent</small></li> }
+                { !query && index === first_other && <li role="presentation"><small>Other repos</small></li> }
                 { /* No repo matches: say so above the create row, not under it */ }
                 { repo.kind === `start` && none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
                 <li data-create={ repo.kind === `start` || undefined } role="presentation">
                     <button aria-selected={ repo.key === value?.key } data-active={ index === active } id={ option_id( repo ) } onClick={ () => choose( repo ) } onMouseMove={ event => follow_pointer( event, index ) } role="option" tabIndex={ -1 } type="button">
                         <RepoIcon repo={ repo } />
                         <span>{ is_new( repo ) ? `Create “${ repo.name }”` : repo.name }</span>
-                        <small>{ row_detail( repo, roots ) }</small>
+                        { row_detail( repo, roots ).map( ( text, part ) => part && !text ? null : <small key={ part }>{ text }</small> ) }
                         { repo.key === value?.key && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
                     </button>
                 </li>
@@ -750,6 +779,35 @@ const Agents = styled.div`
     position: relative;
 `
 
+// One agent's settings: agent, model, effort. Beside each other on desktop, stacked on phones
+const Settings = styled.div`
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    &[data-tune] { grid-template-columns: minmax(8.5rem, auto) minmax(0, 1fr); }
+
+    /* Suggestions always in view at a fixed height: nothing folds or resizes under a tap */
+    [role='listbox'] { box-shadow: none; height: 8.5rem; max-height: none; position: static; }
+    small { color: var(--muted); font-size: 0.75rem; }
+
+    > div:first-child { align-content: start; display: grid; }
+    &[data-tune] > div:first-child { border-right: 1px solid var(--line); padding-right: 0.5rem; }
+    > div:first-child button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; font-size: 0.875rem; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; text-align: left; }
+    > div:first-child button:hover, > div:first-child button:focus-visible { background: var(--hover); outline: none; }
+    > div:first-child button[aria-checked='true'] { background: var(--soft); font-weight: 600; }
+    > div:nth-child(2) { align-content: start; display: grid; gap: 0.75rem; min-width: 0; }
+
+    @media (max-width: 47.99rem) {
+        &[data-tune] { grid-template-columns: minmax(0, 1fr); }
+        /* Two by two: the model list below stays on screen */
+        > div:first-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        > div:first-child button { min-height: 2.75rem; }
+        > div:first-child button svg { height: 1rem; width: 1rem; }
+        &[data-tune] > div:first-child { border-bottom: 1px solid var(--line); border-right: 0; padding: 0 0 0.5rem; }
+    }
+`
+
 // One agent: the pill opens its panel (agent, model, effort); × drops it from the group
 const AgentPill = styled.div`
     display: inline-flex;
@@ -767,131 +825,331 @@ const AgentPill = styled.div`
         border-radius: 0.625rem;
         top: calc(100% + 0.375rem);
         box-shadow: 0 12px 32px rgb(0 0 0 / 16%);
-        display: grid;
-        gap: 0.75rem;
-        grid-template-columns: minmax(8.5rem, auto) minmax(0, 1fr);
         padding: 0.5rem;
         position: absolute;
         right: 0;
         width: min(35rem, calc(100vw - 3rem));
         z-index: 3;
     }
-    /* Suggestions always in view at a fixed height: nothing folds or resizes under a tap */
-    > [role='dialog'] [role='listbox'] { box-shadow: none; height: 8.5rem; max-height: none; position: static; }
-    > [role='dialog']:not([data-tune]) { grid-template-columns: minmax(0, 1fr); width: 12rem; }
-    > [role='dialog'] > div:first-child { border-right: 1px solid var(--line); display: grid; align-content: start; padding-right: 0.5rem; }
-    > [role='dialog']:not([data-tune]) > div:first-child { border-right: 0; padding-right: 0; }
-    > [role='dialog'] > div:first-child button { align-items: center; background: none; border: 0; border-radius: 0.375rem; color: var(--text); cursor: pointer; display: flex; font: inherit; font-size: 0.875rem; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; text-align: left; }
-    > [role='dialog'] > div:first-child button:hover, > [role='dialog'] > div:first-child button:focus-visible { background: var(--hover); outline: none; }
-    > [role='dialog'] > div:first-child button[aria-checked='true'] { background: var(--soft); font-weight: 600; }
-    > [role='dialog'] > div:last-child { align-content: start; display: grid; gap: 0.75rem; min-width: 0; }
-    > [role='dialog'] small { color: var(--muted); font-size: 0.75rem; }
-
-    @media (max-width: 47.99rem) {
-        /* The sheet pads its header only on desktop */
-        > [role='dialog'] { grid-template-columns: minmax(0, 1fr); scroll-margin-top: 4rem; }
-        > [role='dialog'] > div:first-child { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 0.5rem; }
-    }
+    > [role='dialog']:not([data-tune]) { width: 12rem; }
 `
 
 /** Words for a picked model and effort; empty while both are the agent's default. */
 const tuning = ( { model, effort } ) => [ model.trim(), effort ].filter( Boolean ).join( ` · ` )
 
 /**
- * One agent to launch, as a pill: its name, and its model · effort only once
- * changed from the default. Tap opens a panel to switch agent, model, effort.
- * @param {Object} props
- * @param {Object} props.entry - `{ id, agent, model, effort }`
- * @param {Function} props.change - Receives the next entry
- * @param {Function} [props.remove] - Drop this agent (shown when there are several)
- * @param {boolean} props.tune - The host takes model/effort on launch
- * @param {boolean} [props.isolated] - The launch ignores host preferences (its own default model)
+ * A panel under its trigger, inside the sheet: opening moves focus in and the panel into view;
+ * Escape folds the panel (never the sheet), as do a tap outside and focus moving on.
+ * @param {string} focus - Selector of what takes focus on open
+ * @returns {Object} `{ open, set_open, shut, ref, trigger_ref }`; `shut` hands focus back to the trigger
  */
-function AgentChip( { entry, change, remove, tune, isolated = false } ) {
+const use_panel = focus => {
 
     const [ open, set_open ] = useState( false )
     const ref = useRef( null )
     const trigger_ref = useRef( null )
     use_outside( open, ref, () => set_open( false ) )
 
-    // Opened: focus lands on the checked agent, as in a menu. Escape folds the panel, not the
-    // sheet, wherever focus is (captured before the dialog sees it)
-    useEffect( () => {
-        if( !open ) return
-        ref.current?.querySelector( `[role='radio'][aria-checked='true']` )?.focus()
-        const escape = event => {
-            if( event.key !== `Escape` ) return
-            event.preventDefault()
-            event.stopPropagation()
-            shut()
-        }
-        // Focus moving elsewhere (Tab-out, another pill) folds it; taps outside are use_outside's
-        const away = event => !ref.current?.contains( event.target ) && set_open( false )
-        // Bring the whole panel on screen once; its size never changes while open
-        ref.current?.querySelector( `[role='dialog']` )?.scrollIntoView( { block: `nearest` } )
-        document.addEventListener( `keydown`, escape, true )
-        document.addEventListener( `focusin`, away )
-        return () => {
-            document.removeEventListener( `keydown`, escape, true )
-            document.removeEventListener( `focusin`, away )
-        }
-    }, [ open ] )
-
     const shut = () => {
         set_open( false )
         trigger_ref.current?.focus()
     }
 
-    // ↑/↓ walk the agents
-    const keys = event => {
+    useEffect( () => {
         if( !open ) return
-        const radios = [ ...ref.current.querySelectorAll( `[aria-label='Agent'] [role='radio']` ) ]
-        const at = radios.indexOf( document.activeElement )
-        if( at < 0 || ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
-        event.preventDefault()
-        radios[ ( at + ( event.key === `ArrowDown` ? 1 : -1 ) + radios.length ) % radios.length ].focus()
-    }
+        ref.current?.querySelector( focus )?.focus()
+        // Focus moved by a press folds nothing: its click still has to land where it was
+        // aimed, and use_outside folds the panel then
+        let by_pointer = false
+        const press = () => {
+            by_pointer = true
+        }
+        const release = () => {
+            by_pointer = false
+        }
+        // Captured before the dialog sees it, wherever focus is
+        const escape = event => {
+            release()
+            if( event.key !== `Escape` ) return
+            event.preventDefault()
+            event.stopPropagation()
+            shut()
+        }
+        // Focus moving elsewhere (Tab-out, another pill) folds it
+        const away = event => !by_pointer && !ref.current?.contains( event.target ) && set_open( false )
+        // Bring the whole panel on screen once; its size never changes under a tap
+        ref.current?.querySelector( `[role='dialog']` )?.scrollIntoView( { block: `nearest` } )
+        document.addEventListener( `pointerdown`, press, true )
+        document.addEventListener( `click`, release, true )
+        // A press that turns into a scroll never clicks
+        document.addEventListener( `pointercancel`, release, true )
+        document.addEventListener( `keydown`, escape, true )
+        document.addEventListener( `focusin`, away )
+        return () => {
+            document.removeEventListener( `pointerdown`, press, true )
+            document.removeEventListener( `click`, release, true )
+            document.removeEventListener( `pointercancel`, release, true )
+            document.removeEventListener( `keydown`, escape, true )
+            document.removeEventListener( `focusin`, away )
+        }
+    }, [ open ] )
 
+    return { open, set_open, shut, ref, trigger_ref }
+
+}
+
+/** What an agent launches with: the host's defaults, its effort segments, and the words for anything changed. */
+const use_tuning = ( entry, isolated ) => {
     // What "default" runs, as the host knows it, so the pickers can name it
     const fallback = default_of( use_model().fleet, entry.agent, isolated )
-    const efforts = EFFORTS[ entry.agent ] || []
     const effort_pick = effort_segments( entry.agent, entry.effort, { fallback: fallback.effort } )
+    // The hint says what the segments say: an explicit default level reads as the default
+    return { fallback, effort_pick, hint: tuning( { model: entry.model, effort: effort_pick.value } ), name: AGENT_NAMES[ entry.agent ] }
+}
+
+/**
+ * Agent, model and effort of one agent to launch.
+ * @param {Object} props
+ * @param {Object} props.entry - `{ id, agent, model, effort }`
+ * @param {Function} props.change - Receives the next entry
+ * @param {Function} props.done - Called after an agent is picked
+ * @param {boolean} props.tune - The host takes model/effort on launch
+ * @param {boolean} [props.isolated] - The launch ignores host preferences (its own default model)
+ */
+function AgentSettings( { entry, change, done, tune, isolated = false } ) {
+
+    const ref = useRef( null )
+    const { fallback, effort_pick, name } = use_tuning( entry, isolated )
     const model_ok = !entry.model.trim() || MODEL_ID.test( entry.model.trim() )
-    // The pill says what the segments say: an explicit default level reads as the default
-    const hint = tuning( { model: entry.model, effort: effort_pick.value } )
-    const name = AGENT_NAMES[ entry.agent ]
-    // Another agent's model and effort mean nothing here. A pick closes the panel, back on the pill
+
+    // Another agent's model and effort mean nothing here
     const pick = agent => {
         change( agent === entry.agent ? entry : { ...entry, agent, model: ``, effort: `` } )
-        shut()
+        done()
     }
 
-    return <AgentPill data-removable={ remove ? true : undefined } onKeyDown={ keys } ref={ ref }>
+    // Arrows walk the agents (two columns on phones)
+    const keys = event => {
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ event.key ]
+        const radios = [ ...ref.current.querySelectorAll( `[role='radio']` ) ]
+        const at = radios.indexOf( document.activeElement )
+        if( at < 0 || !step ) return
+        event.preventDefault()
+        radios[ ( at + step + radios.length ) % radios.length ].focus()
+    }
+
+    return <Settings data-tune={ tune ? true : undefined }>
+        <div aria-label="Agent" onKeyDown={ keys } ref={ ref } role="radiogroup">
+            { AGENTS.map( agent => <button aria-checked={ agent === entry.agent } key={ agent } onClick={ () => pick( agent ) } role="radio" type="button">
+                { agent === entry.agent ? <Check aria-hidden="true" strokeWidth={ 1.5 } /> : <Bot aria-hidden="true" strokeWidth={ 1.5 } /> }{ AGENT_NAMES[ agent ] }
+            </button> ) }
+        </div>
+        { tune && <div>
+            <Field>
+                <label htmlFor={ `model-${ entry.id }` }>Model</label>
+                <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } default_model={ fallback.model } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
+            </Field>
+            { EFFORTS[ entry.agent ]?.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ effort => change( { ...entry, effort } ) } label="Effort" options={ effort_pick.options } value={ effort_pick.value } /></Levels></Field> }
+            { /* The bottom line carries the model error: nothing above it moves under a tap */ }
+            <small role={ model_ok ? undefined : `alert` } style={ model_ok ? undefined : { color: `var(--danger)` } }>{ !model_ok ? `One model id, no spaces` : fallback.model ? `Default tracks the current default; a picked model is pinned` : `Default = what ${ name } picks on its own` }</small>
+        </div> }
+    </Settings>
+
+}
+
+/**
+ * One agent to launch, as a pill: its name, and its model · effort only once
+ * changed from the default. Tap opens a panel to switch agent, model, effort.
+ * @param {Object} props - As AgentSettings, plus:
+ * @param {Function} [props.remove] - Drop this agent (shown when there are several)
+ */
+function AgentChip( { entry, change, remove, tune, isolated = false } ) {
+
+    // Focus lands on the checked agent, as in a menu
+    const { open, set_open, shut, ref, trigger_ref } = use_panel( `[role='radio'][aria-checked='true']` )
+    const { hint, name } = use_tuning( entry, isolated )
+
+    return <AgentPill data-removable={ remove ? true : undefined } ref={ ref }>
         <Button $quiet aria-expanded={ open } aria-haspopup="dialog" aria-label={ `Agent: ${ name }${ hint ? `, ${ hint }` : `` }` } onClick={ () => set_open( !open ) } ref={ trigger_ref } type="button">
             { name }{ hint && <small>{ hint }</small> }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
         </Button>
         { remove && <Button $quiet $icon aria-label={ `Remove ${ name }` } onClick={ remove } title={ `Remove ${ name }` } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
         { open && <div aria-label={ `${ name } settings` } data-tune={ tune ? true : undefined } role="dialog">
-            <div aria-label="Agent" role="radiogroup">
-                { AGENTS.map( agent => <button aria-checked={ agent === entry.agent } key={ agent } onClick={ () => pick( agent ) } role="radio" type="button">
-                    { agent === entry.agent ? <Check aria-hidden="true" strokeWidth={ 1.5 } /> : <Bot aria-hidden="true" strokeWidth={ 1.5 } /> }{ AGENT_NAMES[ agent ] }
-                </button> ) }
-            </div>
-            { tune && <div>
-                <Field>
-                    <label htmlFor={ `model-${ entry.id }` }>Model</label>
-                    <ModelPicker agent={ entry.agent } change={ model => change( { ...entry, model } ) } default_model={ fallback.model } id={ `model-${ entry.id }` } inline placeholder={ `${ name } default` } valid={ model_ok } value={ entry.model } />
-                </Field>
-                { efforts.length > 0 && <Field><span>Effort</span><Levels><Segmented change={ effort => change( { ...entry, effort } ) } label="Effort" options={ effort_pick.options } value={ effort_pick.value } /></Levels></Field> }
-                { /* The bottom line carries the model error: nothing above it moves under a tap */ }
-                <small role={ model_ok ? undefined : `alert` } style={ model_ok ? undefined : { color: `var(--danger)` } }>{ !model_ok ? `One model id, no spaces` : fallback.model ? `Default tracks the current default; a picked model is pinned` : `Default = what ${ name } picks on its own` }</small>
-            </div> }
+            <AgentSettings change={ change } done={ shut } entry={ entry } isolated={ isolated } tune={ tune } />
         </div> }
     </AgentPill>
 
 }
 
+// ── Phone: repo and agent side by side, the message box keeps only ⚡ and the microphone ──
+
+// Around the repo on desktop too: turning a phone must not remount a half-typed search
+const Pair = styled.div`
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+
+    @media (max-width: 47.99rem) {
+        align-items: start;
+        container-type: inline-size;
+        gap: 0.625rem;
+        grid-template-columns: minmax(0, 1fr) fit-content(50%);
+
+        /* The repo's path gives way to its name: the footer still says where it runs */
+        ${ Chip } small { display: none; }
+        /* The open repo list spans the sheet, not its half of the line */
+        ${ Combo } ul { width: 100cqw; }
+    }
+`
+
+// No box of its own: the field takes the pair's right half, its open panel the line below
+const AgentBox = styled.div`
+    display: contents;
+
+    > ${ Field } > button {
+        align-items: center;
+        background: var(--soft);
+        border: 1px solid var(--line);
+        border-radius: 0.5rem;
+        color: var(--text);
+        cursor: pointer;
+        display: flex;
+        font: inherit;
+        gap: 0.5rem;
+        min-height: 2.625rem;
+        padding: 0 0.75rem;
+        width: 100%;
+    }
+    > ${ Field } > button:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); outline: 2px solid transparent; }
+    /* The model gives way first, a long name (large text) after it */
+    > ${ Field } > button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > ${ Field } > button small { color: var(--muted); flex-shrink: 1000; font-size: 0.75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > ${ Field } > button svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+
+    /* In the flow, as the repo list: the sheet grows and scrolls with it, Launch stays in view */
+    > [role='dialog'] {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 0.625rem;
+        display: grid;
+        gap: 0.25rem;
+        grid-column: 1 / -1;
+        grid-template-columns: minmax(0, 1fr);
+        padding: 0.5rem;
+        /* The sheet's own header is sticky */
+        scroll-margin-top: 4rem;
+    }
+    hr { border: 0; border-top: 1px solid var(--line); margin: 0.25rem 0; width: 100%; }
+`
+
+// One agent of several: tap for its settings, × drops it
+const AgentLine = styled.div`
+    align-items: center;
+    display: flex;
+    gap: 0.5rem;
+    scroll-margin-top: 4rem;
+
+    /* Already finger-sized: no hit area over the settings right below */
+    > button::before { inset-block: 0; }
+    > button:first-child { flex: 1; justify-content: flex-start; min-height: 2.75rem; min-width: 0; padding: 0 0.5rem; }
+    > button:first-child small { color: var(--muted); font-size: 0.75rem; font-weight: 400; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > button:first-child svg { transition: transform 160ms ease; }
+    > button[aria-expanded='true'] svg { transform: rotate(180deg); }
+`
+
+// Where focus lands in the agent panel: the checked agent, or the first of several
+const PANEL_FOCUS = `[role='radio'][aria-checked='true'], [data-agent]`
+
+/** A row of the phone's agent panel, its settings folded below it. */
+function AgentRow( { entry, open, toggle, remove, change, tune, isolated } ) {
+    const { hint, name } = use_tuning( entry, isolated )
+    return <div>
+        <AgentLine>
+            <Button $bare aria-expanded={ open } aria-label={ `Agent: ${ name }${ hint ? `, ${ hint }` : `` }` } data-agent={ entry.id } onClick={ toggle } type="button">
+                { name }<small>{ hint || ( tune ? `default model` : `` ) }</small><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+            </Button>
+            <Button $bare $icon aria-label={ `Remove ${ name }` } onClick={ remove } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        </AgentLine>
+        { open && <AgentSettings change={ change } done={ toggle } entry={ entry } isolated={ isolated } tune={ tune } /> }
+    </div>
+}
+
+/**
+ * Every agent to launch behind one field, for phones: `Claude`, or `Claude +1`.
+ * One agent opens straight on its settings; several are rows, one unfolded at a time.
+ * @param {Object} props
+ * @param {Object[]} props.agents - Entries, as AgentSettings takes them
+ * @param {Function} props.change - `( index, entry )`
+ * @param {Function} props.remove - `( index )`
+ * @param {Function} [props.add] - Adds an agent and returns its id; left out where one is all there is
+ * @param {boolean} props.busy - Launching: nothing changes any more
+ * @param {boolean} props.tune
+ * @param {boolean} [props.isolated]
+ */
+function AgentField( { agents, change, remove, add, busy, tune, isolated = false } ) {
+
+    const { open, set_open, shut, ref, trigger_ref } = use_panel( PANEL_FOCUS )
+    const [ unfolded, set_unfolded ] = useState( null )
+    const { hint, name } = use_tuning( agents[ 0 ], isolated )
+    const several = agents.length > 1
+
+    // Rows come and go under the finger: focus stays in the panel, or it would fold
+    // An unfolding row goes to the top of the sheet, so its settings have room below it
+    const focus_row = ( id, top = false ) => requestAnimationFrame( () => {
+        const row = ref.current?.querySelector( id ? `[data-agent='${ id }']` : PANEL_FOCUS )
+        row?.focus()
+        if( top ) row?.parentElement.scrollIntoView( { block: `start` } )
+    } )
+
+    const drop = index => {
+        remove( index )
+        set_unfolded( null )
+        focus_row()
+    }
+    // The new one unfolds: which agent it is comes next
+    const extend = () => {
+        const id = add()
+        set_unfolded( id )
+        focus_row( id, true )
+    }
+
+    const toggle = id => {
+        const opens = unfolded !== id
+        set_unfolded( opens ? id : null )
+        focus_row( id, opens )
+    }
+
+    const shared = { tune, isolated }
+    // Starts as it reads on screen (voice control), then names the rest
+    const label = several ? `Agents: ${ name } +${ agents.length - 1 } (${ agents.slice( 1 ).map( entry => AGENT_NAMES[ entry.agent ] ).join( `, ` ) })` : `Agent: ${ name }${ hint ? `, ${ hint }` : `` }`
+
+    return <AgentBox aria-busy={ busy } aria-label="Agents" inert={ busy || undefined } ref={ ref } role="group">
+        <Field>
+            <span>{ several ? `Agents` : `Agent` }</span>
+            <button aria-expanded={ open } aria-haspopup="dialog" aria-label={ label } onClick={ () => {
+                set_unfolded( null )
+                set_open( !open )
+            } } ref={ trigger_ref } type="button"
+            >
+                <span>{ name }{ several && ` +${ agents.length - 1 }` }</span>{ !several && hint && <small>{ hint }</small> }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
+            </button>
+        </Field>
+        { open && <div aria-label={ several ? `Agents to launch` : `${ name } settings` } role="dialog">
+            { several
+                ? agents.map( ( entry, index ) => <AgentRow change={ next => change( index, next ) } entry={ entry } key={ entry.id } open={ unfolded === entry.id } remove={ () => drop( index ) } toggle={ () => toggle( entry.id ) } { ...shared } /> )
+                : <AgentSettings change={ next => change( 0, next ) } done={ shut } entry={ agents[ 0 ] } { ...shared } /> }
+            { add && <>
+                <hr />
+                <AgentLine><Button $bare aria-label="Add an agent" onClick={ extend } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />Add an agent</Button></AgentLine>
+            </> }
+        </div> }
+    </AgentBox>
+
+}
+
 /** A fresh agent entry; ids keep React keys and field ids apart. */
+// As the protocol: the host starts a queued launch's agents together, or not yet
+const MAX_QUEUED_AGENTS = 6
+
 const agent_entry = agent => ( { id: new_request_id(), agent, model: ``, effort: `` } )
 
 /**
@@ -957,7 +1215,7 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
     useEffect( () => set_active( -1 ), [ items_key ] )
 
     // Inline: always mounted at its fixed height, even with no match, so nothing below it moves
-    const list_open = inline || ( open && items.length > 0 )
+    const list_open = inline ||  open && items.length > 0 
 
     // Keep the keyboard-highlighted option visible inside the scrollable list
     useEffect( () => {
@@ -1085,35 +1343,48 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
  * and Agent ▾ in its bar. Mode and switch chips (YOLO, Clone, Loop, Docker, Devices)
  * stay in view; Advanced holds name, preset, AGENTS.md, host, ports, env, account, DNS. Launch sits
  * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request;
+ * ▾ beside Launch queues it instead (after threads or pull requests close, or at a time);
  * the page stays put and the thread appears in the sidebar and board right away.
  * @param {Object} props
- * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+"
+ * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+", or `{ queued }`, a queued launch to edit
  */
 export function NewThreadSheet( { prefill } ) {
 
-    const { fleet, usage, rows, history, prefs } = use_model()
+    const { fleet, usage, rows, history, prefs, me, queued, users } = use_model()
+    const desktop = use_desktop()
+    // Edit: the queued launch as it was when the sheet opened
+    const [ editing ] = useState( () => prefill?.queued || null )
     const { pathname } = useLocation()
-    const repos = fleet?.repos || []
+    // A colleague launches only in the folders they were granted, and never makes new projects
+    const grants = grants_of( me )
+    const repos = granted_repos( fleet?.repos || [], grants )
 
     // Likely repo: explicit prefill, else the open thread's, else the most recent
     const open_thread = pathname.match( /^\/t\/([^/]+)/ )?.[ 1 ]
     const open_repo = [ ...rows || [], ...history || [] ].find( thread => thread.thread_id === open_thread )?.repo_key
-    const likely = prefill?.repo_key || open_repo || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
+    const likely = editing?.launch.repo_key || prefill?.repo_key || open_repo || [ ...repos ].sort( by_recency ).find( repo => repo.recent_at )?.key || null
 
-    const [ repo_key, set_repo_key ] = useState( likely )
+    const [ repo_key, set_repo_key ] = useState( editing?.launch.project ? null : likely )
     // A "Create new project" pick: made on the host at Launch, so it is not in the fleet yet
-    const [ fresh, set_fresh ] = useState( null )
+    const [ fresh, set_fresh ] = useState( () => editing?.launch.project ? new_project( editing.launch.root, editing.launch.project ) : null )
     // "Add an agent" to a group: the next agent is one the group doesn't run yet
     const [ group ] = useState( () => prefill?.group || null )
     const group_rows = group ? group_members( rows || [], group ) : []
     const [ agents, set_agents ] = useState( () => {
+        if( editing ) return editing.agents.map( ( { agent, model, effort } ) => ( { ...agent_entry( agent ), model: model || ``, effort: effort || `` } ) )
         const taken = group_rows.map( row => row.session?.agent )
         return [ agent_entry( group ? AGENTS.find( value => !taken.includes( value ) ) || `claude` : `claude` ) ]
     } )
-    const [ message, set_message ] = useState( () => prefill?.message || `` )
-    const [ options, set_options ] = useState( launch_defaults )
-    const [ name, set_name ] = useState( `` )
-    const [ preset_id, set_preset_id ] = useState( null )
+    const [ message, set_message ] = useState( () => editing?.launch.message || prefill?.message || `` )
+    const [ options, set_options ] = useState( () => editing ? options_of_fields( editing.launch ) : launch_defaults() )
+    const [ name, set_name ] = useState( () => editing?.launch.name || `` )
+    const [ preset_id, set_preset_id ] = useState( () => editing?.launch.preset_id || null )
+    // What it waits for (modules/launch_when.js); null launches now
+    // The last queue request, until the host answers it
+    const attempt_ref = useRef( null )
+    const name_of = use_name_of()
+    const [ when, set_when ] = useState( () => editing ? draft_of( editing.when ) : null )
+    const [ first_when ] = useState( when )
     const [ busy, set_busy ] = useState( false )
 
     const close = () => set_ui( { sheet: null } )
@@ -1122,7 +1393,7 @@ export function NewThreadSheet( { prefill } ) {
 
     // A repo header "+" names a known repo: start on its chip, typing the message.
     // Decided once at open; a stale or not-yet-loaded key falls back to the search
-    const [ prefilled ] = useState( () => Boolean( prefill?.repo_key && known_repo ) )
+    const [ prefilled ] = useState( () => Boolean( ( prefill?.repo_key || editing ) && known_repo ) )
     useEffect( () => {
         if( !prefilled ) return
         const frame = requestAnimationFrame( () => message_ref.current?.focus() )
@@ -1157,7 +1428,7 @@ export function NewThreadSheet( { prefill } ) {
     const no_clone = workspace || Boolean( fresh )
     const picked_options = no_clone ? { ...options, clone: false } : options
     // Only dispatchers that advertise it can mkdir + git init a new project
-    const can_create = Boolean( fleet?.host_features?.includes( `new_project` ) )
+    const can_create = !grants && Boolean( fleet?.host_features?.includes( `new_project` ) )
     const preset = presets.find( entry => entry.id === preset_id )
 
     // Saved prompts, as in the thread composer — tracked separately via `last_launch_prompt`
@@ -1168,6 +1439,27 @@ export function NewThreadSheet( { prefill } ) {
     const separate_prompt = Boolean( fleet?.host_features?.includes( `launch_prompt` ) )
     const last_prompt_id = separate_prompt ? prefs?.last_launch_prompt : prefs?.last_prompt
     const current_prompt = prompts.find( prompt => prompt.id === last_prompt_id ) || prompts[ 0 ]
+
+    // Another repo. Picked threads stay: they are the same threads. Its pull requests are
+    // other ones, so picked numbers are asked for again; "all" follows the repo
+    const last_repo_ref = useRef( null )
+    useEffect( () => {
+        if( known_repo ) last_repo_ref.current = known_repo.key
+    }, [ known_repo?.key ] )
+    const pick_repo = repo => {
+        const makes_new = is_new( repo )
+        set_fresh( makes_new ? repo : null )
+        set_repo_key( makes_new ? null : repo?.key || null )
+        // Cleared to pick again: nothing changes until something else is picked
+        if( !when || !repo || repo.key === last_repo_ref.current ) return
+        const no_place = makes_new || is_workspace( repo )
+        if( when.kind === `threads` && when.all ) set_when( { ...when, everywhere: makes_new || Boolean( when.everywhere && last_repo_ref.current && !fresh ) } )
+        if( when.kind === `pulls` && no_place ) {
+            // Never a launch by surprise: it still waits, for the threads there
+            set_when( { ...draft_when( `threads` ), everywhere: makes_new } )
+            toast( `No pull requests there: it waits for open threads instead` )
+        } else if( when.kind === `pulls` && !when.all ) set_when( { ...when, numbers: [] } )
+    }
 
     // A pick fills the message (appended below anything typed); Launch starts it
     const use_prompt = prompt => {
@@ -1197,26 +1489,30 @@ export function NewThreadSheet( { prefill } ) {
     }
     const change_agent = ( index, entry ) => set_agent_list( agents.map( ( current, at ) => at === index ? entry : current ) )
     // + Agent: the first one not picked yet (a second Claude with another model is a pick away)
-    const add_agent = () => set_agent_list( [ ...agents, agent_entry( AGENTS.find( value => !agents.some( entry => entry.agent === value ) ) || `claude` ) ] )
+    const add_agent = () => {
+        const entry = agent_entry( AGENTS.find( value => !agents.some( other => other.agent === value ) ) || `claude` )
+        set_agent_list( [ ...agents, entry ] )
+        return entry.id
+    }
+    const remove_agent = index => set_agent_list( agents.filter( ( _, at ) => at !== index ) )
     const models_ok = agents.every( entry => !entry.model.trim() || MODEL_ID.test( entry.model.trim() ) )
     // Picking the checked preset again clears it; one from another repo switches repo
     const preset_items = presets.map( entry => ( { id: entry.id, label: entry.label, hint: entry.repo_label || undefined, icon: entry.id === preset_id ? Check : Sparkles, checked: entry.id === preset_id, run: () => {
         set_preset_id( entry.id === preset_id ? null : entry.id )
         if( entry.id === preset_id ) return
-        set_fresh( null )
-        set_repo_key( entry.repo_key )
+        pick_repo( repos.find( repo => repo.key === entry.repo_key ) || { key: entry.repo_key } )
     } } ) )
 
     // One request per agent; a group id ties them together (Add an agent reuses the group's).
     // Built once: the size check measures exactly what Launch sends
-    const group_id = useMemo( () => group || new_request_id(), [ group ] )
+    const group_id = useMemo( () => editing?.launch.group || group || new_request_id(), [ group ] )
     // Agents already launched from this sheet (a refusal mid-group): the rest still join their group
     const [ launched, set_launched ] = useState( [] )
-    const grouped = can_group && ( several || Boolean( group ) || launched.length > 0 )
+    const grouped = can_group && ( several || Boolean( group || editing?.launch.group ) || launched.length > 0 )
     const base = known_repo && {
         // A new project goes by name and root: the host makes it (every agent of a group lands in it)
         ...fresh ? { project: fresh.name, root: fresh.root } : { repo_key: known_repo.key },
-        ...rich ? request_fields( picked_options ) : legacy_fields( picked_options ),
+        ...rich ? request_fields( picked_options, { offered: mounts_of( fleet ).map( mount => mount.name ) } ) : legacy_fields( picked_options ),
         ...name.trim() && { name: name.trim() },
         ...message.trim() && { message },
         ...preset_id && { preset_id },
@@ -1238,7 +1534,14 @@ export function NewThreadSheet( { prefill } ) {
     // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
     // JSON-escaped: measure the exact body Launch would send
     const bytes = encode( message )
-    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
+    // Queued, one request carries every agent: `launch` holds what they share
+    const live_entry = editing && moved_on( editing, queued.find( entry => entry.id === editing.id ) )
+    const queue_fields = stored => ( { when: stored, launch: base, agents: requests.map( ( { agent: name_of_agent, model, effort } ) => ( { agent: name_of_agent, ...model && { model }, ...effort && { effort } } ) ), ...editing && { replaces: editing.id, rev: ( live_entry || editing ).rev } } )
+    const now = Date.now()
+    const stored_when = when && when_of( when, now )
+    // Edited to start now: due at once, through the same queue
+    const sized = when || editing ? queue_fields( stored_when || RIGHT_AWAY ) : fields
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( when || editing ? `queue_launch` : `launch`, { ...sized, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     // Launch is off for the message, a bad model id, or a bad port (Advanced may be folded): the footer says which
@@ -1246,7 +1549,8 @@ export function NewThreadSheet( { prefill } ) {
     const ports_invalid = options.ports_invalid && !options.host
     // Fixed host ports bind once: a second container on the same port would fail to start
     const ports_shared = ( several || Boolean( group ) ) && !options.host && ( options.ports || [] ).length > 0
-    const invalid = message_invalid || ports_invalid || !models_ok || ports_shared
+    const crowded = Boolean( when || editing ) && agents.length > MAX_QUEUED_AGENTS
+    const invalid = message_invalid || ports_invalid || !models_ok || ports_shared || crowded || Boolean( when && !stored_when )
     const size = `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
     // Blocking reasons first; the near-cap count is only a heads-up
     const problem = unsafe ? `Unsupported control characters`
@@ -1254,15 +1558,37 @@ export function NewThreadSheet( { prefill } ) {
             : ports_invalid ? `Fix the ports under Advanced`
                 : !models_ok ? `One model id per agent, no spaces`
                     : ports_shared ? `Ports bind once: a group's agents can't share them; clear the ports under Advanced`
-                        : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
+                        : crowded ? `A queued thread starts at most ${ MAX_QUEUED_AGENTS } agents`
+                            : when && !stored_when ? missing_from( when )
+                                : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
+
+    // Launch later: what there is to wait for. An edited one also keeps threads that are open
+    // but not live (crashed, restarting), so saving it never lets one go unseen
+    const can_queue = Boolean( fleet?.host_features?.includes( `launch_queue` ) )
+    const owner = editing ? owner_of( editing ) : me?.admin === false ? me.id : ADMIN_ID
+    const owner_grants = owner === ADMIN_ID ? null : owner === me?.id ? grants : grants_of( users.find( user => user.id === owner ) )
+    // A colleague's launch can only wait for their own threads, whoever edits it
+    const theirs = record => owner === ADMIN_ID || owner_of( record ) === owner
+    const live_threads = waitable_threads( ( rows || [] ).filter( row => theirs( row.session ) ), session => owner_of( session ) === owner )
+    const open_threads = [
+        ...live_threads,
+        ...( editing?.waiting_on || [] ).filter( blocker => blocker.kind === `thread` && !live_threads.some( thread => thread.thread_id === blocker.thread_id ) )
+            .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: blocker.state || `Not running`, repo_key: editing.when.scope === `repo` ? editing.repo?.key : undefined, mine: true } ) ),
+    ]
+
+    // Speak the first message instead of typing it
+    const { recording, held } = use_voice( NEW_THREAD )
+    const can_speak = use_can_speak()
+    useEffect( () => () => leave_place( NEW_THREAD ), [] )
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
+    // Phones: one ⚡ that opens the list
     const prompt_control = can_prompt && ( current_prompt
-        ? <Quick>
+        ? !desktop ? <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><Zap aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu> : <Quick>
             <Button $quiet onClick={ () => use_prompt( current_prompt ) } title={ `Use “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
             <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu>
         </Quick>
-        : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> )
+        : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } aria-label="Prompts" title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>Prompts</span></Button> )
 
     // Name and preset are rare: they lead the Advanced disclosure, and its summary when set
     const lead_summary = [ name.trim() && `“${ name.trim() }”`, preset?.label ].filter( Boolean )
@@ -1283,10 +1609,61 @@ export function NewThreadSheet( { prefill } ) {
         </Field> }
     </>
 
+    /** The same launch, carried by the recording: the host transcribes it, then starts the threads. */
+    const submit_spoken = async () => {
+        // The host takes at most this many requests per recording
+        if( agents.length > MAX_QUEUED_AGENTS ) return toast( `A voice message starts at most ${ MAX_QUEUED_AGENTS } agents`, { error: true } )
+        // A queued launch that was spoken: its message has room for one recording
+        if( read_spoken( message ) ) return toast( `This message already has a recording. Send the new one as its own thread`, { error: true } )
+        set_busy( true )
+        try {
+            const clip = recording ? await stop_recording() : held
+            if( !clip ) return
+            const spoken = { message: with_mark( message, clip ) }
+            const queued_launch = () => {
+                const stored = live_entry && when === first_when ? live_entry.when : when ? when_of( when, Date.now() ) : RIGHT_AWAY
+                if( !stored ) throw new Error( `that time has passed` )
+                const request = queue_fields( stored )
+                return [ host_op( `queue_launch`, { ...request, launch: { ...request.launch, ...spoken } } ).body ]
+            }
+            await send_clip( clip, when || editing ? queued_launch() : requests.map( request => host_op( `launch`, { ...request, ...spoken } ).body ) )
+            toast( when ? `Queued once your voice message is transcribed` : `Starts once your voice message is transcribed` )
+            close()
+        } catch ( error ) {
+            toast( `Launch: ${ error.message }`, { error: true } )
+        } finally {
+            set_busy( false )
+        }
+    }
+
     const submit = async event => {
         event.preventDefault()
         if( !known_repo || busy || invalid ) return
+        if( recording || held ) return submit_spoken()
         set_busy( true )
+        // Later, or an edit of something queued: one request, and the sheet stays until the host took it
+        if( when || editing ) {
+            try {
+                const sent_at = Date.now()
+                // Untouched, it is what the queue made of it since the sheet opened
+                const stored = live_entry && when === first_when ? live_entry.when : when ? when_of( when, sent_at ) : RIGHT_AWAY
+                // It read as a time when the button was drawn, and passed since
+                if( !stored ) throw new Error( `that time has passed` )
+                const body = queue_fields( stored )
+                // Sent before without an answer: the same request again, so it is queued once
+                const same = JSON.stringify( { ...body, when: null } )
+                if( attempt_ref.current?.same !== same || attempt_ref.current.when !== when ) attempt_ref.current = { same, when, request_id: new_request_id() }
+                const answer = await queue_launch( { ...body, request_id: attempt_ref.current.request_id } )
+                toast( when ? answer : `Starting…` )
+                close()
+            } catch ( error ) {
+                if( error.refused ) attempt_ref.current = null
+                toast( `Queue: ${ error.message }`, { error: true } )
+            } finally {
+                set_busy( false )
+            }
+            return
+        }
         try {
             // Stays on this page: the threads show up in the sidebar and board as Starting…
             // One at a time, so a refusal stops the rest instead of half a group failing silently.
@@ -1325,45 +1702,69 @@ export function NewThreadSheet( { prefill } ) {
         <p style={ { color: `var(--muted)`, margin: 0 } }>Git repos under these folders appear here. Existing folders only; nothing outside them can launch.</p>
     </Sheet>
 
-    return <Sheet close={ close } max_height="60rem" title={ group ? `Add an agent` : `New thread` } width="44rem">
+    if( grants && !repos.length ) return <Sheet close={ close } title="New thread">
+        <Notice>No folders are shared with you yet. Ask the admin to grant you one.</Notice>
+    </Sheet>
+
+    const repo_field = <Field>
+        <span id="repo-label">Repo</span>
+        <RepoPicker pick={ repo => {
+            pick_repo( repo )
+            set_preset_id( null )
+            if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
+        } } repos={ repos } roots={ fleet.roots } can_create={ can_create } start_on_chip={ prefilled } value={ known_repo }
+        />
+    </Field>
+
+    // The microphone, or what came out of it
+    const clip = recording ? <Recorder recording={ recording } /> : held && <HeldClip clip={ held } disabled={ busy } />
+    const mic = can_speak && !recording && <MicButton disabled={ busy || Boolean( read_spoken( message ) ) } place={ NEW_THREAD } />
+
+    return <Sheet close={ close } max_height="60rem" title={ editing ? `Edit queued thread` : group ? `Add an agent` : `New thread` } width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes (pwa.js can_swap) */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
-            { /* Repo */ }
-            <Field>
-                <span id="repo-label">Repo</span>
-                <RepoPicker pick={ repo => {
-                    set_fresh( is_new( repo ) ? repo : null )
-                    set_repo_key( is_new( repo ) ? null : repo?.key || null )
-                    set_preset_id( null )
-                    if( repo ) requestAnimationFrame( () => message_ref.current?.focus() )
-                } } repos={ repos } roots={ fleet.roots } can_create={ can_create } start_on_chip={ prefilled } value={ known_repo }
-                />
-            </Field>
+            { /* Repo; on phones the agent shares its line */ }
+            <Pair>
+                { repo_field }
+                { !desktop && <AgentField add={ can_group && !group ? add_agent : undefined } agents={ agents } busy={ busy } change={ change_agent } isolated={ isolated } remove={ remove_agent } tune={ can_tune } /> }
+            </Pair>
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
+            <OutgoingList><OutgoingVoice place={ NEW_THREAD } /></OutgoingList>
             <MessageBox>
                 <textarea aria-describedby="first-message-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
-                <div>
+                { desktop && clip && <Spoken>{ clip }</Spoken> }
+                { desktop ? <div>
                     { prompt_control }
+                    { mic }
                     <Agents aria-busy={ busy } aria-label="Agents" inert={ busy || undefined } role="group">
-                        { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } isolated={ isolated } key={ entry.id } remove={ several ? () => set_agent_list( agents.filter( ( _, at ) => at !== index ) ) : undefined } tune={ can_tune } /> ) }
+                        { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } isolated={ isolated } key={ entry.id } remove={ several ? () => remove_agent( index ) : undefined } tune={ can_tune } /> ) }
                         { /* A group needs a newer host; adding to an existing group stays at one more */ }
                         { can_group && !group && <Button $quiet aria-label="Add an agent" onClick={ add_agent } title="Same prompt in another agent: they launch as a group" type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />Agent</Button> }
                     </Agents>
-                </div>
+                </div> : <div>
+                    { /* One line, always: the recorder takes it over, a clip takes the microphone's place */ }
+                    { !recording && prompt_control }
+                    { clip || mic }
+                </div> }
             </MessageBox>
 
             { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
-            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } />
+            <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } mounts={ mounts_of( fleet ) } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } swipe />
 
             <Footer>
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }
                 <div>
                     <span id="first-message-problem" role="status">{ problem }</span>
-                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? `One group · ` : `` }{ fresh ? `New git repo at ` : `In ` }{ known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? `One group · ` : `` }{ stored_when && `${ when_label( stored_when, { name_of } ) } · ` }{ fresh ? `New git repo at ` : `In ` }{ known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
                 </div>
-                <Button disabled={ !known_repo || busy || invalid } type="submit">{ several ? <Layers aria-hidden="true" strokeWidth={ 1.5 } /> : <Rocket aria-hidden="true" strokeWidth={ 1.5 } /> }{ busy ? `Launching…` : several ? `Launch ${ agents.length }` : `Launch` }</Button>
+                <LaunchButton
+                    busy={ busy } change={ set_when } count={ agents.length } disabled={ !known_repo || invalid } draft={ when } editing={ Boolean( editing ) }
+                    no_pulls={ !known_repo ? `Pick a repo first` : fresh ? `Not for a new project` : workspace ? `Not for a folder of repos` : owner_grants && !owner_grants.env ? `Needs the env grant` : null }
+                    offered={ can_queue } queued={ queued.filter( entry => entry.id !== editing?.id && entry.state !== `launching` && theirs( entry ) ) }
+                    repo={ known_repo && { key: fresh ? null : known_repo.key, name: known_repo.name } } threads={ open_threads }
+                />
             </Footer>
 
         </form>
@@ -1528,7 +1929,7 @@ export function ForkSheet( { fork } ) {
         <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder={ `Optional · ${ parent.name }-fork` } type="text" value={ name } />
     </Field>
 
-    return <Sheet close={ close } max_height="60rem" title="Fork thread" width="44rem">
+    return <Sheet close={ close } max_height="60rem" title="Fork thread" width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 

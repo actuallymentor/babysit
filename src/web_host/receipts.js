@@ -24,7 +24,7 @@ const receipt_path = ( request_id, root ) => join( receipts_dir( root ), `${ req
 /**
  * Claim a request id.
  * @param {string} request_id - Validated request id
- * @param {Object} request - Request summary stored with the claim (kind, target)
+ * @param {Object} request - Request summary stored with the claim (kind, user); never a secret
  * @param {Object} [options]
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @param {Function} [options.now=Date.now] - Clock seam
@@ -36,7 +36,8 @@ export const begin_receipt = ( request_id, request, { root = WEB_HOST_DIR, now =
     const receipt = mutate_json_store( receipt_path( request_id, root ), current => {
         if( current.state ) return current
         fresh = true
-        return { request_id, kind: request.kind, state: `claimed`, claimed_at: new Date( now() ).toISOString() }
+        // Who asked (missing = admin): the web shows each person only their own results
+        return { request_id, kind: request.kind, ...request.user ? { user: request.user } : {}, state: `claimed`, claimed_at: new Date( now() ).toISOString() }
     }, { fallback: () => ( {} ) } )
 
     return { fresh, receipt }
@@ -65,16 +66,18 @@ export const finish_receipt = ( request_id, { status, message, ref }, { root = W
  * Attach a progress message and target to a claimed receipt (a long
  * operation still running). Finished receipts are left alone.
  * @param {string} request_id - Request id
- * @param {Object} fields - `{ message?, ref? }`
+ * @param {Object} fields - `{ message?, ref?, workspace? }`; `workspace` stays on the host
  * @param {Object} [options]
  * @param {string} [options.root=WEB_HOST_DIR] - Store root
  * @returns {Object} Receipt
  */
-export const note_receipt = ( request_id, { message, ref }, { root = WEB_HOST_DIR } = {} ) =>
+export const note_receipt = ( request_id, { message, ref, workspace, owner }, { root = WEB_HOST_DIR } = {} ) =>
     mutate_json_store( receipt_path( request_id, root ), receipt => receipt.state !== `claimed` ? receipt : {
         ...receipt,
         ...message ? { message: String( message ).slice( 0, 500 ) } : {},
         ...ref ? { ref } : {},
+        ...workspace ? { workspace } : {},
+        ...owner ? { owner } : {},
     }, { fallback: () => ( { request_id } ) } )
 
 /**

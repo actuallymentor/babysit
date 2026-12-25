@@ -6,13 +6,15 @@ import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 
 import { log } from '../utils/log.js'
-import { is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
+import { is_closing, is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
+import { approves_prompts } from '../agents/approval_bypass.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
 import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
 import { deliver_initial_prompt, release_initial_prompt_claim } from '../sessions/initial_prompt.js'
 import { credential_state_tmpfiles, session_credential_states, setup_credentials } from '../credentials/index.js'
 import { start_monitor } from '../babysit/monitor.js'
+import { create_command_runner } from '../babysit/command_runner.js'
 import { create_watchdog } from '../babysit/watchdog.js'
 import { create_account_switcher } from '../babysit/account_switch.js'
 import { judge_session } from '../babysit/judge.js'
@@ -47,6 +49,8 @@ import { list_claude_accounts } from './claude_accounts.js'
 import { build_host_env, cleanup_host_launch, resolve_host_bin, stop_host_session } from '../runtime/host/index.js'
 import { RUN_DIR } from '../runtime/host/layout.js'
 import { claude_api_route } from './claude_token.js'
+import { colleague_credential_options } from './launch_owner.js'
+import { find_user, is_admin, owner_of } from '../users/store.js'
 
 /**
  * Ask a detached `babysit auth check <agent> --force` for a verdict. It
@@ -499,8 +503,20 @@ export const cmd_monitor = async ( cmd ) => {
         // If config parsing then fails, the outer teardown can still perform a
         // final Docker pull instead of deleting the only refreshed copy.
         // Host launches stage nothing: the agent reads the host's own stores
+        // A colleague's session keeps their launch's narrowing: granted logins only, one way.
+        // A colleague deleted since stays narrowed to nothing, never widened to the admin's
+        const owner = owner_of( session )
+        const colleague_record = () => {
+            try {
+                return find_user( owner )
+            } catch {
+                return null
+            }
+        }
+        const colleague = is_admin( owner ) ? null : colleague_record() || { grants: { logins: [] } }
         const credential_setup = host ? { sync: null } : await setup_credentials( agent, {
             existing_states: credential_states,
+            ...colleague_credential_options( colleague ),
         } )
         creds_sync = credential_setup.sync
         credential_setup_complete = true
@@ -649,6 +665,9 @@ export const cmd_monitor = async ( cmd ) => {
                 return bridge
             },
             launch_channel,
+            // Repo commands run in this session's container (global ones on the host)
+            // Re-read each time: a restart changes the container id. No record, no command (never a stale container)
+            command_runner: create_command_runner( () => load_session( session.babysit_id ) ),
             thread,
             is_stuck: () => stuck_controller.stuck,
             control_bridge,
@@ -671,7 +690,7 @@ export const cmd_monitor = async ( cmd ) => {
             // Claude limit hit: move to another registered account with headroom
             on_limit_screen: agent.accounts && config.claude_account_auto_switch !== false
                 ? create_account_switcher( session, { prompt: config.prompts.account_switch } ) : null,
-            approve_dialogs: session.modifiers?.includes( `yolo` ) && config.yolo_approve_dangerous_commands !== false,
+            approve_dialogs: approves_prompts( session.modifiers?.includes( `yolo` ), config ),
             // Host mudbox/sandbox: the fresh scratch dir babysit made is the only folder ever trusted for the user
             trust_path: session.run_workspace || null,
             tmux_target,
@@ -685,6 +704,7 @@ export const cmd_monitor = async ( cmd ) => {
                 }
             },
             input_allowed: () => input_allowed( load_session( session.babysit_id ) ),
+            closing: () => is_closing( load_session( session.babysit_id ) ),
             initial_prompt: {
                 state: () => load_session( session.babysit_id )?.initial_prompt_state,
                 ready: screen => is_initial_prompt_ready( agent, screen ),

@@ -1,7 +1,8 @@
 import { AppWindow, Check, Download, FileText, Globe, MessageCircleQuestion } from 'lucide-react'
 import styled from 'styled-components'
+import { edge_to_edge } from '../atoms/Layout.jsx'
 import { Button } from '../atoms/Button.jsx'
-import { artifact_status, artifact_url, artifacts_on, download_url, kind_size, public_of } from '../../modules/artifacts.js'
+import { artifact_status, artifacts_on, download_url, kind_size, public_of, tab_url } from '../../modules/artifacts.js'
 import { clock } from '../../modules/format.js'
 import { set_ui, use_store } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -54,6 +55,7 @@ const Item = styled.li`
     flex-wrap: wrap;
     gap: 0.5rem 0.75rem;
     padding: 0.625rem 0.75rem 0.625rem 1rem;
+    ${ edge_to_edge }
 
     > span:first-child {
         background: var(--soft);
@@ -70,7 +72,7 @@ const Item = styled.li`
     h3 { font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.9375rem; font-weight: 600; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
     small { align-items: center; color: var(--muted); display: flex; flex-wrap: wrap; font-size: 0.75rem; gap: 0.375rem; }
     time { font-variant-numeric: tabular-nums; }
-    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; }
+    > div:last-child { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-left: auto; }
 
     /* Gone or not served: the record stays, quietly */
     &[data-state='deleted'], &[data-state='closed'] { background: transparent; border-style: dashed; }
@@ -113,7 +115,7 @@ export function ArtifactCard( { entry, unseen, node } ) {
         { ( state === `live` || artifact && write ) && <div>
             { /* Open defaults to a new tab; the in-app viewer (and its Submit for asks) stays one tap away */ }
             { state === `live` && <>
-                <Button $quiet as="a" href={ artifact_url( artifact ) } rel="noopener" target="_blank">Open</Button>
+                <Button $quiet as="a" href={ tab_url( artifact ) } rel="noopener" target="_blank">Open</Button>
                 <Button $bare $icon aria-label="Open here" onClick={ () => set_ui( { artifact: artifact.id } ) } title="Open here" type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                 <Button $bare $icon aria-label="Download" as="a" download href={ download_url( artifact ) } title="Download"><Download aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </> }

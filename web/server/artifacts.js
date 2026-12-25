@@ -8,11 +8,14 @@
  * response without it would let an agent page script the app (which types
  * into every agent terminal).
  *
- * Two server-generated pages are the deliberate exceptions, and contain no
- * agent-controlled markup: the 401 login interstitial and the public shell.
- * Both go through `app_page` and nothing else does.
+ * Four server-generated pages are the deliberate exceptions, and contain no
+ * agent-controlled markup: the 401 login interstitial, the public shell, the
+ * password page and the refresh before it (`knock_again`).
+ * They go through `app_page` and nothing else does.
  *
  * Auth model (see .notes/ARTIFACTS_CONTRACT.md):
+ * - An `--ask` page opened as its own tab 302s to the app (`/?artifact=<id>`): the
+ *   trusted viewer around the same sandboxed frame, so its answers can be submitted.
  * - `/a/<id>/<path>` needs the session cookie (or a read-only Bearer key, which
  *   gets downloads only) and 302s to `/a/<id>/~<viewkey>/<path>`.
  * - Under a view key subresources load without a cookie (the sandboxed page
@@ -20,6 +23,18 @@
  * - View key = `<family>.<exp_base36>.<hmac_b64url>`, HMAC-SHA256 with a random
  *   per-process secret over `id|family|access_id|exp`. Logout (family revoked),
  *   token rotation (access id changes) and restarts (new secret) kill keys.
+ * - Multi-user: the access id is the viewer's own, so a key names its viewer.
+ *   Logged-in views (cookie or key) see only artifacts they own (admin: all);
+ *   anyone else gets the same 404 as an unknown id. Public links stay public.
+ *
+ * Public links behind a password (`link.lock`, see .notes/PUBLIC_PASSWORDS.md):
+ * - Opened by the unlock cookie the password page sets, or by any Babysit login.
+ * - The sandboxed page sends no cookie, so its files load under a path key, as
+ *   above: `/p/<public_id>/raw/~<key>/<path>`.
+ * - Cookie and path key are HMACs keyed on the verifier: a new password ends
+ *   both, a restart neither. They differ, so a key copied from a URL is no cookie.
+ * - A path key is a bearer credential for this snapshot (≤12 h), and the page can
+ *   read its own. The document rule only stops a pasted URL from opening for others.
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -27,8 +42,11 @@ import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
 import { log } from 'mentie'
+import { cookie_value, LoginLimiter } from './auth.js'
+import { opens_lock } from './link_lock.js'
 import { ARTIFACT_ID } from './protocol.js'
 import { security_headers } from './headers.js'
+import { visible } from './scope.js'
 
 
 // ── Constants ────────────────────────────────────────────────────────
@@ -37,6 +55,16 @@ const VIEW_KEY_TTL_MS = 12 * 60 * 60_000
 
 // `~<family>.<exp_base36>.<hmac>`: family is base64url (auth.js), hmac is a sha256 in base64url
 const VIEW_KEY = /^~([A-Za-z0-9_-]{8,64})\.([0-9a-z]{1,10})\.([A-Za-z0-9_-]{43})$/
+
+// Password-protected public links
+const UNLOCK_COOKIE = `babysit_unlock`
+const UNLOCK_TTL_MS = 12 * 60 * 60_000
+const UNLOCK_TOKEN = /^([0-9a-z]{1,10})\.([A-Za-z0-9_-]{43})$/
+const MAX_FORM_BYTES = 4_096
+// Wrong guesses a minute: one visitor on one link, then everyone together on that link
+const GUESSES = { visitor: 8, link: 30, window_ms: 60_000 }
+// Each check costs ~32 MiB and a thread that file reads need too
+const MAX_CHECKS = 2
 
 // Inline types; everything else downloads. Only `.html` renders as a page:
 // `.htm`/`.xhtml` and unknown types are attachments.
@@ -218,7 +246,7 @@ const file_type = ( path, force_download ) => {
  * One `Range` header against a size: null = serve whole, `unsatisfiable`, or {start,end}.
  * Multiple ranges are ignored (whole file), which RFC 9110 allows.
  */
-const parse_range = ( header, size ) => {
+export const parse_range = ( header, size ) => {
     const match = typeof header === `string` && header.match( /^bytes=(\d*)-(\d*)$/ )
     if( !match || match[ 1 ] === `` && match[ 2 ] === `` ) return null
 
@@ -258,9 +286,12 @@ const format_expiry = iso => new Date( iso ).toISOString().replace( `T`, ` ` ).s
  * @param {Function} options.session_of - request => verified cookie session or null
  * @param {Function} options.bearer_of - request => bearer token or null
  * @param {string} options.state_dir - Bridge state dir
+ * @param {Function} options.client_of - request => client address, for guess limits
+ * @param {Function} options.secure_cookie - request => whether cookies carry `Secure`
+ * @param {Function} options.lacks_https - request => `Secure` cookies would be lost
  * @returns {{ handle: Function, mint: Function, not_found: Function }}
  */
-export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, origin_of, session_of, sessions, state_dir } ) => {
+export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, client_of, lacks_https, origin_of, secure_cookie, session_of, sessions, state_dir } ) => {
 
     // Random per process: a restart invalidates every view key
     const secret = randomBytes( 32 )
@@ -277,13 +308,16 @@ export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, 
         if( marker && marker === cache.marker ) return cache.index
 
         const document = marker ? bridge.host_file( `artifacts` ) : null
+        const locks = new Map( document ? bridge.locked_links().map( link => [ link.public_id, link.lock ] ) : [] )
         const index = document && Array.isArray( document.artifacts ) ? {
             artifacts: new Map( document.artifacts
                 .filter( artifact => ARTIFACT_ID.test( artifact?.id ) && valid_listing( artifact.files ) && typeof artifact.entry === `string` )
                 .map( artifact => [ artifact.id, { ...artifact, paths: new Set( artifact.files.map( file => file.path ) ) } ] ) ),
             public: new Map( ( Array.isArray( document.public ) ? document.public : [] )
                 .filter( link => ARTIFACT_ID.test( link?.public_id ) && valid_listing( link.files ) && typeof link.entry === `string` && Number.isFinite( Date.parse( link.expires_at ) ) )
-                .map( link => [ link.public_id, { ...link, paths: new Set( link.files.map( file => file.path ) ) } ] ) ),
+                // Marked locked but no verifier: no link, never an open one
+                .filter( link => !link.locked || locks.has( link.public_id ) )
+                .map( link => [ link.public_id, { ...link, lock: locks.get( link.public_id ) || null, paths: new Set( link.files.map( file => file.path ) ) } ] ) ),
         } : null
 
         cache = { index, marker }
@@ -308,21 +342,27 @@ export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, 
         return `${ session.family }.${ exp.toString( 36 ) }.${ signature( id, session.family, session.access_id, exp ) }`
     }
 
-    /** Verify a `~<viewkey>` segment for this artifact id. */
+    /**
+     * Verify a `~<viewkey>` segment for this artifact id.
+     * @returns {Object|null} The viewer's identity, or null
+     */
     const verify = ( id, segment ) => {
         const match = segment.match( VIEW_KEY )
-        if( !match ) return false
+        if( !match ) return null
 
         const [ , family, exp_base36, supplied ] = match
         const exp = parseInt( exp_base36, 36 )
         const now = Date.now()
-        if( !Number.isSafeInteger( exp ) || exp * 1_000 <= now || exp * 1_000 > now + VIEW_KEY_TTL_MS + 60_000 ) return false
-        if( sessions.family_revoked( family ) ) return false
+        if( !Number.isSafeInteger( exp ) || exp * 1_000 <= now || exp * 1_000 > now + VIEW_KEY_TTL_MS + 60_000 ) return null
+        if( sessions.family_revoked( family ) ) return null
 
-        // The current access id: rotating the login token changes it
-        const expected = Buffer.from( signature( id, family, access.current_access_id(), exp ) )
+        // Current access ids only: rotating or disabling a login kills its keys.
+        // A handful of people at most, so trying each is cheap.
         const given = Buffer.from( supplied )
-        return given.length === expected.length && timingSafeEqual( given, expected )
+        return access.identities().find( identity => {
+            const expected = Buffer.from( signature( id, family, identity.access_id, exp ) )
+            return given.length === expected.length && timingSafeEqual( given, expected )
+        } ) || null
     }
 
 
@@ -334,6 +374,11 @@ export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, 
         response.end( request.method === `HEAD` ? undefined : body )
     }
 
+    const not_allowed = ( response, headers ) => {
+        response.writeHead( 405, { ...headers, Allow: `GET, HEAD`, 'Content-Type': `text/plain; charset=utf-8` } )
+        response.end( `Method not allowed` )
+    }
+
     const redirect = ( request, response, status_code, location, headers ) => {
         response.writeHead( status_code, { ...headers, Location: location, 'Content-Type': `text/plain; charset=utf-8` } )
         response.end()
@@ -341,8 +386,8 @@ export const create_artifact_handler = ( { access, api_keys, bearer_of, bridge, 
 
     /**
      * EXCEPTION to the one rule: a server-generated page with the normal app
-     * headers. Only the 401 interstitial and the public shell use it, and
-     * neither contains agent markup (titles are escaped text).
+     * headers. Only the 401 interstitial, the public shell, the password page and
+     * its refresh (`knock_again`) use it, and none contains agent markup (titles are escaped text).
      */
     const app_page = ( request, response, status_code, html, csp ) => {
         response.writeHead( status_code, {
@@ -471,13 +516,28 @@ ${ body }
         // `/a/<id>` → `/a/<id>/` (relative to /a/)
         if( rest.length === 0 ) return redirect( request, response, 301, `./${ id }/${ query }`, plain )
 
-        const index = read_index()
-        const artifact = index?.artifacts.get( id )
-        if( !artifact ) return send( request, response, 404, `Not found`, plain )
-        if( artifact.serving !== true ) return send( request, response, 410, `This thread is closed. Resume it to view.`, plain )
+        const artifact = read_index()?.artifacts.get( id )
+        const session = session_of( request )
+
+        // Who asks comes before what is there: until a login, view key or API key
+        // proves it may see this artifact, every answer is the one an unknown id gets.
+        const missing = headers => send( request, response, 404, `Not found`, headers )
+        const closed = headers => send( request, response, 410, `This thread is closed. Resume it to view.`, headers )
+
+        // A login decides for the whole request: someone else's copied view key
+        // opens nothing for it, pages, files and downloads alike
+        if( session && !( artifact && visible( session, artifact.owner ) ) ) return missing( plain )
 
         const root = join( state_dir, `artifacts`, id )
         const download = new URLSearchParams( query ).has( `download` )
+
+        // Top-level, an answer page has no viewer to post its answers to: send the
+        // tab to the app's viewer, which frames `/a/<id>/` (`Sec-Fetch-Dest: iframe`).
+        // Browsers send no Sec-Fetch-* over plain HTTP: there the page stays as is.
+        // `/?artifact=` and not `/artifact/`: an app cached before that route knows it too
+        const viewer_tab = `/?artifact=${ id }`
+        const own_tab = request.headers[ `sec-fetch-dest` ] === `document`
+        const needs_viewer = path => Boolean( artifact.ask_id ) && own_tab && !download && path === artifact.entry
 
         // ── /a/<id>/~<viewkey>/<path> ──
         if( rest[ 0 ].startsWith( `~` ) ) {
@@ -490,10 +550,14 @@ ${ body }
             const page = document_type && ( !/\.svg$/i.test( relative ) || is_document_request( request ) )
             const back = gate_url( id, target, query )
 
-            if( !verify( id, rest[ 0 ] ) ) {
+            const viewer = verify( id, rest[ 0 ] )
+            if( !viewer ) {
                 // Pages re-authenticate by cookie; subresources just fail
                 return page ? redirect( request, response, 302, back, keyed ) : send( request, response, 401, `View key expired`, keyed )
             }
+            // Keys are minted only for visible artifacts; this re-checks after a delete or an owner change
+            if( !artifact || !visible( viewer, artifact.owner ) ) return missing( keyed )
+            if( artifact.serving !== true ) return closed( keyed )
 
             // A key alone never opens a page as a top-level document: a copied
             // URL needs a login too. Inside a frame it may: a link clicked in
@@ -501,10 +565,14 @@ ${ body }
             // the Strict cookie never rides along and multi-page sites would
             // break. Those are pinned with frame-ancestors to Babysit's origin,
             // so a leaked key can't be framed by another site either.
-            if( page && !session_of( request ) ) {
-                const framed = [ `iframe`, `frame` ].includes( request.headers[ `sec-fetch-dest` ] )
-                if( !framed ) return redirect( request, response, 302, back, keyed )
-                return serve_file( request, response, { download, headers: artifact_headers( origin, { cors: true, framed_only: true } ), listed: artifact.paths, relative, root } )
+            if( page ) {
+                // Reloading an old tab, or the frame opened in a new one
+                if( session && needs_viewer( relative ) ) return redirect( request, response, 302, viewer_tab, keyed )
+                if( !session ) {
+                    const framed = [ `iframe`, `frame` ].includes( request.headers[ `sec-fetch-dest` ] )
+                    if( !framed ) return redirect( request, response, 302, back, keyed )
+                    return serve_file( request, response, { download, headers: artifact_headers( origin, { cors: true, framed_only: true } ), listed: artifact.paths, relative, root } )
+                }
             }
 
             return serve_file( request, response, { download, headers: keyed, listed: artifact.paths, relative, root } )
@@ -512,9 +580,12 @@ ${ body }
 
         // ── /a/<id>/<path>: cookie (or Bearer) gate ──
         const target = decode_segments( rest )
-        const session = session_of( request )
 
         if( session ) {
+            if( artifact.serving !== true ) return closed( plain )
+
+            if( needs_viewer( target.path || artifact.entry ) ) return redirect( request, response, 302, viewer_tab, plain )
+
             // Bare `/a/<id>/` opens the entry; a deeper `dir/` keeps its slash (→ dir/index.html)
             const destination = target.path === ``
                 ? encode_path( artifact.entry )
@@ -526,6 +597,8 @@ ${ body }
         const bearer = bearer_of( request )
         if( bearer ) {
             if( !api_keys.authenticate( bearer ) ) return send( request, response, 401, `Invalid API key`, plain )
+            if( !artifact ) return missing( plain )
+            if( artifact.serving !== true ) return closed( plain )
             const relative = target.path === `` && target.directory ? artifact.entry : file_path( target )
             return serve_file( request, response, { download: true, headers: plain, listed: artifact.paths, relative, root } )
         }
@@ -534,6 +607,194 @@ ${ body }
             return interstitial( request, response, gate_url( id, target, query ) )
         }
         return send( request, response, 401, `Authentication required`, plain )
+    }
+
+
+    // ── Password-protected public links ──────────────────────────────
+
+    const visitor_guesses = new LoginLimiter( { limit: GUESSES.visitor, window_ms: GUESSES.window_ms } )
+    // Its own map: rotating addresses can't push a link's count out
+    const link_guesses = new LoginLimiter( { limit: GUESSES.link, window_ms: GUESSES.window_ms } )
+    let checking = 0
+
+    // `purpose`: `cookie` or `path`. `exp` in seconds
+    const unlock_token = ( link, purpose, exp ) => `${ exp.toString( 36 ) }.${ createHmac( `sha256`, link.lock ).update( `babysit-link|${ purpose }|${ link.public_id }|${ exp }` ).digest( `base64url` ) }`
+
+    /** When a cookie or path key stops working (epoch ms), or null when it doesn't work now. */
+    const token_until = ( link, purpose, token ) => {
+        const match = typeof token === `string` && token.match( UNLOCK_TOKEN )
+        if( !match ) return null
+        const exp = parseInt( match[ 1 ], 36 )
+        const now = Date.now()
+        if( exp * 1_000 <= now || exp * 1_000 > now + UNLOCK_TTL_MS + 60_000 ) return null
+        const expected = Buffer.from( unlock_token( link, purpose, exp ) )
+        const given = Buffer.from( token )
+        return given.length === expected.length && timingSafeEqual( given, expected ) ? exp * 1_000 : null
+    }
+
+    /** Until when this browser may see a locked link (epoch ms), or null: a Babysit login, or the unlock cookie. */
+    const unlocked_until = ( request, link ) => {
+        const session = session_of( request )
+        if( session ) return Math.min( Date.now() + UNLOCK_TTL_MS, session.expires_at, Date.parse( link.expires_at ) )
+        return token_until( link, `cookie`, cookie_value( request.headers.cookie, UNLOCK_COOKIE ) )
+    }
+
+    const gate_csp = `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`
+
+    /**
+     * The password page. Says nothing about what is behind it: titles leak too.
+     * `one-time-code` keeps password managers from offering, or overwriting, the
+     * Babysit login saved for this same origin.
+     */
+    const password_page = ( request, response, { status_code = 401, problem = `` } = {} ) => {
+        response.setHeader( `X-Robots-Tag`, `noindex, nofollow` )
+        if( status_code === 429 ) response.setHeader( `Retry-After`, `60` )
+        if( status_code === 503 ) response.setHeader( `Retry-After`, `1` )
+        // No form over http: checking after the POST would be after the password went out in the clear
+        const secure = !lacks_https( request )
+        return app_page( request, response, status_code, `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="color-scheme" content="light dark">
+<title>Password protected</title>
+<style>:root{--page:#fafbfc;--field:#fff;--text:#1a1a2e;--muted:#5b6b72;--line:#8b989e;--link:#286477;--bad:#a3341f}
+@media(prefers-color-scheme:dark){:root{--page:#002b36;--field:#073642;--text:#e6ecf0;--muted:#aab6c1;--line:#7c909a;--link:#7ec0d0;--bad:#ff9d85}}
+*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;margin:0;color:var(--text);background:var(--page)}
+main{max-width:24rem;margin:0 auto;padding:18vh 1.5rem 2rem}h1{font-size:1.625rem;font-weight:400;line-height:1.25;margin:0 0 1.5rem}
+label{display:block;font-weight:600;margin-bottom:.375rem}form div{display:flex;flex-wrap:wrap;gap:.5rem}
+input,button{font:inherit;min-height:2.75rem;border-radius:.5rem}input{flex:1 1 12rem;min-width:0;padding:0 .75rem;color:inherit;background:var(--field);border:1px solid var(--line)}
+button{border:0;padding:0 1.5rem;font-weight:600;color:#fff;background:#376675;cursor:pointer}:focus-visible{outline:3px solid #7ec0d0;outline-offset:2px}
+[role=alert]{color:var(--bad);margin:.5rem 0 0}small{display:block;color:var(--muted);font-size:.875rem;margin-top:2rem}a{color:var(--link);font-weight:600}</style></head>
+<body><main><h1>This page is password protected</h1>
+${ secure ? `<form method="post" action="./"><label for="password">Password</label>
+<div><input id="password" name="password" type="password" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required autofocus${ problem ? ` aria-describedby="problem" aria-invalid="true"` : `` }><button>Open</button></div>
+${ problem ? `<p id="problem" role="alert">${ escape_html( problem ) }</p>` : `` }</form>` : `<p role="alert">Passwords only work over https. Open this link with https:// in front.</p>` }
+<small>Logged in to Babysit? <a href="./?again">Continue</a>, or <a href="/" target="_blank" rel="noopener">log in</a> first.</small></main></body></html>
+`, gate_csp )
+    }
+
+    /**
+     * A click from another site never carries the Strict login cookie, so a
+     * logged-in person would meet the password page. One refresh from our own
+     * page is a same-site request, which does carry it. Same address plus `again`.
+     */
+    const knock_again = ( request, response, query ) => {
+        const again = escape_html( `${ query || `?` }${ query.length > 1 ? `&` : `` }again` )
+        response.setHeader( `X-Robots-Tag`, `noindex, nofollow` )
+        return app_page( request, response, 401, `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="refresh" content="0;url=${ again }"><title>Opening…</title></head>
+<body><a href="${ again }">Continue</a></body></html>
+`, gate_csp )
+    }
+
+    // Once: a login that is still missing after the refresh isn't there
+    const may_knock = ( request, query ) => request.headers[ `sec-fetch-site` ] === `cross-site` && !new URLSearchParams( query ).has( `again` )
+
+    /** The submitted form's password, capped; throws an http_error. */
+    const read_password = async request => {
+        if( !/^application\/x-www-form-urlencoded\b/i.test( request.headers[ `content-type` ] || `` ) ) throw http_error( 415, `Unsupported form` )
+        if( Number( request.headers[ `content-length` ] ) > MAX_FORM_BYTES ) throw http_error( 413, `Too large` )
+        const chunks = []
+        let bytes = 0
+        try {
+            for await ( const chunk of request ) {
+                // Read a little past the cap, or stopping would cut the reply off too. A flood is just dropped
+                bytes += chunk.length
+                if( bytes > MAX_FORM_BYTES * 16 ) request.destroy()
+                if( bytes <= MAX_FORM_BYTES ) chunks.push( chunk )
+            }
+        } catch {
+            // Hung up halfway, or dropped above: the visitor's doing, not an error of ours to log
+            throw http_error( 400, `Incomplete form` )
+        }
+        if( bytes > MAX_FORM_BYTES ) throw http_error( 413, `Too large` )
+        return new URLSearchParams( Buffer.concat( chunks ).toString( `utf8` ) ).get( `password` ) || ``
+    }
+
+    /** POST /p/<public_id>/: check the password, set the unlock cookie. */
+    const unlock = async ( request, response, link, headers ) => {
+
+        // Other sites, and sandboxed agent pages, may not guess or use up the limits.
+        // `Origin` is only the fallback: this form's own is `null`, since our pages send no referrer
+        const { origin: from, 'sec-fetch-site': site } = request.headers
+        const foreign = site ? ![ `same-origin`, `none` ].includes( site ) : from && from !== `null` && from !== origin_of( request )
+        if( foreign ) return send( request, response, 403, `Copy this address into a new tab to enter the password.`, headers )
+
+        // The cookie would be dropped and the form would just come back
+        if( lacks_https( request ) ) return password_page( request, response, { status_code: 400 } )
+
+        const password = await read_password( request )
+
+        const visitor = `${ client_of( request ) }|${ link.public_id }`
+        const too_many = () => password_page( request, response, { status_code: 429, problem: `Too many tries. Wait a minute, then try again.` } )
+        // Other people's checks are not this visitor's tries
+        if( checking >= MAX_CHECKS ) return password_page( request, response, { status_code: 503, problem: `Busy for a moment. Try again.` } )
+        if( !visitor_guesses.consume( visitor ) ) return too_many()
+        if( !link_guesses.consume( link.public_id ) ) {
+            visitor_guesses.refund( visitor )
+            return too_many()
+        }
+
+        checking += 1
+        const opened = await opens_lock( password, link.lock ).finally( () => checking -= 1 )
+        if( !opened ) return password_page( request, response, { problem: `That password doesn't match. Try again.` } )
+
+        visitor_guesses.refund( visitor )
+        link_guesses.refund( link.public_id )
+
+        const exp = Math.floor( Math.min( Date.now() + UNLOCK_TTL_MS, Date.parse( link.expires_at ) ) / 1_000 )
+        const cookie = [
+            `${ UNLOCK_COOKIE }=${ unlock_token( link, `cookie`, exp ) }`,
+            // Lax, unlike the login cookie: it opens one read-only page, also from a link in a chat
+            `Path=/p/${ link.public_id }/`, `HttpOnly`, `SameSite=Lax`,
+            `Max-Age=${ Math.max( 0, exp - Math.floor( Date.now() / 1_000 ) ) }`,
+            secure_cookie( request ) ? `Secure` : null,
+        ].filter( Boolean ).join( `; ` )
+        return redirect( request, response, 303, `./`, { ...headers, 'Set-Cookie': cookie } )
+    }
+
+    /** `/p/<public_id>/raw/…` of a locked link: the same split as `/a/`, cookie for documents, path key for the rest. */
+    const locked_raw = ( request, response, link, segments, query, { headers, origin } ) => {
+        const base = `/p/${ link.public_id }/`
+        // By shape, so expired keys count and a folder that starts with `~` doesn't
+        const key = segments[ 0 ]?.startsWith( `~` ) && UNLOCK_TOKEN.test( segments[ 0 ].slice( 1 ) ) ? segments[ 0 ].slice( 1 ) : null
+        const target = decode_segments( key === null ? segments : segments.slice( 1 ) )
+        const relative = target.path === `` ? link.entry : file_path( target )
+        const download = new URLSearchParams( query ).has( `download` )
+        const { page } = file_type( relative, download )
+        // Whole seconds, as keys carry them: a key for the last split second would be born expired and loop
+        const ends = Math.floor( unlocked_until( request, link ) / 1_000 ) * 1_000
+        const until = ends > Date.now() ? ends : null
+
+        const framed = [ `iframe`, `frame` ].includes( request.headers[ `sec-fetch-dest` ] )
+        const serve = ( options = { cors: true } ) => serve_file( request, response, {
+            download, headers: artifact_headers( origin, { ...options, robots: true } ), listed: link.paths, relative, root: join( state_dir, `public`, link.public_id ),
+        } )
+        const refuse = () => {
+            // In a frame the password page refuses to show: say what to do instead
+            if( framed ) return send( request, response, 401, `Locked again. Reload the page to enter the password.`, headers )
+            // A link from one page of the site to the next, opened raw: stay on that address
+            if( is_document_request( request ) ) return may_knock( request, query ) ? knock_again( request, response, query ) : redirect( request, response, 302, base, headers )
+            return send( request, response, 401, `Password required`, headers )
+        }
+        // knock_again did its work: off the address, so the next click may knock again
+        if( until && new URLSearchParams( query ).has( `again` ) ) {
+            const others = query.slice( 1 ).split( `&` ).filter( part => part !== `again` ).join( `&` )
+            return redirect( request, response, 303, `${ base }raw/${ segments.join( `/` ) }${ others && `?${ others }` }`, headers )
+        }
+
+        const with_key = () => redirect( request, response, 302, `${ base }raw/~${ unlock_token( link, `path`, Math.floor( until / 1_000 ) ) }/${ encode_path( relative ) }${ query }`, headers )
+
+        if( key === null ) {
+            if( !until ) return refuse()
+            // A page loads its files relative to itself: it needs the key in its address
+            return page ? with_key() : serve( {} )
+        }
+
+        if( !token_until( link, `path`, key ) ) return until ? with_key() : refuse()
+
+        // As under /a/: a link clicked inside the sandboxed page brings no cookie, so a
+        // frame may show it, but only ours. fetch() and <img> load no document at all
+        if( page && is_document_request( request ) && !until ) return framed ? serve( { cors: true, framed_only: true } ) : refuse()
+        return serve()
     }
 
 
@@ -550,12 +811,25 @@ ${ body }
         const link = read_index()?.public.get( public_id )
         if( !link || Date.parse( link.expires_at ) <= Date.now() ) return send( request, response, 404, `Not found`, headers )
 
+        const at_shell = rest.length === 1 && rest[ 0 ] === ``
+        if( request.method === `POST` ) return link.lock && at_shell ? unlock( request, response, link, headers ) : not_allowed( response, headers )
+
+        if( at_shell && link.lock ) {
+            const open = unlocked_until( request, link )
+            if( !open ) return may_knock( request, query ) ? knock_again( request, response, query ) : password_page( request, response )
+            const again = new URLSearchParams( query ).has( `again` )
+            // The clean address is the one people copy
+            if( again ) return redirect( request, response, 303, `./`, headers )
+        }
+
         // `/p/<pid>/` → shell (app-like headers, no agent markup)
-        if( rest.length === 1 && rest[ 0 ] === `` ) return public_shell( request, response, link )
+        if( at_shell ) return public_shell( request, response, link )
 
         if( rest[ 0 ] !== `raw` ) return send( request, response, 404, `Not found`, headers )
         // `raw` without its slash would resolve the page's relative URLs one level up
         if( rest.length === 1 ) return redirect( request, response, 301, `./raw/${ query }`, headers )
+
+        if( link.lock ) return locked_raw( request, response, link, rest.slice( 1 ), query, { headers, origin } )
 
         const target = decode_segments( rest.slice( 1 ) )
         const relative = target.path === `` && target.directory ? link.entry : file_path( target )
@@ -581,12 +855,11 @@ ${ body }
             const query = raw_query( request.url )
             const headers = artifact_headers( origin )
 
-            if( ![ `GET`, `HEAD` ].includes( request.method ) ) {
-                response.writeHead( 405, { ...headers, Allow: `GET, HEAD`, 'Content-Type': `text/plain; charset=utf-8` } )
-                return response.end( `Method not allowed` )
-            }
-
             const [ , scope, ...segments ] = path.split( `/` )
+            // The one POST: a locked public link's password form (public_route checks it is one)
+            const form = request.method === `POST` && scope === `p`
+            if( !form && ![ `GET`, `HEAD` ].includes( request.method ) ) return not_allowed( response, headers )
+
             if( segments.length === 0 ) return send( request, response, 404, `Not found`, headers )
             if( scope === `a` ) return await artifact_route( request, response, segments, query, origin )
             return await public_route( request, response, segments, query, origin )

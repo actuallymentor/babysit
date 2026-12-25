@@ -259,7 +259,7 @@ test( `read-only API keys`, async () => {
         assert.equal( status.status, 200 )
         assert.equal( status.body.sessions.length, 1 )
         assert.equal( status.cookie, undefined )
-        assert.deepEqual( ( await api_request( origin, `/api/me`, bearer( `bsk_one` ) ) ).body, { role: `read` } )
+        assert.deepEqual( ( await api_request( origin, `/api/me`, bearer( `bsk_one` ) ) ).body, { role: `read`, user: { id: `admin`, name: `Admin`, admin: true, grants: null } } )
         assert.equal( ( await api_request( origin, `/api/sessions/session-1`, bearer( `bsk_one` ) ) ).status, 200 )
         assert.equal( ( await api_request( origin, `/api/status`, bearer( `bsk_two` ) ) ).status, 401 )
 

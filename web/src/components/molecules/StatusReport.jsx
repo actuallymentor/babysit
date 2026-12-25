@@ -136,6 +136,7 @@ export function use_report( session, progress = ``, prompt = `` ) {
 const Wrap = styled.div`
     display: grid;
     gap: 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto auto;
     height: 100%;
     min-height: 0;
@@ -181,6 +182,7 @@ const Chat = styled.div`
     align-content: start;
     display: grid;
     gap: 0.625rem;
+    grid-template-columns: minmax(0, 1fr);
     min-height: 0;
     overflow-y: auto;
     /* Vertical only: an x-axis contain blocks pinch-zoom panning and swipe-back over this box */

@@ -162,7 +162,7 @@ export const read_parent_transcript = async ( parent, { live = false, run_comman
     const [ command, ...prefix ] = docker_command_prefix()
 
     // A live sandbox keeps the same state paths in the container itself
-    const mounts = get_agent_state_mounts( agent, session_workspace( parent ) )
+    const mounts = get_agent_state_mounts( agent, session_workspace( parent ), {}, parent.owner )
     const script = [ `-c`, READ_TRANSCRIPT, parent.agent, ident, ...mounts.map( mount => mount.target ) ]
     const args = sandbox
         ? live && parent.container_id

@@ -21,9 +21,13 @@ import { may_message } from './privilege.js'
 import { assess_readiness, needs_of, question_of } from './readiness.js'
 import { create_summarizer, session_model, summary_settings } from './summary.js'
 import { REPORT_JOURNAL_ENTRIES, REPORT_MAX_TOKENS, REPORT_TIMEOUT_MS, create_reporter } from './report.js'
+import { CLOSE_CHECK_IDLE_MS, CLOSE_CHECK_MAX_TOKENS, CLOSE_CHECK_TIMEOUT_MS, create_close_checker, session_probe } from './close_check.js'
 import { create_titler } from './title.js'
 import { read_prefs, read_report_prompt } from '../web_host/prefs.js'
+import { prefs_path_for } from '../users/files.js'
 import { mark_unread } from '../tmux/session.js'
+import { send_heard } from '../voice/hear.js'
+import pkg from '../../package.json' with { type: 'json' }
 
 /**
  * The monitor's thread side, one per live launch: readiness, the message
@@ -45,13 +49,8 @@ const MAX_JOURNAL_PUBLISH = 500
 // monitor, no resume under way) goes back to the repo for another thread
 const RECLAIM_AFTER_MS = 5 * 60_000
 
-const pkg_version = ( () => {
-    try {
-        return JSON.parse( readFileSync( new URL( `../../package.json`, import.meta.url ), `utf8` ) ).version
-    } catch {
-        return null
-    }
-} )()
+// Embedded at build time: a runtime read of ../../package.json is /package.json in compiled binaries
+const pkg_version = pkg.version ?? null
 
 // Stat-keyed cache for bridge state metadata read by threads_seen_in_repo().
 // Uses the same 50ms racy-mtime guard so rapid in-place test overwrites never collide.
@@ -139,7 +138,7 @@ const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...sto
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, report_model, report_prompt, muted, mark_unread_fn, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, close_model, close_files, report_prompt, muted, mark_unread_fn, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -161,10 +160,10 @@ export const create_thread_runtime = ( {
         bridge_directory = WEB_BRIDGE_DIR,
         send_text_fn = send_text,
         settings = summary_settings(),
-        // Custom status report instructions, edited in the web (host prefs)
-        report_prompt = () => read_report_prompt(),
-        // Muted replies (host prefs): a turn whose replies all match stays read
-        muted = () => read_prefs().muted,
+        // Custom status report instructions, edited in the web (the thread owner's prefs)
+        report_prompt = () => read_report_prompt( { path: prefs_path_for( session.owner ) } ),
+        // Muted replies (the thread owner's prefs): a turn whose replies all match stays read
+        muted = () => read_prefs( { path: prefs_path_for( session.owner ) } ).muted,
         mark_unread_fn = mark_unread,
         // Host launches read the user's own store with the launch's python
         run_python = is_host_session( session ) ? host_python( { python: session.host_launch?.python } )
@@ -180,6 +179,8 @@ export const create_thread_runtime = ( {
     // The numbered-choice dialog on screen, published so the web can answer it
     let question = null
     let ready_since = null
+    // When the thread last went quiet, for the safe-to-close check (reset by input, turns, deliveries, freezes)
+    let close_quiet_since = null
     // A yaml `on: idle` loop's deadline from the monitor: `{ at_s, wait_s }` or null
     let rule_timer = null
     let frozen = false
@@ -424,7 +425,8 @@ export const create_thread_runtime = ( {
                 ? new Set( [ ...seen ].filter( ( [ , at ] ) => now_ms - at < LIVE_STATE_MS ).map( ( [ id ] ) => id ) )
                 : live_threads_in_repo( repo_key, { directory: bridge_directory, now: now_ms } )
             live.add( thread_id )
-            enqueue_asks( claim_deliveries( repo_key, thread_id, { live_threads: live, now, ...asks_store } ) )
+            // Another thread's answers only when it has the same owner: never hand one person's answer to another
+            enqueue_asks( claim_deliveries( repo_key, thread_id, { live_threads: live, owner: session.owner, now, ...asks_store } ) )
         } catch ( error ) {
             log.debug( `Ask deliveries failed for ${ thread_id }: ${ error.message }` )
         }
@@ -443,7 +445,7 @@ export const create_thread_runtime = ( {
         store,
         now,
         segments_of,
-        send: ( item, text ) => send_text_fn( executor.target, text ),
+        send: ( item, text ) => send_heard( session, thread_id, text, typed => send_text_fn( executor.target, typed ) ),
         admit: item => {
             // A thread message is checked again against the launch that would type
             // it: relaunched with more access than its sender, it never arrives
@@ -468,6 +470,21 @@ export const create_thread_runtime = ( {
         },
     } )
 
+    // The thread's own records, read in a background task: what the side chat and the close check read
+    const open_asks = () => repo_key ? ( read_asks( repo_key, asks_store ).asks || [] ).filter( ask => ask.thread_id === thread_id && ask.status === `open` ) : []
+    const thread_records = () => {
+        const meta = read_thread_meta( thread_id, store )
+        return {
+            name: meta.name || session.name || null,
+            entries: read_journal( thread_id, { limit: REPORT_JOURNAL_ENTRIES, ...store } ),
+            plan: meta.plan || [],
+            where: meta.where || null,
+            summary: meta.summary || null,
+            queue: ( executor.read().items || [] ).filter( item => item.state === `pending` ),
+            asks: open_asks(),
+        }
+    }
+
     // Status reports: the same workhorse with room for a longer answer. An
     // injected `model` (tests) stands in unless `report_model` is given too
     const report_model = deps.report_model !== undefined ? deps.report_model
@@ -480,27 +497,47 @@ export const create_thread_runtime = ( {
         now,
         on_change: mark_dirty,
         // Read when a report starts, in its background task
+        inputs: () => ( { instructions: report_prompt(), ...thread_records() } ),
+    } )
+
+    // Safe to close?: git facts, then the side chat's model for intent. Same seams as reports
+    const close_model = deps.close_model !== undefined ? deps.close_model
+        : deps.model !== undefined ? deps.model
+            : session_model( session, { settings, max_tokens: CLOSE_CHECK_MAX_TOKENS, timeout_ms: CLOSE_CHECK_TIMEOUT_MS } )
+
+    const close_checker = create_close_checker( {
+        thread_id,
+        model: close_model,
+        now,
+        on_change: mark_dirty,
+        files: deps.close_files || ( () => session_probe( session ) ),
         inputs: () => {
-            const meta = read_thread_meta( thread_id, store )
-            const asks = repo_key ? ( read_asks( repo_key, asks_store ).asks || [] ).filter( ask => ask.thread_id === thread_id && ask.status === `open` ) : []
+            const records = thread_records()
+            const items = executor.read().items || []
             return {
-                instructions: report_prompt(),
-                name: meta.name || session.name || null,
-                entries: read_journal( thread_id, { limit: REPORT_JOURNAL_ENTRIES, ...store } ),
-                plan: meta.plan || [],
-                where: meta.where || null,
-                summary: meta.summary || null,
-                queue: ( executor.read().items || [] ).filter( item => item.state === `pending` ),
-                asks,
+                records,
+                // Anything not delivered yet: pending, being sent, or unsure whether it arrived. The loop is its own (soft) reason
+                queued: items.filter( item => item.trigger !== `repeat` && [ `pending`, `sending`, `uncertain` ].includes( item.state ) ).length,
+                asks: records.asks.length,
+                loop: rules.some( rule => rule.on?.type === `idle` ) || items.some( item => item.trigger === `repeat` ),
+                stuck,
             }
         },
     } )
+
+    // The verdict no longer holds, and quiet starts over
+    const close_moved = () => {
+        close_quiet_since = null
+        close_checker.clear()
+    }
 
     const read_queue_cached = () => {
         queue = executor.read()
         if( queue.rev !== queue_rev ) {
             queue_rev = queue.rev
             mark_dirty()
+            // Never publish a changed queue next to the verdict it may have voided
+            close_checker.clear()
             if( queue.items.some( item => item.state === `pending` && item.trigger !== `repeat` ) ) dry = false
             // The loop modifier follows the repeat item (a web delete stops --loop)
             const has_repeat = queue.items.some( item => item.trigger === `repeat` )
@@ -599,6 +636,7 @@ export const create_thread_runtime = ( {
             publish_thread( {
                 thread_id,
                 launches: meta.launches || [ session.babysit_id ],
+                owner: session.owner,
                 name: meta.name || session.name || null,
                 summary: meta.summary || null,
                 where: meta.where || null,
@@ -620,6 +658,7 @@ export const create_thread_runtime = ( {
         thread_id,
         summarizer,
         reporter,
+        close_checker,
 
         /** Whether a model can answer status reports (the `report` capability) */
         can_report: reporter.available,
@@ -701,6 +740,17 @@ export const create_thread_runtime = ( {
             read_queue_cached()
             if( tick_at - asks_polled_at >= ASKS_POLL_MS ) poll_asks()
             if( tick_at - stats_flushed_at >= STATS_FLUSH_MS ) flush_stats()
+
+            // Safe to close?: judged once quiet long enough (ready: no dialog, draft or hold; not frozen).
+            // Its own clock: input, a turn, a delivery or a freeze restart it without touching the loop's
+            if( !readiness.ready || frozen ) close_quiet_since = null
+            else if( close_quiet_since === null ) close_quiet_since = tick_at
+            close_checker.observe( {
+                quiet: publishing() && close_quiet_since !== null && tick_at - close_quiet_since >= CLOSE_CHECK_IDLE_MS,
+                // A queued message, an ask or a stall clears a verdict at once, not at the next refresh
+                facts: `${ queue_rev }|${ open_ask }|${ stuck }`,
+            } )
+
             publish()
 
             return readiness
@@ -731,6 +781,7 @@ export const create_thread_runtime = ( {
             // reset ready_since stays null and the next item waits forever
             readiness = { ready: false, blocked: null }
             ready_since = null
+            close_moved()
             return executor.deliver( item, { eligible } )
         },
 
@@ -801,6 +852,7 @@ export const create_thread_runtime = ( {
         /** The monitor saw a new turn start: an unsettled verdict is moot, replies start over */
         turn_started() {
             turns_started++
+            close_moved()
             turn_replies = []
         },
 
@@ -810,6 +862,13 @@ export const create_thread_runtime = ( {
         /** A person typed or the web sent input: the queue is no longer "dry" */
         on_user_input() {
             dry = false
+            close_moved()
+            mark_dirty()
+        },
+
+        /** Babysit itself types a rule or a nudge: the safe-to-close verdict is out of date */
+        on_rule_input() {
+            close_moved()
             mark_dirty()
         },
 
@@ -818,6 +877,7 @@ export const create_thread_runtime = ( {
             const was = frozen
             frozen = Boolean( mark )
             if( frozen !== was ) {
+                close_moved()
                 event( frozen ? `freeze` : `unfreeze`, frozen ? `Frozen` : `Unfrozen` )
                 readiness = { ready: false, blocked: null }
                 ready_since = null
@@ -855,6 +915,8 @@ export const create_thread_runtime = ( {
                 // When the summary last changed; the stamp's fallback for paragraph-only summaries
                 summary_at: meta.summary_at || null,
                 ...reporter.latest ? { report: reporter.latest } : {},
+                // Safe to close? null while busy or not checked yet
+                close_check: close_checker.latest,
                 ...preview ? { preview } : {},
                 last_activity_at: [ last_entry_at, active_at && new Date( active_at ).toISOString() ].filter( Boolean ).sort().at( -1 ) || null,
                 plan: meta.plan || [],

@@ -30,7 +30,7 @@ export const api = async ( path, options={} ) => {
     try {
         // Bound stalled mobile connections so polling can report failure and retry.
         const response = await fetch( path, { signal: AbortSignal.timeout( 10_000 ), ...options, credentials: `same-origin`, headers } )
-        if( response.status === 401 && path !== `/api/login` && typeof window !== `undefined` ) window.dispatchEvent( new Event( `babysit-auth-expired` ) )
+        if( response.status === 401 && ![ `/api/login`, `/api/invite` ].includes( path ) && typeof window !== `undefined` ) window.dispatchEvent( new Event( `babysit-auth-expired` ) )
         return await parse_response( response )
     } finally {
         if( writing ) writes--

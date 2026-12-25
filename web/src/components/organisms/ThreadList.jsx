@@ -1,6 +1,6 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useMatch } from 'react-router-dom'
-import { Archive, ChevronDown, FolderGit2, Folders, History, LifeBuoy, ListChecks, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
+import { Archive, ChevronDown, FolderGit2, Folders, History, LifeBuoy, ListChecks, ListEnd, MailOpen, Plus, Power, Repeat, RotateCcw, SlidersHorizontal, Snowflake, StickyNote, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
@@ -9,7 +9,8 @@ import { Switch } from '../atoms/Switch.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { ClosedRow, ThreadRow } from '../molecules/ThreadRow.jsx'
 import { GroupRow } from '../molecules/GroupRow.jsx'
-import { NeedsToggles } from '../molecules/NeedsToggles.jsx'
+import { QueuedRows } from '../molecules/QueuedThread.jsx'
+import { AllUsersToggle, NeedsToggles } from '../molecules/NeedsToggles.jsx'
 import { cluster_groups, flat_items, group_of, group_rows, is_loop, nest_forks, row_matcher, row_tier, sort_rows } from '../../modules/triage.js'
 import { closed_facts, compile_query } from '../../modules/query.js'
 import { SECTION_VIEWS, group_closed, next_score, patch_section, repo_label, section_view, sort_archive, sort_keys, sort_loops, sort_needs } from '../../modules/sections.js'
@@ -21,6 +22,7 @@ import { bulk, dismiss, recover, resume } from '../../modules/actions.js'
 import { ago, clock, day_time, disk_size } from '../../modules/format.js'
 
 const Panel = styled.div`
+    container: thread-list / inline-size;
     display: grid;
     gap: 0.75rem;
     grid-template-columns: minmax(0, 1fr);
@@ -43,10 +45,15 @@ const ViewPanel = styled.div`
     box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: 0.75rem;
     position: absolute;
-    right: 0;
+    /* Out to the section's edge (past Corner's inset), so an 18rem sidebar fits it whole */
+    right: -1.75rem;
     top: calc(100% + 0.375rem);
+    /* Never wider than the list, nor taller than its room there (ViewMenu measures) */
+    max-width: 100cqi;
+    overflow-y: auto;
     width: 16.5rem;
 
     /* Low in the sidebar: open upward so the scroller doesn't clip it */
@@ -61,6 +68,8 @@ const ViewPanel = styled.div`
 const Section = styled.section`
     display: grid;
     gap: 0.125rem;
+    /* Columns that can shrink: a long group title truncates instead of widening the list */
+    grid-template-columns: minmax(0, 1fr);
 
     > h2, > details > summary {
         align-items: center;
@@ -74,16 +83,24 @@ const Section = styled.section`
         margin: 0.25rem 0 0.125rem;
         padding: 0 0.5rem;
         text-transform: uppercase;
+        white-space: nowrap;
     }
     > h2 svg, > details > summary svg { height: 0.875rem; width: 0.875rem; }
     > details > summary > span { font-weight: 600; letter-spacing: 0; }
     > details > summary { cursor: pointer; list-style: none; min-height: 2rem; }
     > details > summary::-webkit-details-marker { display: none; }
-    > details > summary > svg:last-child { margin-left: auto; transform: rotate(-90deg); transition: transform 160ms ease; }
+    > details > summary > svg:last-child { flex-shrink: 0; margin-left: auto; transform: rotate(-90deg); transition: transform 160ms ease; }
     > details > summary > small { color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0; margin-left: auto; text-transform: none; }
     > details > summary > small + svg:last-child { margin-left: 0.25rem; }
     > details[open] > summary > svg:last-child { transform: none; }
-    ul { display: grid; gap: 0.125rem; margin: 0; padding: 0; }
+    ul { display: grid; gap: 0.125rem; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
+`
+
+// Tools on a line of their own under the heading, which grows to hold them
+const tools_below = `
+    > details > summary { min-height: 4.25rem; padding-bottom: 2.25rem; }
+    && > details > summary > :nth-last-child(2) { margin-right: 0; }
+    > div:last-child { top: 2.25rem; }
 `
 
 // Sections with view tools keep their heading right above the list; tools sit in the corner
@@ -91,8 +108,20 @@ const CornerSection = styled( Section )`
     position: relative;
 
     /* Loops' next-run time stays by the title, clear of the corner tools */
-    > details > summary > small { margin-left: 0.25rem; }
+    > details > summary > small { margin-left: 0.25rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     > details > summary > small + svg:last-child { margin-left: auto; }
+    > details > summary > :is(svg, ${ Count }) { flex-shrink: 0; }
+    > details > summary > span:not(${ Count }) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    > details > summary > span:has(+ small) { flex-shrink: 0; }
+    /* What comes last before the chevron stops short of the tools */
+    > details > summary > :is(small, span):nth-last-child(2) { margin-right: 4rem; }
+
+    /* An 18rem sidebar: the next run's time needs the icon's room */
+    @container thread-list (max-width: 18rem) { > details > summary:has(> small) > svg:first-child { display: none; } }
+
+    /* No room beside the heading: enlarged text in a tablet's sidebar, or the wide All users toggle */
+    @container thread-list (max-width: 16.5rem) { ${ tools_below } }
+    @container thread-list (max-width: 18rem) { &:has([data-chips='users']) { ${ tools_below } } }
 `
 
 const Corner = styled.div`
@@ -159,9 +188,11 @@ const Empty = styled.p`
     svg { height: 1rem; width: 1rem; }
 `
 
+// Names need the room in a narrow list (tablet sidebar, flyout, small phone): there the action shows its icon only
 const HistoryRow = styled.li`
     align-items: center;
     border-radius: 0.5rem;
+    container: history-row / inline-size;
     display: grid;
     gap: 0.125rem 0.625rem;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -173,7 +204,12 @@ const HistoryRow = styled.li`
     small { color: var(--muted); font-size: 0.75rem; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     small[data-note] { align-items: center; color: var(--note-text, var(--warning-text)); display: flex; gap: 0.3rem; }
     small[data-note] svg { flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
+    small[data-note] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     button { grid-row: 1 / 3; grid-column: 3; }
+    @container history-row (max-width: 19rem) {
+        button { padding: 0; width: 2rem; }
+        button > span { display: none; }
+    }
 `
 
 // One line, like the History row links
@@ -222,11 +258,16 @@ const SECTION_LABELS = { needs: `Needs you`, threads: `Threads`, loops: `Loops`,
  */
 function ViewMenu( { id, prefs, can_view, selecting, toggle_selecting } ) {
     const [ open, set_open ] = useState( false )
-    const [ up, set_up ] = useState( false )
+    // Opens toward the larger side of the scroller around it, which clips it
+    const [ { up, room }, set_side ] = useState( { up: false, room: null } )
     const anchor = useRef( null )
     const view = section_view( prefs, id )
     const toggle = () => {
-        set_up( anchor.current?.getBoundingClientRect().top > window.innerHeight / 2 )
+        const button = anchor.current.getBoundingClientRect()
+        const pane = ( anchor.current.closest( `[data-list-scroll], main` ) || document.documentElement ).getBoundingClientRect()
+        const above = button.top - pane.top
+        const below = pane.bottom - button.bottom
+        set_side( { up: above > below, room: Math.max( above, below ) - 14 } )
         set_open( !open )
     }
     const set = patch => patch_prefs( patch_section( prefs, id, patch ) )
@@ -251,7 +292,7 @@ function ViewMenu( { id, prefs, can_view, selecting, toggle_selecting } ) {
         <ViewButton $changed={ view.sort !== sort_keys( id )[ 0 ] } aria-expanded={ open } aria-haspopup="dialog" aria-label={ `${ SECTION_LABELS[ id ] } view options` } onClick={ toggle } title="View options">
             <SlidersHorizontal aria-hidden="true" strokeWidth={ 1.5 } />
         </ViewButton>
-        { open && <ViewPanel aria-label={ `${ SECTION_LABELS[ id ] } view options` } data-up={ up || undefined } role="dialog">
+        { open && <ViewPanel aria-label={ `${ SECTION_LABELS[ id ] } view options` } data-up={ up || undefined } role="dialog" style={ { maxHeight: room } }>
             { can_view && <>
                 <div>
                     <span>Sort</span>
@@ -339,6 +380,12 @@ const open_closed = thread_id => event => {
 /** Note to self for a thread id, from host prefs ('' when none). */
 export const note_for = ( prefs, thread_id ) => prefs.notes?.[ thread_id ]?.text || ``
 
+// Plain words only: a queued launch has none of the facts the search tokens ask for
+const match_queued = ( entries, query ) => {
+    const words = query.toLowerCase().split( /\s+/ ).filter( Boolean )
+    return entries.filter( entry => words.every( word => `${ entry.title } ${ entry.repo?.name || `` } ${ entry.launch.message || `` }`.toLowerCase().includes( word ) ) )
+}
+
 /**
  * The sidebar's sections as plain lists in each section's sort, without
  * calm ordering: shared by the collapsed rail's flyouts. Every list honours
@@ -367,6 +414,9 @@ export const section_lists = ( model, query = `` ) => {
         archive: sort_archive( model.archive.filter( closed_match ), section_view( prefs, `archive` ).sort ),
         history: model.history.filter( thread => !thread.archived && closed_match( thread ) ),
         recover: model.recover,
+        // In the order they start; one that could not start sits under Needs you instead
+        queued: match_queued( model.queued.filter( entry => entry.state !== `failed` ), query ),
+        queued_failed: match_queued( model.queued_failed, query ),
     }
 }
 
@@ -407,9 +457,9 @@ export function HistoryRows( { threads, prefs } ) {
                 <StatusGlyph state="closed" />
                 <a href={ `/t/${ thread.thread_id }` } onClick={ open_closed( thread.thread_id ) }>{ thread.name || thread.thread_id }</a>
                 { note
-                    ? <small data-note title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.5 } />{ note }</small>
+                    ? <small data-note title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.5 } /><span>{ note }</span></small>
                     : <small>{ [ thread.directory, thread.closed_at && `closed ${ ago( thread.closed_at ) } ago` ].filter( Boolean ).join( ` · ` ) }</small> }
-                <Button $quiet onClick={ () => resume( thread ) } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Resume</Button>
+                <Button $quiet aria-label={ `Resume ${ thread.name || thread.thread_id }` } onClick={ () => resume( thread ) } title="Resume" type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } /><span>Resume</span></Button>
             </HistoryRow>
         } ) }
     </ul>
@@ -430,9 +480,11 @@ export function RecoverRows( { candidates } ) {
         { candidates.map( candidate => <HistoryRow key={ candidate.id }>
             <StatusGlyph state="closed" />
             <RecoverName>{ candidate.name || candidate.id }</RecoverName>
-            <small>{ candidate.blockers?.length ? candidate.blockers.join( ` · ` ) : `Interrupted; can continue where it stopped` }</small>
+            <small>{ candidate.blockers?.length ? candidate.blockers.join( ` · ` ) : candidate.status === `restart_failed` ? `A restart closed it and it did not come back` : `Interrupted; can continue where it stopped` }</small>
             <RowActions>
-                <Button $quiet disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } />Recover</Button>
+                { candidate.status === `restart_failed`
+                    ? <Button $quiet aria-label={ `Resume ${ candidate.name || candidate.id }` } onClick={ () => resume( candidate ) } title="Resume" type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } /><span>Resume</span></Button>
+                    : <Button $quiet aria-label={ `Recover ${ candidate.name || candidate.id }` } disabled={ [ `blocked`, `skipped` ].includes( candidate.status ) } onClick={ () => recover( candidate ) } title="Recover" type="button"><LifeBuoy aria-hidden="true" strokeWidth={ 1.5 } /><span>Recover</span></Button> }
                 { can_dismiss && <Button $bare $icon aria-label={ `Dismiss ${ candidate.name || `session` }` } disabled={ dismissing.has( candidate.id ) } onClick={ () => on_dismiss( candidate ) } title="Dismiss: never recover" type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
             </RowActions>
         </HistoryRow> ) }
@@ -471,6 +523,7 @@ export function ThreadList( { new_thread } ) {
     const needs_open = use_section_open( `needs` )
     const threads_open = use_section_open( `threads` )
     const loops_open = use_section_open( `loops` )
+    const queued_open = use_section_open( `queued` )
     const recover_open = use_section_open( `recover` )
     const archive_open = use_section_open( `archive`, false )
     const history_open = use_section_open( `history`, false )
@@ -546,9 +599,10 @@ export function ThreadList( { new_thread } ) {
         { /* Phone: the Threads tab has no sidebar header, so search sits on top */ }
 
         { /* Needs you: only when something does; Priority = the server's rank (ask > stuck > auth > finished > dry) */ }
-        { needs.length > 0 && <CornerSection aria-labelledby="needs-heading">
+        { needs.length + lists.queued_failed.length > 0 && <CornerSection aria-labelledby="needs-heading">
             <details { ...needs_open }>
-                <summary id="needs-heading">Needs you <Count>{ /* Needy threads only: a group's calm siblings ride along uncounted (fallback: rows without a needs reason) */ needs.filter( row => row.needs ).length || needs.length }</Count><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                <summary id="needs-heading">Needs you <Count>{ /* Needy threads only: a group's calm siblings ride along uncounted (fallback: rows without a needs reason) */ ( needs.filter( row => row.needs ).length || needs.length ) + lists.queued_failed.length }</Count><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                { lists.queued_failed.length > 0 && <QueuedRows entries={ lists.queued_failed } /> }
                 <RepoGroups { ...groups_of( `needs` ) } groups={ needs_groups } render={ live_rows( `needs`, `needs` ) } />
             </details>
             <Corner><NeedsToggles />{ tools( `needs` ) }</Corner>
@@ -561,8 +615,16 @@ export function ThreadList( { new_thread } ) {
                 { lists.threads.length === 0 && <Empty>{ query ? `No matching threads` : `No other live threads` }</Empty> }
                 <RepoGroups { ...groups_of( `threads` ) } add={ new_thread && ( group => new_thread( { repo_key: group.rows[ 0 ]?.session.repo_key || group.key } ) ) } groups={ thread_groups } render={ live_rows( `threads`, `list` ) } />
             </details>
-            <Corner>{ tools( `threads` ) }</Corner>
+            <Corner><AllUsersToggle />{ tools( `threads` ) }</Corner>
         </CornerSection>
+
+        { /* Queued: launches waiting for threads, pull requests or a time */ }
+        { lists.queued.length > 0 && <Section>
+            <details { ...queued_open }>
+                <summary><ListEnd aria-hidden="true" strokeWidth={ 1.5 } />Queued <span>· { lists.queued.length }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></summary>
+                <QueuedRows entries={ lists.queued } />
+            </details>
+        </Section> }
 
         { /* Loops: repeat-queue sessions, out of the Threads groups */ }
         { loops.length > 0 && <CornerSection aria-labelledby="loops-heading">

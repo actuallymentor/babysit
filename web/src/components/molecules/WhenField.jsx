@@ -57,16 +57,17 @@ const make_reader = ( text, picking, picked, max_ms ) => {
  * @param {Object} props
  * @param {string} props.id - Input id (stable, for labels and tests)
  * @param {string} props.verb - Read-back lead: `Until`, `Next run`
- * @param {Function} props.set_read - ( read ) => void, on every edit
+ * @param {Function} props.set_read - ( read, field ) => void, on every edit; `field` is what `initial` takes
  * @param {number} [props.max_ms=MAX_SNOOZE_MS] - The furthest ahead it takes
  * @param {string} [props.too_far] - Read-back past max_ms
+ * @param {Object} [props.initial] - What it held before: `{ text, picking, picked }`, any of them
  */
-export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far = `Too far ahead` } ) {
-    const [ text, set_text ] = useState( `` )
+export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far = `Too far ahead`, initial = {} } ) {
+    const [ text, set_text ] = useState( initial.text || `` )
     // Calendar fallback: a datetime-local value instead of typed text
-    const [ picking, set_picking ] = useState( false )
-    const [ picked, set_picked ] = useState( null )
-    const [ read, set_local_read ] = useState( () => () => null )
+    const [ picking, set_picking ] = useState( Boolean( initial.picking ) )
+    const [ picked, set_picked ] = useState( initial.picked || null )
+    const [ read, set_local_read ] = useState( () => make_reader( text, picking, picked, max_ms ) )
     const input_ref = useRef( null )
     const toggled = useRef( false )
     const now = Date.now()
@@ -85,7 +86,7 @@ export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far
         set_picked( next_picked )
         const reader = make_reader( next_text, next_picking, next_picked, max_ms )
         set_local_read( () => reader )
-        set_read( () => reader )
+        set_read( () => reader, { text: next_text, picking: next_picking, picked: next_picked } )
     }
 
     const reads = at && <>{ verb } <strong>{ until_label( at, now ) }</strong> · { until_in( at, now ) }</>
@@ -99,7 +100,7 @@ export function WhenField( { id, verb, set_read, max_ms = MAX_SNOOZE_MS, too_far
     return <Wrap>
         <Field>
             { picking
-                ? <input aria-label={ verb } data-autofocus id={ `${ id }-date` } key="date" max={ local_input_time( now + max_ms ) } min={ local_input_time( now ) } onChange={ event => edit( text, true, Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
+                ? <input aria-label={ verb } data-autofocus defaultValue={ picked ? local_input_time( picked ) : undefined } id={ `${ id }-date` } key="date" max={ local_input_time( now + max_ms ) } min={ local_input_time( now ) } onChange={ event => edit( text, true, Date.parse( event.target.value ) || null ) } ref={ input_ref } type="datetime-local" />
                 : <input aria-label="For how long, or until when" autoComplete="off" data-autofocus key="text" enterKeyHint="done" id={ id } onChange={ event => edit( event.target.value, false, null ) } placeholder="2h, tomorrow, fri 14:00" ref={ input_ref } spellCheck="false" value={ text } /> }
             <Button $bare $icon aria-label={ picking ? `Type it instead` : `Pick on a calendar` } aria-pressed={ picking } onClick={ () => {
                 toggled.current = true

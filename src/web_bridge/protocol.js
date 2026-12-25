@@ -40,9 +40,17 @@ export const MAX_PROMPTS = 32
 // Muted reply patterns (web prefs `muted`): plain text or /regex/flags
 export const MAX_MUTED = 32
 export const MAX_MUTED_CHARACTERS = 200
-export const ATTACHMENT_MAX_BYTES = 5 * 1_024 * 1_024
+// Monitors without the `files` capability take images up to this size only
+export const LEGACY_IMAGE_MAX_BYTES = 5 * 1_024 * 1_024
 export const UPLOAD_MAX_FILES = 20
-export const UPLOAD_MAX_TOTAL_BYTES = 50 * 1_024 * 1_024
+export const MAX_FILE_NAME_CHARACTERS = 255
+// Uploaded files (web prefs `files`, Settings › Files): largest upload, days a
+// file is kept after its last use, and the most the host store may hold
+export const FILE_LIMITS = {
+    max_mb: { min: 1, max: 1_024, fallback: 100 },
+    keep_days: { min: 1, max: 365, fallback: 30 },
+    store_gb: { min: 1, max: 500, fallback: 5 },
+}
 export const UPLOAD_TTL_MS = 60 * 60_000
 export const REQUEST_TTL_MS = 20_000
 // Artifacts: pages and files agents publish (src/artifacts, web/server/artifacts.js)
@@ -70,6 +78,14 @@ export const EFFORTS = {
 export const UNSAFE_INPUT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
 export const MONITOR_KINDS = [ `text`, `action`, `keys`, `queue`, `report` ]
+// Who sent a request: the web stamps it from the login cookie, never from a body.
+// Missing means the admin (a web from before multi-user). See src/users/store.js
+export const USER_ID = /^(admin|u_[a-f0-9]{12})$/
+export const SHA256_HEX = /^[a-f0-9]{64}$/
+// Multi-user host kinds: accept an invite, admin user management, merge-back, own logins
+export const USER_KINDS = [ `user_accept`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add` ]
+// Admin: Babysit settings set from the web (src/settings/store.js SETTINGS, same names)
+export const SETTING_NAMES = [ `ARTIFICIAL_ANALYSIS_API_KEY` ]
 export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `right`, `space`, `backspace`, `delete`, `shift_tab`, `home`, `end`, `page_up`, `page_down` ]
 
@@ -94,7 +110,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link` ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -108,18 +124,60 @@ export const LAUNCH_SWITCHES = [ `yolo`, `clone`, `loop`, `docker`, ...DEVICE_KI
 export const RESTART_SWITCHES = LAUNCH_SWITCHES.filter( key => ![ `clone`, `host`, `loop` ].includes( key ) )
 const PORT = /^\d{1,5}(?::\d{1,5})?$/
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+// Named host mount (src/mounts/store.js); the host still checks each is defined
+export const MOUNT_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
+export const MAX_MOUNTS = 16
 // A new project's folder: one plain path segment (no dot start, so never `.` or `..`)
 export const PROJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
 export const NOTIFY_LEVELS = [ `needs`, `turn`, `mute` ]
 export const ASK_OPS = [ `respond`, `dismiss` ]
+// A queued launch (fleet `host_features` has `launch_queue`): what it waits for, and what a person may do to it
+export const LAUNCH_WHEN = [ `all_closed`, `threads`, `pulls`, `at` ]
+export const LAUNCH_SCOPES = [ `repo`, `everywhere` ]
+export const QUEUED_LAUNCH_OPS = [ `run`, `remove` ]
+// Threads or pull requests one launch can wait for, and agents it can start
+export const MAX_WAIT_FOR = 50
+export const MAX_QUEUED_AGENTS = 6
 export const DELIVER = [ `idle`, `now` ]
-export const ATTACHMENT_TYPES = [ `png`, `jpg`, `webp`, `gif` ]
+// A stored file is named by the sha256 of its bytes
+export const FILE_SHA256 = /^[0-9a-f]{64}$/
+
+// Voice messages (src/voice/). A clip's id is made in the browser. Its mark in a
+// message's text is the only link between the two: the host puts the transcript behind
+// it, the web draws a player there, and a monitor hands the audio to agents that can hear
+export const VOICE_ID = /^v[0-9a-f]{16}$/
+export const VOICE_MAX_SECONDS = 10 * 60
+export const VOICE_MARK = /\[Voice message (v[0-9a-f]{16}) (\d{1,2}:\d{2})(?:, (transcribed|no speech heard))?\]/
+export const VOICE_CLIP_OPS = [ `retry`, `delete` ]
+// Requests a clip can travel in, and where each keeps its text
+const VOICE_TEXT = { queue: [ `item`, `text` ], wake: [ `text` ], ask: [ `text` ], launch: [ `message` ], queue_launch: [ `launch`, `message` ] }
+
+/**
+ * The text of a request that carries a voice message.
+ * @param {Object} send - Host request
+ * @returns {string|undefined}
+ */
+export const voice_text = send => VOICE_TEXT[ send?.kind ]?.reduce( ( part, key ) => part?.[ key ], send )
+
+/**
+ * A copy of a request with its text replaced.
+ * @param {Object} send - Host request with a kind `voice` can carry
+ * @param {string} text - New text
+ * @returns {Object}
+ */
+export const with_voice_text = ( send, text ) => {
+    const [ first, second ] = VOICE_TEXT[ send.kind ]
+    return { ...send, [ first ]: second ? { ...send[ first ], [ second ]: text } : text }
+}
+
 // Artifact and public link ids: 128 random bits as lowercase hex
 export const ARTIFACT_ID = /^[0-9a-f]{32}$/
 // Artifact version: sha256 hex over its file manifest
 export const ARTIFACT_VERSION = /^[0-9a-f]{64}$/
 export const ARTIFACT_OPS = [ `submit`, `delete`, `publicize` ]
-export const PUBLIC_LINK_OPS = [ `revoke` ]
+export const PUBLIC_LINK_OPS = [ `revoke`, `protect` ]
+// A public link's password, only ever as its verifier (link_lock.js)
+export const LINK_LOCK = /^scrypt1:[0-9a-f]{32}:[0-9a-f]{64}$/
 // Public link lifetimes the user picks from; there is deliberately no "never"
 export const PUBLIC_EXPIRY_MS = { '24h': 24 * 60 * 60_000, '7d': 7 * 24 * 60 * 60_000, '30d': 30 * 24 * 60 * 60_000 }
 export const REPORT_ROLES = [ `user`, `assistant` ]
@@ -358,16 +416,26 @@ export const muted_reply = ( patterns, text ) => {
     } )
 }
 
+const is_file_limit = ( field, value ) => Number.isInteger( value ) && value >= FILE_LIMITS[ field ].min && value <= FILE_LIMITS[ field ].max
+
+/**
+ * Stored file limits, cleaned: anything missing or out of range is its default.
+ * @param {*} stored - Prefs `files`
+ * @returns {{ max_mb: number, keep_days: number, store_gb: number }}
+ */
+export const file_limits = stored => Object.fromEntries( Object.entries( FILE_LIMITS )
+    .map( ( [ field, { fallback } ] ) => [ field, is_file_limit( field, stored?.[ field ] ) ? stored[ field ] : fallback ] ) )
+
 /**
  * Validate a preferences patch. Every top-level key replaces that key.
  * `notes` is the exception: it merges per thread, and `null` deletes one.
  * `report_prompt`: custom status report instructions, `null` restores the default.
- * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, last_launch_prompt, muted }`
+ * @param {Object} patch - Subset of `{ pins, labels, label_colors, notes, view, report_prompt, prompts, last_prompt, last_launch_prompt, muted, files }`
  * @returns {Object} The patch
  */
 export const validate_prefs_patch = patch => {
 
-    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `last_launch_prompt`, `muted`, `snooze` ], `preferences` )
+    exact_keys( patch, [], [ `pins`, `labels`, `label_colors`, `notes`, `view`, `sections`, `report_prompt`, `prompts`, `last_prompt`, `last_launch_prompt`, `muted`, `snooze`, `files` ], `preferences` )
     if( !Object.keys( patch ).length ) fail( `Empty preferences patch` )
 
     if( patch.pins !== undefined ) {
@@ -422,6 +490,11 @@ export const validate_prefs_patch = patch => {
             if( patch.view[ flag ] !== undefined && typeof patch.view[ flag ] !== `boolean` ) fail( `Invalid ${ flag }` )
         }
     }
+    // File limits: whole numbers in range, merged per field by the host
+    if( patch.files !== undefined ) {
+        exact_keys( patch.files, [], Object.keys( FILE_LIMITS ), `files` )
+        for( const [ field, value ] of Object.entries( patch.files ) ) if( !is_file_limit( field, value ) ) fail( `Invalid ${ field }` )
+    }
     // Per-section sort and grouping, merged per id and field by the host (Threads stays in `view`)
     if( patch.sections !== undefined ) {
         exact_keys( patch.sections, [], Object.keys( SECTION_SORTS ), `sections` )
@@ -462,6 +535,20 @@ export const validate_prefs_patch = patch => {
 // ── Monitor requests ────────────────────────────────────────────────
 
 /**
+ * One message attachment: a fresh upload (`{ id, name }`), a file the host
+ * already stores (`{ sha256, name }`), or a bare upload id (monitors without `files`).
+ * @param {*} attachment - Request attachment
+ * @returns {boolean}
+ */
+export const is_attachment = attachment => {
+    if( typeof attachment === `string` ) return REQUEST_ID.test( attachment )
+    if( !is_object( attachment ) || Object.keys( attachment ).length !== 2 ) return false
+    const { id, sha256, name } = attachment
+    if( typeof name !== `string` || !name.trim() || name.length > MAX_FILE_NAME_CHARACTERS || UNSAFE_INPUT_TEXT.test( name ) ) return false
+    return typeof id === `string` ? REQUEST_ID.test( id ) : typeof sha256 === `string` && FILE_SHA256.test( sha256 )
+}
+
+/**
  * Validate a request body for one live launch. The caller still checks that
  * session_id, epoch and request_id match the claimed file name.
  * @param {Object} request - Parsed request
@@ -474,13 +561,14 @@ export const validate_monitor_request = request => {
     if( !is_one_of( kind, MONITOR_KINDS ) ) fail( `Unsupported request kind` )
 
     const shapes = {
-        text: [ [ ...base, `text` ], [ `created_at`, `attachments` ] ],
-        action: [ [ ...base, `action` ], [ `created_at` ] ],
-        keys: [ [ ...base, `keys` ], [ `created_at`, `expect` ] ],
-        queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at` ] ],
-        report: [ base, [ `created_at`, `question`, `context` ] ],
+        text: [ [ ...base, `text` ], [ `created_at`, `user`, `attachments` ] ],
+        action: [ [ ...base, `action` ], [ `created_at`, `user` ] ],
+        keys: [ [ ...base, `keys` ], [ `created_at`, `user`, `expect` ] ],
+        queue: [ [ ...base, ... QUEUE_OP_KEYS[ request.op ]?.[ 0 ] || [ `op` ]  ], [ `created_at`, `user` ] ],
+        report: [ base, [ `created_at`, `user`, `question`, `context` ] ],
     }
     exact_keys( request, ...shapes[ kind ] )
+    if( request.user !== undefined && !USER_ID.test( request.user ) ) fail( `Invalid user` )
 
     if( request.protocol !== PROTOCOL ) fail( `Unsupported protocol` )
     if( !is_identifier( request.session_id ) || !is_identifier( request.epoch ) ) fail( `Invalid session` )
@@ -490,8 +578,8 @@ export const validate_monitor_request = request => {
     if( kind === `text` ) {
         checked_text( request.text )
         if( request.attachments !== undefined ) {
-            const ids = request.attachments
-            if( !Array.isArray( ids ) || ids.length > MAX_ATTACHMENTS || !ids.every( id => REQUEST_ID.test( id ) ) ) fail( `Invalid attachments` )
+            const { attachments } = request
+            if( !Array.isArray( attachments ) || attachments.length > MAX_ATTACHMENTS || !attachments.every( is_attachment ) ) fail( `Invalid attachments` )
         }
     }
     if( kind === `action` && !is_one_of( request.action, ACTIONS ) ) fail( `Unsupported action` )
@@ -512,14 +600,16 @@ export const validate_monitor_request = request => {
 const HOST_SHAPES = {
     // `group` ties the threads of one multi-agent submit together (fleet `host_features` has `groups`)
     // An existing repo (`repo_key`), or a new project: folder `project` made under launch root `root`
-    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
+    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `mounts`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
     // Copies a live thread (history + files) into a new one with its own options
     fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
+    // Mark (or unmark) a launch to close itself once its safe-to-close check is green
+    close_when_safe: [ [ `babysit_id`, `on` ], [] ],
     resume: [ [ `thread_id` ], [] ],
     recover: [ [ `babysit_id` ], [] ],
     dismiss: [ [ `babysit_id` ], [] ],
-    restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `account`, `dns`, `continue` ] ],
+    restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `account`, `dns`, `continue` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],
     wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
@@ -532,21 +622,54 @@ const HOST_SHAPES = {
     notify: [ [ `thread_id`, `level` ], [] ],
     ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
     queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at` ] ],
-    artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry` ] ],
-    public_link: [ [ `public_id`, `op` ], [] ],
+    artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry`, `lock`, `keep_lock` ] ],
+    public_link: [ [ `public_id`, `op` ], [ `lock` ] ],
+    // The browser makes the colleague's token; only hashes travel
+    user_accept: [ [ `invite_sha256`, `token_sha256` ], [] ],
+    // Admin: create or edit a colleague (`profile.id` absent = create, which returns an invite).
+    // Not `user`: that key is the requester the web stamps on every request
+    user_save: [ [ `profile` ], [ `invite` ] ],
+    user_disable: [ [ `id`, `disabled` ], [] ],
+    // Admin: fetch a colleague's clone branch into the source as users/NAME/…
+    merge_branch: [ [ `babysit_id` ], [] ],
+    // Owner: flag (or unflag) a clone as ready to merge
+    ready: [ [ `babysit_id`, `ready` ], [] ],
+    // A pasted login (Claude setup-token) for the requester, or for the host when the admin sends `host: true`
+    login_add: [ [ `name`, `token` ], [ `host` ] ],
+    // Admin: set a Babysit setting, or clear it (no `value`). The value is never published
+    setting: [ [ `name` ], [ `value` ] ],
+    // Launch later: `launch` holds the fields every agent shares, `agents` one `{ agent, model?, effort? }`
+    // each. `replaces` = Edit: that queued launch, with its place in line, gets this content;
+    // `rev` is the version the edit was made from
+    queue_launch: [ [ `when`, `launch`, `agents` ], [ `replaces`, `rev` ] ],
+    // A queued launch, as of version `rev`: `run` it now (also: retry a failed one) or `remove` it
+    queued_launch: [ [ `id`, `op`, `rev` ], [] ],
+    // A repo's open pull requests, answered in the receipt's `ref.pulls`
+    pulls: [ [ `repo_key` ], [] ],
+    // A recording and the requests to run with its transcript: one per agent on a group
+    // launch, else one. `clip` is `{ id, upload, seconds }`, `upload` its spool id
+    voice: [ [ `clip`, `sends` ], [] ],
+    // Transcribe a failed one again, or delete a recording
+    voice_clip: [ [ `id`, `op` ], [] ],
+    // Admin: download the speech model and turn voice messages on
+    voice_setup: [ [], [] ],
 }
+
+const is_lock = value => typeof value === `string` && LINK_LOCK.test( value )
 
 /**
  * Artifact ops from the web. Only a person's write session reaches these:
  * agents have no path to `requests/` (see .notes/PAGES_RESEARCH.md).
  *   submit    — the page's saved answers, frozen by the viewer (JSON object)
  *   delete    — remove the artifact and its files
- *   publicize — snapshot exactly `version` into a public link for `expiry`
+ *   publicize — snapshot exactly `version` into a public link for `expiry`,
+ *               behind a password when `lock` (its verifier) is given;
+ *               `keep_lock`: only with the password of the link it replaces
  * @param {Object} request - Host request with kind `artifact`
  */
 const validate_artifact_op = request => {
 
-    const { artifact_id, op, payload, version, expiry } = request
+    const { artifact_id, op, payload, version, expiry, lock, keep_lock } = request
     if( !ARTIFACT_ID.test( artifact_id ) ) fail( `Invalid artifact id` )
     if( !is_one_of( op, ARTIFACT_OPS ) ) fail( `Unsupported artifact operation` )
 
@@ -565,24 +688,27 @@ const validate_artifact_op = request => {
         if( typeof version !== `string` || !ARTIFACT_VERSION.test( version ) ) fail( `Invalid artifact version` )
         if( !Object.hasOwn( PUBLIC_EXPIRY_MS, expiry ) ) fail( `Unsupported expiry` )
     }
+    if( lock !== undefined && ( op !== `publicize` || !is_lock( lock ) ) ) fail( `Invalid link password` )
+    if( keep_lock !== undefined && ( op !== `publicize` || keep_lock !== true || lock !== undefined ) ) fail( `Invalid link password` )
 
 }
 
 /**
- * Values shared by launch and restart: mode, account, DNS, ports, env exclusions.
+ * Values shared by launch and restart: mode, account, DNS, ports, env exclusions, mounts.
  * @param {Object} request - Host request
  */
 const checked_launch_options = request => {
     if( request.mode !== undefined && !is_one_of( request.mode, MODES ) ) fail( `Unsupported mode` )
     if( request.account !== undefined ) checked_name( request.account, `Account` )
     if( request.dns !== undefined && !is_one_of( request.dns, DNS ) ) fail( `Unsupported DNS preset` )
-    const { ports, env_exclude } = request
+    const { ports, env_exclude, mounts } = request
     const in_range = port => port.split( `:` ).every( part => +part >= 1 && +part <= 65_535 )
     if( ports !== undefined && ( !Array.isArray( ports ) || ports.length > 32 || !ports.every( port => typeof port === `string` && PORT.test( port ) && in_range( port ) ) ) ) fail( `Invalid ports` )
     // Docker binds each host port once: a second mapping would fail after the close
     const host_ports = ( ports || [] ).map( port => Number( port.split( `:` )[ 0 ] ) )
     if( new Set( host_ports ).size !== host_ports.length ) fail( `Duplicate host port` )
     if( env_exclude !== undefined && ( !Array.isArray( env_exclude ) || env_exclude.length > 256 || !env_exclude.every( key => typeof key === `string` && ENV_NAME.test( key ) ) ) ) fail( `Invalid env exclusions` )
+    if( mounts !== undefined && ( !Array.isArray( mounts ) || mounts.length > MAX_MOUNTS || new Set( mounts ).size !== mounts.length || !mounts.every( name => typeof name === `string` && MOUNT_NAME.test( name ) ) ) ) fail( `Invalid mounts` )
 }
 
 /**
@@ -601,6 +727,80 @@ const checked_launch_target = ( { repo_key, project, root, preset_id, clone } ) 
     if( clone ) fail( `A new project cannot be cloned` )
 }
 
+// One to MAX_WAIT_FOR distinct values. An empty list never means "all": it is refused
+const is_wait_list = ( value, valid ) => Array.isArray( value ) && value.length > 0 && value.length <= MAX_WAIT_FOR
+    && new Set( value ).size === value.length && value.every( valid )
+
+/**
+ * What a queued launch waits for. Four shapes, each with exactly its own keys:
+ *   { kind: `all_closed`, scope }                  every thread in its repo, or anywhere, closed (idle is open)
+ *   { kind: `threads`, thread_ids?, entry_ids? }   these threads and queued launches closed
+ *   { kind: `pulls`, numbers }                     these pull requests closed; null = every one
+ *   { kind: `at`, at }                             a moment
+ * @param {Object} when - Condition
+ */
+export const validate_launch_when = when => {
+
+    if( !is_object( when ) || !is_one_of( when.kind, LAUNCH_WHEN ) ) fail( `Unsupported launch condition` )
+    const [ required, optional ] = {
+        all_closed: [ [ `scope` ], [] ],
+        threads: [ [], [ `thread_ids`, `entry_ids` ] ],
+        pulls: [ [ `numbers` ], [] ],
+        at: [ [ `at` ], [] ],
+    }[ when.kind ]
+    exact_keys( when, [ `kind`, ...required ], optional, `launch condition` )
+
+    if( when.kind === `all_closed` && !is_one_of( when.scope, LAUNCH_SCOPES ) ) fail( `Unsupported thread scope` )
+    if( when.kind === `threads` ) {
+        const { thread_ids, entry_ids } = when
+        if( thread_ids === undefined && entry_ids === undefined ) fail( `Pick a thread to wait for` )
+        for( const ids of [ thread_ids, entry_ids ] ) if( ids !== undefined && !is_wait_list( ids, is_identifier ) ) fail( `Invalid threads to wait for` )
+        if( ( thread_ids?.length || 0 ) + ( entry_ids?.length || 0 ) > MAX_WAIT_FOR ) fail( `Too many threads to wait for` )
+    }
+    if( when.kind === `pulls` && when.numbers !== null && !is_wait_list( when.numbers, number => Number.isSafeInteger( number ) && number > 0 ) ) fail( `Invalid pull requests to wait for` )
+    if( when.kind === `at` ) checked_time( when.at )
+
+}
+
+/**
+ * The ordinary launch requests a queued launch stands for, one per agent.
+ * @param {Object} entry - `{ launch, agents }`
+ * @returns {Object[]} Launch fields without request id
+ */
+export const queued_requests = ( { launch, agents } ) => agents.map( ( { agent, model, effort } ) => ( { ...launch, agent, ...model && { model }, ...effort && { effort } } ) )
+
+const validate_queue_launch = request => {
+    const { when, launch, agents, replaces, rev } = request
+    validate_launch_when( when )
+    if( replaces !== undefined && !is_identifier( replaces ) ) fail( `Invalid queued launch` )
+    if( replaces === undefined ? rev !== undefined : !Number.isSafeInteger( rev ) ) fail( `An edit names the version it was made from` )
+    if( !is_object( launch ) || [ `agent`, `model`, `effort`, `user`, `request_id`, `protocol`, `kind`, `created_at` ].some( key => key in launch ) ) fail( `Invalid launch` )
+    if( !Array.isArray( agents ) || !agents.length || agents.length > MAX_QUEUED_AGENTS ) fail( `A queued launch starts one to ${ MAX_QUEUED_AGENTS } agents` )
+    for( const agent of agents ) exact_keys( agent, [ `agent` ], [ `model`, `effort` ], `agent` )
+    // Each agent must be a launch this host would take right now
+    for( const fields of queued_requests( request ) ) validate_host_request( { protocol: PROTOCOL, request_id: request.request_id, kind: `launch`, ...fields } )
+    // Fixed host ports bind once: a second container on the same port would fail to start
+    if( agents.length > 1 && launch.ports?.length ) fail( `Several agents cannot share ports` )
+    // Threads of one submit belong together, as on a direct launch
+    if( agents.length > 1 && !launch.group ) fail( `Several agents launch as one group` )
+}
+
+const validate_voice = ( { clip, sends } ) => {
+    if( !is_object( clip ) ) fail( `Invalid recording` )
+    exact_keys( clip, [ `id`, `upload`, `seconds` ], [], `recording` )
+    if( typeof clip.id !== `string` || !VOICE_ID.test( clip.id ) || typeof clip.upload !== `string` || !REQUEST_ID.test( clip.upload ) ) fail( `Invalid recording` )
+    if( !Number.isInteger( clip.seconds ) || clip.seconds < 0 || clip.seconds > VOICE_MAX_SECONDS ) fail( `A recording is at most ${ VOICE_MAX_SECONDS / 60 } minutes` )
+    if( !Array.isArray( sends ) || !sends.length || sends.length > MAX_QUEUED_AGENTS ) fail( `A recording goes with one to ${ MAX_QUEUED_AGENTS } requests` )
+    for( const send of sends ) {
+        // The wrapper names the person; a request inside must not name another
+        if( !Object.hasOwn( VOICE_TEXT, send?.kind ) || send.user !== undefined ) fail( `A recording cannot go with that` )
+        validate_host_request( send )
+        if( voice_text( send )?.match( VOICE_MARK )?.[ 1 ] !== clip.id ) fail( `The message does not name its recording` )
+        // The mark grows once transcribed
+        checked_text( voice_text( send ), { max_bytes: MAX_TEXT_BYTES - 64 } )
+    }
+}
+
 /**
  * Validate a dispatcher request body.
  * @param {Object} request - Parsed request
@@ -612,10 +812,11 @@ export const validate_host_request = request => {
     if( !is_one_of( kind, HOST_KINDS ) ) fail( `Unsupported request kind` )
 
     const [ required, optional ] = HOST_SHAPES[ kind ]
-    exact_keys( request, [ `protocol`, `request_id`, `kind`, ...required ], [ `created_at`, ...optional ] )
+    exact_keys( request, [ `protocol`, `request_id`, `kind`, ...required ], [ `created_at`, `user`, ...optional ] )
 
     if( request.protocol !== PROTOCOL ) fail( `Unsupported protocol` )
     if( !REQUEST_ID.test( request.request_id ) ) fail( `Invalid request id` )
+    if( request.user !== undefined && !USER_ID.test( request.user ) ) fail( `Invalid user` )
     if( request.created_at !== undefined && typeof request.created_at !== `string` ) fail( `Invalid creation time` )
 
     for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id`, `group` ] ) {
@@ -636,6 +837,8 @@ export const validate_host_request = request => {
         if( request.message !== undefined ) checked_text( request.message )
     }
     if( kind === `launch` ) checked_launch_target( request )
+    if( kind === `queue_launch` ) validate_queue_launch( request )
+    if( kind === `queued_launch` && ( !is_identifier( request.id ) || !is_one_of( request.op, QUEUED_LAUNCH_OPS ) || !Number.isSafeInteger( request.rev ) ) ) fail( `Unsupported queued launch operation` )
     // Sandbox mounts no conversation storage: the resumed agent would start blank
     if( kind === `restart` && request.mode === `sandbox` ) fail( `Sandbox has no conversation storage; a restart would lose the conversation` )
     if( kind === `wake` ) {
@@ -663,6 +866,28 @@ export const validate_host_request = request => {
     if( kind === `public_link` ) {
         if( !ARTIFACT_ID.test( request.public_id ) ) fail( `Invalid public link id` )
         if( !is_one_of( request.op, PUBLIC_LINK_OPS ) ) fail( `Unsupported public link operation` )
+        const wanted = request.op === `protect`
+        if( wanted ? !is_lock( request.lock ) : request.lock !== undefined ) fail( `Invalid link password` )
+    }
+    if( kind === `user_accept` && ( !SHA256_HEX.test( request.invite_sha256 ) || !SHA256_HEX.test( request.token_sha256 ) ) ) fail( `Invalid invite` )
+    if( kind === `user_save` ) {
+        if( !is_object( request.profile ) ) fail( `Invalid user profile` )
+        if( request.invite !== undefined && typeof request.invite !== `boolean` ) fail( `Invalid invite flag` )
+    }
+    if( kind === `user_disable` && ( !USER_ID.test( request.id ) || request.id === `admin` || typeof request.disabled !== `boolean` ) ) fail( `Invalid user` )
+    if( kind === `voice` ) validate_voice( request )
+    if( kind === `voice_clip` && ( typeof request.id !== `string` || !VOICE_ID.test( request.id ) || !is_one_of( request.op, VOICE_CLIP_OPS ) ) ) fail( `Unsupported recording operation` )
+    if( kind === `ready` && typeof request.ready !== `boolean` ) fail( `Invalid ready flag` )
+    if( kind === `close_when_safe` && typeof request.on !== `boolean` ) fail( `Invalid close when safe flag` )
+    if( kind === `login_add` ) {
+        checked_name( request.name, `Login` )
+        if( typeof request.token !== `string` || !request.token || request.token.length > 4_096 || UNSAFE_INPUT_TEXT.test( request.token ) ) fail( `Invalid login token` )
+        if( request.host !== undefined && typeof request.host !== `boolean` ) fail( `Invalid host flag` )
+    }
+    if( kind === `setting` ) {
+        if( !is_one_of( request.name, SETTING_NAMES ) ) fail( `Unknown setting` )
+        const { value } = request
+        if( value !== undefined && ( typeof value !== `string` || !value || value.length > 4_096 || value.trim() !== value || /[\u0000-\u001f\u007f]/.test( value ) ) ) fail( `Invalid setting value` )
     }
 
     return request
@@ -722,7 +947,7 @@ export const normalize_question = raw => {
 
 export const HOST_REQUEST_FILE = /^host--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/
 export const MONITOR_REQUEST_FILE = /^([A-Za-z0-9][A-Za-z0-9-]{0,127})--([A-Za-z0-9][A-Za-z0-9-]{0,127})--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/
-export const UPLOAD_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(png|jpg|webp|gif)$/
+export const UPLOAD_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(png|jpg|webp|gif|bin)$/
 
 export const host_request_name = request_id => `host--${ request_id }.json`
 export const monitor_request_name = ( session_id, epoch, request_id ) => `${ session_id }--${ epoch }--${ request_id }.json`

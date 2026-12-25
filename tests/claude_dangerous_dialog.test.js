@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { claude, find_yolo_dialog } from '../src/agents/claude.js'
-import { start_monitor } from '../src/babysit/monitor.js'
+import { APPROVAL_SETTLE_MS, start_monitor } from '../src/babysit/monitor.js'
 import { check_claude_binary, find_claude_binary } from './e2e/assets/claude-dialog-contract.js'
 
 // Live captures from Claude Code 2.1.283 under --dangerously-skip-permissions.
@@ -31,10 +31,10 @@ const dialog = ( question, options, { title = `Bash command`, footer = `Esc to c
 describe( `Claude YOLO dialog`, () => {
 
     test( `accepts the live rm safety prompts`, () => {
-        expect( find_yolo_dialog( glob ) ).toEqual( { title: `Bash command`, question: `Do you want to proceed?`, answer: `Yes` } )
+        expect( find_yolo_dialog( glob ) ).toMatchObject( { title: `Bash command`, question: `Do you want to proceed?`, answer: `Yes` } )
         expect( find_yolo_dialog( substitution ) ).toMatchObject( { answer: `Yes` } )
         expect( find_yolo_dialog( shell_c ) ).toMatchObject( { title: `Bash command · from the general-purpose agent`, answer: `Yes` } )
-        expect( find_yolo_dialog( blocking ) ).toEqual( { title: `Bash command`, question: `Do you want to proceed?`, answer: `Yes` } )
+        expect( find_yolo_dialog( blocking ) ).toMatchObject( { title: `Bash command`, question: `Do you want to proceed?`, answer: `Yes` } )
         expect( claude.yolo_dialog ).toBe( find_yolo_dialog )
     } )
 
@@ -129,15 +129,21 @@ describe.skipIf( !binary )( `installed Claude dialog contract`, () => {
 
 describe( `YOLO monitor approval`, () => {
 
-    const run = async ( { approve = true, input_allowed = () => true, ticks = 4 } = {} ) => {
+    const run = async ( { approve = true, input_allowed = () => true, closing = () => false, ticks = 4, flash = false, settle = 0, rules = [] } = {} ) => {
         let screen = glob
         let alive = 0
         const sent = []
         await start_monitor( {
-            session_name: `babysit_yolo`, config: { idle_timeout_s: 300 }, rules: [],
-            agent: claude, tmux_target: `%7`, approve_dialogs: approve, input_allowed,
+            session_name: `babysit_yolo`, config: { idle_timeout_s: 300 },
+            rules,
+            execute_action_fn: async ( target, action ) => sent.push( [ target, action.text ] ),
+            agent: claude, tmux_target: `%7`, approve_dialogs: approve, approval_settle_ms: settle, input_allowed, closing,
             has_session_fn: async () => ++alive <= ticks,
-            capture_pane_fn: async () => screen,
+            capture_pane_fn: async () => {
+                const shown = screen
+                if( flash ) screen = `${ glob }\n${ composer }`
+                return shown
+            },
             send_keys_fn: async ( target, key ) => {
                 sent.push( [ target, key ] )
                 // Claude closes the dialog and runs the command.
@@ -154,8 +160,32 @@ describe( `YOLO monitor approval`, () => {
         expect( await run() ).toEqual( [ [ `%7`, `Enter` ] ] )
     } )
 
+    test( `leaves a dialog that only flashes while the hook answers it`, async () => {
+        expect( await run( { flash: true } ) ).toEqual( [] )
+    } )
+
+    test( `gives the hook time to answer: no Enter, no rule text into the dialog`, async () => {
+        const rules = [ { on: { type: `regex`, value: /Do you want to proceed/ }, do: { text: `rule text` }, timeout_s: null, last_fired_at: 0 } ]
+        expect( await run( { settle: APPROVAL_SETTLE_MS, rules } ) ).toEqual( [] )
+    } )
+
+    test( `tells dialogs apart by their command, not by the clock or queue count`, () => {
+        const { key } = find_yolo_dialog( glob )
+        expect( find_yolo_dialog( glob.replace( /request in \d+:\d{2}/, `request in 0:07` ) ).key ).toBe( key )
+        expect( find_yolo_dialog( substitution ).key ).not.toBe( key )
+        const clock = time => find_yolo_dialog( shell_c.replace( `sleep example-image`, `rm /tmp/${ time }.log` ) ).key
+        expect( clock( `12:30` ) ).not.toBe( clock( `12:31` ) )
+    } )
+
     test( `leaves the prompt for Claude to auto-deny when disabled`, async () => {
         expect( await run( { approve: false } ) ).toEqual( [] )
+    } )
+
+    test( `types nothing into a session that is being closed, neither a key nor a rule`, async () => {
+        const rules = () => [ { on: { type: `regex`, value: /Do you want to proceed/ }, do: { text: `rule text` }, timeout_s: null, last_fired_at: 0 } ]
+        expect( await run( { closing: () => true } ) ).toEqual( [] )
+        expect( await run( { approve: false, rules: rules() } ) ).toEqual( [ [ `%7`, `rule text` ] ] )
+        expect( await run( { approve: false, rules: rules(), closing: () => true } ) ).toEqual( [] )
     } )
 
     test( `does not type while recovery owns the pane`, async () => {

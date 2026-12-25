@@ -38,11 +38,16 @@ const Pill = styled.button`
  * @param {Object} [props.icon] - Lucide component
  * @param {string} [props.count] - Badge text
  * @param {string} [props.disabled] - Reason: the chip stays focusable and a tap only explains it
- * @param {Function} [props.hint] - Called on hover, focus and a disabled tap, for the hint line
+ * @param {Function} [props.hint] - Called on mouse hover, keyboard focus and a disabled tap, for the hint line
  */
 export function Chip( { label, on, toggle, icon: Icon, count, disabled, hint, ...props } ) {
+    // Not on a finger's focus: the hint line would push a phone's sheet up between press and
+    // click, and the tap would miss. `toggle` shows it then
+    const on_focus = event => event.target.matches( `:focus-visible` ) && hint?.()
+    const on_enter = event => event.pointerType === `mouse` && hint?.()
+
     // aria-disabled, not disabled: a disabled button gets no hover, focus or tap to explain itself
-    return <Pill aria-disabled={ Boolean( disabled ) } aria-pressed={ Boolean( on && !disabled ) } onClick={ disabled ? hint : toggle } onFocus={ hint } onMouseEnter={ hint } type="button" { ...props }>
+    return <Pill aria-disabled={ Boolean( disabled ) } aria-pressed={ Boolean( on && !disabled ) } onClick={ disabled ? hint : toggle } onFocus={ on_focus } onPointerEnter={ on_enter } type="button" { ...props }>
         { Icon && <Icon aria-hidden="true" strokeWidth={ 1.5 } /> }
         { label }
         { count && <em>{ count }</em> }

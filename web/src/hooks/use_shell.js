@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { open_search } from '../components/molecules/SidebarSearch.jsx'
 import { mark_read } from '../modules/actions.js'
 import { get_state, set_state, set_ui, start_live, use_store } from '../modules/store.js'
-import { select_model } from '../modules/triage.js'
+import { needs_count, select_model } from '../modules/triage.js'
 import { MAC } from '../modules/format.js'
 
 /** Thread the keyboard acts on: the open one, else the list cursor. */
@@ -31,6 +31,9 @@ export const use_shortcuts = () => {
 
         const keydown = event => {
 
+            // An artifact in its own tab: no list to move in, and leaving would drop unsent answers
+            if( path_ref.current.startsWith( `/artifact/` ) ) return
+
             // The platform's command key: ⌘ on Apple, Ctrl elsewhere. On a Mac, Ctrl+K/B
             // stay emacs kill-line / back-char while typing
             const command = MAC ? event.metaKey : event.ctrlKey
@@ -52,7 +55,7 @@ export const use_shortcuts = () => {
                 if( event.key === `Escape` ) event.target.blur()
                 return
             }
-            if( document.querySelector( `dialog[open]` ) ) return
+            if( document.querySelector( `dialog[open], form[data-mode="full"]` ) ) return
 
             const { ui } = get_state()
             const model = select_model( get_state() )
@@ -118,10 +121,11 @@ export const use_shortcuts = () => {
 /**
  * App lifecycle signals: open the live connection, mirror the needs-you
  * count in the tab title and PWA badge. Launches never navigate.
+ * @param {string|null} [title] - Names the tab instead (an artifact in its own tab)
  */
-export const use_app_signals = () => {
+export const use_app_signals = ( title = null ) => {
 
-    const count = use_store( state => select_model( state ).needs.length )
+    const count = use_store( state => needs_count( select_model( state ) ) )
 
     useEffect( () => {
         start_live()
@@ -129,10 +133,10 @@ export const use_app_signals = () => {
 
     // Tab title + app badge = needs-you count; no push of any kind
     useEffect( () => {
-        document.title = count ? `(${ count }) Babysit` : `Babysit`
+        document.title = title || ( count ? `(${ count }) Babysit` : `Babysit` )
         if( count && navigator.setAppBadge ) navigator.setAppBadge( count ).catch( () => {} )
         if( !count && navigator.clearAppBadge ) navigator.clearAppBadge().catch( () => {} )
-    }, [ count ] )
+    }, [ count, title ] )
 
 }
 

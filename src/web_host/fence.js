@@ -22,22 +22,51 @@ export const REPLACED_MESSAGE = `This session was replaced or closed since the p
 export class StaleTargetError extends Error {}
 
 /**
- * The epoch the live monitor publishes for a launch, or null.
+ * The state the live monitor publishes for a launch, or null.
  * @param {string} babysit_id - Launch
  * @param {Object} [options]
  * @param {string} [options.bridge_dir=WEB_BRIDGE_DIR] - Bridge root
- * @returns {string|null}
+ * @returns {Object|null} Published state; an old monitor's may lack an `epoch`
  */
-export const read_live_epoch = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
+export const read_live_state = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
 
     try {
         const state = JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).state, `${ babysit_id }.json` ), `utf8` ) )
-        const id = state?.babysit_id || state?.session_id
-        return id === babysit_id && typeof state.epoch === `string` ? state.epoch : null
+        return ( state?.babysit_id || state?.session_id ) === babysit_id ? state : null
     } catch {
         return null
     }
 
+}
+
+// Monitors rewrite their state every few seconds: an older one died, and its waiting messages with it
+const ATTACHING_FRESH_MS = 60_000
+
+/**
+ * Whether a session's monitor holds messages waiting for a file copy.
+ * @param {string} babysit_id - Launch
+ * @param {Object} [options]
+ * @param {string} [options.bridge_dir=WEB_BRIDGE_DIR] - Bridge root
+ * @returns {boolean}
+ */
+export const is_attaching = ( babysit_id, { bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
+    try {
+        const state = JSON.parse( readFileSync( join( web_bridge_paths( bridge_dir ).state, `${ babysit_id }.json` ), `utf8` ) )
+        return state.attaching === true && Date.now() - Date.parse( state.updated_at ) < ATTACHING_FRESH_MS
+    } catch {
+        return false
+    }
+}
+
+/**
+ * The epoch the live monitor publishes for a launch, or null.
+ * @param {string} babysit_id - Launch
+ * @param {Object} [options] - `{ bridge_dir }`
+ * @returns {string|null}
+ */
+export const read_live_epoch = ( babysit_id, options ) => {
+    const epoch = read_live_state( babysit_id, options )?.epoch
+    return typeof epoch === `string` ? epoch : null
 }
 
 /**

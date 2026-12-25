@@ -6,7 +6,8 @@
  * a CLI launch in Docker + tmux, and the session's own monitor.
  *
  *   launch (first message) → queue → ask round-trip → keys → duplicate launch
- *   id → dispatcher stop/start while the session runs → stale close → close
+ *   id → dispatcher stop/start while the session runs → queued launches wait
+ *   → stale close → close → they start in turn, once each, over a killed dispatcher
  *
  * No model calls: the session runs the fake agent image from run.js, overlaid
  * with this checkout's in-container helpers (`babysit ask`) and fake agent.
@@ -350,6 +351,27 @@ try {
     await until( `session still takes queued input after the dispatcher restart`, () => agent_inputs().includes( `after dispatcher restart` ), { timeout_ms: 60_000, diagnose: () => diagnostics( { session } ) } )
     step( `PASS 9: dispatcher stop/start leaves the session and its monitor running` )
 
+    // 10a. Queue two launches: one for when the repo is empty, one after the first
+    const queue_launch = async ( name, when ) => {
+        const id = crypto.randomUUID()
+        store.host_request( { kind: `queue_launch`, when, launch: { repo_key: repo.key, yolo: true, name, message: `${ name } message` }, agents: [ { agent: `codex` } ] }, { request_id: id } )
+        const answer = await until( `${ name } queued`, () => [ `done`, `failed` ].includes( receipt( id )?.state ) && receipt( id ), { diagnose: () => diagnostics( { request_id: id } ) } )
+        assert.equal( answer.state, `done`, `queueing failed: ${ answer.message }` )
+        return answer.ref.queued_id
+    }
+    const queue_entry = id => host_file( `launch_queue` )?.entries?.find( entry => entry.id === id ) || null
+    const sessions_named = name => sessions_on_disk().filter( entry => entry.name === name )
+    const first_queued = await queue_launch( `queued-one`, { kind: `all_closed`, scope: `repo` } )
+    const next_queued = await queue_launch( `queued-two`, { kind: `threads`, entry_ids: [ first_queued ] } )
+    await until( `the queue says what it waits for`, () => queue_entry( first_queued )?.waiting_on?.some( blocker => blocker.thread_id === thread_id ), { diagnose: () => JSON.stringify( host_file( `launch_queue` ) ) } )
+    assert.equal( await stop_dispatcher(), 0 )
+    await start_dispatcher()
+    // Longer than one look at the queue: an idle thread is still open
+    await delay( 7_000 )
+    assert.equal( queue_entry( first_queued )?.state, `waiting`, `an open thread holds the queue, over a restart too` )
+    assert.equal( sessions_on_disk().length, 1, `nothing started early` )
+    step( `PASS 10a: queued launches wait for an open thread, over a dispatcher restart` )
+
     // 8. Close: a stale epoch is refused, the live one closes
     const { epoch } = await live_state()
     const stale_id = crypto.randomUUID()
@@ -366,9 +388,43 @@ try {
     assert.equal( closed.state, `done`, `close failed: ${ closed.message }\n${ op_log( close_id ) }` )
     step( `close receipt done in ${ ( ( Date.now() - close_started ) / 1000 ).toFixed( 1 ) }s` )
     await until( `tmux session gone`, () => tmux( [ `has-session`, `-t`, session.tmux_session ] ).then( () => false, () => true ), { timeout_ms: 30_000 } )
-    await until( `container gone`, async () => !( await docker( [ `ps`, `-q`, `--filter`, `label=babysit.e2e_run=${ run_id }` ] ) ).trim(), { timeout_ms: 120_000, every_ms: 1_000 } )
+    // Its own container: the queue may be starting the next one already
+    const container_gone = id => until( `container gone`, async () => !( await docker( [ `ps`, `-q`, `--no-trunc`, `--filter`, `id=${ id }` ] ) ).trim(), { timeout_ms: 120_000, every_ms: 1_000 } )
+    await container_gone( session.container_id )
     assert.equal( read_json( join( paths.babysit_home, `sessions/${ babysit_id }.json` ) )?.expected_open, false, `a web close is not recovered` )
     step( `PASS 8: stale-epoch close refused; live close ends tmux + container` )
+
+    // 10b. The close was the queue's turn. Kill the dispatcher mid-launch: still exactly one
+    await until( `the first queued launch is claimed`, () => queue_entry( first_queued )?.state === `launching` || sessions_named( `queued-one` ).length, { timeout_ms: 60_000, every_ms: 50, diagnose: () => diagnostics() } )
+    dispatcher.kill( `SIGKILL` )
+    await dispatcher.exited
+    dispatcher = null
+    await start_dispatcher()
+
+    const queued_session = async name => {
+        await until( `${ name } takes its message`, () => agent_inputs().includes( `${ name } message` ), { timeout_ms: 180_000, diagnose: async () => `${ JSON.stringify( host_file( `launch_queue` ) ) }\n${ await diagnostics( { session: sessions_named( name )[ 0 ] } ) }` } )
+        // Room for a second start to show itself
+        await delay( 7_000 )
+        assert.equal( sessions_named( name ).length, 1, `${ name } started exactly once` )
+        assert.equal( agent_inputs().filter( text => text === `${ name } message` ).length, 1, `${ name } got its message exactly once` )
+        return sessions_named( name )[ 0 ]
+    }
+    const close_queued = async started => {
+        const live = await until( `${ started.name } is live`, () => store.session( started.babysit_id ), { timeout_ms: 30_000 } )
+        const id = crypto.randomUUID()
+        store.host_request( { kind: `close`, babysit_id: started.babysit_id, epoch: live.epoch }, { request_id: id } )
+        const answer = await until( `${ started.name } closes`, () => [ `done`, `failed` ].includes( receipt( id )?.state ) && receipt( id ), { timeout_ms: 120_000, diagnose: () => diagnostics( { request_id: id } ) } )
+        assert.equal( answer.state, `done`, answer.message )
+        await container_gone( started.container_id )
+    }
+    const one = await queued_session( `queued-one` )
+    assert.equal( queue_entry( first_queued ), null, `a started launch leaves the queue` )
+    assert.equal( queue_entry( next_queued )?.waiting_on?.[ 0 ]?.thread_id, one.thread_id || one.babysit_id, `the next one waits for the thread it became` )
+    assert.equal( sessions_named( `queued-two` ).length, 0 )
+    await close_queued( one )
+    await close_queued( await queued_session( `queued-two` ) )
+    await until( `the queue is empty`, () => host_file( `launch_queue` )?.entries?.length === 0 )
+    step( `PASS 10b: each close starts the next queued launch, once, over a killed dispatcher` )
 
     console.log( `PASS web threads slice in ${ elapsed() }` )
 

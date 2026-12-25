@@ -1,21 +1,57 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Clock, Hourglass, ImagePlus, ListPlus, MessageCircleQuestion, Pencil, Repeat, Send, Sun, X, Zap } from 'lucide-react'
+import { Check, ChevronDown, Clock, File as FileIcon, Hourglass, ListPlus, Maximize2, MessageCircleQuestion, Minimize2, Paperclip, Pencil, Repeat, Send, Sun, Upload, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Popover } from './Popover.jsx'
-import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, host_op, message_op, new_request_id, queue_op, upload_image } from '../../modules/data.js'
+import { HeldClip, MicButton, Recorder, use_can_speak } from './VoiceMessage.jsx'
+import { SLASH_MENU_ID, SlashMenu, slash_option_id } from './SlashMenu.jsx'
+import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, discard_upload, find_stored, host_op, message_op, new_request_id, queue_op, upload_file } from '../../modules/data.js'
 import { patch_prefs, refresh_detail, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
-import { AGENT_NAMES, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
+import { AGENT_NAMES, disk_size, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
+import { match_skills } from '../../modules/skills.js'
+import { leave_place, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { hold_updates } from '../../modules/api.js'
-import { use_coarse } from '../../hooks/use_media.js'
+import { use_coarse, use_desktop } from '../../hooks/use_media.js'
 import { unsnooze } from '../../modules/actions.js'
 
 const UTF8 = new TextEncoder()
+const NO_SKILLS = []
+
+// Attachments per message, and stored files offered for re-use (protocol MAX_ATTACHMENTS)
+const MAX_ATTACHMENTS = 4
+const RECENT_FILES = 8
+const NO_FILES = []
+const IMAGE_TYPES = `image/png,image/jpeg,image/webp,image/gif`
+
+// Names go into the request as typed text: no control or direction characters, 255 at most
+const wire_name = name => name.replace( /[\p{Cc}\p{Cf}]/gu, `` ).trim().slice( -255 ) || `file`
+// Uploaded (or already on the host): ready to send
+const is_ready = attachment => Boolean( attachment.id || attachment.sha256 )
+
 const byte_length = text => text.length * 4 <= MAX_TEXT_BYTES ? text.length : UTF8.encode( text ).length
 
+
+const Bar = styled.div`
+    align-items: center;
+    container: composer-bar / inline-size;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+
+    /* While recording, its own row has the buttons */
+    &[hidden] { display: none !important; }
+
+    > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
+    > small:empty { display: none; }
+    /* A second row of buttons beats Send off screen */
+    > div:last-child { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-left: auto; min-width: 0; }
+
+    /* Narrow: the status line takes its own row above the actions */
+    @container composer-bar (max-width: 26rem) { > small { flex-basis: 100%; order: -1; } }
+`
 
 const Form = styled.form`
     background: var(--surface);
@@ -24,7 +60,10 @@ const Form = styled.form`
     box-shadow: 0 -4px 18px rgb(0 0 0 / 6%);
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: 0.5rem;
+    /* The / menu hangs from it */
+    position: relative;
     transition: border-color 160ms ease, box-shadow 160ms ease;
 
     &:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
@@ -43,21 +82,89 @@ const Form = styled.form`
     }
     /* The form draws the one focus halo; the global one would box the textarea inside it */
     textarea:focus-visible { box-shadow: none; }
+
+    /*
+     * Phones set a mode: "rest" is one row, "open" (typing) has the tools under
+     * the text, "full" is a writing screen. Only styles differ: the textarea
+     * stays the same element, or the keyboard would close on every change.
+     */
+    &[data-mode] {
+        gap: 0.25rem;
+        padding: 0.375rem 0.5rem;
+
+        textarea { max-height: calc(var(--screen, 100dvh) * 0.4); }
+        /* A long note being answered scrolls, it never pushes the text or Send off */
+        [data-answering] { flex-shrink: 0; max-height: calc(var(--screen, 100dvh) * 0.25); overflow-y: auto; }
+    }
+
+    /* Short on room (keyboard up): files, the time picker and the text scroll inside, the tools never move off */
+    &[data-mode='open'] {
+        display: flex;
+        flex-direction: column;
+
+        > * { flex-shrink: 0; }
+        > textarea { flex-shrink: 1; }
+        > [data-files], > fieldset { flex-shrink: 1; min-height: 2.75rem; overflow-y: auto; }
+
+        /* Large text wraps the tools: the queue count shares the icons' row, Send stays on the right */
+        ${ Bar } { justify-content: flex-end; }
+        ${ Bar } > div:last-child { display: contents; }
+        ${ Bar } > div:last-child > :first-child { margin-left: auto; }
+    }
+
+    /* Everything on one line: prompts · message · queue · send */
+    &[data-mode='rest'] {
+        align-items: center;
+        border-radius: 999px;
+        display: flex;
+        gap: 0.5rem;
+        padding: 0.375rem;
+
+        textarea { flex: 1; height: 2.25rem; min-height: 0; overflow: hidden; padding: 0.375rem 0; white-space: pre; }
+        ${ Bar }, ${ Bar } > div:last-child { display: contents; }
+        /* Prompts keep 0, so they lead; moved by CSS only, or opening the box would drop their focus */
+        > textarea { order: 1; }
+        &:not(:has([aria-label='Saved prompts'])) > textarea { padding-left: 0.625rem; }
+        ${ Bar } > button { order: 2; }
+        ${ Bar } [data-send] { order: 3; }
+        [data-send] button { height: 2.25rem; width: 2.25rem; }
+    }
+
+    &[data-mode='full'] {
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+        display: flex;
+        flex-direction: column;
+        height: var(--screen, 100dvh);
+        left: 0;
+        padding: max(0.5rem, env(safe-area-inset-top)) 0.5rem max(0.5rem, var(--below, env(safe-area-inset-bottom)));
+        position: fixed;
+        right: 0;
+        top: var(--pan, 0px);
+        /* Within the dock, which is over the header */
+        z-index: 30;
+
+        textarea { border-top: 1px solid var(--line); flex: 1; max-height: none; min-height: 4rem; padding-top: 0.75rem; }
+        overflow-y: auto;
+        /* The / menu has no room above a full-height box: it sits on the tools instead */
+        > #slash-menu { bottom: auto; flex-shrink: 0; max-height: 45%; order: 1; position: static; }
+        > ${ Bar } { order: 2; }
+    }
 `
 
-const Bar = styled.div`
+// The writing screen's title row
+const Top = styled.div`
     align-items: center;
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
+    justify-content: space-between;
+    padding-left: 0.5rem;
 
-    > small { color: var(--muted); flex: 1; font-size: 0.75rem; min-width: 0; }
-    > small:empty { display: none; }
-    > div:last-child { display: flex; gap: 0.5rem; margin-left: auto; min-width: 0; }
-
-    /* Phones: the status line takes its own row above the actions */
-    @media (max-width: 30rem) { > small { flex-basis: 100%; order: -1; } }
+    b { font-weight: 600; }
 `
+
+// Leaving the box waits this long: a tap's own click lands before the row moves (ms)
+const SETTLE_MS = 300
 
 // Send with its queue options on an attached ▾: one pill, two segments
 const Split = styled.div`
@@ -72,7 +179,7 @@ const Split = styled.div`
     > div > button:disabled { border-left-color: transparent; }
 `
 
-// Saved prompt quicksend: an outline pill, the ▾ lists the others
+// Saved prompt quicksend: an outline pill, the ▾ picks which prompt it holds
 const Quick = styled.div`
     display: inline-flex;
     min-width: 0;
@@ -102,7 +209,9 @@ const Chips = styled.div`
     flex-wrap: wrap;
     gap: 0.5rem;
 
-    span { align-items: center; border: 1px solid var(--line); border-radius: 0.5rem; display: inline-flex; font-size: 0.75rem; gap: 0.375rem; padding: 0.125rem 0.125rem 0.125rem 0.25rem; }
+    > span { align-items: center; border: 1px solid var(--line); border-radius: 0.5rem; display: inline-flex; font-size: 0.75rem; gap: 0.375rem; max-width: 100%; padding: 0.125rem 0.125rem 0.125rem 0.25rem; }
+    > span > span { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > span > svg { color: var(--muted); flex-shrink: 0; height: 1rem; margin-left: 0.25rem; width: 1rem; }
     img { border-radius: 0.25rem; height: 2rem; object-fit: cover; width: 2rem; }
 `
 
@@ -111,13 +220,16 @@ const QueueMenu = styled.fieldset`
     border-radius: 0.5rem;
     display: grid;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
     margin: 0;
+    /* A fieldset defaults to its content's width */
+    min-width: 0;
     padding: 0.75rem;
 
     legend { font-size: 0.8125rem; font-weight: 600; padding: 0 0.25rem; }
     label { align-items: center; display: flex; gap: 0.5rem; min-height: 2rem; }
     input[type='checkbox'] { accent-color: var(--primary); }
-    input[type='datetime-local'] { border: 1px solid var(--border); border-radius: 0.5rem; min-height: 2.25rem; padding: 0 0.5rem; }
+    input[type='datetime-local'] { border: 1px solid var(--border); border-radius: 0.5rem; min-height: 2.25rem; min-width: 0; padding: 0 0.5rem; }
     > div { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
 `
 
@@ -128,7 +240,10 @@ const QueueMenu = styled.fieldset`
  * can only queue, so Queue takes Send's place. Drafts persist per thread in
  * this browser. In answer mode it responds to an ask: delivered on idle by default.
  * ↑/↓ walk the thread's sent messages like a shell (see modules/history.js).
- * The ⚡ pill quicksends the last used saved prompt; its ▾ picks another or edits them.
+ * Typing / first lists the thread's skills; a pick fills in the call, never sends.
+ * On phones it rests as one row, opens when tapped and can fill the screen; there
+ * ⚡ is an icon, so a saved prompt lands in the box instead of on the pill.
+ * The ⚡ pill quicksends the saved prompt it shows; its ▾ puts another on the pill (never sends) or edits them.
  * @param {Object} props
  * @param {Object|null} props.session - Live session, null for a closed thread
  * @param {string} props.thread_id - Thread (draft key, dormant queue target)
@@ -139,18 +254,25 @@ const QueueMenu = styled.fieldset`
  * @param {string} [props.title] - The thread's display name, for the placeholder
  * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
  * @param {Object[]} [props.history] - Sent messages `{ text, at }`, any order, for ↑/↓ recall
+ * @param {Function} [props.on_typing] - Phones: told `open` or `full` while the box is used for typing, null when it rests
+ * @param {Object[]} [props.skills] - What the thread's agent can run (modules/skills.js)
  */
-export const Composer = memo( function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [] } ) {
+export const Composer = memo( function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [], skills = NO_SKILLS, on_typing } ) {
 
     const coarse = use_coarse()
+    const phone = !use_desktop()
+    const form_ref = useRef( null )
+    // Phones: tapped for typing, and the writing screen (kept across an update reload)
+    const [ typing, set_typing ] = useState( false )
+    const [ full, set_full ] = use_draft( `writing:${ thread_id }`, false )
     const own_ref = useRef( null )
     const editor = textarea_ref || own_ref
     const file_ref = useRef( null )
     const [ text, set_text ] = useState( () => read_draft( thread_id ) )
-    // Uploaded images and an open Queue-at menu are kept across an update reload (use_draft)
+    // Attached files and an open Queue-at menu are kept across an update reload (use_draft)
     const [ attachments, set_attachments ] = use_draft( `attachments:${ thread_id }`, [] )
     // An upload cut off by a forced reload never finishes: drop its chip
-    useEffect( () => set_attachments( current => current.some( attachment => !attachment.id ) ? current.filter( attachment => attachment.id ) : current ), [] )
+    useEffect( () => set_attachments( current => current.every( is_ready ) ? current : current.filter( is_ready ) ), [] )
     const [ queueing, set_queueing ] = use_draft( `queue-at:${ thread_id }`, false )
     const [ at, set_at ] = use_draft( `queue-at-time:${ thread_id }`, local_input_time( Date.now() + 30 * 60_000 ) )
     const [ interrupt, set_interrupt ] = use_draft( `queue-at-interrupt:${ thread_id }`, false )
@@ -172,14 +294,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     // While browsing, the stored draft is the stashed one, never a recalled message
     useEffect( () => write_draft( thread_id, history_draft( browse_ref.current, text ) ), [ thread_id, text ] )
 
-    // Grow with the text up to the CSS cap
-    useEffect( () => {
-        const element = editor.current
-        if( !element ) return
-        element.style.height = `auto`
-        element.style.height = `${ element.scrollHeight }px`
-    }, [ text ] )
-
     // Recalled text puts the caret at its end, like a shell
     useLayoutEffect( () => {
         const element = editor.current
@@ -188,13 +302,118 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         caret_ref.current = null
     }, [ text ] )
 
+    // The / menu opens by typing only: a recalled or restored "/council" leaves ↑/↓ to the history
+    const [ slash_open, set_slash_open ] = useState( false )
+    const [ slash_active, set_slash_active ] = useState( 0 )
+    const [ slash_moved, set_slash_moved ] = useState( false )
+    const slash_skills = useMemo( () => slash_open && !answer ? match_skills( skills, text ) : NO_SKILLS, [ slash_open, answer, skills, text ] )
+    const slash_shown = slash_skills.length > 0
+    // A list that got shorter under the highlight (live update) falls back to its last row
+    const slash_at = Math.min( slash_active, slash_skills.length - 1 )
+
+    const highlight_skill = index => {
+        set_slash_active( index )
+        set_slash_moved( true )
+    }
+
+    const pick_skill = skill => {
+        const call = `${ skill.call } `
+        set_slash_open( false )
+        request_ref.current = null
+        caret_ref.current = call.length
+        set_text( call )
+        editor.current?.focus()
+    }
+
     const bytes = byte_length( text )
     const unsafe = UNSAFE_TEXT.test( text )
-    const uploading = attachments.some( attachment => !attachment.id && !attachment.error )
-    const valid = text.trim().length > 0 && bytes <= MAX_TEXT_BYTES && !unsafe && !uploading && !sending
+    // A recording running here, or one stopped and waiting in the box
+    const { recording, held } = use_voice( thread_id )
+    const can_speak = use_can_speak()
+    useEffect( () => () => leave_place( thread_id ), [ thread_id ] )
+    const uploading = !attachments.every( is_ready )
+    const valid = ( text.trim().length > 0 || Boolean( held ) ) && bytes <= MAX_TEXT_BYTES && !unsafe && !uploading && !sending
     const live = Boolean( session?.live )
     const running = live && session.activity !== `idle`
     const can_queue = !live || can( session, `queue` )
+    // Older monitors take small images only
+    const takes_files = live && can( session, `files` )
+    const stored_files = use_store( state => state.snapshot?.files ) || NO_FILES
+    const file_limit = use_store( state => select_prefs( state ).files.max_mb )
+    const max_mb = takes_files ? file_limit : Math.min( file_limit, 5 )
+    const problem = unsafe ? `Unsupported control characters` : bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : ``
+
+    // Phones: one row at rest; anything that needs attention keeps the box open
+    const busy_box = Boolean( answer ) || Boolean( recording || held ) || attachments.length > 0 || queueing || Boolean( problem )
+    const mode = !phone ? undefined : full ? `full` : typing || busy_box ? `open` : `rest`
+
+    // Grow with the text up to the CSS cap; at rest and full screen the CSS sizes it.
+    // Before paint, so opening the box never flashes the wrong height
+    useLayoutEffect( () => {
+        const element = editor.current
+        if( !element ) return
+        element.style.height = ``
+        if( mode === `rest` ) element.scrollTop = 0
+        if( mode === `rest` || mode === `full` ) return
+        element.style.height = `auto`
+        element.style.height = `${ element.scrollHeight }px`
+    }, [ text, mode ] )
+    // A picked prompt lands at the end: in a long draft, show that end
+    const filled_ref = useRef( false )
+    useLayoutEffect( () => {
+        if( filled_ref.current && editor.current ) editor.current.scrollTop = editor.current.scrollHeight
+        filled_ref.current = false
+    }, [ text ] )
+
+    // Back to one row once focus is really gone: not into one of the box's own
+    // buttons or menus. iOS buttons take no focus, so the wait also lets their click land
+    const settle_ref = useRef( null )
+    const pressed_ref = useRef( false )
+    const settle = () => {
+        clearTimeout( settle_ref.current )
+        settle_ref.current = setTimeout( () => {
+            // Mid-press the row must not move, or the tap lands on something else
+            if( pressed_ref.current ) return settle()
+            const focused = document.activeElement
+            const inside = form_ref.current?.contains( focused ) || form_ref.current?.querySelector( `[aria-haspopup][aria-expanded='true']` )
+            if( !inside ) set_typing( false )
+        }, SETTLE_MS )
+    }
+    useEffect( () => {
+        if( !phone || !typing ) return
+        const released = () => pressed_ref.current = false
+        const outside = event => {
+            pressed_ref.current = true
+            if( form_ref.current?.contains( event.target ) || event.target.closest?.( `[role="menu"]` ) ) return
+            // Touch leaves focus on a tapped button (⚡ after a pick), which would hold the box open
+            const focused = document.activeElement
+            if( form_ref.current?.contains( focused ) && !focused.matches( `input, textarea` ) ) focused.blur()
+            settle()
+        }
+        document.addEventListener( `pointerdown`, outside )
+        document.addEventListener( `pointerup`, released )
+        document.addEventListener( `pointercancel`, released )
+        return () => {
+            released()
+            document.removeEventListener( `pointerdown`, outside )
+            document.removeEventListener( `pointerup`, released )
+            document.removeEventListener( `pointercancel`, released )
+        }
+    }, [ phone, typing ] )
+    useEffect( () => () => clearTimeout( settle_ref.current ), [] )
+    useEffect( () => on_typing?.( !phone ? null : full ? `full` : typing ? `open` : null ), [ phone, typing, full ] )
+
+    // The keyboard stays up through the switch: the caret goes straight back
+    const resize_box = next => {
+        set_full( next )
+        editor.current?.focus()
+    }
+
+    // To the open box, also when an update reload brought the full screen back untapped
+    const leave_full = () => {
+        set_typing( true )
+        set_full( false )
+    }
 
     // Clear only what was sent: anything typed or attached while the request
     // was in flight stays in the composer
@@ -205,19 +424,25 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             const draft = history_draft( browse_ref.current, `` )
             browse_ref.current = fresh_history()
             set_text( draft )
+            // Not while the next message is already being written there
+            set_full( false )
+            // Sent from a menu, focus is gone without a blur
+            if( phone ) settle()
             // Now, not in the effect a render later: an update reload in between would bring the sent text back
             write_draft( thread_id, draft )
         }
+        sent_attachments.forEach( ( { preview } ) => preview && URL.revokeObjectURL( preview ) )
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
-        remember_own( sent_text, sent_at )
+        if( sent_text.trim() ) remember_own( sent_text, sent_at )
     }
 
     // `engage`: a message for now (or on idle) means you're back on the thread; one queued for later doesn't
     const attempt = async ( operation, label, engage = true ) => {
         const sent = [ text, attachments, Date.now() ]
         set_sending( true )
+        set_slash_open( false )
         try {
             await submit( operation, { label } )
             reset( ...sent )
@@ -230,28 +455,80 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         }
     }
 
+    // Queued, waking and answering messages carry text only: say so instead of losing the files
+    const text_only = () => {
+        if( !attachments.length ) return true
+        toast( `Files only go with Send. Remove them to send just the text.`, { error: true } )
+        return false
+    }
+
     const request_id = () => request_ref.current ||= new_request_id()
 
+    /**
+     * Send the recording with whatever is typed, through the host: it transcribes, then
+     * runs this very request. Stops a running recording first.
+     * @param {string} kind - Host request that carries it
+     * @param {Function} fields - ( text ) => its fields
+     * @param {boolean} [engage] - As in attempt
+     */
+    const send_voice = async ( kind, fields, engage = true ) => {
+        if( attachments.length ) return toast( `Files can't go with a voice message. Send them separately.`, { error: true } )
+        if( unsafe || bytes > MAX_TEXT_BYTES || sending ) return
+        set_sending( true )
+        const sent_at = Date.now()
+        try {
+            const clip = recording ? await stop_recording() : held
+            if( !clip ) return
+            await send_clip( clip, [ host_op( kind, fields( with_mark( text, clip ) ) ).body ] )
+            reset( text, attachments, sent_at )
+            if( engage ) unsnooze( thread_id )
+            clear_answer?.()
+        } catch ( error ) {
+            toast( `Voice message: ${ error.message }`, { error: true } )
+        } finally {
+            set_sending( false )
+        }
+    }
+
+    const speaking = Boolean( recording || held )
+    const spoken_item = fields => spoken => ( { thread_id, op: `add`, item: { id: new_request_id(), text: spoken, ...fields } } )
+
+    const send_spoken = () => {
+        if( answer ) return send_voice( `ask`, spoken => ( { ask_id: answer.id, op: `respond`, text: spoken, deliver: `now` } ) )
+        // Into the turn it is in, like a typed Send; an older monitor interrupts instead
+        if( live ) return send_voice( `queue`, spoken_item( { trigger: `at`, at: new Date().toISOString(), busy: can( session, `queue_now` ) ? `now` : `interrupt` } ) )
+        if( wakes ) return send_voice( `wake`, spoken => ( { thread_id, text: spoken } ) )
+        return send_voice( `queue`, spoken_item( { trigger: `idle` } ), false )
+    }
+
     const send_now = () => {
+        if( speaking ) return send_spoken()
         if( !valid ) return
-        if( answer ) return attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `now`, request_id: request_id() } ), `Answer` )
+        if( answer ) return text_only() && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `now`, request_id: request_id() } ), `Answer` )
         if( !live ) return toast( `This thread is closed. Resume it to send, or queue the message.`, { error: true } )
-        const ids = attachments.map( attachment => attachment.id ).filter( Boolean )
-        const operation = message_op( session, text, ids )
+        // A stored file picked before this thread moved to an older session
+        if( !takes_files && attachments.some( attachment => !attachment.id ) ) return toast( `Restart this session to attach files.`, { error: true } )
+        // Older monitors take bare upload ids
+        const files = attachments.map( ( { id, sha256, name } ) => !takes_files ? id : sha256 ? { sha256, name: wire_name( name ) } : { id, name: wire_name( name ) } )
+        const operation = message_op( session, text, files )
         operation.body.request_id = request_id()
-        remember_send( operation.body.request_id, text, session.session_id )
+        remember_send( operation.body.request_id, text, session.session_id, files.length )
         // Pull the server's delivery status for the bubble right away
         return attempt( operation, `Send` ).then( () => refresh_detail( session.session_id ) )
     }
 
     // Archived: the message rides the wake as its first queue item
-    const wake_and_send = () => valid && attempt( host_op( `wake`, { thread_id, text: text.trim(), request_id: request_id() } ), `Wake and send` )
+    const wake_and_send = () => speaking ? send_spoken() : valid && text_only() && attempt( host_op( `wake`, { thread_id, text, request_id: request_id() } ), `Wake and send` )
 
-    const answer_on_idle = () => valid && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
+    const answer_on_idle = () => speaking
+        ? send_voice( `ask`, spoken => ( { ask_id: answer.id, op: `respond`, text: spoken, deliver: `idle` } ) )
+        : valid && text_only() && attempt( host_op( `ask`, { ask_id: answer.id, op: `respond`, text, deliver: `idle`, request_id: request_id() } ), `Answer` )
 
     const add_to_queue = when => {
-        if( !valid ) return
-        const item = { id: new_request_id(), text, trigger: when, ...when === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
+        const timing = { trigger: when, ...when === `at` && { at: new Date( at ).toISOString(), busy: interrupt ? `interrupt` : `wait` } }
+        if( speaking ) return send_voice( `queue`, spoken_item( timing ), when !== `at` )
+        if( !valid || !text_only() ) return
+        const item = { id: new_request_id(), text, ...timing }
         const body = { op: `add`, item, request_id: request_id() }
         attempt( live ? queue_op( session, body ) : host_op( `queue`, { thread_id, ...body } ), `Queue`, when !== `at` )
     }
@@ -266,10 +543,29 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         if( step.text === text ) event.target.setSelectionRange( text.length, text.length )
         else caret_ref.current = step.text.length
         request_ref.current = null
+        set_slash_open( false )
         set_text( step.text )
     }
 
+    /** Keys the open / menu takes; false hands the key on. */
+    const slash_keys = event => {
+        if( !slash_shown || event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ) return false
+        const skill = slash_skills[ slash_at ]
+        if( event.key === `ArrowDown` || event.key === `ArrowUp` ) highlight_skill( ( slash_at + ( event.key === `ArrowDown` ? 1 : -1 ) + slash_skills.length ) % slash_skills.length )
+        else if( event.key === `Escape` ) set_slash_open( false )
+        // Typed out in full already: Enter sends it
+        else if( event.key === `Enter` && !coarse && skill.call === text ) return false
+        // "/review" is the agent's own command, "code-review" only contains it: Enter sends what was typed
+        else if( event.key === `Enter` && !slash_moved && !skill.name.toLowerCase().startsWith( text.slice( 1 ).toLowerCase() ) ) return false
+        else if( event.key === `Enter` || event.key === `Tab` ) pick_skill( skill )
+        else return false
+        event.preventDefault()
+        event.stopPropagation()
+        return true
+    }
+
     const keydown = event => {
+        if( slash_keys( event ) ) return
         // Plain ↑/↓ walk the history; modifiers keep their selection meaning
         const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.nativeEvent.isComposing
         if( plain && [ `ArrowUp`, `ArrowDown` ].includes( event.key ) ) return recall( event )
@@ -279,6 +575,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         if( event.shiftKey && !event.metaKey && !event.ctrlKey ) return
         if( coarse && !event.metaKey && !event.ctrlKey ) return
         event.preventDefault()
+        // Enter still held down after picking a skill must not send it
+        if( event.repeat ) return
         if( answer ) return answer_on_idle()
         if( event.shiftKey ) return can_queue && add_to_queue( `idle` )
         if( !live && wakes ) return wake_and_send()
@@ -286,30 +584,99 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         send_now()
     }
 
-    const pick = async event => {
-        const files = [ ...event.target.files ].slice( 0, 4 - attachments.length )
-        event.target.value = ``
-        for( const file of files ) {
-            const key = `${ file.name }-${ Date.now() }`
-            const preview = URL.createObjectURL( file )
-            set_attachments( current => [ ...current, { key, name: file.name, preview, id: null } ] )
-            // Held like any write: an update reload can't carry a half-done upload
-            const release = hold_updates()
-            try {
-                const id = await upload_image( file )
-                set_attachments( current => current.map( attachment => attachment.key === key ? { ...attachment, id } : attachment ) )
-            } catch ( error ) {
-                set_attachments( current => current.filter( attachment => attachment.key !== key ) )
-                toast( `${ file.name }: ${ error.message }`, { error: true } )
-            } finally {
-                release()
-            }
+    // Cancels each running upload, by chip key
+    const uploads_ref = useRef( new Map() )
+
+    const attach = chips => set_attachments( current => [ ...current, ...chips ].slice( 0, MAX_ATTACHMENTS ) )
+
+    const drop_upload = ( { key, id, preview } ) => {
+        uploads_ref.current.get( key )?.abort()
+        if( id ) discard_upload( id )
+        if( preview ) URL.revokeObjectURL( preview )
+    }
+
+    // Leaving the thread forgets its chips (use_draft): free their uploads too, or they
+    // block everyone's for an hour. Never mid-send: that message still needs them
+    const leaving_ref = useRef( null )
+    leaving_ref.current = () => !sending && attachments.forEach( drop_upload )
+    const here_ref = useRef( true )
+    useEffect( () => {
+        here_ref.current = true
+        return () => {
+            // A moment later: StrictMode unmounts and mounts again right away in dev
+            here_ref.current = false
+            const leave = leaving_ref.current
+            setTimeout( () => !here_ref.current && leave() )
+        }
+    }, [] )
+
+    const detach = attachment => {
+        const { key } = attachment
+        drop_upload( attachment )
+        set_attachments( current => current.filter( attachment => attachment.key !== key ) )
+    }
+
+    const upload = async ( file, key ) => {
+        const { signal } = uploads_ref.current.get( key )
+        if( signal.aborted ) return
+        try {
+            // Sent to any thread before: attach the host's copy, upload nothing
+            const stored = takes_files ? await find_stored( file, stored_files ) : null
+            const source = stored ? { sha256: stored.sha256 } : { id: await upload_file( file, signal ) }
+            // Removed just as it finished
+            if( signal.aborted ) return source.id && discard_upload( source.id )
+            set_attachments( current => current.map( attachment => attachment.key === key ? { ...attachment, ...source } : attachment ) )
+        } catch ( error ) {
+            if( signal.aborted ) return
+            set_attachments( current => current.filter( attachment => attachment.key !== key ) )
+            toast( `${ file.name }: ${ error.message }`, { error: true } )
         }
     }
 
+    const pick = async event => {
+        const picked = [ ...event.target.files ]
+        event.target.value = ``
+        picked.filter( file => file.size > max_mb * 1_024 ** 2 ).forEach( file => toast( `${ file.name }: larger than ${ max_mb } MB`, { error: true } ) )
+
+        // Every chip takes its place before the first upload starts, so nothing can be added past the cap
+        const fitting = picked.filter( file => file.size <= max_mb * 1_024 ** 2 )
+        const free = MAX_ATTACHMENTS - attachments.length
+        if( fitting.length > free ) toast( `Up to ${ MAX_ATTACHMENTS } files per message: ${ fitting.length - free } not added`, { error: true } )
+        const jobs = fitting
+            .slice( 0, free )
+            .map( file => ( { file, key: new_request_id() } ) )
+        jobs.forEach( ( { key } ) => uploads_ref.current.set( key, new AbortController() ) )
+        attach( jobs.map( ( { file, key } ) => ( { key, name: file.name, preview: IMAGE_TYPES.includes( file.type || `none` ) ? URL.createObjectURL( file ) : null, id: null } ) ) )
+
+        // Held like any write: an update reload can't carry a half-done upload
+        const release = hold_updates()
+        for( const { file, key } of jobs ) {
+            await upload( file, key )
+            uploads_ref.current.delete( key )
+        }
+        release()
+    }
+
+    // Files sent to any thread before, minus the ones already on this message
+    const recent_files = takes_files ? stored_files.filter( file => file.size <= max_mb * 1_024 ** 2 && !attachments.some( attachment => attachment.sha256 === file.sha256 ) ).slice( 0, RECENT_FILES ) : []
+    const attach_options = [
+        { id: `attach-upload`, label: `Upload a file…`, icon: Upload, run: () => file_ref.current.click() },
+        ...recent_files.map( ( { sha256, name, size } ) => ( {
+            id: `attach-${ sha256 }`,
+            label: name,
+            hint: disk_size( size ),
+            icon: FileIcon,
+            run: () => attach( [ { key: new_request_id(), name, preview: null, sha256 } ] ),
+            group: `Recent`,
+        } ) ),
+    ]
+
     // Saved prompts: send the body as-is like Send would (archived wakes, closed queues
-    // for idle) and make it the default. The composer's own text is left alone
-    const current_prompt = prompts.find( prompt => prompt.id === last_prompt ) || prompts[0]
+    // for idle). The composer's own text is left alone.
+    // A pick from the ▾ is held until it is sent or the thread is left: the shared default
+    // can move under it (another device, a late sync), and the pill must send what was picked
+    const [ picked, set_picked ] = use_draft( `picked-prompt:${ thread_id }`, null )
+    const current_prompt = [ picked, last_prompt ].map( id => prompts.find( prompt => prompt.id === id ) ).find( Boolean ) || prompts[0]
     // Older dispatchers reject the prompts prefs keys: hide the feature there
     const can_quick = !answer && has_prompts_feature && ( live || wakes || can_queue )
     // One prompt in flight at a time: a double tap must not send it twice
@@ -331,6 +698,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         try {
             await submit( operation, { label: prompt.name } )
             remember_own( body, sent_at )
+            set_picked( null )
             unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
@@ -341,13 +709,43 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         }
     }
 
-    // The default carries a ✓; the body's first line shows only when the name doesn't say it
+    // A pick only loads the pill, here and as the default elsewhere; pressing the pill sends
+    const pick_prompt = prompt => {
+        set_picked( prompt.id )
+        patch_prefs( { last_prompt: prompt.id } )
+    }
+
+    // Was the keyboard up when ⚡ was tapped? The menu takes the focus after that
+    const keyboard_ref = useRef( false )
+    // Phones have no pill to load: the prompt lands in the box, below what is typed
+    const fill_prompt = prompt => {
+        patch_prefs( { last_prompt: prompt.id } )
+        request_ref.current = null
+        // Added to the draft itself, not to an old message ↑ is showing over it, unless that was rewritten
+        const untouched = browse_ref.current.shown === text
+        const draft = untouched ? history_draft( browse_ref.current, text ) : text
+        if( untouched ) browse_ref.current = fresh_history()
+        set_slash_open( false )
+        // Open, so all of it shows before Send; the keyboard only when it was up already
+        clearTimeout( settle_ref.current )
+        if( keyboard_ref.current ) editor.current?.focus()
+        set_typing( true )
+        filled_ref.current = true
+        const next = draft.trim() ? `${ draft }\n\n${ prompt.body.trim() }` : prompt.body.trim()
+        set_text( next )
+        // The effect skips a text that didn't change (↑ showing this very prompt)
+        write_draft( thread_id, history_draft( browse_ref.current, next ) )
+    }
+
+    // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it
     const prompt_options = [
-        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: prompt === current_prompt ? Check : Zap, run: () => quick_send( prompt ), group: `Send` } ) ),
+        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: !phone && prompt === current_prompt ? Check : Zap, run: () => phone ? fill_prompt( prompt ) : pick_prompt( prompt ) } ) ),
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
     ]
 
     const can_attach = live && can( session, `attachments` ) && !answer
+    const attach_label = takes_files ? `Attach file` : `Attach image`
+    const at_max = attachments.length >= MAX_ATTACHMENTS
 
     // The ▾ beside Send: idle and repeat queue at once; a time needs the picker
     const queue_options = [
@@ -356,40 +754,79 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         { id: `queue-repeat`, label: `Repeat on every idle`, hint: `Loop until removed`, icon: Repeat, run: () => add_to_queue( `repeat` ) },
     ]
 
-    return <Form aria-label="Composer" onSubmit={ event => {
+    const agent_name = AGENT_NAMES[ session?.agent ] || `The agent`
+    const placeholder = answer ? `Your answer…`
+        : live && phone ? running && mode !== `rest` ? `Goes into ${ session.agent in AGENT_NAMES ? agent_name : `the agent` }'s current turn…` : `Message…`
+            : live ? `Message ${ title || session.name }…`
+                : wakes ? phone ? `Message to wake it…` : `Message wakes the thread and sends when it's ready…`
+                    : phone ? `Queue a message…` : `Queue a message for when it resumes…`
+
+    // The one round button of a resting row does what the full Send would
+    const [ send_label, SendIcon ] = live ? [ `Send`, Send ] : wakes ? [ `Wake and send`, Sun ] : can_queue ? [ `Queue`, ListPlus ] : []
+
+    return <Form aria-label="Composer" data-mode={ mode } onBlur={ phone ? settle : undefined } onFocus={ event => {
+        if( !phone || event.target !== editor.current ) return
+        clearTimeout( settle_ref.current )
+        set_typing( true )
+    } } onKeyDown={ event => {
+        // From any of the full screen's controls; kept from the app's own Escape, which would blur the box
+        if( event.key !== `Escape` || mode !== `full` || event.nativeEvent.isComposing ) return
+        event.preventDefault()
+        event.stopPropagation()
+        resize_box( false )
+    } } onSubmit={ event => {
         event.preventDefault()
         if( answer ) answer_on_idle()
         else if( live ) send_now()
         else if( wakes ) wake_and_send()
         else add_to_queue( `idle` )
-    } }
+    } } ref={ form_ref }
     >
 
-        { answer && <Answering>
+        { mode === `full` && <Top>
+            <b>{ answer ? `Your answer` : `Message` }</b>
+            <Button $bare $icon aria-label="Shrink message box" onClick={ () => resize_box( false ) } onMouseDown={ event => event.preventDefault() } type="button"><Minimize2 aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        </Top> }
+
+        { answer && <Answering data-answering>
             <MessageCircleQuestion aria-hidden="true" strokeWidth={ 1.5 } />
             <span><strong>Answering its note</strong>{ answer.text }</span>
             <Button $bare $icon aria-label="Stop answering" onClick={ clear_answer } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </Answering> }
 
         { /* An upload still running can't be carried over: updates wait for it */ }
-        { attachments.length > 0 && <Chips data-unsaved={ uploading || undefined }>
+        { attachments.length > 0 && <Chips data-files data-unsaved={ uploading || undefined }>
             { attachments.map( attachment => <span key={ attachment.key }>
-                <img alt="" onError={ event => event.currentTarget.hidden = true } src={ attachment.preview } />{ attachment.id ? attachment.name : `Uploading…` }
-                <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } onClick={ () => set_attachments( current => current.filter( other => other.key !== attachment.key ) ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                { attachment.preview
+                    ? <img alt="" onError={ event => event.currentTarget.hidden = true } src={ attachment.preview } />
+                    : <FileIcon aria-hidden="true" strokeWidth={ 1.5 } /> }
+                <span title={ attachment.name }>{ is_ready( attachment ) ? attachment.name : `Uploading…` }</span>
+                <Button $bare $icon aria-label={ `Remove ${ attachment.name }` } disabled={ sending } onClick={ () => detach( attachment ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </span> ) }
         </Chips> }
 
+        { held && !recording && <HeldClip clip={ held } disabled={ sending } /> }
+
+        { slash_shown && <SlashMenu active={ slash_at } highlight={ highlight_skill } pick={ pick_skill } skills={ slash_skills } /> }
+
         <textarea
+            aria-activedescendant={ slash_shown ? slash_option_id( slash_at ) : undefined }
+            aria-autocomplete={ slash_shown ? `list` : undefined }
+            aria-controls={ slash_shown ? SLASH_MENU_ID : undefined }
             aria-describedby="composer-help"
             aria-invalid={ unsafe || bytes > MAX_TEXT_BYTES }
             aria-label={ answer ? `Answer` : `Message` }
             onChange={ event => {
                 // New text is a new operation: a retry only reuses the id for the same text
                 request_ref.current = null
+                set_slash_open( event.target.value.startsWith( `/` ) )
+                set_slash_active( 0 )
+                set_slash_moved( false )
                 set_text( event.target.value )
             } }
+            onBlur={ () => set_slash_open( false ) }
             onKeyDown={ keydown }
-            placeholder={ answer ? `Your answer…` : live ? `Message ${ title || session.name }…` : wakes ? `Message wakes the thread and sends when it's ready…` : `Queue a message for when it resumes…` }
+            placeholder={ placeholder }
             ref={ editor }
             rows={ 1 }
             value={ text }
@@ -405,23 +842,31 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </div>
         </QueueMenu> }
 
-        <Bar>
+        { recording && <Recorder label={ answer ? `Send now` : live ? `Send` : wakes ? `Wake and send` : `Queue` } recording={ recording } send={ send_spoken } /> }
+
+        { /* The queue opens above the box: leave the full screen that would cover it */ }
+        <Bar hidden={ Boolean( recording ) } onClick={ event => mode === `full` && event.target.closest( `[aria-controls='queue-panel']` ) && leave_full() }>
             { chip }
-            <small id="composer-help" role="status">
-                { unsafe ? `Unsupported control characters` : bytes > MAX_TEXT_BYTES * 0.9 ? `${ bytes.toLocaleString() } / 16,384 bytes` : running && !answer ? `${ AGENT_NAMES[ session.agent ] || `The agent` } is working. Your message goes into this turn.` : `` }
+            { /* Phones: the placeholder says it, screen readers still get the whole line */ }
+            <small className={ phone && !problem ? `visually-hidden` : undefined } id="composer-help" role="status">
+                { problem || ( running && !answer ? `${ agent_name } is working. Your message goes into this turn.` : `` ) }
             </small>
             <div>
-                { can_quick && ( current_prompt
+                { mode === `open` && <Button $bare $icon aria-label="Write on the full screen" onClick={ () => resize_box( true ) } onMouseDown={ event => event.preventDefault() } type="button"><Maximize2 aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
+                { can_quick && phone && <Popover button={ { onPointerDown: () => keyboard_ref.current = document.activeElement === editor.current } } items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover> }
+                { can_quick && !phone && ( current_prompt
                     ? <Quick>
                         <Button $quiet disabled={ quick_busy } onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy ? `Sending…` : current_prompt.name }</span></Button>
                         <Popover button={ { $bare: false, $quiet: true, disabled: quick_busy } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
                     </Quick>
                     : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> ) }
-                { can_attach && <>
-                    <input accept="image/png,image/jpeg,image/webp,image/gif" hidden multiple onChange={ pick } ref={ file_ref } type="file" />
-                    <Button $bare $icon aria-label="Attach image" disabled={ attachments.length >= 4 } onClick={ () => file_ref.current.click() } title="Attach image" type="button"><ImagePlus aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-                </> }
-                { answer
+                { /* The input stays while the picker is open: iOS rests the box meanwhile, and a pick needs it */ }
+                { can_attach && <input accept={ takes_files ? undefined : IMAGE_TYPES } hidden multiple onChange={ pick } ref={ file_ref } type="file" /> }
+                { can_attach && mode !== `rest` && ( recent_files.length > 0
+                    ? <Popover button={ { $bare: true, disabled: at_max } } items={ attach_options } label="Attach file"><Paperclip aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                    : <Button $bare $icon aria-label={ attach_label } disabled={ at_max } onClick={ () => file_ref.current.click() } title={ attach_label } type="button"><Paperclip aria-hidden="true" strokeWidth={ 1.5 } /></Button> ) }
+                { can_speak && mode !== `rest` && <MicButton disabled={ sending } place={ thread_id } /> }
+                { mode === `rest` && can_speak && !valid ? <span data-send><MicButton place={ thread_id } primary /></span> : mode === `rest` ? send_label && <span data-send><Button $icon aria-label={ send_label } disabled={ !valid } type="submit"><SendIcon aria-hidden="true" strokeWidth={ 1.5 } /></Button></span> : answer
                     ? <>
                         <Button $quiet disabled={ !valid } onClick={ send_now } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } />Send now</Button>
                         <Button disabled={ !valid } type="submit"><Hourglass aria-hidden="true" strokeWidth={ 1.5 } />Answer on idle</Button>

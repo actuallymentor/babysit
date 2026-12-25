@@ -4,6 +4,7 @@ import { join } from 'path'
 import { ASKS_DIR } from '../utils/paths.js'
 import { MAX_ASK_CHARACTERS } from '../web_bridge/protocol.js'
 import { mutate_json_store, read_json_store } from '../web_host/json_store.js'
+import { is_admin, owner_of } from '../users/store.js'
 
 /**
  * Asks: notes an agent leaves for its person via `babysit ask`. Babysit's own
@@ -44,9 +45,10 @@ const empty = () => ( { asks: [] } )
  * @param {string} repo_key - Repository key
  * @param {Object} [options]
  * @param {string} [options.root=ASKS_DIR] - Store root
+ * @param {boolean} [options.strict=false] - Throw on an unreadable store instead of reading it as empty
  * @returns {Object} Ask document
  */
-export const read_asks = ( repo_key, { root = ASKS_DIR } = {} ) => read_json_store( asks_path( repo_key, root ), empty )
+export const read_asks = ( repo_key, { root = ASKS_DIR, strict = false } = {} ) => read_json_store( asks_path( repo_key, root ), empty, { strict } )
 
 const mutate_asks = ( repo_key, mutate, root ) => mutate_json_store( asks_path( repo_key, root ), document => {
     document.asks ||= []
@@ -62,20 +64,26 @@ const mutate_asks = ( repo_key, mutate, root ) => mutate_json_store( asks_path( 
 
 /**
  * Record a new ask.
- * @param {Object} ask - `{ repo, thread_id, babysit_id, agent, text, artifact_id? }`
+ * @param {Object} ask - `{ repo, thread_id, babysit_id, agent, text, artifact_id?, owner? }`
  *   `artifact_id`: the page published with `babysit artifact --ask` that answers it
+ *   `owner`: the asking thread's owner (multi-user; missing = admin)
  * @param {Object} [options]
  * @param {string} [options.root=ASKS_DIR] - Store root
  * @param {Function} [options.now=Date.now] - Clock seam
  * @returns {Object} The stored ask
  */
-export const add_ask = ( { repo, thread_id, babysit_id, agent, text, artifact_id }, { root = ASKS_DIR, now = Date.now } = {} ) => {
+export const add_ask = ( { repo, thread_id, babysit_id, agent, text, artifact_id, owner }, { root = ASKS_DIR, now = Date.now } = {} ) => {
 
     const clean = String( text ?? `` ).trim()
     if( !clean ) throw new Error( `Ask is empty` )
     if( clean.length > MAX_ASK_CHARACTERS ) throw new Error( `Ask is longer than ${ MAX_ASK_CHARACTERS } characters` )
 
-    const ask = { id: randomUUID(), thread_id, babysit_id, agent, text: clean, created_at: new Date( now() ).toISOString(), status: `open`, ...artifact_id ? { artifact_id } : {} }
+    const ask = {
+        id: randomUUID(), thread_id, babysit_id, agent, text: clean, created_at: new Date( now() ).toISOString(), status: `open`,
+        ...artifact_id ? { artifact_id } : {},
+        // The asking thread's owner; the admin's asks stay as before (missing = admin)
+        ...!is_admin( owner ) ? { owner } : {},
+    }
     mutate_asks( repo_key_for( repo ), document => {
         document.repo = repo
         document.asks.push( ask )
@@ -181,18 +189,21 @@ export const delivery_text = ask => `This is a response to your note: ${ ask.tex
  * @param {string} thread_id - Claiming thread
  * @param {Object} options
  * @param {Set<string>} options.live_threads - Threads with a live monitor in this repo
+ * @param {string} [options.owner] - The claiming thread's owner (missing = admin)
  * @param {string} [options.root=ASKS_DIR] - Store root
  * @returns {Object[]} Claimed asks, to enqueue as `delivery_text( ask )`
  */
-export const claim_deliveries = ( repo_key, thread_id, { live_threads, root = ASKS_DIR, now = Date.now } ) => {
+export const claim_deliveries = ( repo_key, thread_id, { live_threads, owner, root = ASKS_DIR, now = Date.now } ) => {
 
     let claimed = []
     mutate_asks( repo_key, document => {
         // A page's answers stay with the thread that published it: only it can
         // read them (`babysit artifact answers` is thread-scoped). It gets them
         // when it is resumed or woken.
+        // Another thread takes an answer only for the same owner: one person's answer never
+        // reaches another person's thread
         claimed = document.asks.filter( ask => ask.delivery?.state === `pending`
-            && ( ask.thread_id === thread_id || !ask.artifact_id && !live_threads.has( ask.thread_id ) ) )
+            && ( ask.thread_id === thread_id || !ask.artifact_id && !live_threads.has( ask.thread_id ) && owner_of( ask ) === owner_of( { owner } ) ) )
         for( const ask of claimed ) ask.delivery = { ...ask.delivery, state: `queued`, thread_id, gen: ( ask.delivery.gen || 0 ) + 1, claimed_at: new Date( now() ).toISOString() }
     }, root )
 

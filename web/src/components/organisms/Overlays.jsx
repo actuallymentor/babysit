@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CornerDownLeft, Delete, Keyboard, Plus, StickyNote, TextCursorInput, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, CircleAlert, CircleCheck, CircleDashed, CornerDownLeft, Delete, Keyboard, Plus, StickyNote, TextCursorInput, TriangleAlert, X } from 'lucide-react'
 import styled from 'styled-components'
+import { use_voice_failures } from '../molecules/VoiceMessage.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
 import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
-import { ArtifactViewer, ArtifactsSheet, PublicDialog } from './Artifacts.jsx'
+import { ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog } from './Artifacts.jsx'
 import { ForkSheet, NewThreadSheet } from './NewThreadSheet.jsx'
 import { GroupMessageSheet } from './GroupMessageSheet.jsx'
 import { Palette } from './Palette.jsx'
@@ -18,6 +19,7 @@ import { SnoozeSheet } from './SnoozeSheet.jsx'
 import { LoopMoveSheet } from './LoopMove.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
+import { close_look } from '../../modules/close_check.js'
 import { note_cap } from '../../modules/notes.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -36,7 +38,8 @@ const ToastStack = styled.div`
     max-width: calc(100vw - 2rem);
     pointer-events: none;
     position: fixed;
-    top: max(1rem, env(safe-area-inset-top));
+    /* An iPhone's keyboard pushes the page up: stay on the part that shows */
+    top: calc(var(--pan, 0px) + max(1rem, env(safe-area-inset-top)));
     transform: translateX(-50%);
     width: 26rem;
     z-index: 60;
@@ -110,10 +113,44 @@ const Code = styled.pre`
     word-break: break-word;
 `
 
+// Safe to close?: a tinted box with the verdict and its reasons
+const Verdict = styled.div`
+    background: color-mix(in srgb, ${ ( { $tone } ) => $tone } 12%, transparent);
+    border-radius: 0.5rem;
+    color: ${ ( { $tone } ) => $tone };
+    display: grid;
+    gap: 0.25rem 0.625rem;
+    grid-template-columns: 1.25rem 1fr;
+    padding: 0.625rem 0.75rem;
+
+    svg { height: 1.25rem; margin-top: 0.0625rem; width: 1.25rem; }
+    strong { color: var(--text); }
+    ul { color: var(--text); grid-column: 2; margin: 0; padding-left: 1rem; }
+    small { color: var(--muted); grid-column: 2; }
+`
+
+const VERDICT_ICONS = { safe: CircleCheck, unsure: TriangleAlert, unsafe: CircleAlert, unchecked: CircleDashed }
+
+/** Live while the dialog is open: a check that lands (or a turn that clears it) shows at once. */
+function CloseVerdict( { session_id } ) {
+    const session = use_model().sessions.find( entry => entry.session_id === session_id ) || null
+    const look = close_look( session )
+    if( !look ) return null
+    const Icon = VERDICT_ICONS[ look.tone ]
+    return <Verdict $tone={ look.color } aria-live="polite" data-close-check={ look.tone } role="status">
+        <Icon aria-hidden="true" strokeWidth={ 1.75 } />
+        <strong>{ look.label }</strong>
+        { look.reasons.length > 0 && <ul>{ look.reasons.map( reason => <li key={ reason }>{ reason }</li> ) }</ul> }
+        { /* A clone outlives Close until prune; Archive keeps it for good */ }
+        { look.tone === `unsafe` && session?.launch?.clone && <small>Archive instead keeps the clone and its files.</small> }
+    </Verdict>
+}
+
 /**
- * Yes/no sheet. `confirm.code` shows a preformatted block (what gets sent).
+ * Yes/no sheet. `confirm.close_check` (a session id) leads with its live safe-to-close verdict. `confirm.code` shows a preformatted block (what gets sent).
  * With `confirm.note` (a string, maybe empty) it also offers a
  * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
+ * `confirm.other` adds a second choice between Cancel and the action, resolving `other`.
  * `confirm.prompts` (`[{ label, text }]`) shows what will be sent, verbatim.
  */
 function Confirm( { confirm } ) {
@@ -128,6 +165,7 @@ function Confirm( { confirm } ) {
     }
     const Primary = confirm.danger ? DangerButton : Button
     return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
+        { confirm.close_check && <CloseVerdict session_id={ confirm.close_check } /> }
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
         { confirm.prompts?.length > 0 && <Prompts aria-label="Prompts to send">
             { confirm.prompts.map( ( prompt, index ) => <li key={ index }><small>{ prompt.label }</small><p>{ prompt.text }</p></li> ) }
@@ -145,6 +183,7 @@ function Confirm( { confirm } ) {
         </NoteField> }
         <Actions>
             <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
+            { confirm.other && <Button $quiet data-confirm-other onClick={ () => finish( `other` ) } type="button">{ confirm.other }</Button> }
             <Primary data-autofocus data-confirm disabled={ too_long } onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
         </Actions>
     </Sheet>
@@ -274,6 +313,7 @@ const KeyTray = styled.div`
     display: grid;
     flex-shrink: 0;
     gap: 0.5rem;
+    grid-template-columns: minmax(0, 1fr);
 
     > small { color: var(--muted); font-size: 0.8125rem; }
 `
@@ -504,7 +544,8 @@ function Help() {
 
 // ── Mount point ─────────────────────────────────────────────────────
 
-// Links into the viewer: `?artifact=<id>` (any route) or `#artifact/<id>` (the server's login page)
+// Links into the viewer: `?artifact=<id>` (any route) or `#artifact/<id>` (the server's login page).
+// On `/` it is a tab opened for the artifact: the whole-tab viewer. Elsewhere a sheet over the page
 const ARTIFACT_LINK = /^[0-9a-f]{32}$/
 
 const use_artifact_links = () => {
@@ -514,6 +555,7 @@ const use_artifact_links = () => {
         const query = new URLSearchParams( location.search )
         const id = query.get( `artifact` ) || location.hash.match( /^#artifact\/(.+)$/ )?.[ 1 ]
         if( !id ) return
+        if( location.pathname === `/` && ARTIFACT_LINK.test( id ) ) return navigate( `/artifact/${ id }`, { replace: true } )
         if( ARTIFACT_LINK.test( id ) ) set_ui( { artifact: id } )
         // Opened once: the address drops the link, so a reload or Back doesn't reopen it
         query.delete( `artifact` )
@@ -524,7 +566,7 @@ const use_artifact_links = () => {
 
 // Model-dependent overlays mount only when actually open, so Overlays itself
 // holds zero use_model() subscriptions at rest.
-function ActiveModelOverlays( { restart, snooze, loop_move, account, terminal, typing, menu, artifacts_id, artifact_id, publicize_id } ) {
+function ActiveModelOverlays( { restart, snooze, loop_move, account, terminal, typing, menu, artifacts_id, artifact_id, publicize_id, protect_id } ) {
     const model = use_model()
     const session_of = id => model.sessions.find( session => session.session_id === id )
     const row_of = id => model.rows.find( row => row.thread_id === id )
@@ -540,6 +582,7 @@ function ActiveModelOverlays( { restart, snooze, loop_move, account, terminal, t
         { artifacts && artifacts_id && <ArtifactsSheet thread_id={ artifacts_id } /> }
         { artifacts && artifact_id && <ArtifactViewer artifact_id={ artifact_id } key={ `viewer-${ artifact_id }` } /> }
         { artifacts && publicize_id && <PublicDialog artifact_id={ publicize_id } key={ `public-${ publicize_id }` } /> }
+        { artifacts && protect_id && <LinkPasswordDialog key={ `protect-${ protect_id }` } public_id={ protect_id } /> }
     </>
 }
 
@@ -564,10 +607,12 @@ export function Overlays() {
     const artifacts_id = use_store( state => state.ui.artifacts )
     const artifact_id = use_store( state => state.ui.artifact )
     const publicize_id = use_store( state => state.ui.publicize )
+    const protect_id = use_store( state => state.ui.protect )
     const confirm = use_store( state => state.ui.confirm )
     use_artifact_links()
+    use_voice_failures()
 
-    const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id )
+    const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id || protect_id )
 
     return <>
         { /* Keyed: one fork's sheet never carries over into another's */ }
@@ -578,7 +623,7 @@ export function Overlays() {
         { prompts && <PromptsSheet /> }
         { labels && <Labels thread_id={ labels } /> }
         { notify && <Notify thread_id={ notify } /> }
-        { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
+        { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } protect_id={ protect_id } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
         { confirm && <Confirm confirm={ confirm } /> }
         <Toasts />
     </>

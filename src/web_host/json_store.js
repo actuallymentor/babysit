@@ -16,17 +16,39 @@ const LOCK_WAIT_MS = 5_000
  * Read a JSON store, falling back when it is missing or unreadable.
  * @param {string} path - Store file
  * @param {Function} fallback - Returns the empty document
+ * @param {Object} [options]
+ * @param {boolean} [options.strict=false] - Only a missing file is empty; an unreadable one throws
  * @returns {Object} Stored document, or the fallback
  */
-export const read_json_store = ( path, fallback ) => {
+export const read_json_store = ( path, fallback, { strict = false } = {} ) => {
 
     try {
         const value = JSON.parse( readFileSync( path, `utf8` ) )
-        return value && typeof value === `object` && !Array.isArray( value ) ? value : fallback()
-    } catch {
+        if( value && typeof value === `object` && !Array.isArray( value ) ) return value
+        if( strict ) throw new Error( `Not a store document: ${ path }` )
+        return fallback()
+    } catch ( error ) {
+        if( strict && error.code !== `ENOENT` ) throw error
         return fallback()
     }
 
+}
+
+/**
+ * Run something under a JSON store's lock without writing the store.
+ * @param {string} path - Store file
+ * @param {Function} task - () => result
+ * @param {Object} [options]
+ * @param {number} [options.wait_ms=LOCK_WAIT_MS] - Lock contention deadline
+ * @returns {*} What the task returned
+ */
+export const with_store_lock = ( path, task, { wait_ms = LOCK_WAIT_MS } = {} ) => {
+    const release = acquire_session_lock( basename( path ), { directory: join( dirname( path ), `.store` ), namespace: `json-store`, wait_ms } )
+    try {
+        return task()
+    } finally {
+        release()
+    }
 }
 
 /**
@@ -45,17 +67,13 @@ export const mutate_json_store = ( path, mutate, { fallback, wait_ms = LOCK_WAIT
     const directory = dirname( path )
     if( !existsSync( directory ) ) mkdirSync( directory, { recursive: true, mode: 0o700 } )
 
-    const release = acquire_session_lock( basename( path ), { directory: join( directory, `.store` ), namespace: `json-store`, wait_ms } )
-
-    try {
+    return with_store_lock( path, () => {
         const current = read_json_store( path, fallback )
         const draft = structuredClone( current )
         const next = mutate( draft ) ?? draft
         next.rev = ( current.rev || 0 ) + 1
         write_atomic_json( path, next )
         return next
-    } finally {
-        release()
-    }
+    }, { wait_ms } )
 
 }

@@ -14,9 +14,14 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
-import { DEFAULT_REPORT_PROMPT, validate_prefs_patch } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, PROTOCOL, queued_requests, validate_host_request, validate_prefs_patch, voice_text, with_voice_text } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
+import { scope_usage } from '../server/scope.js'
+import { parse_range } from '../server/artifacts.js'
+import { with_transcript } from '../../src/voice/store.js'
 import { parse_question } from '../../src/agents/question.js'
+// The host's own rules, so the fixture waits for what the real one waits for
+import { check_when } from '../../src/web_host/launch_when.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -39,7 +44,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `queue_now`, `loop_timer`, `loop_move` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -49,10 +54,17 @@ const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2
 const new_projects = new Map()
 
 const HOST_REQUIRED = {
+    queue_launch: [ `when`, `launch`, `agents` ],
+    voice: [ `clip`, `sends` ],
+    voice_clip: [ `id`, `op` ],
+    voice_setup: [],
+    queued_launch: [ `id`, `op`, `rev` ],
+    pulls: [ `repo_key` ],
     // `repo_key`, or `project` + `root` for a new project (checked in the launch handler)
     launch: [ `agent` ],
     fork: [ `babysit_id`, `epoch`, `agent` ],
     close: [ `babysit_id`, `epoch` ],
+    close_when_safe: [ `babysit_id`, `on` ],
     archive: [ `babysit_id`, `epoch` ],
     restart: [ `babysit_id`, `epoch` ],
     freeze: [ `babysit_id`, `epoch` ],
@@ -73,7 +85,18 @@ const HOST_REQUIRED = {
     // Artifacts: submit answers, delete, make public; revoke a public link
     artifact: [ `artifact_id`, `op` ],
     public_link: [ `public_id`, `op` ],
+    // Multi-user (lane C tests): admin user management, merge-back, pasted logins
+    user_save: [ `profile` ],
+    user_disable: [ `id`, `disabled` ],
+    merge_branch: [ `babysit_id` ],
+    ready: [ `babysit_id`, `ready` ],
+    login_add: [ `name`, `token` ],
+    // Admin Babysit settings: write-only, the fleet says only whether each is set
+    setting: [ `name` ],
 }
+
+// The invite every fixture user_save hands out (a real host makes a random one per user)
+export const FIXTURE_INVITE = `fixture-invite-0123456789abcdef`
 
 // ── Seed data ───────────────────────────────────────────────────────
 
@@ -254,6 +277,7 @@ const SEEDS = [
         id: `bs-done`, thread: `th-done`, name: `pwa-cache`, title: `PWA cache busting`, repo: `babysit`,
         agent: `codex`, model: `gpt-6.1`, effort: `high`, account: `main`, modifiers: [ `clone` ],
         activity: `idle`, needs: `done`, ready: true, unread: true, opened: 90, active: 12, mixed: true,
+        close_check: { verdict: `safe`, reasons: [] },
         last_message: REPLY_SHORT, preview: `Service worker now skips immutable caching for sw.js and the manifest`,
         summary: `Finished: sw.js, manifest and icons are no longer cached immutably; fingerprinted assets still are. Build and e2e green.`,
         plan: [ [ `Audit cache headers`, true ], [ `Fix static server`, true ], [ `e2e for update flow`, true ] ],
@@ -262,6 +286,8 @@ const SEEDS = [
         id: `bs-dry`, thread: `th-dry`, name: `queue-docs`, title: `Document babysit queue`, repo: `couchcaster`,
         agent: `opencode`, model: `kimi-k2`, effort: `low`, account: `main`, modifiers: [],
         activity: `idle`, needs: `dry`, ready: true, opened: 200, active: 25,
+        close_check: { verdict: `unsafe`, reasons: [ `3 files not committed`, `2 commits not pushed` ] },
+        launch: { clone: true, ports: [], dns: `cf-malware`, env_exclude: [], env_known: [ `GH_TOKEN` ] },
         last_message: `All three queued items are delivered and done. Nothing left in the queue.`, preview: `Queue ran dry after the third docs pass`,
         summary: `Worked through a three-item docs queue; idle with nothing left to do.`,
         plan: [ [ `README section`, true ], [ `CLI help text`, true ], [ `Examples`, true ] ],
@@ -270,13 +296,13 @@ const SEEDS = [
         id: `bs-run`, thread: `th-run`, name: `thread-view-phone`, title: `Phone layout for thread view`, repo: `babysit`,
         agent: `claude`, model: `opus`, effort: `medium`, account: `work`, modifiers: [ `yolo` ], forked_from: `th-ask`,
         activity: `running`, opened: 8, active: 3, mixed: true,
-        last_message: `Started on the bottom tab bar; swipe deck next.`, preview: `Bottom tabs in; working on the Inbox swipe deck`,
-        summary: `Forked from thread-view to build the phone layout: bottom tabs done, swipe deck in progress.`,
-        plan: [ [ `Bottom tabs`, true ], [ `Swipe deck`, false ], [ `Long-press menu`, false ] ],
+        last_message: `Started on the bottom tab bar; stacked board next.`, preview: `Bottom tabs in; working on the stacked board`,
+        summary: `Forked from thread-view to build the phone layout: bottom tabs done, stacked board in progress.`,
+        plan: [ [ `Bottom tabs`, true ], [ `Stacked board`, false ], [ `Long-press menu`, false ] ],
         queue: [
             { id: `q-run-1`, text: `Run the e2e suite at 390px and fix anything that overflows`, trigger: `idle`, busy: `wait`, state: `pending`, source: `web` },
             { id: `q-run-2`, text: `Write the changelog entry`, trigger: `idle`, busy: `wait`, state: `pending`, source: `ask` },
-            { id: `q-run-3`, text: `Check the swipe deck on light theme`, trigger: `idle`, busy: `wait`, state: `uncertain`, source: `web` },
+            { id: `q-run-3`, text: `Check the stacked board on light theme`, trigger: `idle`, busy: `wait`, state: `uncertain`, source: `web` },
         ],
     },
     {
@@ -308,7 +334,7 @@ const SEEDS = [
 
 // Structured "where we're at" on a few sessions; the rest fall back to `summary`
 const WHERE = {
-    'bs-run': { now: `Building the Board swipe deck: right marks read, left archives. Nothing needed from you.`, needs: ``, next: `Long-press opens the thread menu.`, minutes: 4 },
+    'bs-run': { now: `Stacking the Board's columns on phones, Needs you first. Nothing needed from you.`, needs: ``, next: `Long-press opens the thread menu.`, minutes: 4 },
     'bs-ask': { now: `Header, summary card, timeline and composer are in.`, needs: `Your call: compact or comfortable as the desktop default?`, next: `Phone pass after prefs are stored on the host.`, minutes: 6 },
     'bs-wait': { now: `Run 3 done: three minor bumps, tests green. React 20 left for you (major).`, needs: ``, next: `Next run once the background audit finishes.`, minutes: 2 },
 }
@@ -366,6 +392,7 @@ SEEDS.push( {
     agent: `claude`, model: `sonnet`, effort: `low`, account: `work`, modifiers: [], loop: true,
     activity: `idle`, needs: `done`, ready: true, unread: true, opened: 900, active: 64,
     last_message: `Run finished: nothing new in the inbox.`, preview: `Nothing new in the inbox`,
+    close_check: { verdict: `unsure`, reasons: [ `A loop is set and stops when closed` ] },
     summary: `Loop that triages the issue inbox every hour.`, plan: [ [ `Triage new issues`, true ] ],
 } )
 
@@ -453,6 +480,8 @@ const build_session = ( seed, now ) => {
         container: { cpu_percent: seed.activity === `running` ? 38.5 : 1.2, memory_bytes: ( seed.activity === `idle` ? 420 : 1_350 ) * 1024 ** 2, host_cpus: 16, host_memory_bytes: 64 * 1024 ** 3 },
         actions: seed.legacy ? [] : ALL_ACTIONS,
         capabilities: capabilities_of( seed ),
+        // Safe to close? (null = busy or not checked yet)
+        close_check: seed.close_check ? { ...seed.close_check, at: iso( now, 1 ) } : null,
         where: where_of( seed, now ),
         revision: 1,
         last_message: seed.last_message, preview: seed.preview,
@@ -485,7 +514,7 @@ const build_thread = ( seed, now ) => {
         entry( 5, `tldr`, `Finished the first step; tests green`, { turn_end: true }, turn( 3 ) ),
         entry( 6, `event`, `Run the full suite`, { type: `queue`, trigger: `idle`, source: `web` } ),
         entry( 6.2, `user`, `Run the full suite` ),
-        entry( 6.6, `reply`, `The swipe tests assumed 300 ms animations; both now wait for transitionend instead of a timer.`, null, turn( 4 ) ),
+        entry( 6.6, `reply`, `The sheet tests assumed 300 ms animations; both now wait for transitionend instead of a timer.`, null, turn( 4 ) ),
         entry( 7, `tldr`, `Full suite passed after fixing two flaky assertions`, { turn_end: true }, turn( 4 ) ),
         entry( 8, `event`, `Dialog auto-answered by rule "trust folder"`, { type: `rule` } ),
         entry( 9, `reply`, seed.last_message, null, turn( 2 ) ),
@@ -644,10 +673,32 @@ const seed_state = ( { no_roots = false } = {} ) => {
         threads,
         artifacts,
         public: seed_public( now, artifacts ),
+        // Launches waiting for their moment, and the open pull requests GitHub would list
+        launch_queue: [],
+        // Voice messages: `answer` is what the next recording says (an Error fails it), `ms` how long that takes
+        voice: { supported: true, ready: true, installing: false, done_bytes: 0, bytes: 3_095_033_483, error: null, clips: [] },
+        voice_answer: `Make the login button blue, and run the tests again.`,
+        voice_ms: 1_500,
+        pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link` ],
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice` ],
+            // The composer's / menu: the user's own skills, then one repo's
+            skills: {
+                user: [
+                    { name: `changelog`, description: `Update CHANGELOG.md, version numbers and recent changes`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
+                    { name: `council`, description: `Ask other agents for suggestions`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
+                    { name: `housekeeping`, description: `Keep the code and docs clean and up to date, remove what nobody uses, and check that every note is still true`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
+                    { name: `test`, description: `Discover, run and analyse the tests`, agents: [ `claude`, `codex`, `opencode`, `antigravity` ] },
+                ],
+                shared: true,
+                repos: { babysit: [ { name: `release`, description: `Cut a Babysit release`, agents: [ `claude`, `opencode` ] } ] },
+            },
+            // Babysit settings: never a value
+            settings: [ { name: `ARTIFICIAL_ANALYSIS_API_KEY`, label: `Artificial Analysis API key`, hint: `Benchmarks for babysit model (free key at artificialanalysis.ai)`, set: false, on_host: true } ],
+            // Named host mounts (babysit mounts): names and container paths only
+            mounts: [ { name: `nas`, target: `/mnt/nas`, readonly: false }, { name: `media`, target: `/data`, readonly: true } ],
             models: { codex: [ `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra` ] },
             defaults: { claude: { model: `opus`, isolated_model: `opus`, effort: `medium` }, codex: { model: `gpt-6.3-astra`, isolated_model: `gpt-6.3-astra`, effort: `medium` } },
             env_groups: [
@@ -665,6 +716,14 @@ const seed_state = ( { no_roots = false } = {} ) => {
             history,
             recover: [ { id: `bs-crashed`, name: `crashed-session`, blockers: [] }, { id: `bs-stale`, name: `stale-session`, status: `blocked`, blockers: [ `Docker daemon differs from the original launch` ] } ],
         },
+        usage_stats: seed_usage_stats( now ),
+        recent_threads: {
+            // Newest first, live and closed alike
+            threads: [ ...sessions, ...history ].filter( ( { thread_id }, index, all ) => all.findIndex( other => other.thread_id === thread_id ) === index ).slice( 0, 30 ).map( ( thread, index ) => ( {
+                thread_id: thread.thread_id, name: thread.name, repo: thread.repo_key, agent: thread.agent,
+                started_at: iso( now, 7 + index * index * 23 ), owner: PEOPLE[ index % 4 === 1 ? 1 : index % 7 === 5 ? 2 : 0 ].id,
+            } ) ),
+        },
         asks,
         prefs: {
             rev: 1,
@@ -675,7 +734,13 @@ const seed_state = ( { no_roots = false } = {} ) => {
             notify: { 'th-wait': `mute` },
             // The host's default (src/web_host/prefs.js DEFAULT_MUTED) plus a nudge of yours
             muted: [ `idle`, `continue` ],
+            files: { max_mb: 100, keep_days: 30, store_gb: 5 },
         },
+        // Stored uploads; the second one's bytes are `stored before` (duplicate check)
+        files: [
+            { sha256: `a`.repeat( 64 ), name: `quarterly-report.pdf`, size: 2_411_724, used_at: iso( now, 30 ) },
+            { sha256: createHash( `sha256` ).update( `stored before` ).digest( `hex` ), name: `notes.txt`, size: 13, used_at: iso( now, 90 ) },
+        ],
         results: [],
         system: {
             hostname: `chonki`,
@@ -700,14 +765,44 @@ const seed_state = ( { no_roots = false } = {} ) => {
     }
 }
 
+// ── Usage statistics ────────────────────────────────────────────────
+
+const PEOPLE = [ { id: `admin`, name: `Admin` }, { id: `u_00000000a11a`, name: `Anna` }, { id: `u_000000005a11`, name: `Sam` } ]
+
+/** 90 days of made-up but repeatable hourly rows, the shape of state/host/usage_stats.json. */
+export const seed_usage_stats = now => {
+    const models = [ `claude-opus-5-6`, `claude-fable-5-2`, `gpt-6.3-astra`, `claude-sonnet-5-6`, `claude-haiku-4-5-20251001`, `gemini-4-neon`, `gpt-6.2-sol` ]
+    const repos = [ `babysit`, `dolist`, `couchcaster`, `loopneus`, `yolo-factory`, `mentie`, `a-repository-with-quite-a-long-name`, `notes`, `website`, `dotfiles` ]
+    const last = Math.floor( now / HOUR )
+    const rows = []
+    for( let back = 90 * 24; back >= 0; back-- ) {
+        const hour = last - back
+        const of_day = hour % 24
+        const awake = of_day > 7 && of_day < 22 ? 1 : 0.12
+        for( let k = 0; k < 4; k++ ) {
+            // Cheap repeatable noise in 0–1
+            const noise = Math.abs( Math.sin( hour * 12.9898 + k * 78.233 ) * 43758.5453 ) % 1
+            const pick = ( length, salt ) => Math.floor( ( Math.abs( Math.sin( hour * salt + k * 3.7 ) * 1e4 ) % 1 ) ** 2 * length )
+            const tokens = Math.round( awake * noise ** 3 * 160_000 * ( 1.4 - back / 3_000 ) )
+            if( tokens < 500 ) continue
+            const linked = noise < 0.85
+            const model = pick( models.length, 1.3 )
+            // Dollars per million written, context included; the last model has no known price
+            const rate = [ 70, 160, 120, 35, 14, 50 ][ model ]
+            rows.push( [ hour, model, linked ? pick( repos.length, 2.1 ) : -1, linked ? pick( PEOPLE.length, 0.7 ) : 0, tokens, rate ? tokens * rate / 1e6 : null ] )
+        }
+    }
+    return { protocol: 1, generated_at: new Date( now - 4 * MINUTE ).toISOString(), since: last - 90 * 24, prices_at: `2026-12-23`, status: `ok`, models, repos, people: PEOPLE, rows }
+}
+
 // ── Derived documents ───────────────────────────────────────────────
 
 // The server's state_summary shape, key for key
 const SUMMARY_KEYS = [
     `activity`, `actions`, `last_opened`, `parked`, `status`, `title`, `unread`,
     `babysit_id`, `blocked`, `capabilities`, `needs`, `loop`, `question`, `ready`, `stats`, `summary`, `thread_id`, `versions`,
-    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`,
-    `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `group`, `preview`, `started_at`, `last_activity_at`,
+    `agent`, `attachment`, `container`, `directory`, `workspace`, `epoch`, `modifiers`, `launch`, `name`, `revision`, `session_id`, `owner`, `ready_to_merge`, `close_when_safe`,
+    `model`, `effort`, `account`, `repo_key`, `workspace_kind`, `forked_from`, `group`, `preview`, `started_at`, `last_activity_at`, `close_check`,
 ]
 
 const summarize = session => ( {
@@ -718,16 +813,17 @@ const summarize = session => ( {
     updated_at: new Date().toISOString(),
 } )
 
-/** `{ sessions, usage, views }`, exactly what GET /api/sessions and the `sessions` event carry. */
-const overview_doc = state => {
+/** `{ sessions, usage, views }`, exactly what GET /api/sessions and the `sessions` event carry. A colleague (`me`) sees only granted logins' usage, as on the real server. */
+const overview_doc = ( state, me ) => {
     const sessions = state.sessions.map( summarize )
-    return { sessions, usage: state.usage, views: compute_views( sessions, state.usage, state.prefs ) }
+    const usage = me?.user?.admin === false ? scope_usage( state.usage, me.user.grants ) : state.usage
+    return { sessions, usage, views: compute_views( sessions, usage, state.prefs ) }
 }
 
-const status_doc = state => {
+const status_doc = ( state, me ) => {
     const { sessions } = state
     return {
-        ...overview_doc( state ),
+        ...overview_doc( state, me ),
         generated_at: new Date().toISOString(),
         containers: {
             sessions: sessions.length, sampled: sessions.length,
@@ -738,7 +834,7 @@ const status_doc = state => {
     }
 }
 
-const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system` ]
+const HOST_NAMES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files`, `launch_queue`, `voice` ]
 
 // A request error whose message is safe to show
 const failure = ( status_code, message ) => Object.assign( new Error( message ), { status_code } )
@@ -848,7 +944,8 @@ const apply_queue_op = ( queue, body ) => {
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false } = {} ) {
 
     // host_delay_ms: how long the fake dispatcher takes to answer (set_host_delay slows it for tests)
-    const fixture = { state: seed_state( { no_roots } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS }
+    // me / users: who /api/me says is signed in and the colleagues /api/users lists (multi-user tests set them)
+    const fixture = { state: seed_state( { no_roots } ), requests: [], sse_enabled: sse, verdicts: new Map(), host_delay_ms: HOST_DELAY_MS, me: { role: `write` }, users: [] }
     const streams = new Set()
     const host_receipts = new Map()
     const timers = new Set()
@@ -875,7 +972,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     const changed = ( { sessions = false, host = [], threads = [] } = {} ) => {
         if( sessions ) {
             bump_revisions()
-            broadcast( `sessions`, overview_doc( fixture.state ) )
+            broadcast( `sessions`, overview_doc( fixture.state, fixture.me ) )
         }
         if( host.length ) {
             host.forEach( name => markers.host[ name ] = ( markers.host[ name ] || 0 ) + 1 )
@@ -919,6 +1016,60 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         add_entry( session.thread_id, `event`, reason, { type: `close` } )
     }
 
+    // Queued launches with what each waits for now (the dispatcher's public_entry)
+    const judge_queue = () => {
+        const { state } = fixture
+        const threads = state.sessions.map( session => ( { thread_id: session.thread_id, name: session.name, owner: session.owner || `admin`, workspace: session.repo_key, state: `running`, loop: session.modifiers.includes( `loop` ) || session.queue.items.some( item => item.trigger === `repeat` ) } ) )
+        const polls = new Map( [ [ `fixture`, { started_at: Infinity, finished_at: Date.now(), pulls: state.pulls, closed: { has: number => !state.pulls.some( pull => pull.number === number ) }, doubts: new Map() } ] ] )
+        return state.launch_queue.map( entry => {
+            const { waiting_on, note } = check_when( { ...entry, slug: `fixture`, repo: entry.repo && { workspace: entry.repo.key } }, { threads, known: { has: () => true }, entries: state.launch_queue, is_loop: thread => thread.loop, polls, problem: null, now: Date.now() } )
+            return { ...entry, waiting_on: entry.state === `waiting` ? waiting_on : [], waiting_count: waiting_on.length, note }
+        } )
+    }
+
+    // Start whatever waits for nothing any more, as the dispatcher's next look would
+    const run_queue = () => {
+        const due = judge_queue().find( entry => entry.state === `waiting` && !entry.waiting_count && !entry.note )
+        return due ? start_queued( due.id ) : {}
+    }
+    const start_queued = id => {
+        const { state } = fixture
+        const entry = state.launch_queue.find( candidate => candidate.id === id )
+        state.launch_queue = state.launch_queue.filter( candidate => candidate !== entry )
+        const outcomes = queued_requests( entry ).map( request => apply_host( { kind: `launch`, ...request } ) )
+        const thread_ids = outcomes.map( ( { ref } ) => ref.thread_id )
+        for( const { when } of state.launch_queue ) {
+            if( !when.entry_ids?.includes( id ) ) continue
+            when.entry_ids = when.entry_ids.filter( other => other !== id )
+            when.thread_ids = [ ...when.thread_ids || [], ...thread_ids ]
+        }
+        return { ...outcomes[ 0 ], host: [ `fleet`, `launch_queue` ] }
+    }
+
+    // ── Voice messages ──────────────────────────────────────────────
+
+    const uploads = new Map()
+    const recordings = new Map()
+
+    const transcribe = clip => later( () => {
+        const { state } = fixture
+        const { voice, voice_answer: answer } = state
+        // Deleted meanwhile
+        if( !voice.clips.includes( clip ) ) return
+        if( answer instanceof Error ) Object.assign( clip, { state: `failed`, error: answer.message } )
+        else {
+            voice.clips = voice.clips.filter( entry => entry !== clip )
+            for( const send of clip.sends ) {
+                const text = with_transcript( voice_text( send ), answer )
+                const session = send.kind === `queue` && state.sessions.find( ( { thread_id } ) => thread_id === send.thread_id )
+                // Send now lands in the conversation, as the monitor's journal would show it
+                if( session && send.item.trigger === `at` ) add_entry( send.thread_id, `user`, text, { source: `web` } )
+                else apply_host( with_voice_text( send, text ) )
+            }
+        }
+        changed( { sessions: true, host: [ `voice`, `fleet`, `asks`, `launch_queue` ], threads: clip.thread_ids } )
+    }, fixture.state.voice_ms )
+
     // Apply one dispatcher request; returns `{ message, ref?, sessions?, host?, threads? }`
     const apply_host = body => {
         const { state } = fixture
@@ -926,6 +1077,37 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const session = live_session( body.babysit_id )
             if( session.epoch !== body.epoch ) throw failure( 409, `That launch was replaced` )
             return session
+        }
+
+        if( body.kind === `voice` ) {
+            const { id, seconds, upload } = body.clip
+            if( !uploads.has( upload ) ) throw failure( 400, `Attachment not found or expired` )
+            recordings.set( id, uploads.get( upload ) )
+            uploads.delete( upload )
+            const thread_ids = body.sends.map( send => send.thread_id || state.asks.find( ask => ask.id === send.ask_id )?.thread_id ).filter( Boolean )
+            const clip = { id, owner: fixture.me.user?.id || `admin`, thread_ids, seconds, state: `waiting`, error: null, created_at: new Date().toISOString(), text: voice_text( body.sends[ 0 ] ), kind: body.sends[ 0 ].kind, sends: body.sends }
+            state.voice.clips.push( clip )
+            transcribe( clip )
+            return { message: `Transcribing…`, host: [ `voice` ] }
+        }
+        if( body.kind === `voice_clip` ) {
+            const clip = state.voice.clips.find( entry => entry.id === body.id )
+            if( body.op === `retry` ) {
+                Object.assign( clip, { state: `waiting`, error: null } )
+                transcribe( clip )
+                return { message: `Transcribing…`, host: [ `voice` ] }
+            }
+            state.voice.clips = state.voice.clips.filter( entry => entry !== clip )
+            recordings.delete( body.id )
+            return { message: `Recording deleted`, host: [ `voice` ] }
+        }
+        if( body.kind === `voice_setup` ) {
+            Object.assign( state.voice, { installing: true, done_bytes: state.voice.bytes / 2 } )
+            later( () => {
+                Object.assign( state.voice, { installing: false, ready: true } )
+                changed( { host: [ `voice` ] } )
+            }, state.voice_ms )
+            return { message: `Downloading the speech model`, host: [ `voice` ] }
         }
 
         if( body.kind === `launch` ) {
@@ -988,11 +1170,19 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { message: `Forked into ${ name }`, ref: { babysit_id: id, thread_id }, sessions: true, host: [ `fleet` ] }
         }
 
+        // Like the host: marked now, closed later (a test closes it itself)
+        if( body.kind === `close_when_safe` ) {
+            live_session( body.babysit_id ).close_when_safe = body.on
+            return { message: body.on ? `Closes when safe` : `Stays open`, sessions: true }
+        }
+
         if( body.kind === `close` || body.kind === `archive` ) {
             const session = by_babysit()
             retire( session, body.kind === `close` ? `Closed from the web` : `Archived` )
             if( body.kind === `archive` ) Object.assign( state.fleet.history[ 0 ], { archived: { at: new Date().toISOString(), wake_at: null }, disk_bytes: 512 * 1024 ** 2, queue: { count: session.queue.items.length, paused: true, uncertain: 0, rev: 1 } } )
-            return { message: `${ body.kind === `close` ? `Closed` : `Archived` } ${ session.name }`, sessions: true, host: [ `fleet` ], threads: [ session.thread_id ] }
+            // Closing may be what a queued launch waited for
+            run_queue()
+            return { message: `${ body.kind === `close` ? `Closed` : `Archived` } ${ session.name }`, sessions: true, host: [ `fleet`, `launch_queue` ], threads: [ session.thread_id ] }
         }
 
         if( body.kind === `resume` ) {
@@ -1010,6 +1200,29 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             state.threads[ closed.thread_id ]?.launches.push( id )
             add_entry( closed.thread_id, `event`, `Resumed`, { type: `launch` } )
             return { message: `Resumed ${ closed.name }`, ref: { thread_id: closed.thread_id, babysit_id: id }, sessions: true, host: [ `fleet` ], threads: [ closed.thread_id ] }
+        }
+
+        if( body.kind === `queue_launch` ) {
+            const { when, launch, agents, replaces } = body
+            const repo = state.fleet.repos.find( ( { key } ) => key === launch.repo_key )
+            const was = state.launch_queue.find( ( { id } ) => id === replaces )
+            if( was && was.rev !== body.rev ) throw failure( 400, `It changed while you were editing; open it again` )
+            const entry = { id: was?.id || randomUUID(), rev: ( was?.rev || 0 ) + 1, owner: `admin`, state: `waiting`, when, launch, agents, repo: repo && { key: repo.key, name: repo.name, path: repo.path }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: null }
+            if( was ) state.launch_queue[ state.launch_queue.indexOf( was ) ] = entry
+            else state.launch_queue.push( entry )
+            const started = run_queue()
+            return { ...started, message: was ? `Queue updated` : `Queued`, ref: { queued_id: entry.id }, host: [ `fleet`, `launch_queue` ] }
+        }
+
+        if( body.kind === `queued_launch` ) {
+            if( body.op === `run` ) return start_queued( body.id )
+            state.launch_queue = state.launch_queue.filter( ( { id } ) => id !== body.id )
+            return { message: `Removed from the queue`, host: [ `launch_queue` ] }
+        }
+
+        if( body.kind === `pulls` ) {
+            if( !state.pulls ) throw failure( 400, `This repo has no GitHub remote` )
+            return { message: `${ state.pulls.length } open`, ref: { pulls: state.pulls } }
         }
 
         if( body.kind === `dismiss` ) {
@@ -1069,8 +1282,9 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
         if( body.kind === `prefs` ) {
             // Notes and snoozes merge per thread (null deletes) and sections per id, as the host does
-            const { notes, sections, snooze, ...rest } = body.patch
+            const { notes, sections, snooze, files, ...rest } = body.patch
             Object.assign( state.prefs, rest, { rev: state.prefs.rev + 1 } )
+            if( files ) state.prefs.files = { ...state.prefs.files, ...files }
             if( sections ) state.prefs.sections = { ...state.prefs.sections, ...Object.fromEntries( Object.entries( sections ).map( ( [ id, section ] ) => [ id, { ...state.prefs.sections?.[ id ], ...section } ] ) ) }
             if( notes ) {
                 state.prefs.notes = { ...state.prefs.notes, ...notes }
@@ -1165,9 +1379,9 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 state.public = state.public.filter( link => link.artifact_id !== artifact.id )
                 const { id, thread_id, title, kind, entry, files, bytes, version } = artifact
                 const expires = new Date( Date.now() + PUBLIC_EXPIRY_MS[ body.expiry ] ).toISOString()
-                state.public.unshift( { public_id: randomBytes( 16 ).toString( `hex` ), artifact_id: id, thread_id, title, kind, entry, files, bytes, version, created_at: new Date().toISOString(), expires_at: expires } )
+                state.public.unshift( { public_id: randomBytes( 16 ).toString( `hex` ), artifact_id: id, thread_id, title, kind, entry, files, bytes, version, created_at: new Date().toISOString(), expires_at: expires, ...body.password && { locked: true } } )
                 add_entry( thread_id, `event`, `Made "${ title }" public until ${ expires.slice( 0, 10 ) }`, { type: `share` } )
-                return { message: `${ title } is public`, host: [ `artifacts` ], threads: [ thread_id ] }
+                return { message: `${ title } is public`, ref: { artifact_id: id, public_id: state.public[ 0 ].public_id }, host: [ `artifacts` ], threads: [ thread_id ] }
             }
 
             throw failure( 400, `Unsupported artifact operation` )
@@ -1177,9 +1391,53 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const link = state.public.find( ( { public_id } ) => public_id === body.public_id ) || ( () => {
                 throw failure( 404, `Public link not found` )
             } )()
+            if( body.op === `protect` ) {
+                if( !body.password ) throw failure( 400, `Invalid link password` )
+                link.locked = true
+                return { message: `Password set`, ref: { public_id: link.public_id }, host: [ `artifacts` ], threads: [ link.thread_id ] }
+            }
             state.public = state.public.filter( other => other !== link )
             add_entry( link.thread_id, `event`, `Revoked public link for "${ link.title }"`, { type: `share` } )
             return { message: `Revoked the public link`, host: [ `artifacts` ], threads: [ link.thread_id ] }
+        }
+
+        // ── Multi-user: a stand-in for the host's user store and merge-back ──
+        if( body.kind === `user_save` ) {
+            const { profile: user } = body
+            if( !user?.name?.trim() ) throw failure( 400, `A user needs a name` )
+            const existing = user.id && fixture.users.find( candidate => candidate.id === user.id )
+            if( user.id && !existing ) throw failure( 404, `No such user` )
+            const id = existing?.id || `u_${ String( fixture.users.length + 1 ).padStart( 12, `0` ) }`
+            const invite = !existing || body.invite
+            const saved = { disabled: false, ...existing, ...user, id, ...invite && { invited: true, invite_expires_at: new Date( Date.now() + 7 * 86_400_000 ).toISOString() } }
+            fixture.users = existing ? fixture.users.map( candidate => candidate.id === id ? saved : candidate ) : [ ...fixture.users, saved ]
+            return { message: existing ? `Saved ${ saved.name }` : `Created ${ saved.name }`, ref: { id, ...invite && { invite_url_path: `/invite#${ FIXTURE_INVITE }` } } }
+        }
+        if( body.kind === `user_disable` ) {
+            const user = fixture.users.find( candidate => candidate.id === body.id ) || ( () => {
+                throw failure( 404, `No such user` )
+            } )()
+            user.disabled = body.disabled
+            return { message: `${ body.disabled ? `Disabled` : `Enabled` } ${ user.name }` }
+        }
+        if( body.kind === `ready` ) {
+            const session = live_session( body.babysit_id )
+            session.ready_to_merge = body.ready
+            return { message: body.ready ? `Marked ready to merge` : `No longer ready to merge`, sessions: true }
+        }
+        if( body.kind === `merge_branch` ) {
+            const session = live_session( body.babysit_id )
+            return { message: `Merged`, ref: { branch: `users/${ session.owner }/${ session.name }` } }
+        }
+        if( body.kind === `login_add` ) return { message: `Added login ${ body.name }` }
+
+        if( body.kind === `setting` ) {
+            // Like the host: admin only (the value was checked at ingress), status flips with the save
+            if( fixture.me.user?.admin === false ) throw failure( 403, `Only the admin can do that` )
+            const setting = state.fleet.settings.find( ( { name } ) => name === body.name )
+            if( !setting ) throw failure( 400, `Unknown setting` )
+            setting.set = body.value !== undefined
+            return { message: setting.set ? `Saved ${ setting.label }; new sessions get it` : `Cleared ${ setting.label }; new sessions fall back to ~/.babysitrc`, host: [ `fleet` ] }
         }
 
         throw failure( 400, `Unsupported request kind` )
@@ -1199,12 +1457,17 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
     }
 
     // /a/<id>/… → 302 to a "viewkey" URL, which serves the file (cookie required throughout)
-    const serve_artifact = ( url, authed, response ) => {
+    const serve_artifact = ( url, authed, request, response ) => {
         const [ , id, rest = `` ] = url.pathname.match( /^\/a\/([0-9a-f]{32})(?:\/(.*))?$/ ) || []
         const artifact = id && fixture.state.artifacts.find( candidate => candidate.id === id )
         if( !authed ) return send_artifact( response, 401, `Log in to Babysit to view this`, `401.txt` )
         if( !artifact ) return send_artifact( response, 404, `Not found`, `404.txt` )
         if( !artifact.serving ) return send_artifact( response, 410, `This thread is closed. Resume it to view.`, `410.txt` )
+        // An --ask page as its own tab opens in the app's viewer, as the companion does
+        if( artifact.ask_id && [ ``, artifact.entry ].includes( rest ) && request.headers[ `sec-fetch-dest` ] === `document` && !url.searchParams.has( `download` ) ) {
+            response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/?artifact=${ id }` } )
+            return response.end()
+        }
         if( !rest.startsWith( `~fixture/` ) ) {
             response.writeHead( 302, { ...ARTIFACT_HEADERS, Location: `/a/${ id }/~fixture/${ rest || artifact.entry.split( `/` ).map( encodeURIComponent ).join( `/` ) }${ url.search }` } )
             return response.end()
@@ -1238,18 +1501,35 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
     // ── Routes ──────────────────────────────────────────────────────
 
     const read_routes = {
-        '/api/status': () => status_doc( fixture.state ),
-        '/api/fleet': () => fixture.state.fleet,
+        '/api/status': () => status_doc( fixture.state, fixture.me ),
+        // A colleague never gets the admin's Babysit settings (web/server/scope.js)
+        '/api/fleet': () => fixture.me.user?.admin === false ? { ...fixture.state.fleet, settings: [] } : fixture.state.fleet,
         '/api/asks': () => ( { asks: fixture.state.asks } ),
         '/api/prefs': () => fixture.state.prefs,
         '/api/results': () => ( { results: fixture.state.results } ),
         '/api/artifacts': () => artifacts_doc( fixture.state ),
         '/api/system': () => fixture.state.system,
-        '/api/sessions': () => overview_doc( fixture.state ),
+        '/api/files': () => ( { files: fixture.state.files } ),
+        // What a clip sends stays on the host
+        '/api/voice': () => ( { ...fixture.state.voice, clips: fixture.state.voice.clips.map( ( { sends: _sends, ...clip } ) => clip ) } ),
+        '/api/launch-queue': () => ( { entries: judge_queue() } ),
+        '/api/usage-stats': () => fixture.state.usage_stats,
+        '/api/recent-threads': () => fixture.state.recent_threads,
+        '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
     }
 
-    const handle_get = ( pathname, response ) => {
+    const handle_get = ( pathname, response, request ) => {
+        const recording = pathname.match( /^\/api\/voice\/(v[0-9a-f]{16})$/ )
+        if( recording ) {
+            const bytes = recordings.get( recording[ 1 ] )
+            if( !bytes ) return json( response, 404, { error: `This recording is deleted` } )
+            const range = parse_range( request.headers.range, bytes.length )
+            const { start, end } = range || { start: 0, end: bytes.length - 1 }
+            response.writeHead( range ? 206 : 200, { 'Accept-Ranges': `bytes`, 'Content-Type': `audio/webm`, 'Content-Length': end - start + 1, ...range && { 'Content-Range': `bytes ${ start }-${ end }/${ bytes.length }` } } )
+            return response.end( bytes.subarray( start, end + 1 ) )
+        }
         if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
+        if( pathname === `/api/usage-stats` && !fixture.state.usage_stats ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
 
         const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)$/ )
@@ -1271,7 +1551,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
 
         response.writeHead( 200, { 'Content-Type': `text/event-stream`, 'Cache-Control': `no-cache, no-transform`, Connection: `keep-alive`, 'X-Accel-Buffering': `no` } )
         response.write( `retry: 3000\n\n` )
-        send_event( response, `snapshot`, { ...overview_doc( fixture.state ), host: host_markers(), threads: thread_markers(), generated_at: new Date().toISOString() } )
+        send_event( response, `snapshot`, { ...overview_doc( fixture.state, fixture.me ), host: host_markers(), threads: thread_markers(), generated_at: new Date().toISOString() } )
         streams.add( response )
 
         const heartbeat = setInterval( () => response.write( `: heartbeat\n\n` ), HEARTBEAT_MS )
@@ -1288,12 +1568,20 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             const raw = await read_raw( request )
             const content_type = request.headers[ `content-type` ] || ``
             fixture.requests.push( { method: `POST`, path: pathname, body: { bytes: raw.length, content_type }, at: new Date().toISOString() } )
-            if( !content_type.startsWith( `image/` ) ) throw failure( 415, `Only images can be attached` )
-            if( raw.length > 5 * 1024 ** 2 ) throw failure( 413, `Image exceeds 5 MB` )
-            return json( response, 201, { id: randomUUID(), bytes: raw.length, type: content_type.split( `;` )[ 0 ].trim().replace( `image/`, `` ).replace( `jpeg`, `jpg` ) } )
+            if( raw.length > state.prefs.files.max_mb * 1024 ** 2 ) throw failure( 413, `File is larger than ${ state.prefs.files.max_mb } MB` )
+            const id = randomUUID()
+            uploads.set( id, raw )
+            return json( response, 201, { id, bytes: raw.length, type: `application/octet-stream` } )
         }
 
-        const body = parse_json( await read_raw( request ) )
+        // Drained first: a discard has no body
+        const raw_json = await read_raw( request )
+        if( /^\/api\/uploads\/[0-9a-f-]{36}\/discard$/.test( pathname ) ) {
+            fixture.requests.push( { method: `POST`, path: pathname, at: new Date().toISOString() } )
+            return json( response, 200, {} )
+        }
+
+        const body = parse_json( raw_json )
         fixture.requests.push( { method: `POST`, path: pathname, body, at: new Date().toISOString() } )
         const request_id = body.request_id || randomUUID()
         const accepted = () => json( response, 202, { request_id, status: `pending` } )
@@ -1304,6 +1592,27 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             if( !required ) throw failure( 400, `Unsupported request kind` )
             const missing = required.find( key => body[ key ] === undefined )
             if( missing ) throw failure( 400, `Missing ${ missing }` )
+
+            // A setting is checked up front with the real validator (400), as the web server does
+            if( body.kind === `setting` ) {
+                try {
+                    const { name, value } = body
+                    validate_host_request( { protocol: PROTOCOL, request_id: randomUUID(), kind: `setting`, name, ...value !== undefined && { value } } )
+                } catch ( error ) {
+                    throw failure( 400, error.message )
+                }
+            }
+
+            // Only for the web server, which checks it against the login
+            const { signed_in_as: _, ...host_body } = body
+            // Queue requests too: a wrong shape here is a wrong shape on the host
+            if( [ `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip` ].includes( body.kind ) ) {
+                try {
+                    validate_host_request( { ...host_body, request_id } )
+                } catch ( error ) {
+                    throw failure( 400, error.message )
+                }
+            }
 
             // Prefs patches are refused up front with a 400, as the real web server does
             if( body.kind === `prefs` ) {
@@ -1456,20 +1765,31 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             }
 
             // Artifacts: handled before the app, with their own sandbox headers
-            if( pathname.startsWith( `/a/` ) ) return serve_artifact( new URL( request.url, `http://localhost` ), authed, response )
+            if( pathname.startsWith( `/a/` ) ) return serve_artifact( new URL( request.url, `http://localhost` ), authed, request, response )
             if( pathname.startsWith( `/p/` ) ) return serve_public( new URL( request.url, `http://localhost` ), response )
 
             if( pathname.startsWith( `/api/` ) ) {
                 if( pathname === `/api/login` && request.method === `POST` ) {
                     const { token } = parse_json( await read_raw( request ) )
                     if( !token || token === `wrong` ) return json( response, 401, { error: `Invalid access key` } )
-                    return json( response, 200, { role: `write` }, { 'Set-Cookie': `fixture=1; Path=/; HttpOnly; SameSite=Strict` } )
+                    // Like /api/me (the real server answers `{ role, user }` on login too)
+                    return json( response, 200, fixture.me, { 'Set-Cookie': `fixture=1; Path=/; HttpOnly; SameSite=Strict` } )
+                }
+                // A colleague's first visit: the browser made the token; the real server hashes both and asks the host
+                if( pathname === `/api/invite` && request.method === `POST` ) {
+                    const body = parse_json( await read_raw( request ) )
+                    fixture.requests.push( { method: `POST`, path: pathname, body, at: new Date().toISOString() } )
+                    if( body.invite !== FIXTURE_INVITE ) return json( response, 401, { error: `This invite was already used or is unknown` } )
+                    if( typeof body.token !== `string` || body.token.length < 16 ) return json( response, 400, { error: `Invalid token` } )
+                    if( typeof body.token !== `string` || body.token.length > 256 ) return json( response, 400, { error: `Invalid token` } )
+                    return json( response, 200, fixture.me, { 'Set-Cookie': `fixture=1; Path=/; HttpOnly; SameSite=Strict` } )
                 }
                 if( !authed ) return json( response, 401, { error: `Authentication required` } )
                 if( pathname === `/api/logout` && request.method === `POST` ) return json( response, 200, { ok: true }, { 'Set-Cookie': `fixture=; Path=/; Max-Age=0` } )
-                if( pathname === `/api/me` ) return json( response, 200, { role: `write` } )
+                if( pathname === `/api/me` ) return json( response, 200, fixture.me )
+                if( pathname === `/api/users` ) return fixture.me.user?.admin === false ? json( response, 403, { error: `Admin only` } ) : json( response, 200, { users: fixture.users } )
                 if( pathname === `/api/stream` ) return handle_stream( request, response )
-                if( request.method === `GET` ) return handle_get( pathname, response )
+                if( request.method === `GET` ) return handle_get( pathname, response, request )
                 if( request.method === `POST` ) return await handle_post( pathname, request, response )
                 return json( response, 405, { error: `Method not allowed` } )
             }
@@ -1500,7 +1820,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         fixture.verdicts.clear()
         fixture.host_delay_ms = HOST_DELAY_MS
         markers.sessions.clear()
-        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ] } )
+        changed( { sessions: true, host: [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system`, `files` ] } )
     }
 
     const set_sse = enabled => {
@@ -1559,10 +1879,23 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         fixture.host_delay_ms = ms
     }
 
+    // Test hooks (multi-user): who /api/me says is signed in, the colleagues /api/users lists,
+    // and sessions edited in place (an owner, a clone) announced as the monitors would
+    const set_me = me => {
+        fixture.me = me
+    }
+    const set_users = users => {
+        fixture.users = users
+    }
+    const touch_sessions = () => changed( { sessions: true } )
+
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system, set_me, set_users, touch_sessions,
         get state() {
             return fixture.state
+        },
+        get users() {
+            return fixture.users
         },
         requests: fixture.requests,
     }

@@ -57,6 +57,16 @@ export const session_agent_cwd = s => s?.run_workspace || session_workspace( s )
 export const is_host_session = session => session?.runtime === `host`
 export const session_runtime = session => is_host_session( session ) ? `host` : `docker`
 
+// Longer than a slow close (transcript read, `docker stop` and its settling: about 65 s)
+const CLOSING_MS = 2 * 60_000
+
+/**
+ * Whether a person's close is under way, so nothing may be typed any more.
+ * A launch still there after CLOSING_MS failed to close and takes input again.
+ */
+export const is_closing = ( session, now = Date.now() ) => session?.expected_open === false && session.close_reason === `user`
+    && now - Date.parse( session.closed_at ) < CLOSING_MS
+
 /**
  * Fork fields a resumed launch keeps, so list nesting and fork details survive.
  * @param {Object|null} session - Launch being resumed

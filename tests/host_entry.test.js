@@ -94,6 +94,8 @@ describe( `prepare_host_launch`, () => {
 
         // Completion hooks name absolute paths; the bypass dialog skip rides only with --yolo
         const settings = JSON.parse( readFileSync( join( run_dir, `claude-settings.json` ), `utf8` ) )
+        // YOLO's permission hook, by the same helper
+        expect( settings.hooks.PermissionRequest[ 0 ].hooks[ 0 ].command ).toEndWith( `${ run_dir }/capture.py approve` )
         expect( settings.skipDangerousModePermissionPrompt ).toBe( true )
         expect( settings.hooks.Stop[ 0 ].hooks[ 0 ].command ).toMatch( new RegExp( `^/\\S*python3 ${ run_dir }/capture.py claude$` ) )
 
@@ -177,6 +179,8 @@ describe( `prepare_host_launch restricted`, () => {
         const settings = JSON.parse( readFileSync( join( roots.run, id, `claude-settings.json` ), `utf8` ) )
         expect( settings.skipDangerousModePermissionPrompt ).toBe( true )
         expect( settings.hooks.Stop ).toBeDefined()
+        // Babysit's own deny rules live in this overlay: the pane approver answers here
+        expect( settings.hooks.PermissionRequest ).toBeUndefined()
         expect( settings.sandbox ).toMatchObject( { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { allowAllUnixSockets: true } } )
         expect( settings.sandbox.filesystem.allowWrite ).toEqual( [ `/tmp/.babysit-control-${ control_id }` ] )
         expect( settings.sandbox.filesystem.denyWrite ).toEqual( [ join( root, `my 'ws'` ) ] )

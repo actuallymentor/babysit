@@ -90,7 +90,7 @@ export const verify_session_transcript = async ( session, { run_command = run } 
     const agent = get_agent( session.agent )
     if( !agent ) throw new Error( `Unsupported agent: ${ session.agent }` )
     if( session.mode?.sandbox || session.sandbox || session.modifiers?.includes( `sandbox` ) ) throw new Error( `Sandbox conversations are ephemeral` )
-    const mounts = get_agent_state_mounts( agent, session_workspace( session ) )
+    const mounts = get_agent_state_mounts( agent, session_workspace( session ), {}, session.owner )
     const [ command, ...prefix ] = docker_command_prefix()
     await run_command( command, [ ...prefix, `volume`, `inspect`, ...mounts.map( mount => mount.source ) ], {}, 15_000 )
     try {
@@ -166,7 +166,7 @@ const read_durable_receipt = async ( session, suffix, run_command, roots = HOST_
     if( !/^sha256:[a-f0-9]{64}$/.test( session.image_id || `` ) ) throw new Error( `Missing saved image identity` )
     const agent = get_agent( session.agent )
     if( !agent ) throw new Error( `Unsupported agent: ${ session.agent }` )
-    const [ mount ] = get_agent_state_mounts( agent, session_workspace( session ) )
+    const [ mount ] = get_agent_state_mounts( agent, session_workspace( session ), {}, session.owner )
     const [ command, ...prefix ] = docker_command_prefix()
     await run_command( command, [ ...prefix, `volume`, `inspect`, mount.source ], {}, 15_000 )
     const output = await run_command( command, [

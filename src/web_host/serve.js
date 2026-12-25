@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 
 import { resolve_checker_command } from '../cli/auth.js'
 import { list_sessions } from '../tmux/session.js'
-import { list_stored_sessions } from '../sessions/store.js'
+import { inspect_stored_sessions, list_stored_sessions } from '../sessions/store.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
 import { log } from '../utils/log.js'
@@ -10,9 +10,14 @@ import { read_web_roots } from './authorize.js'
 import { build_catalog } from './catalog.js'
 import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
+import { read_mounts } from '../mounts/store.js'
+import { published_settings } from '../settings/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
+import { collect_usage_stats } from '../usage_stats/collect.js'
 import { prune_receipts } from './receipts.js'
-import { detect_scope, spawn_owned } from './spawn.js'
+import { sweep_orphans } from '../threads/files.js'
+import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
+import { create_skill_reader } from './skills.js'
 import { AUTO_UPDATE_LOG, maybe_auto_update } from '../cli/update.js'
 import { create_system_sampler } from './system.js'
 import { codex_default_model, codex_models } from '../agents/codex_models.js'
@@ -93,8 +98,12 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     retire_brief( bridge_dir )
     const publisher = create_publisher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
+        // Named host mounts for the launch chips: name, container path, read-only; never host paths
+        mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
+        settings: () => published_settings(),
         models: () => ( { codex: codex_models() } ),
+        skills: create_skill_reader(),
         // What "default" runs per agent, so pickers can name it: `isolated_model` for launches
         // without host preferences. Agents that pick their own (Antigravity, OpenCode) are left out
         // Claude's is Babysit's own `--model opus`, isolated or not; a function default is dropped
@@ -107,12 +116,29 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         },
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
         sample_system: create_system_sampler(),
+        collect_usage: collect_usage_stats,
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,
-        run_op: ( op, { log_path } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path } ),
+        // The requester rides the environment, never the op JSON: the op takes it once (take_web_user)
+        run_op: ( op, { log_path, user } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path, env: { [ WEB_USER_ENV ]: user } } ),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
+        publish_fleet: () => publisher.publish_all(),
+        // Queued launches: a record or tmux that cannot be read is a reason to wait, never a closed thread
+        thread_facts: async () => {
+            // Terminals first: a launch writes its record before its terminal, so one that starts
+            // between the two reads is in the records
+            const live = new Set( ( await list_sessions( { strict: true } ) ).map( session => session.name ) )
+            const { records, invalid_files } = inspect_stored_sessions()
+            return {
+                records: records.map( ( { session } ) => session ),
+                live,
+                problem: invalid_files.length ? `A session record on the host cannot be read (babysit recover --dry-run names it)` : null,
+            }
+        },
+        publish_launch_queue: body => publisher.publish_launch_queue( body ),
+        publish_voice: body => publisher.publish_voice( body ),
     } )
 
     let stopping = false
@@ -146,6 +172,8 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                     pruned_at = Date.now()
                     prune_receipts()
                     dispatcher.prune()
+                    // Last: a store that can't be written must not hold up the others
+                    sweep_orphans()
                 }
                 // Hourly `babysit update` on an idle host too: asked every few minutes (the shared
                 // record keeps it hourly, whoever starts it). Its own scope: the update restarts
@@ -170,6 +198,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         process.off( `SIGTERM`, stop )
         process.off( `SIGINT`, stop )
         dispatcher.close()
+        publisher.close()
     }
 
     print( `Babysit web dispatcher stopped; running operations continue on their own.` )

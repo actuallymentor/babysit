@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useMatch } from 'react-router-dom'
-import { Archive, BellRing, History, LifeBuoy, MessagesSquare, Repeat } from 'lucide-react'
+import { Archive, BellRing, History, LifeBuoy, ListEnd, MessagesSquare, Repeat } from 'lucide-react'
 import styled from 'styled-components'
 import { Count } from '../atoms/Badge.jsx'
+import { QueuedRows } from '../molecules/QueuedThread.jsx'
 import { GroupRow } from '../molecules/GroupRow.jsx'
 import { ThreadRow } from '../molecules/ThreadRow.jsx'
 import { ArchiveRows, HistoryRows, RecoverRows, RepoGroups, section_groups, section_lists } from './ThreadList.jsx'
@@ -48,8 +49,10 @@ const Flyout = styled.div`
     box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
     display: grid;
     gap: 0.25rem;
+    grid-template-columns: minmax(0, 1fr);
     left: 4.5rem;
     max-height: min(32rem, calc(100dvh - 1rem));
+    max-width: calc(100vw - 5rem);
     overflow-y: auto;
     padding: 0.5rem;
     position: fixed;
@@ -58,7 +61,7 @@ const Flyout = styled.div`
     --surface-sidebar: var(--sidebar);
 
     > h2 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; margin: 0.25rem 0.5rem; text-transform: uppercase; }
-    ul { display: grid; gap: 0.125rem; margin: 0; padding: 0; }
+    ul { display: grid; gap: 0.125rem; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; }
     > p { color: var(--muted); font-size: 0.875rem; margin: 0; padding: 0.5rem; }
 `
 
@@ -116,8 +119,13 @@ export function SectionRail() {
 
     // Sections that exist right now; Threads and History always do
     const sections = [
-        lists.needs.length > 0 && { id: `needs`, label: `Needs you`, icon: BellRing, count: lists.needs.filter( row => row.needs ).length || lists.needs.length, body: () => rows( `needs` ) },
+        lists.needs.length + lists.queued_failed.length > 0 && {
+            id: `needs`, label: `Needs you`, icon: BellRing,
+            count: ( lists.needs.filter( row => row.needs ).length || lists.needs.length ) + lists.queued_failed.length,
+            body: () => <>{ lists.queued_failed.length > 0 && <QueuedRows entries={ lists.queued_failed } /> }{ rows( `needs` ) }</>,
+        },
         { id: `threads`, label: `Threads`, icon: MessagesSquare, body: () => lists.threads.length ? rows( `threads` ) : <p>No other live threads</p> },
+        lists.queued.length > 0 && { id: `queued`, label: `Queued`, icon: ListEnd, body: () => <QueuedRows entries={ lists.queued } /> },
         lists.loops.length > 0 && { id: `loops`, label: `Loops`, icon: Repeat, body: () => rows( `loops` ) },
         lists.recover.length > 0 && { id: `recover`, label: `Recover`, icon: LifeBuoy, body: () => <RecoverRows candidates={ lists.recover } /> },
         lists.archive.length > 0 && { id: `archive`, label: `Archive`, icon: Archive, body: () => <RepoGroups grouped={ grouped( `archive` ) } groups={ section_groups( model.prefs, `archive`, lists.archive ) } render={ threads => <ArchiveRows grouped={ grouped( `archive` ) } open_id={ open_id } prefs={ model.prefs } threads={ threads } /> } section="archive" /> },

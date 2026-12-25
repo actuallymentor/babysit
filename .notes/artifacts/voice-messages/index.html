@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice messages: plan and 3 decisions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#fafbfc,#002b36);--surface:light-dark(#fff,#073642);--text:light-dark(#1a1a2e,#e6ecf0);
+  --muted:light-dark(#5f6672,#aab6c1);--line:light-dark(#e6e9ed,#134b58);--border:light-dark(#8a949e,#5b8591);
+  --primary:light-dark(#376675,#7ec0d0);--on-primary:light-dark(#fff,#002b36);--soft:light-dark(#eaf4f7,#0e4553);
+  --halo:rgb(126 192 208 / 27%);--hover:light-dark(#f2f7f9,#0b3f4c);--scrim:light-dark(#8a9aa3,#00161c);--star:light-dark(#b07d0a,#f0c040);
+  --loop:light-dark(#6b4fc0,#c3aef0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Montserrat,system-ui,sans-serif;font-weight:400;margin:0;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.1}h2{font-size:24px;line-height:1.2}
+svg.i{width:1rem;height:1rem;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.band{padding:clamp(24px,4vw,48px) max(4vw,16px);max-width:1320px;margin:0 auto}
+header.band p{color:var(--muted);max-width:72ch;margin:.5rem 0 0}
+.bar{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:1rem}
+.btn{display:inline-flex;align-items:center;gap:.5rem;min-height:44px;padding:0 1.1rem;border-radius:999px;border:1px solid var(--primary);background:var(--primary);color:var(--on-primary);font:inherit;font-weight:600;cursor:pointer}
+#status{color:var(--muted);font-size:.875rem}
+.dec{border-top:1px solid var(--line)}
+.dec>h2{display:flex;gap:.75rem;align-items:baseline;flex-wrap:wrap}.dec>h2 small{font:600 .875rem Nunito;color:var(--muted)}
+.why{margin:.5rem 0 1.25rem;color:var(--muted)}.why summary{cursor:pointer;color:var(--text);font-weight:600}.why p{max-width:78ch}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:1.5rem;align-items:start}
+@media(max-width:1100px){.grid{grid-template-columns:minmax(0,1fr)}}
+.stage{background:var(--scrim);border-radius:1rem;padding:clamp(10px,2vw,24px);display:grid;grid-template-columns:minmax(0,1fr);overflow:hidden}
+.tabs{display:flex;flex-wrap:wrap;gap:.25rem;background:var(--soft);border-radius:999px;padding:.25rem;margin-bottom:1rem;justify-self:start}
+.tabs button{border:0;background:none;color:var(--text);font:inherit;padding:.4rem .9rem;border-radius:999px;cursor:pointer;min-height:36px}
+.tabs button[aria-selected=true]{background:var(--surface);box-shadow:0 1px 3px rgb(0 0 0/.15);font-weight:700}
+.cap{color:light-dark(#1a1a2e,#e6ecf0);font-size:.9rem;margin:.75rem 0 0}
+.cards{display:grid;gap:.75rem}
+.card{border:1px solid var(--line);border-radius:.75rem;background:var(--surface);padding:.875rem 1rem;cursor:pointer;display:grid;gap:.35rem}
+.card:hover{background:var(--hover)}.card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.card[aria-checked=true]{border-color:var(--primary);box-shadow:0 0 0 4px var(--halo)}
+.card .t{display:flex;align-items:center;gap:.5rem;font-weight:700}
+.card .t .rec{margin-left:auto;font-size:.75rem;color:var(--star);font-weight:800;white-space:nowrap}
+.card .t .inf{border:0;background:none;color:var(--muted);cursor:pointer;padding:.25rem;display:inline-flex;border-radius:50%;min-width:28px;min-height:28px;align-items:center;justify-content:center}
+.card .more{display:none;color:var(--muted);font-size:.875rem;margin:0}.card.open .more{display:block}
+.card ul{margin:0;padding:0;list-style:none;font-size:.875rem;display:grid;gap:.15rem}
+.card li.p::before{content:"+ ";color:var(--primary);font-weight:800}.card li.m::before{content:"− ";color:#c0563a;font-weight:800}
+.cmt{width:100%;min-height:80px;border:1px solid var(--border);border-radius:.5rem;padding:.5rem .75rem;font:inherit;font-size:16px;background:var(--surface);color:var(--text);resize:vertical}
+.cmt:focus{outline:2px solid var(--primary)}
+
+
+.fit{position:relative;width:100%;overflow:hidden;border-radius:.6rem;box-shadow:0 20px 50px rgb(0 0 0/.35)}
+.frame{position:absolute;left:0;top:0;width:1280px;height:800px;transform-origin:0 0;color:#e6ecf0;font:16px/1.4 Nunito,system-ui,sans-serif;--line:#134b58;--muted:#aab6c1;--loop:#c3aef0;--accent:#7ec0d0}
+.frame>img{display:block;width:1280px;height:800px}
+.frame .o{position:absolute}
+
+.flat .cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}.flat .cmt{grid-column:1/-1}
+.plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:1.25rem 2rem;margin-top:1.25rem}
+.plan h3{font-size:1rem;margin:0 0 .25rem}.plan p{margin:0;color:var(--muted);font-size:.95rem}
+table{border-collapse:collapse;margin-top:1.5rem;width:100%;font-size:.95rem}td,th{text-align:left;padding:.5rem .75rem .5rem 0;border-top:1px solid var(--line);vertical-align:top}th{font-size:.8rem;color:var(--muted)}
+.scroll{overflow-x:auto}
+.card{align-content:start}.card .t{flex-wrap:wrap}.dec>h2 small{font-family:Nunito,system-ui,sans-serif}
+@media(max-width:700px){.tabs{border-radius:1rem;width:100%}.tabs button{width:100%;text-align:left}}
+/* Composer states, drawn over the real screenshot (1280x800) */
+.cp{position:absolute;left:390px;top:686px;width:832px;height:102px;background:#073642;border:1px solid #7ec0d0;border-radius:12px;padding:12px 10px 10px 16px;display:flex;flex-direction:column;justify-content:space-between}
+.cp .row{display:flex;align-items:center;gap:10px}.cp .sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 14px;border-radius:99px;border:1px solid #5b8591;font-size:15px;font-weight:600;white-space:nowrap;flex:none}
+.pill.go{background:#7ec0d0;color:#002b36;border-color:#7ec0d0}
+.ib{flex:none;display:inline-flex;width:32px;height:32px;align-items:center;justify-content:center;border-radius:50%}
+.dot{width:10px;height:10px;border-radius:50%;background:#ff7a6b;flex:none}
+.tm{font-variant-numeric:tabular-nums;font-weight:700}.mut{color:#aab6c1}.sm{font-size:13px}
+.wv{display:flex;align-items:center;gap:2px;height:28px;flex:1;overflow:hidden}.wv i{width:3px;flex:none;border-radius:2px;background:#7ec0d0}
+.vc{flex:0 1 330px;display:inline-flex;align-items:center;gap:8px;border:1px solid #134b58;border-radius:8px;padding:3px 10px 3px 4px;min-width:0;background:#0b3f4c}
+.vc .wv{height:20px}
+.steps{display:grid;gap:1.25rem}.lab{font-size:.85rem;font-weight:700;margin:0 0 .4rem}
+.phones{display:flex;flex-wrap:wrap;gap:1.25rem;margin-top:1.25rem}
+.ph{width:360px;max-width:100%;background:#002b36;color:#e6ecf0;border:1px solid #134b58;border-radius:22px;padding:16px 12px 12px;font:16px/1.4 Nunito,system-ui,sans-serif}
+.ph .bub{background:#0e4553;border-radius:12px;padding:10px 12px;margin:0 0 12px 36px}.ph .bub .vc{width:100%;background:none;border:0;padding:0}
+.ph .sm{font-size:12px}.ph .cp .row{gap:8px}.ph .cp{position:static;width:100%;height:auto;gap:12px;padding:12px}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>Voice messages in Babysit Web</h1>
+  <p>Tap the mic, talk, send. Agents that can hear get your recording and its text; the others get the text. The recording stays in the thread so you can play it back.</p>
+  <div class="bar"><button class="btn" id="copy" type="button">Copy all decisions</button><span id="status" role="status"></span></div>
+</header>
+<main id="decs"></main>
+<section class="band dec"><h2>The plan these decisions fit into</h2>
+<div class="plan">
+<div><h3>Recording is saved as you talk</h3><p>About every second, the new audio is written to storage on your phone or computer. If the browser is closed, killed or offline, the saved part is there when you come back. It is deleted from the device only after your server confirms it has the same file.</p></div>
+<div><h3>What a phone can still stop</h3><p>Phones may cut the microphone when you lock the screen or switch apps, and a web page cannot prevent that. You keep everything up to that moment. The thread then shows the recording with Play, Send and Delete. It is only sent when you tap Send.</p></div>
+<div><h3>What the browser can still delete</h3><p>Clearing site data removes recordings you have not sent. A phone can also clear them itself if you do not open Babysit for weeks. Unsent recordings show a badge so you notice them.</p></div>
+<div><h3>Works wherever you can type</h3><p>Running threads, queued messages, answers to an agent's question, archived threads and New thread. You can add typed text. A recording can last 10 minutes, so its text fits in one message; at the limit it stops and is kept.</p></div>
+<div><h3>If turning speech into text fails</h3><p>The recording stays in the thread with a Retry button. An agent that can hear still gets the audio. Other agents get nothing until the text is ready.</p></div>
+<div><h3>If you type while speech is turning into text</h3><p>A recording takes a few seconds to become text. Messages you send in the meantime can reach the agent first. The recording shows "Turning into text" until it is sent, and it never holds up your queue or loops.</p></div>
+<div><h3>Who can play a recording</h3><p>Only accounts that may send messages. Read-only accounts and API keys see the text, not the audio.</p></div>
+<div><h3>First step: test on real phones</h3><p>Before building the rest, I test locking, switching apps, a phone call and a killed browser on a real iPhone and Android. How iPhones store a cut-off recording is the biggest unknown.</p></div>
+</div>
+<div class="scroll"><table><tr><th>Agent</th><th>Can it hear a recording? (tested 24 December)</th><th>What it gets</th></tr>
+<tr><td>Antigravity with a Gemini model</td><td>Yes</td><td>Audio and text</td></tr>
+<tr><td>Codex with GPT-6.3 Astra</td><td>Yes, even while the agent is busy. Babysit needs a new way to send it</td><td>Audio and text</td></tr>
+<tr><td>Codex with other models</td><td>No</td><td>Text</td></tr>
+<tr><td>Claude Code, OpenCode</td><td>No, both refuse audio files</td><td>Text</td></tr></table></div>
+</section>
+<script>
+{
+const ICONS = {
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="1"/>',
+  play: '<path d="M8 5v14l11-7z"/>',
+  send: '<path d="m21 3-7 18-4-8-8-4zM21 3 10 13"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  img: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m5 17 5-5 4 4 2-2 4 4"/>',
+}
+const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ ICONS[ n ] }</svg>`
+const wave = n => `<span class="wv">${ Array.from( { length: n }, ( _, i ) => `<i style="height:${ 15 + Math.abs( Math.sin( i * 1.7 ) * Math.cos( i * .37 ) ) * 85 }%"></i>` ).join( '' ) }</span>`
+const ib = ( n, label ) => `<span class="ib" role="img" aria-label="${ label }">${ ic( n ) }</span>`
+const pill = ( n, t, go ) => `<span class="pill${ go ? ' go' : '' }">${ ic( n ) }${ t }</span>`
+const clip = n => `<span class="vc">${ ib( 'play', 'Play' ) }${ wave( n ) }<span class="tm sm">0:42</span></span>`
+
+// The composer in each state; `w` = wave bars that fit
+const COMPOSER = {
+  rec: ( w, actions ) => `<div class="cp"><div class="row"><span class="dot"></span><span class="tm">0:42</span>${ wave( w ) }</div><div class="row">${ ib( 'trash', 'Discard' ) }<span class="sm mut">Saved on this device</span><span class="sp"></span>${ actions }</div></div>`,
+  chip: w => `<div class="cp"><div class="row">${ clip( w ) }${ ib( 'x', 'Remove recording' ) }</div><div class="row"><span class="mut">Add a message…</span><span class="sp"></span>${ ib( 'mic', 'Record' ) }${ pill( 'send', 'Send', true ) }</div></div>`,
+  text: w => `<div class="cp"><div class="row"><span>Rename the export module and run the tests again.|</span></div><div class="row">${ clip( w ) }<span class="sp"></span>${ pill( 'send', 'Send', true ) }</div></div>`,
+}
+const stop = pill( 'stop', 'Stop' ), send = pill( 'send', 'Send', true )
+const frame = ( body, alt ) => `<div class="fit" style="aspect-ratio:1280/800"><div class="frame"><img src="before.jpg" alt="${ alt }">${ body }</div></div>`
+const phone = ( label, body ) => `<div><p class="lab">${ label }</p><div class="ph">${ body }</div></div>`
+const sent = `<div class="bub">${ clip( 30 ) }<div class="sm mut" style="margin-top:6px">Rename the export module and run the tests again.</div></div>`
+const flow = ( first, second, second_label ) => `<p class="lab">While recording</p>${ frame( COMPOSER.rec( 130, first ), 'Babysit thread with the message box recording' ) }
+  <div class="phones">${ phone( 'Phone, while recording', COMPOSER.rec( 45, first ) ) }${ second ? phone( second_label, second ) : '' }${ phone( 'In the thread, once sent', sent ) }</div>`
+
+const D = [
+  { id: 'finish', title: 'When you finish recording', ask: 'What should happen?',
+    why: 'You asked for "send it when done". The question is whether you check the recording before it goes. Speech to text takes a few seconds, so the first option puts the recording in the thread at once and passes it to the agent when the text is ready.',
+    opts: [
+      { id: 'send', label: 'Send right away, or Stop to check', rec: true, html: () => flow( stop + send, COMPOSER.chip( 30 ), 'Only if you tap Stop' ),
+        cap: 'Send ends the recording and sends it in one tap. Stop puts it in the message box, so you can listen or add typed text first.',
+        more: 'Recommended because it is one tap for the usual case, and checking first stays possible. A recording recovered after a crash also appears in the message box for you to check.',
+        pros: [ 'Quickest: one tap when you are done', 'Checking first is still possible' ], cons: [ 'You see the text only after it is sent, so a misheard word reaches the agent' ] },
+      { id: 'review', label: 'Always check first', html: () => flow( stop, COMPOSER.chip( 30 ), 'After Stop, every time' ),
+        cap: 'There is only Stop. The recording lands in the message box, and you tap Send there.',
+        more: 'Every recording takes two taps: Stop, then Send.',
+        pros: [ 'No accidental sends', 'One button while recording' ], cons: [ 'An extra tap every time' ] },
+      { id: 'edit', label: 'Edit the text first', html: () => flow( stop, COMPOSER.text( 30 ), 'After Stop, once the text is ready' ),
+        cap: 'After Stop, your words appear in the message box. You fix mistakes, then send the text with the recording attached.',
+        more: 'You wait for the text before you can send. In my test, 50 seconds of speech took about 7 seconds.',
+        pros: [ 'You catch misheard names and programming terms' ], cons: [ 'You wait, then tap again, every time', 'If you leave before the text is ready, the message is not sent' ] },
+    ] },
+  { id: 'engine', title: 'Turning speech into text', ask: 'Where may that happen?',
+    why: 'Claude Code, OpenCode and most Codex models cannot hear, so their messages need text. I tested the Parakeet v3 speech model on this machine, without a graphics card: 50 seconds of English took about 7 seconds. On 12 Dutch test sentences it got 8% of words wrong, counting differences such as "12" against "twaalf". I have not tested your voice, or Dutch mixed with English programming terms.',
+    opts: [
+      { id: 'local', label: 'Only on your server', rec: true, more: 'Recommended because it was fast enough, handled Dutch, and nobody else gets your voice for transcription. A recording sent to Gemini or Astra still goes to Google or OpenAI, as your typed messages do.',
+        pros: [ 'No cost per message', 'No extra company receives your recordings' ], cons: [ 'Downloads a model of several hundred MB (asks you first)', 'Uses processor time while it works', 'Will mishear some technical words' ] },
+      { id: 'cloud', label: 'OpenAI\'s transcription service', more: 'Needs an OpenAI API key, separate from your ChatGPT login. Price trackers list $0.0045 a minute for its newest model; I could not check that on OpenAI\'s own price page. I have not compared its accuracy.',
+        pros: [ 'Nothing to run on your server' ], cons: [ 'Every recording goes to OpenAI, also for Claude threads', 'About 5 cents for 10 minutes', 'Stops working when their service or your internet is down' ] },
+      { id: 'both', label: 'Your server, OpenAI as backup', more: 'OpenAI is used only when the local model fails on a recording.',
+        pros: [ 'Works when the local model fails' ], cons: [ 'Some recordings go to OpenAI', 'Two systems to set up and maintain' ] },
+    ] },
+  { id: 'keep', title: 'Keeping recordings', ask: 'How long should you be able to play them back?',
+    why: 'Recordings are stored on your server. At about 0.25 MB a minute, 1,000 one-minute messages take about 250 MB. The text stays in the thread in both cases.',
+    opts: [
+      { id: 'thread', label: 'As long as the thread', rec: true, more: 'Recommended because you asked to keep audio in the history, and the files are small. Each recording also gets a Delete button.',
+        pros: [ 'History stays complete' ], cons: [ 'Storage grows slowly until you delete something' ] },
+      { id: '30d', label: '30 days, then only the text', more: 'After 30 days the player disappears and the text remains.',
+        pros: [ 'Storage stays small', 'Old voice recordings do not pile up' ], cons: [ 'You cannot check an old message against what you said' ] },
+    ] },
+]
+let picks = {}, timer
+const status = document.getElementById( 'status' )
+const save = () => { try { parent.postMessage( { type: 'babysit:save', state: picks }, '*' ); status.textContent = 'Saved, submit when done' } catch { status.textContent = 'Not saved, use Copy' } }
+const dec_html = d => `<section class="band dec${ d.opts[ 0 ].html ? "" : " flat" }" id="d-${ d.id }"><h2>${ d.title } <small>${ d.ask }</small></h2>
+  <details class="why"><summary>Detail</summary><p>${ d.why }</p></details>
+  <div class="${ d.opts[ 0 ].html ? "grid" : "" }">${ d.opts[ 0 ].html ? `<div class="stage"><div class="tabs" role="tablist">${ d.opts.map( o => `<button role="tab" data-v="${ o.id }">${ o.label }${ o.rec ? ' ★' : '' }</button>` ).join( '' ) }</div><div class="view"></div><p class="cap"></p></div>` : "" }
+  <div class="cards" role="radiogroup" aria-label="${ d.title }">${ d.opts.map( o => `<div class="card" role="radio" tabindex="0" aria-checked="false" data-o="${ o.id }"><div class="t">${ o.label }<button class="inf" type="button" aria-label="More about ${ o.label }">${ ic( 'info' ) }</button>${ o.rec ? '<span class="rec">★ Recommended</span>' : '' }</div><p class="more">${ o.more }</p><ul>${ o.pros.map( x => `<li class="p">${ x }</li>` ).join( '' ) }${ o.cons.map( x => `<li class="m">${ x }</li>` ).join( '' ) }</ul></div>` ).join( '' ) }
+  <textarea class="cmt" placeholder="Comment (optional)" aria-label="${ d.title } comment"></textarea></div></div></section>`
+document.getElementById( 'decs' ).innerHTML = D.map( dec_html ).join( '' )
+
+// Scale each 1280px frame to its stage width
+const fit = () => document.querySelectorAll( '.fit' ).forEach( f => { f.firstElementChild.style.transform = `scale(${ f.clientWidth / 1280 })` } )
+const resizer = new ResizeObserver( fit )
+resizer.observe( document.body )
+
+const show = ( d, id ) => {
+  const sec = document.getElementById( `d-${ d.id }` ), o = d.opts.find( x => x.id === id )
+  if( !o.html ) return
+  sec.querySelectorAll( '[role=tab]' ).forEach( t => t.setAttribute( 'aria-selected', t.dataset.v === id ) )
+  sec.querySelector( '.view' ).innerHTML = o.html()
+  sec.querySelector( '.cap' ).textContent = o.cap || ''
+  fit()
+}
+const paint = () => D.forEach( d => {
+  const sec = document.getElementById( `d-${ d.id }` ), p = picks[ d.id ] || {}
+  sec.querySelectorAll( '.card' ).forEach( c => c.setAttribute( 'aria-checked', c.dataset.o === p.pick ) )
+  const cmt = sec.querySelector( '.cmt' ); if( document.activeElement !== cmt ) cmt.value = p.comment || ''
+} )
+
+D.forEach( d => {
+  const sec = document.getElementById( `d-${ d.id }` )
+  show( d, d.opts.find( o => o.rec ).id )
+  sec.querySelectorAll( '[role=tab]' ).forEach( t => t.addEventListener( 'click', () => show( d, t.dataset.v ) ) )
+  sec.querySelectorAll( '.card' ).forEach( c => {
+    const pick = () => { picks[ d.id ] = { ...picks[ d.id ], pick: c.dataset.o }; show( d, c.dataset.o ); paint(); save() }
+    c.addEventListener( 'click', e => { if( e.target.closest( '.inf' ) ) { c.classList.toggle( 'open' ); return } pick() } )
+    c.addEventListener( 'keydown', e => { if( e.key === 'Enter' || e.key === ' ' ) { e.preventDefault(); pick() } } )
+  } )
+  sec.querySelector( '.cmt' ).addEventListener( 'input', e => { picks[ d.id ] = { ...picks[ d.id ], comment: e.target.value }; clearTimeout( timer ); timer = setTimeout( save, 600 ) } )
+} )
+
+document.getElementById( 'copy' ).addEventListener( 'click', () => {
+  const text = 'Voice message decisions\n' + D.map( d => { const p = picks[ d.id ] || {}; return `${ d.title }: ${ p.pick || '(none)' }${ p.comment ? ` — ${ p.comment }` : '' }` } ).join( '\n' )
+  navigator.clipboard.writeText( text ).then( () => status.textContent = 'Copied' ).catch( () => status.textContent = 'Copy blocked' )
+} )
+
+// Babysit Web: each change goes to the host page, which submits it to the agent
+status.textContent = 'Pick, then submit in Babysit'
+}
+</script>
+</body>
+</html>

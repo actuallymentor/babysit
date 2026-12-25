@@ -22,6 +22,7 @@ import { read_thread_meta, update_thread_meta } from '../src/threads/journal.js'
 import { add_ask, read_asks, repo_key_for } from '../src/asks/store.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
+import { prefs_path_for } from '../src/users/files.js'
 import { BridgeStore } from '../web/server/bridge.js'
 
 const directories = []
@@ -336,6 +337,29 @@ describe( `dispatcher`, () => {
         expect( op ).toEqual( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, continue: true, options: { mode: `regular`, docker: true, mac: true, ports: [ `3000` ] } } )
     } )
 
+    it( `refuses a restart or account move while files are being attached, unless forced`, async () => {
+        const world = make_world()
+        world.sessions.push( { babysit_id: `b1`, agent: `claude`, original_pwd: world.repo, tmux_session: `babysit-b1` } )
+        world.live_state( `b1`, `e1` )
+        const path = join( world.paths.state, `b1.json` )
+        const publish = updated_at => writeFileSync( path, JSON.stringify( { ...JSON.parse( readFileSync( path, `utf8` ) ), attaching: true, updated_at: new Date( updated_at ).toISOString() } ) )
+        publish( Date.now() )
+        const restart = async ( id, fields ) => {
+            world.store.host_request( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, ...fields }, { request_id: ID( id ) } )
+            await world.settle()
+        }
+        await restart( 60, {} )
+        await restart( 61, { kind: `account`, account: `work` } )
+        expect( world.ops ).toEqual( [] )
+        expect( read_receipt( ID( 60 ), { root: world.host_root } ).message ).toContain( `still being attached` )
+        await restart( 62, { force: true } )
+        expect( world.ops.length ).toBe( 1 )
+        // The monitor died mid-copy: nothing is waiting any more
+        publish( Date.now() - 5 * 60_000 )
+        await restart( 63, {} )
+        expect( world.ops.length ).toBe( 2 )
+    } )
+
     it( `turns each lifecycle kind into its operation`, async () => {
         const base_records = workspace => [
             { babysit_id: `b1`, agent: `claude`, original_pwd: workspace, tmux_session: `babysit-b1` },
@@ -616,7 +640,10 @@ describe( `dispatcher`, () => {
         expect( read_receipt( ID( 60 ), { root: world2.host_root } ) ).toMatchObject( { state: `failed`, message: expect.stringMatching( /Workspaces can't be cloned/ ) } )
         expect( read_receipt( ID( 61 ), { root: world2.host_root } ).state ).toBe( `done` )
         expect( read_receipt( ID( 62 ), { root: world2.host_root } ).state ).toBe( `done` )
-        expect( world2.ops.filter( op => op.kind === `launch` ).map( op => op.clone ) ).toEqual( [ false, true ] )
+
+        // Requests are processed concurrently, so the launch order is not fixed: compare as a set
+        const clones = world2.ops.filter( op => op.kind === `launch` ).map( op => op.clone ).sort()
+        expect( clones ).toEqual( [ false, true ] )
     }, 20_000 )
 
     it( `refuses web launches and resumes without roots, and outside them`, async () => {
@@ -909,6 +936,21 @@ describe( `__web-op`, () => {
         expect( read_archived( `t2`, { root: threads_root } ) ).toBe( null )
     } )
 
+    it( `archive drops the snooze from the thread owner's prefs`, async () => {
+        const { bridge, sessions, fence } = make_child()
+        const paths = []
+        const archive = () => run_web_op( { kind: `archive`, babysit_id: `b1`, epoch: `e1`, thread_id: `t1` }, {
+            bridge_dir: bridge, fence, threads_root: make_directory(),
+            forget_snooze: ( id, { path } ) => paths.push( path ),
+            update: () => {}, close: async () => {},
+        } )
+        await archive()
+        sessions[0].owner = `u_0000000000aa`
+        await archive()
+        expect( paths ).toEqual( [ prefs_path_for( `admin` ), prefs_path_for( `u_0000000000aa` ) ] )
+        expect( paths[1] ).toContain( `/users/u_0000000000aa/web-prefs.json` )
+    } )
+
     it( `archive rolls its marks back when the close fails: a running thread is never hidden`, async () => {
         const { bridge, fence } = make_child()
         const threads_root = make_directory()
@@ -931,19 +973,20 @@ describe( `__web-op`, () => {
         const seen = {}
         await run_web_op( { kind: `restart`, babysit_id: `b1`, epoch: `e1`, account: `work` }, {
             bridge_dir: bridge, fence,
-            close: async session => seen.closed = session.babysit_id,
+            close: async ( session, options ) => Object.assign( seen, { closed: session.babysit_id, reason: options?.reason } ),
             restart: async ( cmd, seams ) => {
                 seen.flags = cmd.flags
                 seen.selected = ( await seams.select( `b1` ) ).babysit_id
                 seen.asked = await seams.ask()
                 seen.menu = seams.choose()
-                await seams.close()
+                // As restart_session does: the reason is what tells a restart from a person's close
+                await seams.close( { babysit_id: `b1` }, { reason: `restart` } )
                 seams.print( `Restarted b1.` )
             },
         } )
         expect( seen ).toEqual( {
-            flags: { force: false, detach: true, batch: true, account: `work`, continue_prompt: false, no_continue: true },
-            selected: `b1`, asked: false, menu: undefined, closed: `b1`,
+            flags: { force: false, detach: true, batch: true, account: `work`, continue_prompt: false, no_continue: true, web_user: `admin` },
+            selected: `b1`, asked: false, menu: undefined, closed: `b1`, reason: `restart`,
         } )
     } )
 

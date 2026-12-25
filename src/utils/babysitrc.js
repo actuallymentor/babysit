@@ -202,3 +202,40 @@ export const filter_babysitrc = ( text, exclude ) => {
     } ).join( `\n` )
 
 }
+
+// A colleague commits as themselves: these come from colleague_git_identity, never a raw rc line
+export const GIT_IDENTITY_NAMES = [ `GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_EMAIL` ]
+
+/**
+ * One value as a single-quoted shell word: nothing inside is expanded.
+ * @param {string} value - Any text
+ * @returns {string} `'…'`, with each `'` written as `'\''`
+ */
+export const shell_quote = value => `'${ String( value ).replaceAll( `'`, `'\\''` ) }'`
+
+/**
+ * A colleague's container rc, built from scratch (deny by default): one
+ * `export NAME='value'` per granted variable, values from the host's already
+ * evaluated rc environment, then their own git identity last so no line can
+ * override it. No other host rc line (commands, functions, aliases) is ever
+ * copied, however it is written.
+ * @param {Object} options
+ * @param {string[]} options.names - Granted rc variable names, in rc order
+ * @param {Object} options.env - The launch's environment (~/.babysitrc already sourced)
+ * @param {Object} options.identity - `{ GIT_AUTHOR_NAME, … }` from colleague_git_identity
+ * @returns {string} rc text
+ */
+export const colleague_babysitrc = ( { names, env, identity } ) => {
+
+    const granted = names
+        .filter( name => ENV_NAME.test( name ) && !GIT_IDENTITY_NAMES.includes( name ) && typeof env[ name ] === `string` )
+        .map( name => `export ${ name }=${ shell_quote( env[ name ] ) }` )
+
+    const git = GIT_IDENTITY_NAMES
+        .map( name => [ name, identity[ name ] ] )
+        .filter( ( [ , value ] ) => value )
+        .map( ( [ name, value ] ) => `export ${ name }=${ shell_quote( value ) }` )
+
+    return [ `# Built by Babysit: only the variables granted to you`, ...granted, ...git, `` ].join( `\n` )
+
+}

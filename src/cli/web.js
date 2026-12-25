@@ -75,6 +75,8 @@ export const cmd_web = async ( cmd, {
     if( cmd.web_verb === `key` ) return cmd_web_key( cmd, print, keys )
     if( cmd.web_verb === `serve` ) return dispatcher.serve( { print } )
     if( cmd.web_verb === `roots` ) return cmd_web_roots( cmd, print, roots )
+    // Returns its exit code (main.js applies it)
+    if( cmd.web_verb === `user` ) return ( await import( './web_user.js' ) ).cmd_web_user( cmd )
     if( cmd.web_verb !== `init` ) throw new Error( `Unknown web command: ${ cmd.web_verb || `(missing)` }` )
 
     // Only the service goes: the token, the bridge and running sessions stay

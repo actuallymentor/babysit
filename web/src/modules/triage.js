@@ -2,11 +2,13 @@
  * Derived views of the snapshot: thread rows, Needs-you ranking, sorting,
  * grouping and fork nesting. Pure functions plus one memoized selector.
  */
+import { queued_title } from './launch_when.js'
 import { apply_overrides, select_prefs, use_store } from './store.js'
 import { normalize_session } from './data.js'
 import { repo_label } from './sections.js'
 import { compile_query, live_facts } from './query.js'
 import { snooze_state } from './snooze.js'
+import { owner_label, owner_of, visible_to } from './users.js'
 
 // ── Vocabulary ──────────────────────────────────────────────────────
 
@@ -403,14 +405,18 @@ const row_signature = row => JSON.stringify(
 
 const select_model = state => {
 
-    const inputs = [ state.snapshot, state.prefs_patch, state.overrides, state.launches, state.wake_tick ]
+    const inputs = [ state.snapshot, state.prefs_patch, state.overrides, state.launches, state.wake_tick, state.me, state.all_users, state.users ]
     if( memo.model && inputs.every( ( input, index ) => input === memo.inputs[ index ] ) ) return memo.model
 
     const snapshot = state.snapshot || {}
     const prefs = select_prefs( state )
     const asks = snapshot.asks || []
     const fleet = snapshot.fleet || null
-    const sessions = apply_overrides( snapshot.status?.sessions || [], state.overrides )
+    // Multi-user: the admin's "All users" off keeps only their own threads (colleagues get only theirs from the server)
+    const visible = visible_to( state.me, state.all_users )
+    // Every live session, unfiltered: the admin console counts colleagues' whatever the toggle says
+    const all_sessions = apply_overrides( snapshot.status?.sessions || [], state.overrides )
+    const sessions = all_sessions.filter( visible )
     const server_needs = snapshot.status?.needs
     // Optimistic overrides (mark read, shelve) clear a need before the server agrees
     const needs_map = server_needs && new Map( server_needs
@@ -420,6 +426,8 @@ const select_model = state => {
         ...build_rows( sessions, prefs, asks, needs_map ).map( row => ( {
             ...row,
             old_helpers: Boolean( fleet?.version && row.session.versions.babysit && row.session.versions.babysit !== fleet.version ),
+            // The admin's view of a colleague's thread: their name on a pill (null = yours)
+            owner_name: owner_label( state.me, owner_of( row.session ), state.users ),
         } ) ),
         // Launches on their way show in place right away (the sheet never navigates)
         ...pending_rows( state.launches || [], prefs ),
@@ -433,7 +441,14 @@ const select_model = state => {
         return stable
     } )
 
+    const history = ( fleet?.history || [] ).filter( visible )
+
+    const queued = ( snapshot.launch_queue || [] ).filter( visible ).map( entry => ( { ...entry, title: queued_title( entry ), owner_name: owner_label( state.me, owner_of( entry ), state.users ) } ) )
+
     const model = {
+        // Who is signed in (null before /api/me), and the colleagues the admin knows
+        me: state.me,
+        users: state.users,
         prefs,
         asks,
         fleet,
@@ -442,6 +457,7 @@ const select_model = state => {
         system: snapshot.system || null,
         results: snapshot.results || [],
         sessions,
+        all_sessions,
         rows,
         needs: rank_needs( rows, server_needs && server_needs.map( entry => entry.session_id ) ),
         cost: snapshot.status?.cost || {},
@@ -452,11 +468,14 @@ const select_model = state => {
         // Board columns: loops only when toggled in
         board: rows.filter( row => prefs.view.include_loops || !is_loop( row.session ) ),
         // Every closed thread (the thread view looks archived ones up here too)
-        history: fleet?.history || [],
+        history,
         // Archived: closed with the clone kept and a wake trigger
-        archive: ( fleet?.history || [] ).filter( thread => thread.archived ),
+        archive: history.filter( thread => thread.archived ),
         // Interrupted sessions the host can bring back (reboot, crash)
-        recover: fleet?.recover || [],
+        recover: ( fleet?.recover || [] ).filter( visible ),
+        // Launches waiting for their moment, and the ones that could not start: those need you
+        queued,
+        queued_failed: queued.filter( entry => entry.state === `failed` ),
         // Agent-published pages and files (newest first), and the live public links
         artifacts: snapshot.artifacts?.artifacts || [],
         public_links: snapshot.artifacts?.public || [],
@@ -466,6 +485,9 @@ const select_model = state => {
     return model
 
 }
+
+/** Everything that needs you, as badges count it: threads, and queued launches that could not start. */
+export const needs_count = model => model.needs.length + model.queued_failed.length
 
 /** The derived app model; re-renders when the snapshot, prefs or overrides change. */
 export const use_model = () => use_store( select_model )

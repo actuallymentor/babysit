@@ -47,7 +47,7 @@ it( `omits the benchmark table when no models match, without duplicating empty m
 } )
 
 it( `keeps the model list when benchmarks fail, providers fail, or formatting throws`, async () => {
-    for( const message of [ `ARTIFICIAL_ANALYSIS_API_KEY not set (free key, add it to ~/.babysitrc); could not get latest benchmarks`, `Could not get latest benchmarks` ] ) {
+    for( const message of [ `ARTIFICIAL_ANALYSIS_API_KEY not set (free key: Babysit Web › Settings › Babysit, or ~/.babysitrc); could not get latest benchmarks`, `Could not get latest benchmarks` ] ) {
         const output = await run_model( [], {
             control: async () => `Available: model-one`,
             benchmark_state: async () => ( { logged_in: [ `Anthropic` ], report: null, error: new Error( message ), error_source: `load` } ),

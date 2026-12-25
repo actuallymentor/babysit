@@ -1,11 +1,314 @@
 # Changelog
 
-## 2.60.0 — 2026-12-25
+## 2.73.0 — 2026-12-25
 
-The Artifacts list opens pages in a new tab. Web 0.85.0.
+The Artifacts list opens pages in a new tab. Web 0.98.0.
 
 ### Changed
-- Web: **Open** in a thread's Artifacts list now opens a new tab; the **Open here** icon is the in-app viewer (use it to Submit `--ask` answers). Same pair as the artifact card in the thread
+- Web: **Open** in a thread's Artifacts list now opens a new tab; the **Open here** icon is the in-app viewer. Same pair as the artifact card in the thread
+
+## 2.72.0 — 2026-12-25
+
+Calmer phones: threads open with a one-line header, and New thread keeps to one line per thing. Launch later says what it waits for. Web 0.97.0.
+
+### Changed
+- Web: ▾ beside **Launch** reads "When all threads are closed" instead of "When no threads are running", and a launch queued on every repo reads "When all closed in every repo" instead of "When all repos are quiet". Idle threads always counted as open; what it waits for is unchanged
+- Web, phones: a thread's header is one line (back, name, state, ⋯) from the start, also at the top of the thread. Tap the name for the full header; tap the name again, the conversation or the message box to close it. A chevron beside the name shows it opens. Your note to self is in the full header
+- Web, phones: the agent sits beside the repo in New thread, so the message box keeps one line: ⚡ saved prompts and the microphone. Recording takes that line over and a finished clip takes the microphone's place; the box no longer grows
+- Web, phones: several agents show as `Claude +1`. Tap for each one's model and effort, to add one or to drop one
+- Web, phones: ⚡ opens the list of saved prompts (it had the last used one beside it)
+- Web, phones: YOLO, Clone, Loop, Docker, Devices and mounts stay on one line that swipes sideways
+
+### Fixed
+- Web, phones: the full header's icons sit in one evenly spaced group; Rename floated alone in the middle. Back and ⋯ stay in place when the header opens, and a wrapped status no longer starts its line with a loose dot
+- Web, phones: a tap on a switch could miss, because its hint line moved it away mid-tap
+- Web, phones: tapping elsewhere in New thread with the repo list open could close the whole sheet
+- Web: turning a phone, or resizing past the phone layout, no longer resets New thread, Settings or another app-wide dialog and what you typed in it
+
+## 2.71.0 — 2026-12-24
+
+Talk to your threads: record a voice message in the web app, your own server turns it into text. Web 0.96.0.
+
+### Added
+- Web: a microphone in the composer and in New thread. **Send** ends the recording and sends it in one tap; **Stop** puts it in the message box to listen to, add text or remove. Works with everything a typed message does: send, queue, at a time, wake, answer a note, launch now, later or as a group. Up to 10 minutes
+- Web: a recording is saved on the device every second. A killed tab, a locked phone, another app or no network costs at most the last second: it is back in the message box when you return, and a sent one goes out by itself once you are online
+- Web: recordings stay playable in the conversation for as long as the thread exists. Delete removes the sound; the text stays
+- Speech to text on your own server with Whisper large-v3 (large-v3-turbo without a GPU), in a container without network. The admin's first tap on the microphone offers the one-time download (about 3 GB, plus 1 GB of tools)
+- Agents that can hear get the recording too: Antigravity, and Codex with a model that takes audio (`gpt-6.3-astra`). Claude, OpenCode and other Codex models get the text
+- Host requests `voice`, `voice_clip`, `voice_setup`; `GET /api/voice` and `GET /api/voice/:id` (audio, with ranges). Playing needs a login that can write; colleagues hear only their own
+
+### Notes
+- Needs a Linux host with an x86-64 processor. AMD and Intel GPUs are used; without one a message takes a bit longer than it lasts to transcribe
+- Codex sessions from before 2.71 get the text until restarted, `--host` sessions always do
+- A message typed while a recording is still being transcribed arrives before it
+
+## 2.70.0 — 2026-12-24
+
+Queue a thread for later, and close one when it is safe to. Web 0.95.0.
+
+### Added
+- Web: ▾ beside **Launch** in New thread starts it later: when no threads are running in the repo, after the threads you pick (queued ones too), after pull requests are merged or closed, or at a date or time
+- Web: a **Queued** section in the sidebar, and dashed cards at the end of Idle on the board, say what each one waits for. Click to edit; ⋯ launches it now or removes it
+- Web: a queued thread that could not start shows under Needs you with the reason
+- Web: Close offers **Cancel · When safe · Close now**, for one thread, a selection or a whole group. "When safe" lets the agent finish: the thread closes itself once the safe-to-close check is green. Until then it wears a "Closes when safe" badge, and Close offers **Keep open**. Follow-up messages keep the mark; a restart or resume drops it. Loops and sandboxes never read as safe, so they stay open. Sessions started before 2.70 need a restart to offer it
+- Dispatcher: `close_when_safe` host request. Right before closing it re-reads git, the queue, open asks and messages still on their way; any doubt leaves the thread open and it looks again five minutes later. The thread's history says when it closed itself, or why that failed
+
+### Changed
+- A thread that a restart closed and that did not come back is listed under Recover, with Resume
+
+### Fixed
+- Web: board columns with more cards than fit keep their heading
+- Web: a message, key press or image sent from the web clears the safe-to-close verdict before it is typed, not a moment after
+- A message for a thread that is closing no longer reads as sent and is then cut off: the web refuses it with the reason, and queued messages and answers stay queued for when you resume
+- Web: two host changes in quick succession could leave the page on the older one until the next change
+
+### Notes
+- Idle threads count as running: they have to be closed. Loops don't count for "no threads are running"
+- A crashed thread holds the queue until you recover or dismiss it. Anything the host cannot check, GitHub included, also waits
+- Pull requests are read with the host's GitHub login (`gh auth login`)
+- The queue lives on the host: it runs with the browser closed and survives a restart of the dispatcher
+
+## 2.69.0 — 2026-12-24
+
+Attach any file to a thread, phone threads have room to read and type, and the app fits tablets and larger text. Web 0.94.0.
+
+### Added
+- Web: the composer attaches any file type, not only images (up to 4 per message, 100 MB each by default). The agent gets `[Attached file: /tmp/babysit-attachments/<hash>/report.pdf (2.1 MB)]` with the original name, reduced to safe characters. Sessions running an older monitor take images up to 5 MB until restarted; `--host` sessions still take none
+- Web: uploaded files are stored once on the host (`~/.babysit/files`, named by sha256). The paperclip lists recent ones, and picking a file any thread already got skips the upload. No session can see the store: a thread gets copies of only the files sent to it
+- Web: with colleagues, each person sees and reuses only files they sent themselves; the bytes are still stored once
+- Web: Settings › Files (admin only): largest file (1–1024 MB), days to keep unused files (default 30) and total storage (default 5 GB, least recently used go first)
+- `GET /api/files`: stored files (name, size, sha256)
+- `POST /api/uploads/:id/discard`: free an upload that won't be sent (the composer calls it when you remove a file)
+
+### Changed
+- `POST /api/uploads` takes any file as a raw body and streams it to disk; type is detected from the bytes, so `Content-Type` no longer matters. A reverse proxy with a lower body limit still applies
+- Web: while files are copied into a session, later messages wait behind them in order; keys, freeze and queue edits go through at once
+- Web: restarting or moving account is refused while files are being attached unless forced, and freezing refuses messages still waiting behind a copy
+- Web: a message delayed by a copy waits while the agent has a question open, so its Enter never answers it
+- Web, phones: a thread's header shrinks to one line (back, name, state, ⋯) once you scroll or type. Tap the name for the full header; it also returns at the top of the thread. The text you are reading doesn't move when it shrinks
+- Web, phones: the message box rests as one row: saved prompts, message, queue, Send. Tap it to type; the tools then sit on one row under the text
+- Web, phones: a button in the open box fills the screen for long messages, and the same button or Esc shrinks it again
+- Web, phones: cards in a thread run to both screen edges, so lines are about 10% longer
+- Web, phones: picking a saved prompt puts it in the message box, below anything typed, and opens the box to show it. Nothing goes out until you press Send
+
+### Fixed
+- Web: queueing, waking or answering with files attached sent the text without them. The composer now says files only go with Send. Resending a failed message asks for its files again
+- Web: sidebar rows, headings and tools no longer run past the sidebar and over the page. 2.63.1 fixed the list, but the sidebar around it could still grow with a long account or thread name
+- Web: the app no longer scrolls past its own end into empty space
+- Web, tablet: Recent threads and the ranking on the Usage page fit beside the sidebar; the API page fits too
+- Web, tablet: a thread's title keeps its room. Search, Artifacts and Close are in ⋯ when the header is narrow, and Resume and Recover in the sidebar show as icons
+- Web: a section's view options open fully inside the sidebar
+- Web, tablet: reply titles keep their width, with length and time below them. A colleague's long name is cut before a thread's title is
+- Web: the open queue, the Settings menu in landscape and the ⋯ menus fit small screens with larger text
+- Web: jumping to new replies moves only the conversation, not the header around it
+- Web: the Board stacks its columns when it is itself too narrow, so larger text or an open sidebar no longer squeezes three columns
+- Web, larger text (up to 150%): Send can always be reached, the sidebar stays under 40% of the window with its tools on their own line, and names keep their space before bars and icons do
+- Web: on an iPhone the thread's header no longer slides off the screen while the keyboard is up
+- Web: a menu opened from a button near the left edge stays on the screen
+- Web: on an iPhone, error messages and menus show above the keyboard instead of off the screen
+
+## 2.68.0 — 2026-12-24
+
+Phones open on the full board; swiping is gone. Web 0.93.0.
+
+### Changed
+- Web: the Board on phones shows the same threads as the desktop board, as stacked columns (Needs you · Working · Idle) in one scrolling page. It replaces the one-card-at-a-time swipe deck
+
+### Removed
+- Web: swipe gestures, both on the phone Board and on Threads rows (right = mark read, left = archive). Mark read and Archive are in the thread menu: ⋯ on a card, long-press on a row
+
+### Fixed
+- Web: phone pages open at their top; Board and Threads used to inherit each other's scroll position
+- Web: lifting your finger after a long-press on a row or card no longer presses the menu item that opened under it, and rows ask iOS not to open its link preview over the menu
+
+## 2.67.0 — 2026-12-23
+
+What your agents' work would cost at API prices, on the Usage page. Web 0.92.0.
+
+### Added
+- Web: **Estimated API cost** on the Usage page, beside the tokens. **API cost** in the header switches all three charts from tokens to dollars, by model, repo or user
+- The estimate counts everything sent and written: fresh input, cache reads, cache writes (5 minutes and 1 hour), long-prompt prices and Claude's fast mode, at the list prices of Anthropic, OpenAI and Google
+- A model without a known price is named on the page and left out, never counted as free
+
+### Notes
+- It is an estimate, not a bill: subscriptions cost what they cost. Today's prices apply to the whole range. Web search fees, regional surcharges and OpenAI's fast tiers are not in it
+- The host reads the archive once more after the update, which can take a few minutes; until then the page says it is still counting. Work counted before whose transcript is gone since is priced for its output only. Going back to 2.66 afterwards makes it count from scratch
+
+## 2.66.0 — 2026-12-23
+
+A Usage page with who, what and where, plus the newest threads and who started them. Web 0.91.0.
+
+### Added
+- Web: **Usage** page (chart icon beside Settings): tokens your agents wrote per day, by hour of the week, and ranked with a 30-day trend, split by model, repo or user over 7, 30 or 90 days
+- Web: **Recent threads** on the same page: the newest 30, live or closed, with who started each
+- Usage counts for the owner of the thread. The admin sees everyone; colleagues see only their own usage and threads
+- Host: the dispatcher counts from the transcript archive every 10 minutes at low priority (Claude, Codex, OpenCode, Antigravity). A reply copied into a fork counts once. The first count of a large archive can take a few minutes
+
+### Notes
+- `claude -p` runs started inside a session count for that session's repo from this version on; earlier ones show as **Unlinked** under Repo. Another agent's CLI run inside a session is not archived, so it is not counted
+- With `transcript_archive` off there is nothing to count; the page says so
+- A colleague's `--sandbox` work from before this version counts for the admin when its session record is gone: the archive did not note the owner yet
+- With a remote archive, sandbox work that had already moved there (after 7 days) is not in the first count; work counted once stays counted
+- `--host` sessions archive only their own conversation and its subagents, so `claude -p` runs inside them are not counted
+
+## 2.65.1 — 2026-12-23
+
+Picking a saved prompt no longer sends it. Web 0.90.1.
+
+### Changed
+- Web: in a thread, choosing a saved prompt from the ▾ puts it on the ⚡ button; pressing the button sends it. While the thread is open the button keeps your pick until you send it, even if another device picks a different one. Before, choosing one sent it right away
+
+## 2.65.0 — 2026-12-23
+
+Public links can sit behind a password. Web 0.90.0.
+
+### Added
+- Web: **Make public** has a Password switch (off by default, remembers your last choice). It suggests one like `maple-river-stone-42`, which you can edit; link and password are shown together once, with *Copy link + password*. Visitors get a small password page that says nothing about what is behind it, then see the page, site or file for 12 hours or until the link expires. Anyone logged in to Babysit skips it
+- Web: *Set new password* / *Add password* on a live link, in its dialog and in Settings → Public links. The link stays the same; everyone who opened it before needs the new password
+- `babysit share <n|id> --password` and `babysit share password <n|id>` do the same from the terminal
+- Only a salted hash is stored, on the host. Wrong passwords are limited to 8 a minute per visitor and 30 a minute per link. Needs host and web on 2.65: an older companion answers a protected link with "not found", never with the page
+
+
+## 2.64.2 — 2026-12-22
+
+YOLO no longer depends on how Claude draws its permission dialogs.
+
+### Fixed
+- `--yolo` on Claude answers prompts for shell commands and file edits through Claude's `PermissionRequest` hook, subagents included, so a redesigned dialog no longer stops a session. The monitor log notes what it allowed, or which setting made it step aside
+- The hook steps aside, and the dialog is read off the screen as before, when your Claude settings hold restricting permission rules (`deny`, `ask`, …), a sandbox, plugins or your own `PreToolUse`/`PermissionRequest` hooks, for any other tool, and on `--host --sandbox`/`--mudbox`. `yolo_approve_dangerous_commands: false` turns off both from the next launch
+- Claude 2.1.353's side panel (edited files, diffs) hid dialogs, the composer and status from Babysit: YOLO stalled on a permission prompt. Babysit now reads only the conversation column
+- The on-screen approver waits 4 s, so the hook goes first, and looks again right before pressing Enter
+
+### Added
+- `npm run test:claude-hook`: live check of the hook against the installed Claude
+
+## 2.64.1 — 2026-12-22
+
+Answer pages can be submitted from their own tab. Web 0.89.1.
+
+### Fixed
+- Web: an `--ask` page opened in its own tab had nowhere to send its answers. Open, New tab and the link `babysit artifact --ask` prints now open the viewer as a whole tab (`/artifact/<id>`), with Submit. The page stays in the same sandboxed frame, and only you can submit. Existing pages work unchanged; other artifacts still open raw. Older `/a/<id>/` links redirect there too, except on a plain-http origin, where browsers don't say how a page was opened
+- Web, several people: an artifact you can't see now answers exactly like one that doesn't exist, also when its thread is closed, under a bad view key and when logged out. A copied view link no longer lets another logged-in person download the page's files
+
+## 2.64.0 — 2026-12-22
+
+Pick skills by typing `/`, a roomier New thread sheet, and a phone layout that shows everything. Web 0.89.0.
+
+### Added
+- Web: typing `/` in a thread's message box lists the skills its agent can run: yours plus the repo's, with descriptions. It filters as you type; ↑↓ and Enter/Tab or a tap pick, Esc closes. A pick fills in the call the way that agent expects (`/name` for Claude and Antigravity, `$name` for Codex, `@name` for OpenCode) and never sends. Other `/commands` still work by hand. Works in running threads once the host is on 2.64
+- Host: the dispatcher publishes skill names and descriptions (`skills` feature), nothing else from the files. Colleagues see the skills in `~/.agents` and only the repos they may use; never your `~/.claude/skills`
+
+### Changed
+- Web: New thread and Fork are wider with a taller message box. The repo list shows every repo, one line each (name, path, last used), recent ones first
+- Web, phone: the thread title has its own full-width line under the buttons, Settings shows all sections as an icon grid, and the repo list uses the space above the keyboard
+- Web, Android: the page shrinks for the keyboard, so Send stays in view
+
+## 2.63.1 — 2026-12-22
+
+The thread list no longer runs off the screen on phones. Web 0.88.1.
+
+### Fixed
+- Web: a thread group with a long title (its first prompt, up to 80 characters) no longer widens the whole thread list, which cut off every row and scrolled sideways. The title now ends in "…". Also fixes the sidebar on tablets, on phones in landscape and with larger text, and the collapsed sidebar's flyouts
+- Web: Board cards keep their full height on a phone in landscape instead of being squashed into slivers
+
+## 2.63.0 — 2026-12-21
+
+Set the Artificial Analysis key from Babysit Web, and colleagues get git identity defaults that a granted host value overrides.
+
+### Added
+- Babysit Web: Settings › **Babysit** (admin) sets or clears `ARTIFICIAL_ANALYSIS_API_KEY`. Write-only: the host stores it in `~/.babysit/settings.json` (0600, unknown entries kept, an unreadable file is never overwritten) and publishes only whether it is set (colleagues see nothing). It wins over `~/.babysitrc` and its exclusions on host commands and in every new session: Docker (a private upload the entrypoint installs 0600 for the agent user, never in a colleague's rc copy), `--host`, nested sessions, colleagues' included. Clearing it falls back to the rc. New admin-only host request kind `setting`; the pane updates with the receipt
+
+### Changed
+- Colleague git identity: `GIT_AUTHOR_NAME`/`GIT_COMMITTER_NAME` default to their Git name (else their name), `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL` to their Git email. A host value now wins per variable when the admin grants that variable by name and the launch does not exclude it (unpicked chip, `--env-exclude`, `# default: false`; kept across resume, restart and fork) or isolate the host profile. The committer follows the resolved author unless its own host value passes. **Check existing grants**: a colleague whose rc grant already names a `GIT_*` variable now commits under the host's value. Ungranted host values still never reach them. Inside the container they stay ordinary env vars the colleague can override
+- Missing benchmark key error now points at Settings › Babysit too
+
+## 2.62.1 — 2026-12-21
+
+Host Claude no longer refuses to start because a session left `/tmp/claude-1000` owned by root.
+
+### Fixed
+- Containers: Claude's temp dir moves to `/tmp/babysit-agent/claude-<uid>` (`CLAUDE_CODE_TMPDIR`). Its scratchpad used to share the host's `/tmp/claude-<uid>` path, so an agent with the Docker socket that bind-mounted a scratchpad path made the host daemon create `/tmp/claude-1000` as root, and every host `claude` then failed with "owned by uid 0, expected 1000". Applies to new and restarted sessions; restart running `--docker` sessions. To recover a host, check that `/tmp/claude-1000` is root-owned and holds only empty dirs (`sudo find /tmp/claude-1000 ! -type d` prints nothing), then remove it
+- `--docker` sessions: the agent is told container paths such as `/tmp` and scratchpads do not exist on the host, so it mounts them through `/workspace`
+
+## 2.62.0 — 2026-12-21
+
+Babysit Web for several people: the admin keeps everything, trusted colleagues get their own key, only their own threads, and the powers you grant them.
+
+### Added
+- Colleagues: `babysit web user add|edit|list|invite|disable|enable` (every option asked, or flags + `--yes`) and an admin console (Settings › Account › Users) with invite links, grants, disable/enable, live sessions per person and recent activity
+- Invite links: the invitee's browser makes their key, shows it once, sends only its hash; per-person login cookies (disabling or re-inviting one person signs out only them)
+- Grants: folders (inside `web.roots`), device kinds, ports, `~/.babysitrc` variables one by one (deny by default), host env (your GitHub login), named mounts (read-only unless writable), logins (admin Claude accounts by name + agent logins), session cap. Host runtime, `--docker`, `--read-transcripts`, new projects, moving accounts are admin only. Every request is checked on the host, not just hidden in the app
+- Colleague sessions: always a clone with `/original` and `~/.agents` read-only, no source pull, no GitHub token (unless granted host env: off blocks GH_TOKEN/GITHUB_TOKEN/GH_ENTERPRISE_TOKEN and the gh login even when the rc grant names them) or host agent settings, their own git identity and agent state volumes, only their granted logins; the agent is told it can push only if the repo's own `.env` holds a GitHub token
+- Web: only your own threads, asks, artifacts, results and prefs (admin: all, with an **All users** toggle and owner pills); the New thread / Restart / Fork sheets offer only what you were granted
+- Merge back: a colleague flags a clone **Ready to merge**; the admin's **Merge branch** fetches it into the source as `users/NAME/BRANCH` without touching the source's working tree
+- Settings › Logins: paste a Claude `setup-token` for yourself (admin: also for the host)
+- Disabling a colleague freezes their sessions, pauses their queues and wakes, and ends their web sessions
+
+### Fixed
+- Codex sessions that skip host preferences still get the shared `~/.agents/AGENTS.md` (seeded into `CODEX_HOME` instead of a nested bind Docker refused)
+
+## 2.61.4 — 2026-12-21
+
+Named commands from a project's `babysit.yaml` run inside the session container, as intended. Before this they ran on the host, where an agent that edited the file could run anything as you.
+
+### Fixed
+- `config.commands` from a project `babysit.yaml` or `--config` file run in the session's container (`docker exec` as `node` in `/workspace`), with the agent's environment (`~/.babysitrc` variables such as `$NOTIFY_URL`). Commands defined only in `~/.babysitrc.yaml` keep running on the host, from your home folder; a project file redefining one of those names runs its own version in the container. `--host` sessions run them in the session folder; `--host` sandbox/mudbox sessions refuse them (a host shell would escape the agent's sandbox)
+- Named commands stop after 5 minutes, so a hung one no longer freezes rules and queue delivery. A failed command shows in the thread ("Command notify failed: exit 1" / "killed by SIGTERM" / "timed out"), not only in the monitor log
+- Host-side git on agent-written repos (fork's parent read, clone) never runs a program the repo's own config names: `core.fsmonitor`, `core.pager`, `log.showSignature`, submodule descent, lazy fetches, and the repo's attribute drivers (`filter.*.clean/smudge/process`, `diff.*.textconv/command`) are switched off; fork's diff passes `--no-ext-diff`. Your own global filters (git-lfs, git-crypt) keep working
+
+### Breaking
+- A host-only command (`say`, `osascript`) in a project `babysit.yaml` or a `--config` preset now runs in the container and fails there. Move it to `~/.babysitrc.yaml`
+- `~/.babysitrc.yaml` commands run from your home folder, not the project: use absolute paths there
+## 2.61.3 — 2026-12-20
+
+Named mounts protect the babysit binary itself, not its whole folder.
+
+### Fixed
+- Named mounts: a binary in a shared folder (`~/babysit`, `/opt/babysit`) no longer refuses every folder beside it. Folders that hold the binary, as run or where a symlink points, are still refused
+
+### Changed
+- Pull requests compile and run the Linux binary too, not only release builds. The smoke test no longer starts a background update, and checks that refusals exit non-zero with the right reason
+
+## 2.61.2 — 2026-12-20
+
+Release binaries report their version to the web; release builds are smoke-tested.
+
+### Fixed
+- Web: monitors started by a release binary now report their Babysit version (it was always blank, so the web could not tell an outdated monitor apart)
+- `babysit update` from a release binary always downloads the new release, even on a host whose `/` is a git repository
+- Named mounts: the folder a symlinked `babysit` binary really lives in is protected too
+
+### Changed
+- The release build runs the compiled Linux binary (`--version`, `mounts add/list/remove` and the refusals) before publishing
+
+## 2.61.1 — 2026-12-20
+
+Named mounts work in the released binaries.
+
+### Fixed
+- `babysit mounts add` and `--mounts` refused every folder in the compiled binaries (`source cannot hold Babysit's control files or a Docker socket (/)`): the check for Babysit's own code resolved to `/` inside the binary. The binary's own folder is still refused
+
+## 2.61.0 — 2026-12-20
+
+Named host mounts: offer host folders (e.g. a Samba share mounted on the host) to sessions by name. Web 0.86.0. The release binaries refused every folder: use 2.61.1 or later.
+
+### Added
+- `babysit mounts [list] | add NAME HOST_PATH [CONTAINER_PATH] [--read-only] | remove NAME`: definitions live as `mounts:` in `~/.babysitrc.yaml`, which no container sees; add/remove refuse inside a session, and a project `babysit.yaml` `mounts:` is ignored
+- `--mounts NAMES` picks them per launch (default target `/mnt/NAME`); resume, restart, recovery and forks keep the names, dropping one that has vanished with a warning
+- Web: one chip per mount in the New thread and Restart sheets (name, container path and read-only in the hint; host paths never leave the host)
+- Safety: sources are stored as realpaths and re-checked at every start (and again right before `docker create`): a swapped-in symlink, an unmounted share (recorded `mountpoint`) or a source holding `~/.babysit`, `~/.babysitrc(.yaml)`, the web bridge or any known Docker socket is refused. Sources and targets may not overlap; targets stay out of `/workspace`, `/home` and system paths. Nested launches and workspaces holding Babysit's config get none
+- Sources inside a writable session workspace, a writable named mount a session still holds, `~/.agents` or Babysit's own code are refused (swap race); remote daemons (`DOCKER_HOST` or Docker context) get none; `mounts add` and `list` apply the launch's checks
+- `--mudbox` binds them read-only; moving into `--sandbox` (fork or restart) leaves them behind; removed names are forgotten by later starts; resume, recovery and forks ask again for mounts skipped while a share was down; a web restart checks picked mounts against the session's workspace before closing; live `resume --mounts` and `--config DIR/ --mounts` refuse
+- Thread messages: a session may only message one whose folders (path + device/inode) it also binds, writable where the target's are. `--host` refuses `--mounts`
+
+## 2.60.0 — 2026-12-18
+
+Safe to close?: the thread header's Close icon shows whether closing would lose work. Web 0.85.0.
+
+### Added
+- Web: after two quiet minutes Babysit checks an idle thread and colors its header Close icon (and Close… in its ⋯ menu): green safe, amber unsure, pink would lose work, grey not checked yet or busy. The tooltip and the Close dialog list the reasons ("3 files not committed", "2 commits not pushed"); for a clone the dialog adds that Archive keeps it. Older monitors keep today's red icon
+- The check: git in the clone, inside the session's container (never on the host against an agent-written repo; host clones run where the agent already does): uncommitted files, commits on any local ref (branches, tags, work-in-progress refs) that no remote has, stashes, a merge, rebase, cherry-pick or bisect in progress. Commits the clone started with never count, so your own unpushed source branches don't turn every clone pink. Messages still queued are lost work too, and queueing one clears a green verdict at once. Open asks, a loop, a stuck agent, files outside git, other worktrees, submodules, tracked files hidden from `git status` (assume-unchanged/skip-worktree), sandbox sessions, a check that fails and anything the probe could not read leave it amber, never green
+- Only when all of that is clean, the side chat's model reads the thread's recent records and says whether something promised is unfinished (it can only turn green into amber). Its answer is cached until the records it read change; a failed call is retried at the next refresh, and after a fresh answer the files are read again before green shows. Facts are re-read every 5 minutes while idle; typing, a turn, a delivery or a freeze restart the two quiet minutes. Sessions in your own folder (no clone) keep their files on close, so only Babysit's own facts and the model count there
 
 ## 2.59.1 — 2026-12-17
 

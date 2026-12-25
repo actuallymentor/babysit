@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, EyeOff, Gauge, Keyboard, LayoutList, Link2, LogOut, Minus, Palette as PaletteIcon, Plus, RefreshCw, TriangleAlert, UserRound, X } from 'lucide-react'
+import { BookOpen, Download, EyeOff, Gauge, KeyRound, Keyboard, LayoutList, Link2, LogOut, Minus, Paperclip, Palette as PaletteIcon, Plus, RefreshCw, SlidersHorizontal, TriangleAlert, UserRound, Users, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Switch } from '../atoms/Switch.jsx'
+import { BabysitSettingsPane } from '../molecules/BabysitSettingsPane.jsx'
+import { LoginsPane } from '../molecules/LoginsPane.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
@@ -19,15 +21,21 @@ import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_draft } from '../../hooks/use_draft.js'
 
-/** Settings sections, in nav order: [ id, label, icon ]. */
+/** Settings sections, in nav order: [ id, label, icon, short label for the phone grid ]. */
 export const SETTINGS_SECTIONS = [
-    [ `appearance`, `Appearance`, PaletteIcon ],
+    [ `appearance`, `Appearance`, PaletteIcon, `Look` ],
     [ `lists`, `Lists`, LayoutList ],
     [ `muted`, `Muted`, EyeOff ],
+    // Only on dispatchers that store files, and for write keys (see Settings)
+    [ `files`, `Files`, Paperclip ],
     [ `system`, `System`, Gauge ],
     // Only on dispatchers that publish artifacts (see Settings)
-    [ `public`, `Public links`, Link2 ],
-    [ `shortcuts`, `Shortcuts`, Keyboard ],
+    [ `public`, `Public links`, Link2, `Links` ],
+    [ `shortcuts`, `Shortcuts`, Keyboard, `Keys` ],
+    // Only on hosts that take pasted logins (see Settings)
+    [ `logins`, `Logins`, KeyRound ],
+    // Admin, on hosts that take Babysit settings (see Settings)
+    [ `babysit`, `Babysit`, SlidersHorizontal ],
     [ `account`, `Account`, UserRound ],
 ]
 
@@ -36,7 +44,7 @@ const rise = keyframes`
     to { opacity: 1; transform: none; }
 `
 
-// Desktop: centered modal, nav down the left. Phone: full screen, nav as a scrolling strip.
+// Desktop: centered modal, nav down the left. Phone: full screen, nav as a small icon grid: every section in view.
 const Dialog = styled.dialog`
     background: var(--surface);
     border: 1px solid var(--line);
@@ -58,11 +66,16 @@ const Dialog = styled.dialog`
 
 const Side = styled.nav`
     background: var(--sidebar);
-    display: flex;
-    flex-direction: ${ ( { $desktop } ) => $desktop ? `column` : `row` };
+    display: ${ ( { $desktop } ) => $desktop ? `flex` : `grid` };
+    flex-direction: column;
     gap: 0.125rem;
-    overflow-x: ${ ( { $desktop } ) => $desktop ? `visible` : `auto` };
-    padding: ${ ( { $desktop } ) => $desktop ? `1rem 0.5rem` : `0.25rem 0.5rem` };
+    /* Five across on a phone; fewer when the text is larger */
+    grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+    /* Large text or the keyboard: the grid scrolls before it squeezes the page out */
+    ${ ( { $desktop } ) => !$desktop && `max-height: 40dvh;` }
+    min-height: 0;
+    overflow-y: auto;
+    padding: ${ ( { $desktop } ) => $desktop ? `1rem 0.5rem` : `0.375rem 0.5rem` };
 
     > h2 { font-size: 1.0625rem; margin: 0 0 0.75rem; padding: 0 0.625rem; }
     button {
@@ -83,6 +96,11 @@ const Side = styled.nav`
         text-align: left;
         transition: background 160ms ease, color 160ms ease;
     }
+    ${ ( { $desktop } ) => !$desktop && `
+        button { align-content: center; display: grid; font-size: 0.75rem; gap: 0.125rem; justify-items: center; min-height: 3.25rem; padding: 0; position: relative; }
+        && svg { height: 1.1875rem; width: 1.1875rem; }
+        button > span { position: absolute; right: 0.75rem; top: 0.375rem; }
+    ` }
     button:hover { background: var(--hover); color: var(--text); }
     button[aria-current='true'] { background: var(--soft); color: var(--primary); }
     button:focus-visible { box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
@@ -112,6 +130,7 @@ const Pane = styled.div`
     align-content: start;
     display: grid;
     gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr);
     min-height: 0;
     overflow-y: auto;
     padding: 1.25rem 1.5rem max(1.5rem, env(safe-area-inset-bottom));
@@ -210,6 +229,21 @@ function AppearancePane( { reading } ) {
         <Hint>Theme and text size apply to this device only.</Hint>
     </>
 }
+
+// A short number field with its unit; on a small phone with large text it goes below its label
+const LimitRow = styled( Row )`flex-wrap: wrap;`
+
+const Limit = styled.span`
+    align-items: center;
+    color: var(--muted);
+    display: inline-grid;
+    gap: 0.5rem;
+    grid-template-columns: 5.5rem 2.5rem;
+
+    input { background: var(--surface); border: 1px solid var(--line); border-radius: 0.5rem; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; min-height: 2.5rem; min-width: 0; padding: 0 0.75rem; text-align: right; }
+    input:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--halo); outline: none; }
+    input[aria-invalid='true'] { border-color: var(--danger); }
+`
 
 // Removable pattern chips, then the add field
 const Chips = styled.ul`
@@ -364,6 +398,53 @@ function ListsPane() {
     </>
 }
 
+// Ranges mirror FILE_LIMITS in the bridge protocol; the host refuses anything else
+const FILE_FIELDS = [
+    [ `max_mb`, `Largest file`, `MB`, 1, 1_024 ],
+    [ `keep_days`, `Keep unused files`, `days`, 1, 365 ],
+    [ `store_gb`, `Total storage`, `GB`, 1, 500 ],
+]
+
+/**
+ * One whole-number limit. Saved when you leave the field or press Enter; a
+ * value out of range stays marked and unsaved, Escape puts the saved one back.
+ */
+function LimitField( { label, unit, min, max, value, save } ) {
+    const [ draft, set_draft ] = useState( null )
+    const shown = draft ?? String( value )
+    const number = Number( shown )
+    const invalid = !shown.trim() || !Number.isInteger( number ) || number < min || number > max
+
+    const commit = () => {
+        if( draft === null || invalid ) return
+        if( number !== value ) save( number )
+        set_draft( null )
+    }
+    const keydown = event => {
+        if( event.key === `Enter` ) commit()
+        if( event.key !== `Escape` || draft === null ) return
+        event.preventDefault()
+        set_draft( null )
+    }
+
+    return <>
+        <LimitRow as="label">
+            <span>{ label }</span>
+            <Limit><input aria-invalid={ invalid } inputMode="numeric" onBlur={ commit } onChange={ event => set_draft( event.target.value ) } onKeyDown={ keydown } value={ shown } />{ unit }</Limit>
+        </LimitRow>
+        { invalid && <Hint role="alert">{ label }: a whole number from { min } to { max.toLocaleString() }.</Hint> }
+    </>
+}
+
+/** Uploaded file limits, stored on the host for every device. */
+function FilesPane() {
+    const { prefs } = use_model()
+    return <>
+        { FILE_FIELDS.map( ( [ field, label, unit, min, max ] ) => <LimitField key={ field } label={ label } max={ max } min={ min } save={ value => patch_prefs( { files: { [ field ]: value } } ) } unit={ unit } value={ prefs.files[ field ] } /> ) }
+        <Hint>Files you attach are kept on the host, so you can send them to other threads without uploading again. Unused ones are deleted after this many days; when storage is full, the least recently used go first. Your reverse proxy may refuse large uploads sooner.</Hint>
+    </>
+}
+
 /** Usage and host (the old Overview), then versions (the old About page). */
 function SystemPane() {
     const model = use_model()
@@ -394,6 +475,8 @@ function ShortcutsPane() {
 
 /** API docs, install, update and log out. */
 function AccountPane( { can_install, install, force_update, logout } ) {
+    // The admin console, once the server knows about users
+    const console_link = use_store( state => Boolean( state.me?.admin && state.me.multi ) )
     const [ error, set_error ] = useState( null )
     const [ working, set_working ] = useState( false )
 
@@ -411,6 +494,7 @@ function AccountPane( { can_install, install, force_update, logout } ) {
 
     return <>
         <Actions>
+            { console_link && <ActionLink onClick={ () => set_ui( { settings: null } ) } to="/admin"><Users aria-hidden="true" strokeWidth={ 1.5 } />Users</ActionLink> }
             <ActionLink onClick={ () => set_ui( { settings: null } ) } to="/api-docs"><BookOpen aria-hidden="true" strokeWidth={ 1.5 } />API docs</ActionLink>
             { can_install && <Action disabled={ working } onClick={ () => run( install ) } type="button"><Download aria-hidden="true" strokeWidth={ 1.5 } />Install app</Action> }
             { force_update && <Action disabled={ working } onClick={ () => run( force_update ) } title="Clear the app cache and reload" type="button"><RefreshCw aria-hidden="true" strokeWidth={ 1.5 } />Update app</Action> }
@@ -444,9 +528,14 @@ function SettingsModal( { section, ...props } ) {
     const dialog = useRef( null )
     const open = true
     const { fleet, system } = use_model()
+    const role = use_store( state => state.role )
     const system_stale = use_clock( at => is_system_stale( system, at ) )
     const server_load = server_load_summary( system, system_stale ? Infinity : 0 )
-    const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => id !== `public` || artifacts_on( fleet ) )
+    const can_add_login = Boolean( fleet?.host_kinds?.includes( `login_add` ) )
+    const admin = use_store( state => state.me?.admin !== false )
+    const babysit_settings = admin && fleet?.host_kinds?.includes( `setting` ) && Array.isArray( fleet.settings ) ? fleet.settings : []
+    const shown = id => ( id !== `public` || artifacts_on( fleet ) ) && ( id !== `logins` || can_add_login ) && ( id !== `babysit` || babysit_settings.length > 0 ) && ( id !== `files` || admin && role === `write` && fleet?.host_features?.includes( `files` ) )
+    const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => shown( id ) )
     const current = sections.find( ( [ id ] ) => id === section ) || sections[ 0 ]
     const close = () => set_ui( { settings: null } )
 
@@ -484,8 +573,8 @@ function SettingsModal( { section, ...props } ) {
         { !desktop && <Top><h2 id="settings-title">Settings</h2>{ close_button }</Top> }
         <Side $desktop={ desktop } aria-label="Settings sections">
             { desktop && <h2 id="settings-title">Settings</h2> }
-            { sections.map( ( [ key, name, Icon ] ) => <button aria-current={ key === id } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
-                <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ name }
+            { sections.map( ( [ key, name, Icon, short = name ] ) => <button aria-current={ key === id } aria-label={ desktop || short === name ? name : `${ short } (${ name })` } key={ key } onClick={ () => set_ui( { settings: key } ) } type="button">
+                <Icon aria-hidden="true" strokeWidth={ 1.5 } />{ desktop ? name : short }
                 { key === `system` && server_load?.loaded && <NavDot $level={ server_load.level } aria-hidden="true" /> }
             </button> ) }
         </Side>
@@ -494,9 +583,12 @@ function SettingsModal( { section, ...props } ) {
             { id === `appearance` && <AppearancePane reading={ props.reading } /> }
             { id === `lists` && <ListsPane /> }
             { id === `muted` && <MutedPane /> }
+            { id === `files` && <FilesPane /> }
             { id === `system` && <SystemPane /> }
             { id === `public` && <PublicLinksPane /> }
             { id === `shortcuts` && <ShortcutsPane /> }
+            { id === `logins` && <LoginsPane /> }
+            { id === `babysit` && <BabysitSettingsPane settings={ babysit_settings } /> }
             { id === `account` && <AccountPane { ...props } /> }
         </Pane>
     </Dialog>

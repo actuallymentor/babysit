@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronLeft, Clock, Files, Folder, Gauge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
+import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { Button } from '../atoms/Button.jsx'
+import { edge_to_edge } from '../atoms/Layout.jsx'
 import { AGENT_ACCENTS } from '../atoms/Monogram.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
@@ -28,13 +30,17 @@ import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
 import { forget_send, get_state, host, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
-import { answer_question, clear_woke, close, mark_read, rename, resume, unsnooze } from '../../modules/actions.js'
+import { close_look, close_title } from '../../modules/close_check.js'
+import { answer_question, clear_woke, close, mark_read, merge_branch, rename, resume, set_ready, unsnooze } from '../../modules/actions.js'
+import { skills_for } from '../../modules/skills.js'
+import { merge_powers } from '../../modules/users.js'
 import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
+import { spoken_words } from '../../modules/voice.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
-import { use_draft } from '../../hooks/use_draft.js'
+import { kept, use_draft } from '../../hooks/use_draft.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { READING_WIDTH, use_reading_width } from '../../hooks/use_reading_width.js'
 
@@ -46,12 +52,23 @@ const Page = styled.div`
     min-height: 0;
 `
 
+// A phone header's first line: with its borders (4px) a whole touch target
+const LINE = `2.5625rem`
+
+// The conversation keeps a few lines; where header and composer leave less
+// (small window, enlarged text) the column itself scrolls, so Send stays reachable
 const Column = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(min(6rem, 25dvh), 1fr) auto;
     min-height: 0;
     min-width: 0;
+    overflow: hidden auto;
+    /* Phones lay the header over the stream, which starts below its one line (--header) */
+    --header: calc(${ LINE } + 4px + env(safe-area-inset-top, 0px));
+    /* Phones: the message box may take all but the small header (Dock): no reserved lines there, or they push Send under the keyboard */
+    @media (max-width: 47.99rem) { grid-template-rows: auto minmax(0, 1fr) auto; }
+    position: relative;
 `
 
 const Header = styled.header`
@@ -59,11 +76,63 @@ const Header = styled.header`
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--line);
     border-top: 3px solid ${ ( { $accent } ) => $accent };
+    container: thread-header / inline-size;
     display: grid;
     gap: 0.25rem;
+    grid-template-columns: minmax(0, 1fr);
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
+
+    /* Focused by code only, as a place to go on from */
+    &:focus { box-shadow: none; outline: none; }
+
+    /* Phones: it covers the stream instead of pushing it, so closing it never
+       moves the words being read. Away, it is out of reach for taps and Tab too */
+    @media (max-width: 47.99rem) {
+        /* Solid: older iOS draws no blur, and the stream runs right under it */
+        background: var(--background);
+        inset: 0 0 auto;
+        padding: env(safe-area-inset-top) 1rem 0.625rem;
+        position: absolute;
+
+        &[data-away] { display: none; }
+    }
 `
+
+// The phone header until its name is tapped: back, name, state, ⋯
+const SlimHeader = styled( Header )`
+    align-items: center;
+    display: flex;
+    gap: 0.25rem;
+    @media (max-width: 47.99rem) { padding: env(safe-area-inset-top) 0.5rem 0; }
+
+    h1 { flex: 1; font-size: 1rem; margin: 0; min-width: 0; }
+    h1 button { font: 600 0.9375rem 'Nunito Variable', system-ui, sans-serif; height: ${ LINE }; width: 100%; }
+    h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    > a { height: ${ LINE }; margin: 0; width: 2.25rem; }
+`
+
+// A phone header's name opens and closes the rest; the chevron says so
+const Toggle = styled.button`
+    align-items: center;
+    background: none;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    font: inherit;
+    gap: 0.25rem;
+    max-width: 100%;
+    padding: 0;
+    text-align: left;
+
+    > span { min-width: 0; }
+    > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+    &[aria-expanded='true'] > svg { transform: rotate(180deg); }
+`
+
+// No room for the word Outdated: a dot, the button's name says it
+const OUTDATED_DOT = `[data-outdated] { background: var(--warning); font-size: 0; height: 0.5rem; min-width: 0; padding: 0; width: 0.5rem; }`
 
 const TitleRow = styled.div`
     align-items: center;
@@ -75,6 +144,35 @@ const TitleRow = styled.div`
     form { display: flex; flex: 1; gap: 0.5rem; min-width: 0; }
     form input { border: 1px solid var(--accent); border-radius: 0.5rem; flex: 1; font-family: 'Montserrat Variable', system-ui, sans-serif; font-size: 1.25rem; min-width: 0; padding: 0.125rem 0.5rem; }
     > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
+
+    /* Phones: Back and every action on the first line, the title below at full width */
+    @media (max-width: 47.99rem) {
+        flex-wrap: wrap;
+        gap: 0.125rem 0.25rem;
+
+        h1, form { flex: 1 0 100%; order: 1; }
+        h1 { overflow: visible; white-space: normal; }
+        /* A taller target than its one line, without taking the room */
+        h1 button { margin: -0.375rem 0; padding: 0.375rem 0; }
+        h1 span { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; }
+        /* Back left, every icon in one group on the right, wrapping inside it with large text.
+           Back and ⋯ sit exactly where the small header has them */
+        > a:first-child { align-self: flex-start; height: ${ LINE }; }
+        > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
+        /* The muted mark takes an icon's place in it */
+        > div:last-child > svg { color: var(--muted); height: 1rem; margin: 0 0.5rem; width: 1rem; }
+        ${ OUTDATED_DOT }
+    }
+
+    /* Beside a tablet's sidebar: the dot here too; with enlarged text the actions take their own row */
+    @container thread-header (max-width: 34rem) { ${ OUTDATED_DOT } }
+    @media (min-width: 48rem) {
+        @container thread-header (max-width: 26rem) {
+            flex-wrap: wrap;
+            h1 { flex: 1 1 0; }
+            > div:last-child { flex-basis: 100%; flex-wrap: wrap; justify-content: flex-end; }
+        }
+    }
 `
 
 // Terminal, Side chat, Mark read, Archive, Close and ⋯ at the row's end
@@ -84,6 +182,9 @@ const Actions = styled.div`
     flex-shrink: 0;
     gap: 0.5rem;
     margin-left: auto;
+
+    /* Beside a tablet's sidebar the title needs the room: these live in ⋯ too */
+    @container thread-header (max-width: 40rem) { > [data-roomy] { display: none; } }
 `
 
 // Fixed-size icon pill: the name lives in aria-label, the hint in a native title
@@ -91,6 +192,7 @@ const Actions = styled.div`
 // Not $icon: the report pill grows to fit its "Outdated" badge.
 const Pill = styled( Button )`
     ${ ( { $danger } ) => $danger && `color: var(--danger); svg { color: var(--danger); }` }
+    ${ ( { $tone } ) => $tone && `color: ${ $tone }; svg { color: ${ $tone }; }` }
     gap: 0;
     min-width: 2rem;
     padding: 0 calc(0.5rem - 1px);
@@ -142,6 +244,8 @@ const Meta = styled.div`
 
     > span { align-items: center; display: inline-flex; gap: 0.3rem; min-width: 0; }
     > span + span::before { background: var(--border); border-radius: 999px; content: ''; height: 0.1875rem; margin-right: 0.2rem; opacity: 0.6; width: 0.1875rem; }
+    /* Phones wrap this line: a dot would start the next one */
+    @media (max-width: 47.99rem) { gap: 0.25rem 0.75rem; > span + span::before { content: none; } }
     svg { flex-shrink: 0; height: 0.875rem; width: 0.875rem; }
 `
 
@@ -191,9 +295,14 @@ const Scroll = styled.div`
     mask-image: linear-gradient(to bottom, black calc(100% - ${ FADE }), transparent);
     min-height: 0;
     overflow-y: auto;
+    position: relative;
+
+    /* Phones: landing on something puts it below the header, not under it */
+    @media (max-width: 47.99rem) { scroll-padding-top: var(--header); }
 
     /* Pinned to the bottom, the last card (the live one's working line, its halo) ends clear of the fade */
     > div { padding-bottom: calc(${ FADE } + 1.25rem); }
+    @media (max-width: 47.99rem) { > div { padding-bottom: calc(${ FADE } + 0.5rem); } }
 `
 
 // The where-we're-at modal's footer: when it was rebuilt, Refresh, and the way to the report
@@ -233,6 +342,7 @@ const Body = styled.div`
     margin: 0 auto;
     max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
     padding: 1rem 1rem 2rem;
+    @media (max-width: 47.99rem) { padding-top: calc(var(--header) + 1rem); }
 `
 
 const Card = styled.section`
@@ -246,6 +356,7 @@ const Card = styled.section`
 
     > h2 { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; margin: 0; text-transform: uppercase; }
     > p { margin: 0; max-width: 65ch; }
+    ${ edge_to_edge }
 `
 
 const Ask = styled( Card )`
@@ -333,11 +444,26 @@ const Status = styled.span`
 
 const Dock = styled.div`
     background: linear-gradient(transparent, var(--background) 0.75rem);
+    /* Over the header: the / menu reaches up to it on a small screen */
+    position: relative;
+    z-index: 3;
     grid-row: 3;
     margin: 0 auto;
     max-width: min(var(--reading-width, 54rem), 100% - var(--reading-gutter, 0rem));
     padding: 0.5rem 1rem max(0.75rem, env(safe-area-inset-bottom));
     width: 100%;
+    @media (max-width: 47.99rem) { padding: 0.375rem 0.5rem max(0.5rem, var(--below, env(safe-area-inset-bottom))); }
+
+    /* Phones: with the keyboard up an open queue gives way first, then the box's own files and text: Send stays in view */
+    @media (max-width: 47.99rem) {
+        display: flex;
+        flex-direction: column;
+        max-height: calc(var(--screen, 100dvh) - 2.75rem);
+
+        > form { min-height: 0; }
+        > [data-queue]:not([hidden]) { display: flex; flex-direction: column; flex-shrink: 1000; min-height: 0; }
+        > [data-queue] > * { min-height: 0; }
+    }
 `
 
 const Skeleton = styled.div`
@@ -450,8 +576,32 @@ const merge_session = ( summary, detail ) => {
     return { ...merged, queue: detail.queue.detailed ? detail.queue : summary.queue }
 }
 
-/** Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves. */
-function Name( { thread_id, heading } ) {
+/** The pencil: beside the name, or first of the icons on phones. */
+const RenameButton = ( { thread_id } ) => {
+
+    // Pressing the pencil while editing ends the edit (blur saves): that same tap must not start it again
+    const ends_edit = useRef( false )
+    const press = () => {
+        ends_edit.current = get_state().ui.rename === thread_id
+    }
+    const start = event => {
+        // detail 0: Enter or Space, no press came before it
+        if( event.detail && ends_edit.current ) return
+        set_ui( { rename: thread_id } )
+    }
+
+    return <Button $bare $icon aria-label="Rename thread" onClick={ start } onPointerDown={ press } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+
+}
+
+/**
+ * Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves.
+ * @param {Object} props
+ * @param {string} props.thread_id - Thread it names
+ * @param {string} props.heading - Name shown
+ * @param {Function} [props.fold] - Phones: a tap on the name closes the header, and the pencil sits with the icons
+ */
+function Name( { thread_id, heading, fold } ) {
     const editing = use_store( state => state.ui.rename === thread_id )
     const [ value, set_value ] = useState( heading )
 
@@ -488,8 +638,10 @@ function Name( { thread_id, heading } ) {
     </form>
 
     return <>
-        <h1 title={ heading }>{ heading }</h1>
-        <Button $bare $icon aria-label="Rename thread" onClick={ () => set_ui( { rename: thread_id } ) } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+        <h1 title={ heading }>{ fold
+            ? <Toggle aria-expanded aria-label={ `${ heading }: hide the full header` } onClick={ fold } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
+            : heading }</h1>
+        { !fold && <RenameButton thread_id={ thread_id } /> }
     </>
 }
 
@@ -610,7 +762,7 @@ export function ThreadView( { thread_id } ) {
         .map( entry => ( { ...sent_send( entry.request_id ), ...entry } ) ), [ pending_entries, dropped ] )
     // ↑/↓ recall in the composer: what you said here (journal + sends not echoed yet); the composer orders them
     const doc_entries = doc?.entries || EMPTY_ENTRIES
-    const history = useMemo( () => [ ...doc_entries.filter( entry => entry.kind === `user` ), ...sends ], [ doc_entries, sends ] )
+    const history = useMemo( () => [ ...doc_entries.filter( entry => entry.kind === `user` ).map( entry => ( { ...entry, text: spoken_words( entry.text ) } ) ), ...sends ], [ doc_entries, sends ] )
     // Poll while a recent send has no final status yet (status changes move no revision)
     const settled = new Set( sends.filter( entry => !sending( entry ) ).map( entry => entry.request_id ) )
     const unsettled = Boolean( session_id ) && recent_sends( session_id ).some( request_id => !settled.has( request_id ) )
@@ -637,6 +789,9 @@ export function ThreadView( { thread_id } ) {
     const resend = useCallback( send => {
         const current_session = session_ref.current
         if( !current_session?.live ) return toast( `This thread is closed. Resume it to send.`, { error: true } )
+
+        // The first try used the uploads up, and the text alone would point at files that aren't there
+        if( send.files ) return toast( `Attach the ${ send.files === 1 ? `file` : `files` } again to resend this message.`, { error: true } )
 
         // One replacement per failed send: a second click while the first is in flight is ignored
         if( resending.current.has( send.request_id ) ) return
@@ -666,6 +821,46 @@ export function ThreadView( { thread_id } ) {
     // reading back, so it stops following until you scroll down again.
     const working = summary_session?.activity === `running`
     const [ scroll_element, set_scroll_element ] = useState( null )
+    // The column scrolls too on the smallest screens: each thread opens with its header in view
+    const column = useRef( null )
+    useLayoutEffect( () => {
+        if( column.current ) column.current.scrollTop = 0
+    }, [ thread_id ] )
+
+    // Phones: the header is one line until its name is tapped. Another tap on the name, or
+    // touching the conversation or the message box, closes it again
+    const [ opened, set_opened ] = useState( false )
+    const header = useRef( null )
+    // The message box: `open`, `full` (covers the thread), or null at rest
+    const [ typing, set_typing ] = useState( () => !desktop && kept( `writing:${ thread_id }` ) ? `full` : null )
+    const writing = typing === `full`
+    // Editing the name or the note happens in the full header
+    const header_field = use_store( state => state.ui.rename === thread_id || state.ui.note_edit === thread_id )
+    const slim_header = !desktop && !opened && !header_field
+    // The name that was tapped is gone: keyboard and screen readers go on from what replaced it
+    const open_header = () => {
+        set_opened( true )
+        requestAnimationFrame( () => header.current?.focus( { preventScroll: true } ) )
+    }
+    const fold_header = () => {
+        set_opened( false )
+        requestAnimationFrame( () => column.current?.querySelector( `[data-slim] h1 button` )?.focus( { preventScroll: true } ) )
+    }
+    const close_header = () => set_opened( false )
+    const typing_changed = useCallback( now => {
+        set_typing( now )
+        if( now ) set_opened( false )
+    }, [] )
+    // It stays open after that: closing with the edit would take away the button whose tap ended it
+    useEffect( () => {
+        if( header_field ) set_opened( true )
+    }, [ header_field ] )
+    // What arrived behind the full screen counts as read only once it shows (use_unseen)
+    useEffect( () => {
+        if( !writing ) window.dispatchEvent( new Event( `resize` ) )
+    }, [ writing ] )
+
+    const last_top_ref = useRef( 0 )
     const pin = () => {
         if( !scroll_element ) return
         // Back where they were reading, refined as the timeline loads until it fits
@@ -674,6 +869,15 @@ export function ThreadView( { thread_id } ) {
             if( Math.abs( scroll_element.scrollTop - resume_at ) <= 1 ) resuming_ref.current = false
         } else if( stick_ref.current ) scroll_element.scrollTop = scroll_element.scrollHeight
     }
+    // The full screen takes the box out of the dock, so the stream grew and may have moved:
+    // back to the latest reply, or to the spot being read (`follow` left that alone)
+    useLayoutEffect( () => {
+        if( !writing || !scroll_element ) return
+        return () => {
+            if( stick_ref.current ) pin()
+            else scroll_element.scrollTop = last_top_ref.current
+        }
+    }, [ writing, scroll_element ] )
     // The person's own scroll or tap ends that hold
     const let_go = () => resuming_ref.current = false
     // Your own send always brings you back to the bottom, as in a messenger
@@ -697,8 +901,9 @@ export function ThreadView( { thread_id } ) {
     }, [ scroll_element ] )
     // Scroll events land a frame late, after content may have grown: only a
     // move up lets go, reaching the bottom again picks it back up
-    const last_top_ref = useRef( 0 )
     const follow = () => {
+        // Behind the full screen only the layout moves it
+        if( writing ) return
         const { scrollTop, scrollHeight, clientHeight } = scroll_element
         if( resuming_ref.current ) stick_ref.current = false
         else if( scrollHeight - scrollTop - clientHeight < 96 ) stick_ref.current = true
@@ -713,7 +918,10 @@ export function ThreadView( { thread_id } ) {
     // A search hit also wins over the reading position an update reload is restoring
     const hold_follow = useCallback( ( { seek = false } = {} ) => {
         stick_ref.current = false
-        if( seek ) resuming_ref.current = false
+        if( !seek ) return
+        resuming_ref.current = false
+        // The hit lands below the small header; the open one would cover it
+        set_opened( false )
     }, [] )
     const end_search = useCallback( () => set_modal( null ), [ set_modal ] )
     // The "N new" jump pill renders here, right above the composer
@@ -730,6 +938,11 @@ export function ThreadView( { thread_id } ) {
     }, [ queue_open, queue_known, queued, set_queue_open ] )
 
     const agent = session?.agent || closed?.agent
+    const repo_key = session?.repo_key || closed?.repo_key
+    const isolated = session ? session.modifiers.includes( `ignore-host-agents-md` ) : closed?.isolated === true
+    const sandbox = session ? session.modifiers.includes( `sandbox` ) : closed?.sandbox === true
+    // The composer is memoized: same list object until the host or the thread changes
+    const skills = useMemo( () => skills_for( model.fleet, { agent, repo_key, isolated, sandbox } ), [ model.fleet?.skills, agent, repo_key, isolated, sandbox ] )
     const agent_name = AGENT_NAMES[ agent ] || agent || `The agent`
     const plan = session?.plan?.length ? session.plan : doc?.plan || EMPTY_ENTRIES
     // The running turn's card: plan step and elapsed time (memoized before early returns so Timeline's React.memo stays effective)
@@ -746,8 +959,9 @@ export function ThreadView( { thread_id } ) {
         typing: live_typing,
     } : null, [ working, agent_name, active_index, plan.length, active_text, live_started_at, live_session_id, live_typing ] )
     const muted_patterns = useMemo( () => effective_muted( model.prefs, model.fleet ), [ model.prefs, model.fleet ] )
-    const toggle_queue = useCallback( () => set_queue_open( open => !open ), [ set_queue_open ] )
-    const queue_chip = useMemo( () => queue_known && <QueueChip open={ queue_open && queued } queue={ queue } session={ session } toggle={ toggle_queue } />, [ queue_known, queue_open, queued, queue, session, toggle_queue ] )
+    // From the full screen it always shows: an open list was only covered
+    const toggle_queue = useCallback( () => set_queue_open( open => writing || !open ), [ set_queue_open, writing ] )
+    const queue_chip = useMemo( () => queue_known && <QueueChip open={ queue_open && queued && !writing } queue={ queue } session={ session } toggle={ toggle_queue } />, [ queue_known, queue_open, queued, queue, session, toggle_queue, writing ] )
 
     if( !row && !closed && !doc ) {
         // Wait for live session status before concluding a thread is missing (eager fleet may arrive first)
@@ -766,12 +980,17 @@ export function ThreadView( { thread_id } ) {
     const plan_at = session?.plan?.length ? session.plan_at : doc?.plan_at ?? null
     const last_reply = session?.last_message || doc_entries.findLast( entry => entry.kind === `reply` )?.text || ``
     const cost = model.cost[ thread_id ]
+    // Safe to close?: the list row's verdict (a merged detail could hold an older one)
+    const close_tone = close_look( summary_session )
     const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
+    const muted_mark = muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } />
     const has_note = Boolean( note_of( model.prefs, thread_id ) )
     const unread = Boolean( session?.live && ( session.unread || row?.needs ) )
     const tools = doc?.tools || []
+    // Merge-back: a colleague hands their clone over; the admin merges one handed over
+    const { can_ready, can_merge } = merge_powers( model.me, model.fleet, session )
     // A live session's own `where` wins even when empty (a paragraph-only summary cleared it)
     const where = session ? session.where || null : doc?.where || null
     // Only a real summary time: thread activity is not a summary update
@@ -786,46 +1005,64 @@ export function ThreadView( { thread_id } ) {
     // Opening asks nothing: the chat starts on an editable default question
     const open_report = () => set_modal( `report` )
 
+    const back = !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back>
+    const state = row ? glyph_state( row ) : closed?.archived ? `archived` : `closed`
+    const menu = <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
+    const accent = AGENT_ACCENTS[ agent ] || `var(--line)`
+
     // A report being written is polled by this page: updates wait for it to land
     return <Page data-unsaved={ report.status === `pending` || undefined }>
         { /* A custom width is a desktop thing: phones and narrow windows keep the default.
             Desktop keeps a gutter each side for the resize grips, clear of the scrollbar */ }
-        <Column style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
+        <Column ref={ column } style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
-            <Header $accent={ AGENT_ACCENTS[ agent ] || `var(--line)` }>
+            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing || slim_header } ref={ header } tabIndex={ -1 }>
                 <TitleRow>
-                    { !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back> }
-                    <Name heading={ heading } thread_id={ thread_id } />
-                    { muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } /> }
+                    { back }
+                    <Name fold={ desktop ? undefined : fold_header } heading={ heading } thread_id={ thread_id } />
+                    { desktop && muted_mark }
                     <Actions>
+                        { !desktop && <>{ muted_mark }<RenameButton thread_id={ thread_id } /></> }
                         { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
                         { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
-                        { /* Phones keep the title readable: Search stays in ⋯ there */ }
-                        { desktop && <Pill $bare aria-label="Search thread" onClick={ () => set_modal( `search` ) } title="Search thread" type="button"><Search aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { /* Phones and narrow headers (data-roomy) keep the title readable: Search stays in ⋯ there */ }
+                        { desktop && <Pill $bare data-roomy aria-label="Search thread" onClick={ () => set_modal( `search` ) } title="Search thread" type="button"><Search aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { session?.live && <Pill $bare aria-label="Terminal" onClick={ () => set_ui( { terminal: session.session_id, typing: can( session, `typing` ) } ) } title="Terminal" type="button"><SquareTerminal aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_report && <Pill $bare aria-label={ report_label } onClick={ open_report } title={ report_label } type="button">
-                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true">Outdated</OutdatedPill> }</ReportIcon>
+                            <ReportIcon><BotMessageSquare aria-hidden="true" strokeWidth={ 1.5 } />{ report.outdated && <OutdatedPill aria-hidden="true" data-outdated>Outdated</OutdatedPill> }</ReportIcon>
                         </Pill> }
-                        { /* Phones keep the title readable: Artifacts stays in ⋯ there */ }
-                        { artifact_count > 0 && desktop && <Pill $bare aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
+                        { /* The same: Artifacts stays in ⋯ there */ }
+                        { artifact_count > 0 && desktop && <Pill $bare data-roomy aria-label={ `Artifacts (${ artifact_count })` } onClick={ open_artifacts } title="Artifacts" type="button">
                             <Counted><Files aria-hidden="true" strokeWidth={ 1.5 } /><b>{ artifact_count }</b></Counted>
                         </Pill> }
+                        { can_ready && <Pill $bare aria-label="Ready to merge" aria-pressed={ session.ready_to_merge } onClick={ () => set_ready( session, !session.ready_to_merge ) } $tone={ session.ready_to_merge ? `var(--success)` : undefined } title={ session.ready_to_merge ? `Ready to merge: tap to take it back` : `Mark ready to merge` } type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { can_merge && session.ready_to_merge && <Pill $bare aria-label="Merge branch" onClick={ () => merge_branch( session, row?.owner_name || undefined ) } $tone="var(--success)" title="Merge branch" type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        { /* Phones keep the title readable: Archive and Close stay in ⋯ there */ }
-                        { session?.live && desktop && <Pill $bare $danger aria-label="Close" onClick={ () => close( session ) } title="Close" type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: desktop ? null : () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
+                        { /* The same: Close stays in ⋯ there (Archive always does) */ }
+                        { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } data-roomy aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
+                        { /* One ⋯ at a time: the small header has its own while it shows */ }
+                        { !slim_header && menu }
                     </Actions>
                 </TitleRow>
                 <Meta>
                     { /* "Claude Opus" + effort chip; both follow mid-session switches (summary refreshes every second) */ }
                     { agent && <span data-agent>{ [ AGENT_NAMES[ agent ] || agent, model_label( session?.model ) ].filter( Boolean ).join( ` ` ) }{ session?.effort && <Effort title="Reasoning effort">{ session.effort }</Effort> }</span> }
                     { ( session?.directory || closed?.directory ) && <span><Folder aria-hidden="true" strokeWidth={ 1.5 } />{ session?.directory || closed.directory }</span> }
-                    <span><StatusGlyph labelled state={ row ? glyph_state( row ) : closed?.archived ? `archived` : `closed` } /></span>
+                    <span><StatusGlyph labelled state={ state } /></span>
+                    { row?.owner_name && <span><OwnerPill name={ row.owner_name } style={ { maxWidth: `9rem` } } /></span> }
+                    { session?.ready_to_merge && <span><ReadyBadge /></span> }
+                    { session?.close_when_safe && <span><ClosingBadge /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />
             </Header>
+            { slim_header && <SlimHeader $accent={ accent } data-slim inert={ writing }>
+                { back }
+                <h1><Toggle aria-expanded={ false } aria-label={ `${ heading }: show the full header` } onClick={ open_header } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle></h1>
+                <StatusGlyph state={ state } />
+                { menu }
+            </SlimHeader> }
             { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="30rem">
                 <Facts>
                     { heading !== name && <><dt><Hash aria-hidden="true" strokeWidth={ 1.5 } />Name</dt><dd>{ name }</dd></> }
@@ -855,7 +1092,14 @@ export function ThreadView( { thread_id } ) {
             </Sheet> }
 
 
-            <Scroll data-transcript onClickCapture={ release_follow } onKeyDown={ let_go } onPointerDown={ let_go } onScroll={ follow } onTouchStart={ let_go } onWheel={ let_go } ref={ set_scroll_element }>
+            <Scroll data-transcript inert={ writing } onClickCapture={ release_follow } onFocus={ close_header } onKeyDown={ let_go } onPointerDown={ () => {
+                let_go()
+                close_header()
+            } } onScroll={ follow } onTouchStart={ let_go } onWheel={ () => {
+                let_go()
+                close_header()
+            } } ref={ set_scroll_element }
+            >
                 <Body>
 
                     { /* State notices */ }
@@ -898,16 +1142,19 @@ export function ThreadView( { thread_id } ) {
             { desktop && <ReadingResize { ...reading } /> }
 
             { /* Composer */ }
-            <Dock>
-                <div ref={ set_jump_slot } />
-                { queue_open && queued && <QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /> }
+            <Dock onPointerDown={ close_header }>
+                <div inert={ writing } ref={ set_jump_slot } />
+                { /* Hidden, not closed, behind the full screen: an unsaved edit in it stays */ }
+                { queue_open && queued && <div data-queue hidden={ writing }><QueuePanel close={ () => set_queue_open( false ) } queue={ queue } session={ session } thread_id={ thread_id } /></div> }
                 <Composer
                     answer={ answer }
                     chip={ queue_chip }
                     clear_answer={ clear_answer }
                     history={ history }
                     key={ thread_id }
+                    on_typing={ typing_changed }
                     session={ session }
+                    skills={ skills }
                     textarea_ref={ composer_ref }
                     thread_id={ thread_id }
                     title={ heading }
