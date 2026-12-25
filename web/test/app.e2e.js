@@ -1197,8 +1197,23 @@ try {
         await page.waitForSelector( `dialog[open][aria-label="Artifacts"] li[data-artifact]` )
         const rows = await page.$$eval( `dialog[open][aria-label="Artifacts"] li[data-artifact]`, items => items.map( item => [ item.dataset.artifact, item.querySelector( `[data-status]` )?.textContent || `` ] ) )
         assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ], [ FOLDER, `` ] ] )
-        const tab = await page.$eval( `dialog[open] li[data-artifact="${ PAGE }"] a[target="_blank"]`, link => [ link.getAttribute( `href` ), link.rel ] )
-        assert.deepEqual( tab, [ `/artifact/${ PAGE }`, `noopener` ] )
+        const tab = await page.$eval( `dialog[open] li[data-artifact="${ PAGE }"] a[target="_blank"]`, link => [ link.textContent, link.getAttribute( `href` ), link.rel ] )
+        assert.deepEqual( tab, [ `Open`, `/artifact/${ PAGE }`, `noopener` ] )
+
+        // Open is a new tab and leaves the viewer shut; Open here is the in-app viewer
+        const opened = new Promise( resolve => browser.once( `targetcreated`, resolve ) )
+        await page.click( `dialog[open] li[data-artifact="${ PAGE }"] a[target="_blank"]` )
+        const target = await opened
+        const opened_tab = await target.page()
+        await opened_tab.waitForSelector( `[data-own-tab] iframe` )
+        assert.equal( new URL( opened_tab.url() ).pathname, `/artifact/${ PAGE }` )
+        await opened_tab.close()
+        await page.bringToFront()
+        assert.ok( !await page.$( `dialog[open][aria-label="Density options"]` ), `Open leaves the in-app viewer shut` )
+        await page.click( `dialog[open] li[data-artifact="${ PAGE }"] [aria-label="Open here"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Density options"] iframe` )
+        await close_dialog( `Density options` )
+        await no_dialog( `Density options` )
 
         await page.click( `dialog[open] li[data-artifact="${ CSV }"] [aria-label="Delete"]` )
         await page.waitForSelector( `[data-confirm]` )

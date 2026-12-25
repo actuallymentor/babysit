@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.73.0 — 2026-12-25
+
+The Artifacts list opens pages in a new tab, like the card in the thread. Web 0.98.0.
+
+### Changed
+- Web: **Open** in a thread's Artifacts list opens a new tab; the **Open here** icon opens the in-app viewer. Pages that want answers can be submitted from either
+
 ## 2.72.0 — 2026-12-25
 
 Calmer phones: threads open with a one-line header, and New thread keeps to one line per thing. Launch later says what it waits for. Web 0.97.0.
