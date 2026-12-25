@@ -159,6 +159,10 @@ Round 3 answer: "we're just gonna remove push notifications for now". Plan remov
 ## Clone source pull follow-ups (2.59.1, 2026-12-17)
 Known, not fixed (reviewers' remaining items, judged lower risk than the hotfix scope):
 - Agent can change `remote.<r>.url`; host fetch then uses host creds against it. Only matters with wildcard credential helpers / unscoped `http.extraHeader`. Fix idea: pin URL host-side at session creation.
+- 2.74.0 widens this: a refused GitHub remote is retried with the host's token, so an agent that rewrites `origin` to another private repo sharing history gets it fetched on the next clone. Bounded by the ancestry check. A fine-grained `GH_TOKEN` on the host limits it.
+- ⟳ with another branch checked out does not notice a linked worktree that is mid-rebase on the default branch (its HEAD is detached).
+- A disk or permission error halfway through `read-tree -u` puts the branch back but can leave some files updated; the message still says the checkout was not changed.
+- ⟳ and Launch are independent in New thread: launching a non-clone thread mid-pull lets its checkout move under the agent, like pulling by hand would.
 - ms window between CAS `update-ref` and `read-tree` where a concurrent `git commit -a` in the source could revert upstream changes. Fix idea: temp index + own index.lock.
 - Pre-existing clone code (not the pull) still runs git on the source with its config: `status`, `stash create`, copy-mode `switch -c` can run repo-local clean filters.
 - Scratch repo lives in tmpdir: global `includeIf gitdir:` rules for the source don't apply to the fetch.

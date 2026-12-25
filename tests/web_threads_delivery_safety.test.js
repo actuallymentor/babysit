@@ -5,6 +5,7 @@ import { join } from 'path'
 
 import { get_agent } from '../src/agents/index.js'
 import { read_asks, repo_key_for, respond_ask, add_ask, claim_deliveries, release_claim } from '../src/asks/store.js'
+import { agent_status } from '../src/babysit/activity.js'
 import { create_queue_executor, select_queue_item } from '../src/queue/executor.js'
 import { apply_queue_op, edit_queue, mutate_queue, new_queue_item, read_queue } from '../src/threads/queue.js'
 import { assess_readiness, interruptible } from '../src/threads/readiness.js'
@@ -73,6 +74,104 @@ describe( `readiness: a blocked turn outranks activity`, () => {
             expect( readiness ).toEqual( { ready: false, blocked: `dialog` } )
             // busy=interrupt items must not type into it
             expect( interruptible( readiness ) ).toBe( false )
+        }
+    } )
+
+} )
+
+describe( `background work left after a turn`, () => {
+
+    // A shell that outlives the turn, as Claude 2.1.35x draws it
+    const LEFTOVER_SHELL = CLAUDE_IDLE.replace( /⏵⏵.*$/, `⏵⏵ bypass permissions on · 1 shell · ↓ to manage` )
+    const closed = { reports_turns: true, state: `closed` }
+
+    // Watch the pane stay like this past the settle
+    const linger = ( { runtime, tick }, input = {} ) => {
+        for( let i = 0; i < 7; i++ ) {
+            runtime.observe( { screen: LEFTOVER_SHELL, activity: agent_status( LEFTOVER_SHELL, `claude`, 60 ), turn: closed, idle_seconds: 60, ...input } )
+            tick()
+        }
+    }
+
+    const queue_one = ( thread_id, source, fields = {} ) => mutate_queue( thread_id, queue => {
+        queue.items.push( new_queue_item( { id: `m`, text: `Decisions answered`, ...fields }, source ) )
+    }, threads() )
+
+    it( `a message goes out while a watcher shell runs on; the thread itself stays not ready`, async () => {
+        for( const source of [ `web`, `cli`, `ask`, `thread` ] ) {
+            const thread = runtime_for( session_for( `bg-${ source }` ) )
+            thread.runtime.start()
+            queue_one( `bg-${ source }`, source )
+            linger( thread )
+            expect( thread.runtime.next_delivery() ).toMatchObject( { item: { id: `m` }, interrupt: false } )
+            // Loops, needs-you and safe-to-close still see background work
+            expect( thread.runtime.state() ).toMatchObject( { ready: false, blocked: `background` } )
+        }
+
+        const thread = runtime_for( session_for( `bg-sent` ) )
+        thread.runtime.start()
+        queue_one( `bg-sent`, `web` )
+        linger( thread )
+        expect( await thread.runtime.deliver( thread.runtime.next_delivery().item, `%1` ) ).toBe( true )
+        expect( thread.sent ).toEqual( [ `Decisions answered` ] )
+
+        // The next message earns its own settle
+        queue_one( `bg-sent`, `web` )
+        thread.runtime.observe( { screen: LEFTOVER_SHELL, activity: `waiting`, turn: closed, idle_seconds: 1 } )
+        expect( thread.runtime.next_delivery() ).toBe( null )
+    } )
+
+    it( `loops and scripted steps wait for the background work`, () => {
+        for( const [ source, fields ] of [ [ `yaml`, {} ], [ `loop`, { trigger: `repeat`, idle_s: 30 } ], [ `web`, { trigger: `repeat`, idle_s: 30 } ] ] ) {
+            const id = `held-${ source }-${ fields.trigger || `idle` }`
+            const thread = runtime_for( session_for( id ) )
+            thread.runtime.start()
+            queue_one( id, source, fields )
+            for( let i = 0; i < 6; i++ ) linger( thread )
+            expect( thread.runtime.next_delivery() ).toBe( null )
+        }
+    } )
+
+    it( `an abandoned turn (Escape, no hook) lets messages through once the pane is stale, like on idle`, () => {
+        for( const [ state, expected ] of [ [ `open`, `m` ], [ `blocked`, `m` ] ] ) {
+            const thread = runtime_for( session_for( `stale-${ state }` ) )
+            thread.runtime.start()
+            queue_one( `stale-${ state }`, `web` )
+            linger( thread, { turn: { reports_turns: true, state }, idle_seconds: 120 } )
+            expect( [ state, thread.runtime.next_delivery()?.item.id ] ).toEqual( [ state, expected ] )
+        }
+    } )
+
+    it( `a permission wait without its composer stays a dialog, however long it sits`, () => {
+        const screen = `Some new permission layout\n  Allow this?\n  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage`
+        const readiness = assess_readiness( { agent: get_agent( `claude` ), screen, activity: `waiting`, turn: { reports_turns: true, state: `blocked` }, idle_seconds: 900 } )
+        expect( readiness ).toEqual( { ready: false, blocked: `dialog` } )
+        expect( interruptible( readiness ) ).toBe( false )
+    } )
+
+    it( `other input makes a message settle again`, () => {
+        const thread = runtime_for( session_for( `bg-input` ) )
+        thread.runtime.start()
+        linger( thread )
+        queue_one( `bg-input`, `web` )
+        thread.runtime.on_user_input()
+        thread.runtime.observe( { screen: LEFTOVER_SHELL, activity: `waiting`, turn: closed, idle_seconds: 1 } )
+        expect( thread.runtime.next_delivery() ).toBe( null )
+    } )
+
+    it( `holds a message unless the turn provably ended on an empty composer`, () => {
+        const held = {
+            open_turn: { turn: { reports_turns: true, state: `open` } },
+            no_turn_events: { turn: null },
+            draft: { screen: LEFTOVER_SHELL.replace( `❯ `, `❯ half typed` ) },
+            running: { activity: `running` },
+        }
+        for( const [ name, input ] of Object.entries( held ) ) {
+            const thread = runtime_for( session_for( `hold-${ name }` ) )
+            thread.runtime.start()
+            queue_one( `hold-${ name }`, `web` )
+            linger( thread, input )
+            expect( [ name, thread.runtime.next_delivery() ] ).toEqual( [ name, null ] )
         }
     } )
 

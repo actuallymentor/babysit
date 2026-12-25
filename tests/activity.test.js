@@ -2,6 +2,8 @@ import { describe, it, expect } from 'bun:test'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { agent_activity, agent_status, OPEN_TURN_STALE_S } from '../src/babysit/activity.js'
+import { claude } from '../src/agents/claude.js'
+import { shows_composer } from '../src/threads/readiness.js'
 
 describe( `agent activity controls`, () => {
 
@@ -157,6 +159,17 @@ describe( `agent activity controls`, () => {
         // Main alone is the thread list, not background work.
         const main_only = screen.split( `\n` ).slice( 0, -1 ).join( `\n` )
         expect( agent_status( main_only, `claude`, 300 ) ).toBe( `idle` )
+    } )
+
+    it( `a working Claude stays running above a long subagent list`, () => {
+        const agents = Array.from( { length: 9 }, ( _, i ) => `  ◯ general-purpose  Task ${ i }   2m 59s · ↓ 35.6k tokens` )
+        const screen = hint => [ `❯ `, `────────────`, `  ⏵⏵ bypass permissions on${ hint } · ↓ to manage`, `  ● main`, ...agents ].join( `\n` )
+        expect( agent_status( screen( ` · esc to interrupt` ), `claude`, 300 ) ).toBe( `running` )
+        expect( agent_status( screen( `` ), `claude`, 300 ) ).toBe( `waiting` )
+        // and its empty composer is still found, so queued messages go out
+        const pane = `● Done.\n────────────\n${ screen( `` ) }`
+        expect( shows_composer( claude, pane ) ).toBe( true )
+        expect( shows_composer( claude, pane.replace( `❯ `, `❯ my draft` ) ) ).toBe( false )
     } )
 
     it( `reads Claude shell counts followed by extra footer segments`, () => {

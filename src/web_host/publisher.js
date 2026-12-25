@@ -666,7 +666,7 @@ export const create_publisher = ( {
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
                 // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {

@@ -151,6 +151,13 @@ const main = async () => {
         return
     }
 
+    // Its look at (or pull of) a repo's remote, for the New thread sheet
+    if( word === `__repo-sync` ) {
+        const { cmd_repo_sync } = await import( '../web_host/repo_sync.js' )
+        process.exitCode = cmd_repo_sync( rest )
+        return
+    }
+
     const { parse_args } = await import( './parse.js' )
     let cmd = parse_args( process.argv.slice( 2 ) )
 

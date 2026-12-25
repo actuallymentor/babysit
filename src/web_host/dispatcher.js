@@ -183,6 +183,8 @@ export const create_dispatcher = ( {
     slug_of = github_slug,
     list_pulls = open_pulls,
     confirm_closed = closed_pulls,
+    // A repo's default branch against its remote (repo_sync.js): `{ path, pull }` → status
+    sync_repo = async () => refuse( `Not available` ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -1241,6 +1243,14 @@ export const create_dispatcher = ( {
             } ) }
         }
 
+        case `repo_sync`: {
+            const repo = find_repo( request.repo_key )
+            if( repo.kind === `workspace` ) refuse( `A folder of repos has no branch of its own` )
+            const path = authorized( repo.path )
+            const pull = request.pull === true
+            return { message: pull ? `Pulling…` : `Checking the remote…`, job: sync_repo( { path, pull } ).then( status => ( { message: `Checked`, ref: status } ) ) }
+        }
+
         // ── Voice messages ──────────────────────────────────────────
 
         case `voice`: {
@@ -1338,7 +1348,7 @@ export const create_dispatcher = ( {
             }
             const outcome = await handle( request, options )
             if( outcome.job ) {
-                // Slow and harmless (a question to GitHub): the tick goes on, the receipt follows
+                // Slow (GitHub, or a repo pull, which locks for itself): the tick goes on, the receipt follows
                 in_background( outcome.job.then(
                     ( { message, ref } ) => finish_receipt( request_id, { status: `done`, message, ref }, receipt_options ),
                     error => finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )

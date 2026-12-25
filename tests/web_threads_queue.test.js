@@ -4,6 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 
 import { get_agent } from '../src/agents/index.js'
+import { agent_status } from '../src/babysit/activity.js'
 import { strip_ansi } from '../src/babysit/matcher.js'
 import { assess_readiness, interruptible, needs_of } from '../src/threads/readiness.js'
 import { IDLE_SETTLE_S, create_queue_executor, select_queue_item } from '../src/queue/executor.js'
@@ -33,6 +34,9 @@ describe( `readiness`, () => {
     it( `a person's draft or an unknown screen is not ready`, () => {
         const draft = CLAUDE_IDLE.replace( /❯\u00a0?[ ]*\n(─)/, `❯ half typed thought\n$1` )
         expect( draft ).not.toBe( CLAUDE_IDLE )
+        // A pasted terminal transcript that ends on a bare prompt is still a draft
+        const pasted = CLAUDE_IDLE.replace( /❯\u00a0?[ ]*\n(─)/, `❯ see this\n  ❯\n$1` )
+        expect( assess_readiness( { agent: claude, screen: pasted, activity: `idle` } ).blocked ).toBe( `unknown` )
         expect( assess_readiness( { agent: claude, screen: draft, activity: `idle` } ).blocked ).toBe( `unknown` )
         expect( assess_readiness( { agent: claude, screen: `some output\nno composer`, activity: `idle` } ).blocked ).toBe( `unknown` )
     } )
@@ -70,6 +74,28 @@ describe( `readiness`, () => {
         expect( codex.screen.composer( `›\n\n  ? for shortcuts` ) ).toBe( true )
         // A past `› message` with no composer under it is not one either
         expect( codex.screen.composer( `› fix the flaky upload test\n\n• Working (12s • esc to interrupt)` ) ).toBe( false )
+    } )
+
+    it( `reads the bordered Codex composer (0.180): empty is ready, any draft is not`, () => {
+        const idle = fixture( `codex/idle-bordered-0.180.txt` )
+        const leftover = fixture( `codex/background-terminal-bordered-0.180.txt` )
+        expect( assess_readiness( { agent: codex, screen: idle, activity: `idle` } ) ).toEqual( { ready: true, blocked: null } )
+
+        // A terminal that outlives the turn: waiting, yet open to messages
+        expect( agent_status( leftover, `codex`, 300 ) ).toBe( `waiting` )
+        // Still seen past a draft and a footer wrapped on a narrow pane
+        expect( agent_status( `${ leftover.trimEnd().replace( `› Ask Codex to do anything`, `› a\n  b\n  c` ) }\n  wrapped`, `codex`, 300 ) ).toBe( `waiting` )
+        const turn = { reports_turns: true, state: `closed` }
+        expect( assess_readiness( { agent: codex, screen: leftover, activity: `waiting`, turn } ) ).toEqual( { ready: false, blocked: `background`, turn_over: true } )
+
+        for( const draft of [ `› half typed`, `›\n\n\n  text after blank rows`, `› Ask Codex to do anything\n  and more`, `› quoting a prompt:\n  ›`, `›\n──────────────\n  a pasted rule` ] ) {
+            const screen = idle.replace( `› Ask Codex to do anything`, draft )
+            expect( [ draft, assess_readiness( { agent: codex, screen, activity: `idle` } ).blocked ] ).toEqual( [ draft, `unknown` ] )
+        }
+
+        // A tall draft whose top border scrolled out of the rows we read
+        const tall = idle.replace( `› Ask Codex to do anything`, `› one\n  two\n  three\n  four\n  five\n  ›` )
+        expect( codex.screen.composer( tall ) ).toBe( false )
     } )
 
     it( `a multiline Codex draft is a draft whatever its first row shows`, () => {

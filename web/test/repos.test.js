@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { REPO_HUES, order_by_repo, repo_hue, repo_hues } from '../src/modules/repos.js'
+import { REPO_HUES, order_by_repo, remote_label, repo_hue, repo_hues } from '../src/modules/repos.js'
 
 // Rows from `repo/id` strings (the repo name doubles as its key)
 const rows = ( ...ids ) => ids.map( id => ( { repo: id.split( `/` )[ 0 ], repo_key: id.split( `/` )[ 0 ], thread_id: id } ) )
@@ -55,4 +55,19 @@ test( `listed repos never share a hue while the palette lasts`, () => {
 test( `a lone repo keeps its hashed hue; blanks and duplicates are ignored`, () => {
     assert.equal( repo_hues( [ `babysit`, `babysit`, ``, null ] ).get( `babysit` ), repo_hue( `babysit` ) )
     assert.equal( repo_hues( [ `babysit`, `` ] ).size, 1 )
+} )
+
+test( `a repo's remote in one line: only what needs a person is a warning`, () => {
+    const main = { remote: true, branch: `main`, on: `main`, ahead: 0, behind: 0 }
+    const label = ( fields, rest ) => remote_label( { status: { ...main, ...fields }, ...rest } )
+    assert.deepEqual( label(), { text: `main is up to date` } )
+    assert.deepEqual( label( { ahead: 2 } ), { text: `main is up to date · 2 commits not pushed` } )
+    assert.deepEqual( label( { on: `fix/x` } ), { text: `main is up to date · fix/x is checked out` } )
+    assert.deepEqual( label( { behind: 1 } ), { text: `main is 1 commit behind`, tone: `warning` } )
+    assert.equal( label( { behind: 3, ahead: 2, problem: `merge it by hand` } ).text, `main is 3 commits behind, 2 ahead. Not pulled: merge it by hand` )
+    assert.equal( label( { ahead: null, behind: null } ).text, `No local main` )
+    assert.equal( remote_label( { status: { remote: false } } ).text, `No remote to compare with` )
+    assert.equal( remote_label( { error: `timed out` } ).text, `Can't check the remote: timed out` )
+    assert.equal( remote_label( { error: `timed out`, pulled: true } ).text, `Pull failed: timed out` )
+    assert.equal( remote_label( { status: main, busy: `pull` } ).text, `Pulling from the remote…` )
 } )

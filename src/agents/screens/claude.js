@@ -23,7 +23,7 @@ const view = ( screen = `` ) => {
 /**
  * Activity from Claude's footer, once the shared interrupt scan found nothing.
  * @param {{ screen: string[], footer: string }} pane - ANSI-free rows; footer is the last 8 joined
- * @returns {'idle'|'waiting'|null}
+ * @returns {'idle'|'running'|'waiting'|null}
  */
 const activity = ( { screen, footer } ) => {
 
@@ -35,6 +35,8 @@ const activity = ( { screen, footer } ) => {
     // above the last 8 rows, so search the whole pane but require the composer.
     const composer = screen.findLastIndex( line => /^\s*[❯›]/.test( line ) )
     const controls = composer < 0 ? `` : screen.slice( composer + 1 ).join( `\n` )
+    // A long agent list pushes the footer's hint out of the shared scan's last 8 rows
+    if( /(?:^|[·•])\s*esc to interrupt\b/im.test( controls ) ) return `running`
     const counts = controls.match( /(?:^|[·•])\s*(\d+ [a-z]+(?:,\s*\d+ [a-z]+)*)\s*[·•]\s*← for agents\s*(?:[·•].*)?$/m )
     if( counts && /\b[1-9]\d* [a-z]+/.test( counts[ 1 ] ) ) return `waiting`
 
@@ -85,9 +87,11 @@ const SOLID_BORDER = /^\s*─{10,}/
 // `❯ 1. Yes`) sits on its bottom border and holds nothing but Claude's own
 // `Try "…"` suggestion. Queue delivery waits on it (threads/readiness.js).
 const composer = screen => {
-    const lines = screen.trimEnd().split( `\n` ).slice( -12 )
+    // As far up as composer_visible looks: a subagent list below pushes the prompt up
+    const lines = screen.trimEnd().split( `\n` ).slice( -24 )
     const prompt = lines.findLastIndex( line => /^\s*[❯›](?!\s*\d+\.)/.test( line ) )
-    if( prompt < 0 ) return false
+    // The live prompt sits right under its top border; a `❯` further down is part of a draft
+    if( prompt < 1 || !COMPOSER_BORDER.test( lines[ prompt - 1 ] ) ) return false
     const border = lines.findIndex( ( line, index ) => index > prompt && COMPOSER_BORDER.test( line ) )
     if( border < 0 ) return false
     const text = lines.slice( prompt, border ).join( `\n` ).replace( /^\s*[❯›]/, `` ).trim()
