@@ -14,7 +14,7 @@ import { use_desktop } from '../../hooks/use_media.js'
 
 // Phones, upright and sideways: the columns stack and the page scrolls
 const stacked = rules => css`
-    @media (max-width: 47.99rem), (max-width: 64rem) and (max-height: 30rem) { ${ rules } }
+    @media (max-width: 47.99rem), (pointer: coarse) and (max-height: 30rem) { ${ rules } }
 `
 
 // Wide: one viewport tall, header then the columns, each column scrolls on its
@@ -54,16 +54,19 @@ const Page = styled.div`
 const Columns = styled.div`
     display: grid;
     gap: 1rem;
-    /* 100%: with enlarged text a column still fits the screen */
-    grid-template-columns: repeat(3, minmax(min(20rem, 100%), 1fr));
+    /* 90%: with enlarged text a column still fits the screen, and the next one peeks in */
+    grid-template-columns: repeat(3, minmax(min(20rem, 90%), 1fr));
+    grid-template-rows: minmax(0, 1fr);
     margin: 0 -1rem;
     min-height: 0;
     overflow-x: auto;
+    /* Swiping past the last column is not the browser's Back */
+    overscroll-behavior-x: contain;
     padding: 0 1rem;
     scroll-padding: 0 1rem;
 
     /* Stacked: as tall as its cards (min-height 0 would squash them on a short landscape phone) */
-    ${ stacked( `gap: 0.5rem; grid-template-columns: minmax(0, 1fr); margin: 0; min-height: auto; overflow-x: visible; padding: 0;` ) }
+    ${ stacked( `gap: 0.5rem; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; margin: 0; min-height: auto; overflow-x: visible; padding: 0;` ) }
 `
 
 const Column = styled.section`

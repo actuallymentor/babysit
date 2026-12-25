@@ -6,7 +6,7 @@ Board columns keep a readable width. Web 0.101.0.
 
 ### Changed
 - Web: board columns are at least 320px wide. Where three do not fit, on tablets, small laptops and in narrow windows, the board scrolls sideways and its heading stays put
-- Web: upright tablets and narrow windows show the three columns too; only phones still stack them
+- Web: upright tablets show the three columns too. Phones, and windows under 768px, still stack them
 - Web: cards in the narrowest columns keep the title on its own line, with the repo and time below it
 
 ## 2.75.0 — 2026-12-25

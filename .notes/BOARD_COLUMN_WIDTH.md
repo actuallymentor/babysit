@@ -22,9 +22,9 @@ Measured, 1180px tablet with the sidebar open (841px room):
 
 ## Picked and built (2026-12-25)
 - Picked both ★: `320` · `scroll`, no comments.
-- Phones stack by `(max-width: 47.99rem), (max-width: 64rem) and (max-height: 30rem)` (the second part is a phone held sideways). The board's container query is gone.
+- Phones stack by `(max-width: 47.99rem), (pointer: coarse) and (max-height: 30rem)` (the second part is a phone held sideways). The board's container query is gone.
 - **ThreadCard/GroupCard's two-line limit is `18.5rem` because a 320px column holds a 294px card.** Change one, change both, or titles get cut.
 - Scroll snapping was cut: not asked for, and it cannot line up columns when the overflow is shorter than one column.
 - Not tested: dragging a card to an off-screen Idle (headless Chrome cannot drive a native drag; browsers scroll near an edge by themselves), a real iPad.
 
-Council, 2 rounds: 6.9, then 7.8; wording fixed after.
+Page council, 2 rounds: 6.9, then 7.8; wording fixed after.

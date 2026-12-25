@@ -3052,7 +3052,7 @@ try {
     await step( `board: columns stay 320px wide and scroll sideways where they do not fit; phones stack them`, async () => {
 
         // [ width, height, scrolls sideways, stacked ]
-        const views = [ [ 1440, 900, false, false ], [ 1180, 820, true, false ], [ 820, 1180, true, false ], [ 844, 390, false, true ], [ 390, 844, false, true ] ]
+        const views = [ [ 1440, 900, false, false ], [ 1180, 820, true, false ], [ 820, 1180, true, false ], [ 844, 390, false, true ], [ 390, 844, false, true ], [ 1280, 450, true, false ] ]
         for( const [ width, height, scrolls, stacks ] of views ) {
 
             const at = `${ width }x${ height }`
@@ -3809,7 +3809,7 @@ try {
 
         // What sticks out sideways of its pane (the collapse handle straddles the border on purpose),
         // stacked board columns squashed below their cards, and a document that scrolls behind the app.
-        // The board's columns may run off its edge, there you scroll sideways: they answer to themselves
+        // A board that scrolls sideways has columns past its edge: their content answers to the column
         const spills = tab => tab.evaluate( () => {
             const panes = [ ...document.querySelectorAll( `[data-sidebar], main, #rail-flyout` ) ]
             const outside = panes.flatMap( pane => {
@@ -3817,10 +3817,11 @@ try {
                 return [ ...pane.querySelectorAll( `li, summary, summary ~ *, h1, h2, h3, header, section, button, a` ) ]
                     .filter( node => !node.closest( `[title$="sidebar"], pre, table` ) && node.checkVisibility() )
                     .filter( node => pane.id === `rail-flyout` || !node.closest( `#rail-flyout` ) )
-                    .filter( node => !node.closest( `[data-columns]` ) )
                     .filter( node => {
                         const box = node.getBoundingClientRect()
-                        return box.width > 1 && ( box.right > right + 1 || box.left < left - 1 )
+                        const board = node.closest( `[data-columns]` )
+                        const edge = board?.scrollWidth > board?.clientWidth + 1 ? node.closest( `[data-columns] > section` ).getBoundingClientRect() : { left, right }
+                        return box.width > 1 && ( box.right > edge.right + 1 || box.left < edge.left - 1 )
                     } )
                     .map( node => `${ node.tagName } "${ node.textContent.slice( 0, 30 ) }"` )
             } )
