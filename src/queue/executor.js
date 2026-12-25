@@ -10,10 +10,11 @@ import { CLOCK_SLACK_MS, MAX_LOOP_MOVE_MS } from '../web_bridge/protocol.js'
  *   1. first eligible one-off, in the person's order:
  *        idle  once ready for IDLE_SETTLE_S; a message (MESSAGE_SOURCES) also
  *              while background work outlives the turn (readiness.turn_over)
- *        at    once due; busy=wait waits for ready, busy=interrupt types into
+ *        at    once due; busy=wait waits like idle, busy=interrupt types into
  *              work in progress but never into a dialog; busy=now (a
  *              person's Send now) also skips the settle and unreadable
  *              screens, still never a dialog, login or limit
+ *      a message may pass a scripted step still waiting on background work
  *   2. else the repeat item, once ready for repeat_wait_s: the settle for a
  *        later === step or after a Run now, else its own idle_s or the loop
  *        idle timeout. A moved loop (next_at) goes once that time has come

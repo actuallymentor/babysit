@@ -531,6 +531,8 @@ export const create_thread_runtime = ( {
     const close_moved = () => {
         close_quiet_since = null
         close_checker.clear()
+        // A message settles again after any input: the new turn may not show yet
+        open_since = null
     }
 
     const read_queue_cached = () => {
@@ -787,7 +789,6 @@ export const create_thread_runtime = ( {
             // reset ready_since stays null and the next item waits forever
             readiness = { ready: false, blocked: null }
             ready_since = null
-            open_since = null
             close_moved()
             return executor.deliver( item, { eligible } )
         },

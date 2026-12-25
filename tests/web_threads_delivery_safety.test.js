@@ -132,6 +132,26 @@ describe( `background work left after a turn`, () => {
         }
     } )
 
+    it( `an abandoned turn (Escape, no hook) lets messages through once the pane is stale; a permission wait never`, () => {
+        for( const [ state, expected ] of [ [ `open`, `m` ], [ `blocked`, undefined ] ] ) {
+            const thread = runtime_for( session_for( `stale-${ state }` ) )
+            thread.runtime.start()
+            queue_one( `stale-${ state }`, `web` )
+            linger( thread, { turn: { reports_turns: true, state }, idle_seconds: 120 } )
+            expect( [ state, thread.runtime.next_delivery()?.item.id ] ).toEqual( [ state, expected ] )
+        }
+    } )
+
+    it( `other input makes a message settle again`, () => {
+        const thread = runtime_for( session_for( `bg-input` ) )
+        thread.runtime.start()
+        linger( thread )
+        queue_one( `bg-input`, `web` )
+        thread.runtime.on_user_input()
+        thread.runtime.observe( { screen: LEFTOVER_SHELL, activity: `waiting`, turn: closed, idle_seconds: 1 } )
+        expect( thread.runtime.next_delivery() ).toBe( null )
+    } )
+
     it( `holds a message unless the turn provably ended on an empty composer`, () => {
         const held = {
             open_turn: { turn: { reports_turns: true, state: `open` } },

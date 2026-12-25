@@ -21,19 +21,31 @@ export const CODEX_PLACEHOLDERS = [
 ]
 
 const PROMPT = /^\s*›/
+// 0.180 draws the composer between two full-width rules
+const BORDER = /^─{10,}\s*$/
 // The shortcuts / context line under the composer ends its region
 const FOOTER = /^\s*(?:\?\s+for shortcuts\b|⏎ send\b)|\bcontext left\s*$/
 
 /**
  * The composer's rows: the last `›` row near the bottom plus its continuation
  * rows up to the first blank row or footer, `›` stripped and trimmed. A multiline draft can
- * start with a blank or placeholder-looking row, so every row counts.
+ * start with a blank or placeholder-looking row, so every row counts. Between
+ * borders (0.180) the region is exact; a cut-off top border is no composer.
  * @param {string[]} lines - Pane rows
  * @returns {string[]|null} Non-empty rows, or null without a composer
  */
 const composer_rows = lines => {
     const start = lines.findLastIndex( line => PROMPT.test( line ) )
     if( start === -1 ) return null
+
+    const bottom = lines.findIndex( ( line, index ) => index > start && BORDER.test( line ) )
+    if( bottom !== -1 ) {
+        const top = lines.slice( 0, start ).findLastIndex( line => BORDER.test( line ) )
+        const [ first = ``, ...rest ] = lines.slice( top + 1, bottom )
+        if( top === -1 || !PROMPT.test( first ) ) return null
+        return [ first.replace( PROMPT, `` ), ...rest ].map( line => line.trim() ).filter( Boolean )
+    }
+
     const rows = []
     for( const [ index, line ] of lines.slice( start ).entries() ) {
         // Continuation rows hug the prompt; a blank row (or a known footer)
@@ -55,10 +67,10 @@ const empty_composer = rows => !rows.length || rows.length === 1 && CODEX_PLACEH
 const activity = ( { lines, footer } ) => {
 
     // A turn can end while a shell it started keeps running. The native
-    // line sits right above the composer; tool output quoting it does not:
+    // line sits right above the composer (and its border); tool output quoting it does not:
     // "1 background terminal running · /ps to view · /stop to close"
     const composer = lines.findLastIndex( line => PROMPT.test( line ) )
-    const above = lines.slice( 0, Math.max( composer, 0 ) ).findLast( line => line.trim() )
+    const above = lines.slice( 0, Math.max( composer, 0 ) ).findLast( line => line.trim() && !BORDER.test( line ) )
     if( /^\s*[1-9]\d* background terminals? running · \/ps to view\b/.test( above || `` ) ) return `waiting`
     const rows = composer_rows( footer.split( `\n` ) )
     if( rows?.length && empty_composer( rows ) ) return `idle`

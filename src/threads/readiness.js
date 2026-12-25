@@ -112,10 +112,11 @@ export const assess_readiness = ( {
     const fresh = idle_seconds < OPEN_TURN_STALE_S
     if( turn?.reports_turns && turn.state === `blocked` && fresh ) return not( `dialog` )
 
-    // Only launch events prove the turn ended: without them the pane alone could
-    // be a silent tool. A stale open turn is an Escape that fired no hook
+    // Only launch events prove the turn ended: without them the pane alone could be
+    // a silent tool. A stale open turn is an Escape that fired no hook, or Antigravity,
+    // which reports the end only once its background tasks are done too
     if( activity === `waiting` ) {
-        const ended = Boolean( turn?.reports_turns ) && ( turn.state === `closed` || !fresh )
+        const ended = Boolean( turn?.reports_turns ) && ( turn.state === `closed` || turn.state === `open` && !fresh )
         return { ...not( `background` ), turn_over: ended && shows_composer( agent, screen ) }
     }
     if( activity !== `idle` ) return not( null )
