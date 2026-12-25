@@ -1348,7 +1348,7 @@ export const create_dispatcher = ( {
             }
             const outcome = await handle( request, options )
             if( outcome.job ) {
-                // Slow and harmless (a question to GitHub): the tick goes on, the receipt follows
+                // Slow (GitHub, or a repo pull, which locks for itself): the tick goes on, the receipt follows
                 in_background( outcome.job.then(
                     ( { message, ref } ) => finish_receipt( request_id, { status: `done`, message, ref }, receipt_options ),
                     error => finish_receipt( request_id, { status: `failed`, message: first_line( error ) }, receipt_options )

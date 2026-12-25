@@ -121,16 +121,24 @@ describe( `a repo's default branch against its remote`, () => {
         expect( head( `upstream/trunk` ) ).toBe( before )
     } )
 
-    it( `never writes to another folder the repo's config points at`, () => {
-        const elsewhere = join( root, `elsewhere` )
-        mkdirSync( elsewhere )
-        writeFileSync( join( elsewhere, `a.txt` ), `a.txt\n` )
-        push( `new.txt` )
-        git( source, `config`, `core.worktree`, elsewhere )
+    it( `never writes outside the repo, whatever its config says`, () => {
+        push( `b.txt` )
+        const outside = join( root, `outside` )
+        mkdirSync( outside )
+        writeFileSync( join( outside, `a.txt` ), `a.txt\n` )
+        git( source, `config`, `core.worktree`, outside )
+        expect( () => sync( true ) ).toThrow( /another worktree/ )
+        expect( existsSync( join( outside, `b.txt` ) ) ).toBe( false )
+    } )
+
+    it( `never touches Git data another folder holds`, () => {
+        push( `b.txt` )
         const before = head()
-        expect( () => sync( true ) ).toThrow( `another folder` )
-        expect( existsSync( join( elsewhere, `new.txt` ) ) ).toBe( false )
-        expect( head() ).toBe( before )
+        const outside = join( root, `outside.git` )
+        git( root, `clone`, `-q`, `--bare`, source, outside )
+        writeFileSync( join( source, `.git`, `commondir` ), `${ outside }\n` )
+        expect( () => sync( true ) ).toThrow( /metadata outside/ )
+        expect( git( outside, `rev-parse`, `trunk` ) ).toBe( before )
     } )
 
     it( `never moves a branch another worktree has checked out`, () => {

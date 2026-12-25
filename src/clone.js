@@ -1373,14 +1373,12 @@ export const sync_default_branch = ( source, { pull = false, clones_dir = CLONES
     const root = realpathSync( resolve( source ) )
     // Plain folders, subfolders and linked worktrees (which clones refuse too)
     if( !path_entry( join( root, `.git` ) )?.isDirectory() ) return { remote: false }
+    // Throws when the repo keeps its files (core.worktree) or its Git data (commondir) somewhere else
+    inspect_git_source( root, () => {} )
 
     const clone_root = canonical_target_path( clones_dir )
     const { hooks: hooks_path } = clone_state_paths( clone_root )
     const git = source_git( root, hooks_path )
-
-    // Repo config can point the checkout at another folder: only this one was authorized
-    const top_level = git( [ `rev-parse`, `--show-toplevel` ], { allow_failure: true } )
-    if( !top_level || realpathSync( top_level ) !== root ) throw new Error( `This repository's files are configured to live in another folder` )
 
     const url = remote_url( git, `origin` )
     if( !url ) return { remote: false }

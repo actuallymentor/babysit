@@ -7,7 +7,7 @@ import { cells, panel_column, split_cells } from '../agents/screens/columns.js'
 // composer at the bottom, and only when everything in it is dim
 
 // Footer rows Claude draws below the composer's bottom border (status, mode, agent list)
-const MAX_FOOTER_ROWS = 10
+const MAX_FOOTER_ROWS = 20
 
 /**
  * A styled capture (`capture-pane -e`) as plain text minus the dim ghost text
