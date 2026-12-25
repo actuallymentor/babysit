@@ -253,7 +253,7 @@ const QueueMenu = styled.fieldset`
  * @param {Object} [props.chip] - Queue chip for the action row
  * @param {string} [props.title] - The thread's display name, for the placeholder
  * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
- * @param {Function} [props.on_recall] - ↑/↓ recalled a sent message
+ * @param {Function} [props.on_recall] - ↑ reached the oldest sent message there is
  * @param {Object[]} [props.history] - Sent messages `{ text, at }`, any order, for ↑/↓ recall
  * @param {Function} [props.on_typing] - Phones: told `open` or `full` while the box is used for typing, null when it rests
  * @param {Object[]} [props.skills] - What the thread's agent can run (modules/skills.js)
@@ -477,6 +477,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             const typed = editor.current.value
             const back = [ text, typed ].filter( Boolean ).join( `\n\n` )
             set_text( back )
+            // Signed out by this very answer: the box is gone before it can save
+            write_draft( thread_id, back )
             if( !typed ) request_ref.current = sent_id
         } finally {
             set_sending( false )
@@ -567,8 +569,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         const { selectionStart: start, selectionEnd: end } = event.target
         const step = history_step( browse_ref.current, recallable, { key: event.key, text, start, end } )
         if( !step ) return
-        // Only the newest messages are here: older ones for the next time
-        on_recall?.()
+        // The oldest one that is here: fetch older ones for the next time
+        if( step.state.index === 0 ) on_recall?.()
         event.preventDefault()
         browse_ref.current = step.state
         // Same text means no re-render: place the caret now instead of on the next one
@@ -734,6 +736,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
+            if( live ) forget_send( operation.body.request_id )
             toast( `${ prompt.name }: ${ error.message }`, { error: true } )
         } finally {
             quick_ref.current = false

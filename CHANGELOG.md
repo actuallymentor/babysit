@@ -15,6 +15,11 @@ The web app is quick on a slow connection. Web 0.103.0.
 - Web: artifact pages travel compressed
 - Web: an interrupted live stream is tried again after 30 seconds, instead of polling until the next reload
 
+### Fixed
+- Web: a message still being sent when you log out, and unsent drafts, are not left in the browser for the next person
+- Web: two open tabs no longer erase each other's queued messages
+- Web: lists and threads the host removed leave the screen
+
 ### Added
 - `npm run bench:slow --prefix web`: how long the web app takes at 50 KB/s, and what it sends
 

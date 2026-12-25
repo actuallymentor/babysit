@@ -10,6 +10,13 @@ export const read_draft = thread_id => {
     }
 }
 
+/** Signed out: what was being written is nobody else's to read. */
+export const clear_drafts_of_threads = () => {
+    try {
+        Object.keys( localStorage ).filter( name => name.startsWith( key( `` ) ) ).forEach( name => localStorage.removeItem( name ) )
+    } catch { /* Private mode: nothing was stored */ }
+}
+
 export const write_draft = ( thread_id, text ) => {
     try {
         if( text ) localStorage.setItem( key( thread_id ), text )

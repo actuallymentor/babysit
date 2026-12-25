@@ -68,9 +68,10 @@ const KIND_ICONS = { reply: Bot, prompt: UserRound, event: ServerCog, ask: Messa
  * @param {Function} props.key_of - Node → the key the timeline renders it under
  * @param {Function} props.pick - `( hit, query )`: open and scroll to that hit
  * @param {boolean} [props.truncated] - Older entries live only on the host: say what search covers
+ * @param {boolean} [props.loading] - Older entries are still on their way: no hit yet says nothing
  * @param {Function} props.close - Closes the sheet
  */
-export function ThreadSearch( { nodes, key_of, pick, close, truncated = false } ) {
+export function ThreadSearch( { nodes, key_of, pick, close, truncated = false, loading = false } ) {
 
     const [ query, set_query ] = useState( `` )
     // Built once per stream change: a keystroke only scans
@@ -92,7 +93,7 @@ export function ThreadSearch( { nodes, key_of, pick, close, truncated = false } 
             </Field>
         </form>
 
-        { typed && !hits.length && <Quiet role="status">{ truncated ? `Nothing in the loaded history matches.` : `Nothing in this thread matches.` }</Quiet> }
+        { typed && !hits.length && <Quiet role="status">{ loading ? `Searching older messages…` : truncated ? `Nothing in the loaded history matches.` : `Nothing in this thread matches.` }</Quiet> }
         { truncated && !typed && <Quiet>Searches the loaded history; older entries live on the host.</Quiet> }
         { capped && <Quiet>Newest { SEARCH_LIMIT } matches: type more to narrow.</Quiet> }
 

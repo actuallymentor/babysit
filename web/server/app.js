@@ -79,7 +79,7 @@ const json = ( response, status_code, body, headers={}, request=null, { cacheabl
 
     // The app lists what it holds of this document (`X-Have`): send references for that (delta.js)
     const have = status_code === 200 ? request?.headers?.[ `x-have` ] : undefined
-    const delta = have !== undefined && HAVE.test( have ) ? encode( body, have, chunks_for( body, cacheable ) ) : null
+    const delta = have && HAVE.test( have ) ? encode( body, have, chunks_for( body, cacheable ) ) : null
     if( delta ) return json( response, status_code, delta.body, { ...headers, 'X-Delta': delta.check }, { headers: { 'accept-encoding': request.headers[ `accept-encoding` ] } } )
 
     let entry = cacheable && body && typeof body === `object` ? JSON_BUFFER_CACHE.get( body ) : null

@@ -16,6 +16,8 @@ const KEPT = /^\/api\/(?!status|sessions\/)/
 /** path → `{ document, chunks }`, least recently used first */
 const memory = new Map()
 const unsaved = new Set()
+/** path → `{ now, next }`: the read on its way, and the one after it */
+const running = new Map()
 // Moves on sign-out: what was still on its way for the last person is dropped
 let generation = 0
 
@@ -26,7 +28,10 @@ const database = () => opening ||= new Promise( ( resolve, reject ) => {
     const opened = indexedDB.open( `babysit-documents`, 1 )
     opened.onupgradeneeded = () => opened.result.createObjectStore( `documents`, { keyPath: `path` } ).createIndex( `at`, `at` )
     opened.onsuccess = () => resolve( opened.result )
-    opened.onerror = () => reject( opened.error )
+    opened.onerror = () => {
+        opening = null
+        reject( opened.error )
+    }
 } )
 
 /** One transaction; without a disk (private mode, tests) every read just finds nothing. */
@@ -92,11 +97,20 @@ const held_for = async path => {
 /** The copy this browser has of a document, or null. May be old: read it too. */
 export const held_document = async path => ( await held_for( path ) )?.document || null
 
+/** One document that is gone from the server. */
+export const forget_document = path => {
+    memory.delete( path )
+    unsaved.delete( path )
+    return on_disk( `readwrite`, store => store.delete( path ) )
+}
+
 /** Nothing of theirs stays in this page, or reaches the disk from it. */
 export const drop_documents = () => {
     generation++
     memory.clear()
     unsaved.clear()
+    // Nor does the next person wait behind a read of theirs
+    running.clear()
 }
 
 /** Signed out: nor on disk. */
@@ -114,7 +128,7 @@ const fetch_document = async ( path, query_for ) => {
     const query = query_for( held?.document )
     const ask = headers => request( `${ path }${ query }`, { headers } )
 
-    let { body, response } = await ask( { 'X-Have': have_of( held?.chunks || [] ) } )
+    let { body, response } = await ask( held ? { 'X-Have': have_of( held.chunks ) } : {} )
     const check = response.headers.get( `X-Delta` )
     let next = check ? decode( body, check, held?.chunks || [] ) : { document: body, chunks: chunks_of( body ) }
     // It doesn't add up (two chunks with one short hash): the whole document, then
@@ -129,8 +143,6 @@ const fetch_document = async ( path, query_for ) => {
 
 }
 
-const running = new Map()
-
 /**
  * Read one JSON document. Never twice at once: whoever asks while a read is on its
  * way shares the one after it, so a busy document can't pile up on a slow line.
@@ -143,7 +155,7 @@ export const read_document = ( path, query_for = () => `` ) => {
     const line = running.get( path )
     if( line ) return line.next ||= line.now.catch( () => {} ).then( () => read_document( path, query_for ) )
 
-    const now = fetch_document( path, query_for ).finally( () => running.delete( path ) )
+    const now = fetch_document( path, query_for ).finally( () => running.get( path )?.now === now && running.delete( path ) )
     running.set( path, { now, next: null } )
     return now
 

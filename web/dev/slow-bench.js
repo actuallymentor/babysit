@@ -170,7 +170,7 @@ for( let run = 0; run < Number( flags.runs ); run++ ) {
     await context.setCookie( { name, value: value, domain: `localhost`, path: `/`, httpOnly: true, sameSite: `Strict` } )
 
     await measure( `first visit: threads on screen`, async () => {
-        await page.goto( origin, { waitUntil: `commit`, timeout: 60_000 } ).catch( () => page.goto( origin, { waitUntil: `domcontentloaded`, timeout: 60_000 } ) )
+        await page.goto( origin, { waitUntil: `domcontentloaded`, timeout: 60_000 } )
         await page.waitForSelector( ROWS, { timeout: 60_000 } )
     } )
 
@@ -218,7 +218,7 @@ for( let run = 0; run < Number( flags.runs ); run++ ) {
     await page.waitForSelector( ROWS )
     await sleep( 3_000 )
     await measure( `reload: threads on screen`, async () => {
-        await page.reload( { waitUntil: `commit`, timeout: 60_000 } ).catch( () => undefined )
+        await page.reload( { waitUntil: `domcontentloaded`, timeout: 60_000 } )
         await page.waitForSelector( ROWS, { timeout: 60_000 } )
     } )
 
@@ -229,7 +229,7 @@ for( let run = 0; run < Number( flags.runs ); run++ ) {
     await shown( page, again )
     await sleep( 4_000 )
     await measure( `reload on a big thread: last reply`, async () => {
-        await page.reload( { waitUntil: `commit`, timeout: 60_000 } ).catch( () => undefined )
+        await page.reload( { waitUntil: `domcontentloaded`, timeout: 60_000 } )
         await shown( page, again )
     } )
 

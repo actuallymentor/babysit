@@ -5193,9 +5193,13 @@ try {
             await in_stream( `Survives the page` )
             assert.match( await page.evaluate( () => localStorage.getItem( `babysit-outbox` ) ), /Survives the page/ )
             assert.equal( await page.$( `::-p-text(queued action)` ), null, `not called queued while it is simply on its way` )
+            await page.evaluate( () => localStorage.setItem( `babysit-outbox`, JSON.stringify( [ ...JSON.parse( localStorage.getItem( `babysit-outbox` ) ), { path: `/api/host`, body: { request_id: `other-tab` }, label: `From another tab` } ] ) ) )
             while( !held.some( request => request.url().endsWith( `/messages` ) ) ) await answer()
             held.splice( 0 ).forEach( request => request.continue() )
             await page.waitForFunction( () => !/Survives/.test( localStorage.getItem( `babysit-outbox` ) ), { timeout: 5_000 } )
+            // What another tab parked there meanwhile is still there
+            assert.match( await page.evaluate( () => localStorage.getItem( `babysit-outbox` ) ), /From another tab/ )
+            await page.evaluate( () => localStorage.setItem( `babysit-outbox`, `[]` ) )
 
             // Launch: the sheet is gone and the row there; a refusal brings the sheet back as it was
             held.splice( 0 ).forEach( request => request.continue() )
@@ -5241,6 +5245,17 @@ try {
             await page.close()
         }
 
+    } )
+
+    await step( `a thread opened by its address shows, on a slow phone too`, async () => {
+        const page = await open_page()
+        const device = await page.createCDPSession()
+        for( const rate of [ 1, 1, 1, 1, 4, 4, 4, 4 ] ) {
+            await device.send( `Emulation.setCPUThrottlingRate`, { rate } )
+            await page.goto( `${ fixture.origin }/t/th-done`, { waitUntil: `domcontentloaded` } )
+            await page.waitForSelector( `[data-transcript]`, { timeout: 8_000 } )
+        }
+        await page.close()
     } )
 
     assert.deepEqual( errors, [] )

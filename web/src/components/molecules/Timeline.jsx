@@ -944,7 +944,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
         { /* The stream's end: the jump pill retires once this is in view */ }
         <div aria-hidden="true" ref={ end_ref } />
 
-        { searching && <ThreadSearch close={ () => end_search?.() } key_of={ key_of } nodes={ search_nodes } pick={ pick } truncated={ truncated } /> }
+        { searching && <ThreadSearch close={ () => end_search?.() } loading={ Boolean( load_older ) } key_of={ key_of } nodes={ search_nodes } pick={ pick } truncated={ truncated } /> }
 
         { pill > 0 && jump_slot && createPortal( <Jump>
             <Button onClick={ jump } type="button">{ pill } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>

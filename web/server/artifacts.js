@@ -506,7 +506,7 @@ ${ body }
                 response.destroy()
             } )
             response.on( `close`, () => stream.destroy() )
-            if( packed ) stream.pipe( createGzip() ).pipe( response )
+            if( packed ) stream.pipe( createGzip().on( `error`, () => response.destroy() ) ).pipe( response )
             else stream.pipe( response )
         } catch ( error ) {
             await handle?.close().catch( () => undefined )

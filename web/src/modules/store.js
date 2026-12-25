@@ -5,8 +5,9 @@
  */
 import { useSyncExternalStore } from 'react'
 import { chunks_of, decode } from '../../server/delta.js'
-import { held_thread, host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
+import { empty_host_files, forget_thread, held_thread, host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
 import { drop_documents, forget_documents } from './held.js'
+import { clear_drafts_of_threads } from './drafts.js'
 import { read_last_read } from './last_read.js'
 import { merge_sections } from './sections.js'
 import { take_resume_ui } from './resume.js'
@@ -85,6 +86,8 @@ let state = {
     sent_tick: 0,
     // The server confirmed who this is on this visit: queued writes wait for it
     confirmed: false,
+    // The server said nobody is signed in
+    signed_out: false,
     // Who is signed in (modules/users.js normalize_me); null until /api/me lands
     me: null,
     // Colleagues, for the admin's owner pills and console (`/api/users`)
@@ -110,10 +113,10 @@ export const set_state = patch => {
     listeners.forEach( listener => listener() )
 }
 
-/** Resolves once there is something to show: at once with a cached snapshot. */
+/** Resolves once there is something to show: at once with a cached snapshot, or the login page. */
 export const first_data = () => new Promise( resolve => {
     const check = () => {
-        if( !state.loaded ) return
+        if( !state.loaded && !state.signed_out ) return
         listeners.delete( check )
         resolve()
     }
@@ -144,7 +147,12 @@ export const reset_ui = () => {
  * docs, prefs patches and the persistent outbox. Queued writes must never
  * replay under another identity.
  */
+// Moves when somebody signs out: what they still had under way ends there
+let person = 0
+
 export const forget_identity_data = () => {
+    person++
+    clear_drafts_of_threads()
     clearTimeout( save_timer )
     stop_live()
     for( const key of [ SNAPSHOT_KEY, OUTBOX_KEY, IDENTITY_KEY, ME_KEY ] ) {
@@ -186,7 +194,8 @@ export const adopt_identity = found => {
         write_storage( ME_KEY, { found, at: Date.now() } )
     }
     // Only now may queued writes go out
-    set_state( { confirmed: true } )
+    set_state( { confirmed: true, signed_out: false } )
+    retry_outbox()
 }
 
 // Another tab signed out, or in as somebody else: what this one holds is no longer
@@ -202,7 +211,7 @@ globalThis.addEventListener?.( `storage`, ( { key, newValue: value, oldValue: be
 export const sign_out_live = () => {
     stop_live()
     forget_documents()
-    set_state( { confirmed: false } )
+    set_state( { confirmed: false, signed_out: true } )
     try {
         localStorage.removeItem( ME_KEY )
     } catch { /* Private mode: nothing was stored */ }
@@ -336,8 +345,9 @@ const accept_sessions = data => {
  */
 const accept_host = ( names, markers = {} ) => Promise.all( names.map( async name => {
     try {
-        const files = await load_host_files( [ name ] )
-        accept( { ...files, ...markers[ name ] && name in files && { markers: { ...state.snapshot?.markers, [ name ]: markers[ name ] } } } )
+        // A null marker: there is no such document (any more), asking would only bring a 404
+        const files = markers[ name ] === null ? empty_host_files( [ name ] ) : await load_host_files( [ name ] )
+        accept( { ...files, ...name in markers && name in files && { markers: { ...state.snapshot?.markers, [ name ]: markers[ name ] } } } )
     } catch ( error ) {
         if( error.status_code !== 401 ) set_state( { stale: true } )
     }
@@ -368,7 +378,8 @@ const start_stream = () => {
         return next && { ...data, ...next.document }
     }
 
-    // Nothing on screen yet: don't wait a round trip for the first `snapshot`
+    // Nothing on screen yet: don't wait a round trip for the first `snapshot`. It asks for
+    // these again (they may be older than its markers), which costs next to nothing by then
     if( !state.snapshot?.markers ) accept_host( CORE_HOSTS )
 
     // snapshot: sessions inline, host files by marker; host: names that moved
@@ -379,9 +390,7 @@ const start_stream = () => {
         accept_sessions( data )
         const markers = data.host && Object.keys( data.host ).length ? data.host : null
         const known = state.snapshot?.markers || {}
-        // Without a marker there is no document (yet): asking would only bring a 404
-        const moved = markers ? Object.keys( markers ).filter( name => markers[ name ] !== null && markers[ name ] !== known[ name ] ) : [ ...CORE_HOSTS, `system` ]
-        if( markers?.system === null ) accept( { system: null } )
+        const moved = markers ? Object.keys( markers ).filter( name => markers[ name ] !== known[ name ] ) : [ ...CORE_HOSTS, `system` ]
         // An index from another host would skip uploads this one still needs
         if( markers && !markers.files ) accept( { files: [] } )
         // Not moved, or not there at all: the list on screen is the host's
@@ -395,9 +404,7 @@ const start_stream = () => {
     } )
     on( `host`, data => {
         const changed = data.changed || {}
-        const present = Object.keys( changed ).filter( name => changed[ name ] !== null )
-        if( changed.system === null ) accept( { system: null } )
-        accept_host( present, changed )
+        accept_host( Object.keys( changed ), changed )
     } )
 
     source.addEventListener( `open`, () => {
@@ -409,8 +416,8 @@ const start_stream = () => {
         poll_timer = null
     } )
 
-    // A stream that never opened (old server, buffering proxy) means polling
-    // for good; a dropped one reconnects by itself while polling bridges the gap
+    // A stream that never opened (old server, buffering proxy) means polling,
+    // and another try later; a dropped one reconnects by itself while polling bridges the gap
     source.addEventListener( `error`, () => {
         if( !opened || source.readyState === EventSource.CLOSED ) {
             source.close()
@@ -506,7 +513,10 @@ export const refresh_thread = async thread_id => {
         set_thread( thread_id, { doc, error: null, stale: !thread_watchers.has( thread_id ) } )
     } catch ( error ) {
         if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
-        set_thread( thread_id, { error, stale: !thread_watchers.has( thread_id ) } )
+        // Gone, or no longer theirs to read
+        const gone = error.status_code === 404
+        if( gone ) forget_thread( thread_id )
+        set_thread( thread_id, { error, ...gone && { doc: null }, stale: !thread_watchers.has( thread_id ) } )
     }
 }
 
@@ -651,18 +661,19 @@ export const watch_session = session_id => {
 
 // ── Outbox: writes that survive offline ─────────────────────────────
 
-const save_outbox = outbox => {
-    set_state( { outbox } )
+// Every tab has its own list, and the disk holds them all: a change is made to both, never copied over
+const change_outbox = change => {
+    set_state( { outbox: change( state.outbox ) } )
     // `sending` is about this page's own request
-    write_storage( OUTBOX_KEY, outbox.map( ( { sending, ...entry } ) => entry ) )
+    write_storage( OUTBOX_KEY, change( read_storage( OUTBOX_KEY, [] ) ).map( ( { sending, ...entry } ) => entry ) )
 }
+const settle_outbox = request_id => change_outbox( list => list.filter( entry => entry.body.request_id !== request_id ) )
+const add_to_outbox = entry => change_outbox( list => [ ...list.filter( other => other.body.request_id !== entry.body.request_id ), entry ] )
 
 // Network failures and server hiccups retry; a 4xx is the server's final word
 export const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
 
 let retrying = false
-
-const settle_outbox = request_id => save_outbox( state.outbox.filter( entry => entry.body.request_id !== request_id ) )
 
 const retry_outbox = async () => {
     if( retrying || !state.confirmed || !state.outbox.length ) return
@@ -706,21 +717,32 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
 
     const { request_id } = operation.body
     const entry = { ...operation, label, follow: should_follow }
-    if( keep ) save_outbox( [ ...state.outbox, { ...entry, sending: true } ] )
+    const asked_by = person
+    // The app is open on the last visit's word: this goes out as soon as the server says who it is
+    if( queue && !state.confirmed && state.me ) {
+        add_to_outbox( entry )
+        return { queued: true }
+    }
+    if( keep ) add_to_outbox( { ...entry, sending: true } )
+    // Can't wait in the outbox: the server refuses it when the login turns out to be someone else's
+    const signed_in_as = !state.confirmed && operation.path === `/api/host` ? state.me?.id : undefined
 
     try {
-        const result = await send_op( operation )
+        const result = await send_op( signed_in_as ? { ...operation, body: { ...operation.body, signed_in_as } } : operation )
+        if( asked_by !== person ) return result
         if( keep ) settle_outbox( request_id )
         if( should_follow ) follow( result.request_id || operation.body.request_id, label, undo )
         return result
     } catch ( error ) {
+        // Signed out since: not a word of it to the next person, and never under their name
+        if( asked_by !== person ) return { queued: false }
         if( !queue || !retryable( error ) ) {
             if( keep ) settle_outbox( request_id )
             throw error
         }
         // One toast per kind of write: autosaves while offline would otherwise stack them
         const already = state.outbox.some( queued => queued.label === label && queued.body.request_id !== request_id )
-        save_outbox( [ ...state.outbox.filter( queued => queued.body.request_id !== request_id ), entry ] )
+        add_to_outbox( entry )
         if( !already ) toast( `${ label } queued; sends when the connection is back` )
         return { queued: true }
     }

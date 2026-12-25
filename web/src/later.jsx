@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import styled from 'styled-components'
-import { want_reload } from './modules/pwa.js'
+import { navigated, want_reload } from './modules/pwa.js'
 
 /**
  * Parts of the app the first screen doesn't need, each its own file. They are
@@ -46,6 +46,8 @@ const reload_into_new_version = async () => {
         return
     }
     want_reload()
+    // Waiting on a tap that shows nothing: as good a break as moving to another page
+    navigated()
 }
 
 // Only when it takes a moment
@@ -77,7 +79,8 @@ export const later = ( name, component, Waiting = Opening ) => function Later( p
 
     const [ , set_ready ] = useState( Boolean( loaded[ name ] ) )
     useEffect( () => {
-        if( loaded[ name ] ) return
+        // It may have landed between the drawing and this: draw again then
+        if( loaded[ name ] ) return set_ready( true )
         let timer = null
         let tries = 0
         let gone = false

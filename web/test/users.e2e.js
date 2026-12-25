@@ -404,6 +404,30 @@ try {
         await page.close()
     } )
 
+    await step( `identity: a message still on its way at log out is not left for the next person`, async () => {
+        const page = await open_as( ADMIN, `/t/th-done`, { fresh: true } )
+        const composer = `textarea[aria-label="Message"]`
+        await page.waitForSelector( composer )
+        let sending = null
+        await page.setRequestInterception( true )
+        page.on( `request`, request => request.url().endsWith( `/messages` ) ? sending = request : request.continue() )
+        await page.type( composer, `Only mine to read` )
+        await click_text( page, `form button[type="submit"]`, `Send` )
+        for( let tries = 0; !sending && tries < 100; tries++ ) await wait( 50 )
+        assert.ok( sending, `the message was sent` )
+        await page.type( composer, `A draft of mine` )
+
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `dialog#settings nav button`, `Account` )
+        await click_text( page, `dialog#settings button`, `Log out` )
+        await page.waitForSelector( `input[name="access-key"]` )
+        // The line drops only now: too late to queue it
+        await sending.abort()
+        await wait( 500 )
+        assert.doesNotMatch( await page.evaluate( () => JSON.stringify( { ...localStorage } ) ), /mine/ )
+        await page.close()
+    } )
+
     assert.deepEqual( errors, [] )
     console.log( `users e2e: all passed` )
 

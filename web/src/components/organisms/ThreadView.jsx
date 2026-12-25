@@ -1087,7 +1087,7 @@ export function ThreadView( { thread_id } ) {
                 </Diagnose> }
                 { session && <Diagnose>
                     <h3>Recent tool calls</h3>
-                    { tools.length === 0 ? <Notice>No tool records yet.</Notice> : <ol aria-label="Recent tool calls">
+                    { tools.length === 0 ? <Notice>{ partial ? `Loading…` : `No tool records yet.` }</Notice> : <ol aria-label="Recent tool calls">
                         { [ ...tools ].reverse().map( ( tool, index ) => <li key={ index }><code>{ tool.name || tool.tool }</code> <span>{ tool.summary || tool.text || `` }</span></li> ) }
                     </ol> }
                 </Diagnose> }

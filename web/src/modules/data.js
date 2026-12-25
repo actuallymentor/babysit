@@ -3,7 +3,7 @@
  * app reads the normalized objects below, so a server shape tweak stays here.
  */
 import { api } from './api.js'
-import { held_document, read_document } from './held.js'
+import { forget_document, held_document, read_document } from './held.js'
 import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
 import { MODEL_ID } from './launch_options.js'
@@ -601,6 +601,12 @@ const land_host_files = ( { round, files } ) => {
  */
 export const load_host_files = async names => land_host_files( await fetch_host_files( names ) )
 
+/**
+ * Host files the server says are not there (any more): their empty selves, nothing to fetch.
+ * @param {string[]} names - Keys of HOST_FILES
+ */
+export const empty_host_files = names => land_host_files( { round: ++host_rounds, files: names.filter( name => HOST_FILES[ name ] ).map( name => [ name, HOST_FILES[ name ][ 1 ]( null ) ] ) } )
+
 /** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
 export const load_usage_stats = () => optional( `/api/usage-stats`, normalize_usage_stats )
 
@@ -620,6 +626,9 @@ export const held_thread = async thread_id => {
     const held = await held_document( thread_path( thread_id ) )
     return held && normalize_thread( held )
 }
+
+/** Drop this browser's copy. */
+export const forget_thread = thread_id => forget_document( thread_path( thread_id ) )
 
 /**
  * Fetch a thread: its newest entries (`partial` when there are more), or all of it.

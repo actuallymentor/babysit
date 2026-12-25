@@ -88,7 +88,7 @@ export const encode = ( document, have, chunks = chunks_of( document ) ) => {
 
     let next = 0
     const body = walk( document, value => {
-        if( chunks[ next ]?.value !== value ) return value
+        if( next >= chunks.length || chunks[ next ].value !== value ) return value
         const at = held.get( chunks[ next++ ].hash.slice( -SHORT ) )
         return at === undefined ? value : { [ REF ]: [ at, 1 ] }
     }, items => items.reduce( ( runs, item ) => {
