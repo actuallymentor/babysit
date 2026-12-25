@@ -453,6 +453,8 @@ export const create_publisher = ( {
     // Skills per repo and from the user's home (src/web_host/skills.js)
     skills = () => ( { user: [], shared: false, repos: {} } ),
     defaults = () => ( {} ),
+    // The last `babysit update`, step by step (src/cli/update_status.js)
+    update_status = () => null,
     recover_candidates = async () => [],
     archive_root = () => transcript_archive_root(),
     ingest = ingest_thread,
@@ -660,6 +662,7 @@ export const create_publisher = ( {
                 history,
                 recover: [ ...recover.filter( candidate => !settled.has( candidate.id ) ), ...failed_restarts( threads, live, now() ) ],
                 version,
+                update: update_status(),
                 // Request kinds this dispatcher runs: the web gates wake/unarchive on it
                 host_kinds: [ ...HOST_KINDS ],
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.

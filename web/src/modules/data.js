@@ -289,6 +289,13 @@ export const normalize_fleet = raw => raw ? {
         set: setting.set === true,
         on_host: setting.on_host === true,
     } ) ),
+    // The last `babysit update` (2.76+, `update` kind); null for colleagues, and before the first one
+    update: raw.update ? {
+        state: text( raw.update.state ),
+        started_at: time( raw.update.started_at ),
+        finished_at: time( raw.update.finished_at ),
+        steps: list( raw.update.steps ).map( step => ( { id: text( step?.id ), label: text( step?.label ), state: text( step?.state ), detail: text( step?.detail ) } ) ),
+    } : null,
     // Skills (2.64+): the user's own, plus each repo's by repo key
     skills: {
         user: normalize_skills( raw.skills?.user ),

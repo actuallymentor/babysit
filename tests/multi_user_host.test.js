@@ -102,6 +102,11 @@ const make_world = ( { records = [], users = null } = {} ) => {
         rename: async ( thread_id, name ) => ( { thread_id, babysit_id: thread_id, name } ),
         initialized: () => true,
         publish_results: body => world.results = body,
+        start_update: async () => {
+            world.updates_started = ( world.updates_started || 0 ) + 1
+            if( world.update_problem ) throw new Error( world.update_problem )
+            return `Updating…`
+        },
         publish_fleet: async () => world.fleet_published = ( world.fleet_published || 0 ) + 1,
     } )
 
@@ -535,6 +540,21 @@ describe( `user kinds`, () => {
         // Nowhere the web reads, nor in the dispatcher's own files, does the token appear
         const everything = [ JSON.stringify( world.results ), ...readdirSync( join( world.host_root, `receipts` ) ).filter( name => name.endsWith( `.json` ) ).map( name => readFileSync( join( world.host_root, `receipts`, name ), `utf8` ) ) ]
         for( const text of everything ) expect( text ).not.toContain( token )
+    } )
+
+    it( `update: only the admin updates the host, and hears when it did not start`, async () => {
+        const world = make_world()
+        world.send( { kind: `update` }, 1 )
+        world.send( { kind: `update`, user: ADA }, 2 )
+        await world.settle()
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `done`, message: `Updating…` } )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `failed`, message: `Only the admin can do that` } )
+        expect( world.updates_started ).toBe( 1 )
+
+        world.update_problem = `The update did not start`
+        world.send( { kind: `update` }, 3 )
+        await world.settle()
+        expect( world.receipt( 3 ) ).toMatchObject( { state: `failed`, message: `The update did not start` } )
     } )
 
     it( `setting: only the admin saves or clears a Babysit setting, never echoing the value`, async () => {

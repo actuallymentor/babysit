@@ -1007,7 +1007,7 @@ const pull_transport_env = source => {
 
 // Short reason for a warning: what failed, never a credential. ssh banners
 // (`@@@@`, `Warning: Identity file ...`) come before the line that matters.
-const git_reason = error => {
+export const git_reason = error => {
 
     if( error.reason?.includes( `ETIMEDOUT` ) ) return `timed out`
 
@@ -1349,6 +1349,39 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
     } finally {
         git( [ `update-ref`, `-d`, scratch_ref ], { allow_failure: true } )
         if( !target ) scratch?.remove()
+    }
+
+}
+
+/**
+ * Fast-forward a repository's checked-out branch, outside of any clone: the
+ * hardened pull above, with its lock and its https way around a refused ssh.
+ * @param {string} source - Repository root
+ * @param {Object} [options]
+ * @param {string} [options.clones_dir] - Clone root (locks, empty hooks folder)
+ * @returns {string|null} Fast-forward summary, or null when it was up to date
+ * @throws {Error} When it could not be updated; `reason` says why, when git did
+ */
+export const pull_checkout = ( source, { clones_dir = CLONES_DIR } = {} ) => {
+
+    const root = realpathSync( resolve( source ) )
+    if( !path_entry( join( root, `.git` ) )?.isDirectory() ) throw new Error( `not a plain repository` )
+    inspect_git_source( root, () => {} )
+
+    const clone_root = canonical_target_path( clones_dir )
+    const { hooks: hooks_path } = clone_state_paths( clone_root )
+
+    // Nothing to follow is no failure for a clone, but nothing was pulled here
+    const git = source_git( root, hooks_path )
+    if( !git( [ `symbolic-ref`, `--quiet`, `HEAD` ], { allow_failure: true } ) ) throw new Error( `no branch is checked out` )
+    if( !remote_url( git, `origin` ) && !git( [ `rev-parse`, `--abbrev-ref`, `@{upstream}` ], { allow_failure: true } ) ) throw new Error( `the branch has no remote` )
+
+    const release = try_source_pull_lock( clone_root, root )
+    if( !release ) throw new Error( `a clone is copying this repository; try again shortly` )
+    try {
+        return pull_source_branch( root, { hooks_path } )
+    } finally {
+        release()
     }
 
 }

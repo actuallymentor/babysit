@@ -185,6 +185,8 @@ export const create_dispatcher = ( {
     confirm_closed = closed_pulls,
     // A repo's default branch against its remote (repo_sync.js): `{ path, pull }` → status
     sync_repo = async () => refuse( `Not available` ),
+    // Runs `babysit update` on its own; resolves once it is under way
+    start_update = async () => refuse( `Not available` ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -1269,6 +1271,9 @@ export const create_dispatcher = ( {
         case `voice_setup`:
             voice.setup()
             return { message: `Downloading the speech model…` }
+
+        case `update`:
+            return { message: `Starting the update…`, job: start_update().then( message => ( { message } ) ) }
 
         default:
             return refuse( `Unsupported request kind` )
