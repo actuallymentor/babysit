@@ -51,21 +51,26 @@ describe( `live model prices`, () => {
         const prices = parse_prices( {
             ...with_makers( { anthropic: {
                 'claude-new-1': listed( 4, 20, { cache_read: 0.2 } ), broken: listed( `4`, 20 ), 'claude-typo': listed( 1e308, 1 ), 'claude-null': null,
-                // No cached price listed: the one we knew, not the full price
-                'claude-opus-5-6': listed( 3, 15 ),
+                // No cached price listed: the discount we knew, not the full price
+                'claude-opus-5-6': listed( 2, 15 ),
             } } ),
             reseller: { models: { 'claude-new-1': listed( 1, 1 ) } },
             // Hosts Z.ai's models at its own price, also one that is free or a preview there
             alibaba: { models: { 'glm-9': listed( 7, 7 ), 'glm-free': listed( 7, 7 ), 'qwen-9': listed( 1, 2, { cache_read: 0 } ) } },
+            minimax: { models: { 'MiniMax-M9': listed( 1, 2 ) } },
             zai: { models: { 'glm-9-preview': listed( 3, 6 ), 'glm-free': listed( 0, 0 ) } },
             google: { models: {
                 'gemini-9-pro-preview': listed( 2, 12, { cache_read: 0.2, tiers: [
                     null,
+                    { input: 9, output: 9, tier: { type: `context`, size: `100000` } },
                     { input: 8, output: 30, cache_read: 0.8, tier: { type: `context`, size: 500_000 } },
-                    { input: 4, output: 18, cache_read: 0.4, tier: { type: `context`, size: 200_000 } },
+                    // Cached costs a tenth, as below it
+                    { input: 4, output: 18, tier: { type: `context`, size: 200_000 } },
                 ] } ),
+                // The newest release gives the plain name, however its date is written
                 'gemini-8-2026-08-06': listed( 5, 5 ),
-                'gemini-8-2026-02-01': listed( 6, 6 ),
+                'gemini-8-20260201': listed( 6, 6 ),
+                'gemini-8-preview': listed( 7, 7 ),
                 'gemini-9-2026-08-06': listed( 5, 5 ),
                 'gemini-9': listed( 1, 1 ),
             } },
@@ -74,7 +79,7 @@ describe( `live model prices`, () => {
         expect( prices ).toEqual( {
             'claude-9': [ 1, 1, 1 ],
             'claude-new-1': [ 4, 0.2, 20 ],
-            'claude-opus-5-6': [ 3, 0.2, 15 ],
+            'claude-opus-5-6': [ 2, 0.1, 15 ],
             'gpt-9': [ 1, 1, 1 ],
             'gemini-9-pro-preview': pro,
             'gemini-9-pro': pro,
@@ -82,7 +87,9 @@ describe( `live model prices`, () => {
             'gemini-9': [ 1, 1, 1 ],
             'gemini-8': [ 5, 5, 5 ],
             'gemini-8-2026-08-06': [ 5, 5, 5 ],
-            'gemini-8-2026-02-01': [ 6, 6, 6 ],
+            'gemini-8-20260201': [ 6, 6, 6 ],
+            'gemini-8-preview': [ 7, 7, 7 ],
+            'minimax-m9': [ 1, 1, 2 ],
             'glm-9': [ 3, 3, 6 ],
             'glm-9-preview': [ 3, 3, 6 ],
             'qwen-9': [ 1, 0, 2 ],
@@ -95,16 +102,16 @@ describe( `live model prices`, () => {
         answer = catalog( { 'claude-opus-5-6': listed( 3, 15 ), 'claude-old': listed( 1, 2 ) } )
         const first = await at( START )
         expect( first.prices_at ).toBe( day( START ) )
-        expect( first.prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
+        expect( first.prices[ `claude-opus-5-6` ] ).toEqual( [ 3, expect.closeTo( 0.15 ), 15 ] )
         // Not in the catalog: the built-in list fills in
         expect( first.prices[ `claude-sonnet-4-5` ] ).toEqual( PRICES[ `claude-sonnet-4-5` ] )
 
         answer = catalog( { 'claude-opus-5-6': listed( 2, 10 ) } )
-        expect( ( await at( START + 23 * HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
+        expect( ( await at( START + 23 * HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, expect.closeTo( 0.15 ), 15 ] )
         expect( requests ).toBe( 1 )
 
         const next = await at( START + 24 * HOUR )
-        expect( next.prices[ `claude-opus-5-6` ] ).toEqual( [ 2, 0.2, 10 ] )
+        expect( next.prices[ `claude-opus-5-6` ] ).toEqual( [ 2, expect.closeTo( 0.1 ), 10 ] )
         expect( next.prices[ `claude-old` ] ).toEqual( [ 1, 1, 2 ] )
         expect( next.prices_at ).toBe( day( START + 24 * HOUR ) )
 
@@ -118,12 +125,12 @@ describe( `live model prices`, () => {
         expect( requests ).toBe( 1 )
 
         answer = catalog( { 'claude-opus-5-6': listed( 3, 15 ) } )
-        expect( ( await at( START + HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
+        expect( ( await at( START + HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, expect.closeTo( 0.15 ), 15 ] )
 
         for( const broken of [ `<html>`, `{}`, `null`, JSON.stringify( { openai: { models: {} } } ), ` `.repeat( 33 * 1024 ** 2 ) ] ) {
             answer = () => ( { body: broken } )
             const kept = await at( START + ( 30 + requests ) * HOUR )
-            expect( kept.prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
+            expect( kept.prices[ `claude-opus-5-6` ] ).toEqual( [ 3, expect.closeTo( 0.15 ), 15 ] )
             expect( kept.prices_at ).toBe( day( START + HOUR ) )
         }
         expect( requests ).toBe( 7 )
@@ -141,11 +148,11 @@ describe( `live model prices`, () => {
         expect( prices[ `claude-old` ] ).toEqual( [ 1, 1, 2 ] )
         expect( prices_at ).toBe( PRICES_AT )
 
-        for( const damaged of [ `{ half`, `null`, `[]`, `{ "prices": "bad", "fetched_at": 1 }`, `{ "prices": {} }` ] ) {
+        for( const damaged of [ `{ half`, `null`, `[]`, `{ "prices": "bad", "fetched_at": 1 }`, `{ "prices": {} }`, `{ "prices": {}, "fetched_at": 2026 }` ] ) {
             writeFileSync( path, damaged )
             answer = catalog( { 'claude-opus-5-6': listed( 3, 15 ) } )
-            expect( ( await at( START + 2 * HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
-            expect( JSON.parse( readFileSync( path, `utf8` ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, 0.2, 15 ] )
+            expect( ( await at( START + 2 * HOUR ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, expect.closeTo( 0.15 ), 15 ] )
+            expect( JSON.parse( readFileSync( path, `utf8` ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 3, expect.closeTo( 0.15 ), 15 ] )
         }
 
     } )

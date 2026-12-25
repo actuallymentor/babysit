@@ -351,7 +351,7 @@ def thread_of(source):
 # Agents add effort and dates to a name: gemini-4-neon-high, claude-haiku-4-5-20251001
 DRESSED = re.compile(r'(-20\\d{6}|-20\\d\\d-\\d\\d-\\d\\d|-tiered|-minimal|-low|-medium|-high|-xhigh|-max|-preview|-customtools|\\[1m\\])+$')
 def price_of(model):
-    name = model.rsplit('/', 1)[-1]
+    name = model.rsplit('/', 1)[-1].lower()
     # OpenRouter writes claude-opus-4.6
     if name.startswith('claude'): name = name.replace('.', '-')
     return job['prices'].get(name) or job['prices'].get(DRESSED.sub('', name))

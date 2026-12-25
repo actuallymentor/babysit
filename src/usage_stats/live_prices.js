@@ -27,7 +27,7 @@ const MAKERS = {
     deepseek: /^deepseek/,
     moonshotai: /^kimi/,
     zai: /^glm/,
-    minimax: /^minimax/i,
+    minimax: /^minimax/,
     meta: /^(muse|llama)/,
     xiaomi: /^mimo/,
     mistral: /^(mistral|ministral|magistral|codestral|devstral)/,
@@ -38,22 +38,23 @@ const MAKERS = {
 const EXPECTED = [ `anthropic`, `openai`, `google` ]
 
 // Above any real price; a typo upstream must not blow up the sums
-const is_number = value => Number.isFinite( value ) && value >= 0 && value < 10_000
+const is_number = value => Number.isFinite( value ) && value >= 0 && value < 1_000
 
 // Free or incomplete is no list price: the page then says so instead of counting $0.
-// Without a cached price: the one we knew, else no discount
-const price_set = ( cost, known_cached ) => {
+// Without a cached price: `discount`, the part of the input price that caching used to cost
+const price_set = ( cost, discount = 1 ) => {
     const { input, output, cache_read } = cost || {}
     if( !is_number( input ) || !is_number( output ) || !input || !output ) return null
-    return [ input, is_number( cache_read ) ? cache_read : known_cached ?? input, output ]
+    return [ input, is_number( cache_read ) ? cache_read : input * discount, output ]
 }
 
 const model_price = ( cost, known ) => {
-    const base = price_set( cost, known?.[1] )
+    const base = price_set( cost, known ? known[1] / known[0] : 1 )
+    const long_set = set => price_set( set, base[1] / base[0] )
     const tiers = base && Array.isArray( cost.tiers ) ? cost.tiers : []
     const long_prompts = tiers
-        .filter( set => set?.tier?.type === `context` && set.tier.size > 0 && price_set( set ) )
-        .map( set => [ set.tier.size, ...price_set( set ) ] )
+        .filter( set => set?.tier?.type === `context` && Number.isInteger( set.tier.size ) && set.tier.size > 0 && long_set( set ) )
+        .map( set => [ set.tier.size, ...long_set( set ) ] )
         .sort( ( [ a ], [ b ] ) => a - b )
     return base && [ ...base, ...long_prompts ]
 }
@@ -61,24 +62,29 @@ const model_price = ( cost, known ) => {
 // Listed only as gemini-3.1-pro-preview or with a date, while agents write the plain name
 const plain_name = name => name.replace( /(-20\d{6}|-20\d\d-\d\d-\d\d|-preview)+$/, `` )
 
+// 20260806 for either way to write a date, nothing for a preview: those come before any release
+const date_in = name => name.slice( plain_name( name ).length ).replace( /\D/g, `` )
+
 /**
  * Turn the models.dev catalog into the shape of PRICES. Pure.
  * @param {Object} catalog - Body of models.dev/api.json
- * @returns {Object} `{ [model]: price }`, see prices.js
+ * @param {Object} [known=PRICES] - Prices so far, for what the catalog leaves out
+ * @returns {Object} `{ [model]: price }` with lower case names, see prices.js
  */
-export const parse_prices = catalog => {
+export const parse_prices = ( catalog, known = PRICES ) => {
 
     const listed = Object.entries( MAKERS ).flatMap( ( [ maker, own_names ] ) => {
         const prices = Object.entries( catalog?.[ maker ]?.models || {} )
+            .map( ( [ name, model ] ) => [ name.toLowerCase(), model ] )
             .filter( ( [ name ] ) => own_names.test( name ) )
-            .map( ( [ name, model ] ) => [ name, model_price( model?.cost, PRICES[ name ] ) ] )
+            .map( ( [ name, model ] ) => [ name, model_price( model?.cost, known[ name ] || known[ plain_name( name ) ] ) ] )
             .filter( ( [ , price ] ) => price )
         if( !prices.length && EXPECTED.includes( maker ) ) throw new Error( `no prices for ${ maker }` )
         return prices
     } )
 
     // Later entries win: exact names over plain ones, and the newest date gives the plain name
-    const by_date = listed.toSorted( ( [ a ], [ b ] ) => a < b ? -1 : 1 )
+    const by_date = listed.toSorted( ( [ a ], [ b ] ) => date_in( a ).localeCompare( date_in( b ) ) )
     return Object.fromEntries( [ ...by_date.map( ( [ name, price ] ) => [ plain_name( name ), price ] ), ...listed ] )
 
 }
@@ -86,7 +92,7 @@ export const parse_prices = catalog => {
 const fetch_catalog = async ( url, signal ) => {
 
     const deadline = AbortSignal.timeout( TIMEOUT_MS )
-    const response = await fetch( url, { signal: signal ? AbortSignal.any( [ signal, deadline ] ) : deadline } )
+    const response = await fetch( url, { redirect: `error`, signal: signal ? AbortSignal.any( [ signal, deadline ] ) : deadline } )
     if( !response.ok ) throw new Error( `HTTP ${ response.status }` )
 
     const chunks = []
@@ -102,8 +108,8 @@ const fetch_catalog = async ( url, signal ) => {
 
 const read_saved = path => {
     try {
-        const { tried_at, fetched_at, prices, gone } = JSON.parse( readFileSync( path, `utf8` ) )
-        return Date.parse( fetched_at ) && prices?.constructor === Object ? { tried_at, fetched_at, prices, gone } : { tried_at }
+        const { tried_at, fetched_at, prices } = JSON.parse( readFileSync( path, `utf8` ) )
+        return Date.parse( fetched_at ) && prices?.constructor === Object ? { tried_at, fetched_at: new Date( fetched_at ).toISOString(), prices } : { tried_at }
     } catch {
         // None yet, or damaged: the next fetch replaces it
         return {}
@@ -124,6 +130,13 @@ const read_saved = path => {
 export const current_prices = async ( { path = USAGE_PRICES_PATH, signal, now = Date.now, url = CATALOG_URL } = {} ) => {
 
     let saved = read_saved( path )
+    // An updated Babysit can carry newer prices than a host that was offline since
+    const best = () => {
+        const saved_day = saved.fetched_at?.slice( 0, 10 ) || ``
+        return saved_day >= PRICES_AT
+            ? { prices: { ...PRICES, ...saved.prices }, prices_at: saved_day }
+            : { prices: { ...saved.prices, ...PRICES }, prices_at: PRICES_AT }
+    }
     const age = at => Math.abs( now() - ( Date.parse( at ) || 0 ) )
     const save = document => {
         saved = document
@@ -132,9 +145,10 @@ export const current_prices = async ( { path = USAGE_PRICES_PATH, signal, now = 
     }
 
     if( age( saved.fetched_at ) >= REFRESH_MS && age( saved.tried_at ) >= RETRY_MS ) try {
-        const prices = parse_prices( await fetch_catalog( url, signal ) )
+        const { prices: known } = best()
+        const fetched = parse_prices( await fetch_catalog( url, signal ), known )
         // Models that left the catalog keep their last price: their work still counts for 90 days
-        save( { fetched_at: new Date( now() ).toISOString(), prices, gone: { ...saved.gone, ...saved.prices } } )
+        save( { fetched_at: new Date( now() ).toISOString(), prices: { ...known, ...fetched } } )
     } catch ( error ) {
         signal?.throwIfAborted()
         log.warn( `Model prices not refreshed, using the last known ones: ${ error.message }` )
@@ -146,10 +160,6 @@ export const current_prices = async ( { path = USAGE_PRICES_PATH, signal, now = 
         }
     }
 
-    // An updated Babysit can carry newer prices than a host that was offline since
-    const saved_day = saved.fetched_at?.slice( 0, 10 ) || ``
-    return saved_day >= PRICES_AT
-        ? { prices: { ...saved.gone, ...PRICES, ...saved.prices }, prices_at: saved_day }
-        : { prices: { ...saved.gone, ...saved.prices, ...PRICES }, prices_at: PRICES_AT }
+    return best()
 
 }
