@@ -18,7 +18,7 @@ const MAX_TITLE = 120
 const CHECKS_AT_ONCE = 5
 
 // git@github.com:o/r.git, ssh://git@github.com/o/r, https://user@github.com/o/r, and `github.com-work` ssh aliases
-const GITHUB_REMOTE = /(?:^|@|\/\/)github\.com(?:-[\w.-]+)?(?::\d+\/|[:/])([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i
+const GITHUB_REMOTE = /^(?:https?:\/\/(?:[^@/]+@)?github\.com(?::\d+)?\/|(?:(?:ssh|git):\/\/)?(?:[^@/]+@)?github\.com(?:-[\w-]+)?(?::\d+\/|[:/]))([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i
 
 /**
  * @param {string} url - Git remote url
