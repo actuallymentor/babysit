@@ -194,7 +194,7 @@ export const scope = ( bridge, identity ) => {
         // Whose recordings this person may play: their own folder, the admin everybody's
         plays: owner => can_see( owner ),
         // Viewers sharing a key see the same thing (the stream groups by it)
-        key: admin ? ADMIN_ID : user,
+        key: !admin ? user : sees_invites( identity ) ? ADMIN_ID : `${ ADMIN_ID }|no-invites`,
 
         // ── Reads ────────────────────────────────────────────────────
 
@@ -237,6 +237,8 @@ export const scope = ( bridge, identity ) => {
         host_markers: ( base = bridge.host_markers() ) => ( {
             // A colleague's copy also depends on their grants, and the app keeps copies between visits
             ...admin ? base : Object.fromEntries( Object.entries( base ).map( ( [ name, marker ] ) => [ name, marker && `${ marker }|${ grants_mark }` ] ) ),
+            // Without invite links it is another document, also for the same person on a read-only login
+            ...admin && base.results && !sees_invites( identity ) && { results: `${ base.results }|no-invites` },
             prefs: bridge.host_marker( prefs_name ),
             // The file's own marker moves (and grows) when anyone stores something: use one of just their list
             files: base.files && createHash( `sha256` ).update( JSON.stringify( view.host_file( `files` )?.files || [] ) ).digest( `hex` ).slice( 0, 16 ),

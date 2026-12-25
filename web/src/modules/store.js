@@ -189,6 +189,8 @@ export const adopt_identity = found => {
         const live = Boolean( source || poll_timer )
         if( read_storage( IDENTITY_KEY, `admin` ) !== id ) {
             forget_identity_data()
+            // An open sheet holds their words too
+            reset_ui()
             if( live ) start_live()
         }
         write_storage( IDENTITY_KEY, id )
@@ -264,7 +266,8 @@ const accept = partial => {
 
     // Offline cache: the last snapshot, written at most every few seconds
     clearTimeout( save_timer )
-    save_timer = setTimeout( () => write_storage( SNAPSHOT_KEY, snapshot ), 2_000 )
+    // Not before the server said who this is: these may be someone else's lists by now
+    save_timer = setTimeout( () => state.confirmed && write_storage( SNAPSHOT_KEY, snapshot ), 2_000 )
 }
 
 // ── Live connection ─────────────────────────────────────────────────
@@ -696,6 +699,14 @@ const add_to_outbox = entry => change_outbox( list => list.some( other => other.
 // Network failures and server hiccups retry; a 4xx is the server's final word
 export const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
 
+/** A launch that waited for the connection was refused: its words come back in a New thread sheet. */
+const reopen_launch = ( { body } ) => {
+    if( body.kind !== `launch` || !body.message ) return
+    const { repo_key, message } = body
+    if( !state.ui.sheet ) return set_ui( { sheet: { repo_key, message } } )
+    toast( `Not launched: "${ message }"`, { error: true } )
+}
+
 let retrying = false
 
 const retry_outbox = async () => {
@@ -719,6 +730,7 @@ const retry_outbox = async () => {
                 settle_outbox( entry.body.request_id )
                 forget_launch( entry.body.request_id )
                 refuse_send( entry, error.message )
+                reopen_launch( entry )
                 toast( `${ entry.label }: ${ error.message }`, { error: true } )
             }
         }
@@ -775,8 +787,8 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
 
     try {
         if( asked_by !== person ) return { signed_out: true }
-        // The one before it is waiting for the connection: line up behind it
-        if( in_line && queue && state.outbox.some( other => other.path === entry.path && !other.sending && other.at < entry.at ) ) {
+        // The one before it is waiting for the connection: line up behind it (saved before 2.78 it has no `at`)
+        if( in_line && queue && state.outbox.some( other => other.path === entry.path && !other.sending && ( other.at || 0 ) < entry.at ) ) {
             add_to_outbox( entry )
             return { queued: true }
         }

@@ -505,8 +505,12 @@ ${ body }
                 log.warn( `Artifact stream failed:`, error.message )
                 response.destroy()
             } )
-            response.on( `close`, () => stream.destroy() )
-            if( packed ) stream.pipe( createGzip().on( `error`, () => response.destroy() ) ).pipe( response )
+            const gzip = packed ? createGzip().on( `error`, () => response.destroy() ) : null
+            response.on( `close`, () => {
+                stream.destroy()
+                gzip?.destroy()
+            } )
+            if( gzip ) stream.pipe( gzip ).pipe( response )
             else stream.pipe( response )
         } catch ( error ) {
             await handle?.close().catch( () => undefined )

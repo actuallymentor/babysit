@@ -9,7 +9,7 @@ import { LoopMoveForm } from '../organisms/LoopMove.jsx'
 import { until_label } from '../../modules/snooze.js'
 import { hold_updates } from '../../modules/api.js'
 import { await_request, can, host_op, message_op, new_request_id, queue_op, send_op } from '../../modules/data.js'
-import { remember_send, submit, toast } from '../../modules/store.js'
+import { remember_send, retryable, submit, toast } from '../../modules/store.js'
 import { confirm, unsnooze } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
 import { use_draft } from '../../hooks/use_draft.js'
@@ -288,7 +288,10 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
             const fail = message => toast( `Send now: ${ message }`, { error: true } )
             if( item.trigger !== `repeat` ) {
                 const removal = queue_op( session, { op: `remove`, item_id: item.id } )
-                await send_op( removal )
+                // Lost on the way is not refused: the item may be gone, so ask before giving up on it
+                await send_op( removal ).catch( error => {
+                    if( !retryable( error ) ) throw error
+                } )
                 const removed = await await_request( session.session_id, removal.body.request_id )
                 if( removed.status !== `accepted` ) return fail( removed.message || `the queue didn't confirm; nothing was sent` )
             }

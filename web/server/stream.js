@@ -4,6 +4,7 @@ import { chunks_of, encode, have_of } from './delta.js'
 import { security_headers } from './headers.js'
 
 const MAX_BUFFERED_BYTES = 1_048_576
+const GOODBYE_MS = 30_000
 
 const frame = ( event, data ) => `event: ${ event }\ndata: ${ JSON.stringify( data ) }\n\n`
 
@@ -107,6 +108,8 @@ export class StreamHub {
         request.on( `close`, close )
         response.on( `close`, close )
         response.on( `error`, close )
+        // Ending is not enough: a compressor with nobody reading never finishes, nor frees its memory
+        if( packed ) response.on( `close`, () => out.destroy() )
 
         this.write( client, `retry: 3000\n\n` )
         const facts = { generated_at: new Date().toISOString(), host: client.sent.host }
@@ -122,6 +125,8 @@ export class StreamHub {
         if( !this.clients.delete( client ) ) return
 
         if( !client.out.writableEnded ) client.out.end()
+        // Someone who stopped reading gets no forever to take the last bytes
+        client.response.socket?.setTimeout( GOODBYE_MS )
         if( !this.clients.size ) this.stop()
     }
 
@@ -153,7 +158,9 @@ export class StreamHub {
 
     write( client, chunk ) {
         // A client that stopped reading must not grow our memory without bound
-        if( client.response.writableLength + client.out.writableLength > MAX_BUFFERED_BYTES ) {
+        // Uncompressed, `out` is the response itself: count it once
+        const packing = client.out === client.response ? 0 : client.out.writableLength
+        if( client.response.writableLength + packing > MAX_BUFFERED_BYTES ) {
             client.response.destroy()
             return this.remove( client )
         }
