@@ -179,6 +179,8 @@ export const create_thread_runtime = ( {
     // The numbered-choice dialog on screen, published so the web can answer it
     let question = null
     let ready_since = null
+    // Ready, or only background work left after the turn (readiness.turn_over): messages may go
+    let open_since = null
     // When the thread last went quiet, for the safe-to-close check (reset by input, turns, deliveries, freezes)
     let close_quiet_since = null
     // A yaml `on: idle` loop's deadline from the monitor: `{ at_s, wait_s }` or null
@@ -529,6 +531,8 @@ export const create_thread_runtime = ( {
     const close_moved = () => {
         close_quiet_since = null
         close_checker.clear()
+        // A message settles again after any input: the new turn may not show yet
+        open_since = null
     }
 
     const read_queue_cached = () => {
@@ -558,6 +562,7 @@ export const create_thread_runtime = ( {
     const selection_context = () => ( {
         readiness,
         ready_for_s: ready_since === null ? 0 : ( now() - ready_since ) / 1_000,
+        open_for_s: open_since === null ? 0 : ( now() - open_since ) / 1_000,
         loop_idle_s: loop_idle_timeout( rules, config ),
         now: now(),
         frozen,
@@ -704,7 +709,7 @@ export const create_thread_runtime = ( {
         /**
          * One monitor tick: readiness, stats, wakeups, asks, publication.
          * @param {Object} input - assess_readiness input plus `turn`, `stuck` and the yaml idle loop's `rule_timer`
-         * @returns {{ ready: boolean, blocked: string|null }}
+         * @returns {{ ready: boolean, blocked: string|null, turn_over?: boolean }}
          */
         observe( { screen, activity, turn = null, idle_seconds = 0, input_allowed = true, logout = false, limit = false, stuck: is_stuck = false, rule_timer: rule_deadline = null } ) {
 
@@ -726,6 +731,9 @@ export const create_thread_runtime = ( {
             // Start the timer whenever ready and unset, not only on a false → true edge
             if( next.ready && ready_since === null ) ready_since = tick_at
             if( !next.ready ) ready_since = null
+            const open = next.ready || Boolean( next.turn_over )
+            if( open && open_since === null ) open_since = tick_at
+            if( !open ) open_since = null
             if( next.ready !== readiness.ready || next.blocked !== readiness.blocked ) mark_dirty()
             readiness = next
 
@@ -881,6 +889,7 @@ export const create_thread_runtime = ( {
                 event( frozen ? `freeze` : `unfreeze`, frozen ? `Frozen` : `Unfrozen` )
                 readiness = { ready: false, blocked: null }
                 ready_since = null
+                open_since = null
             }
         },
 

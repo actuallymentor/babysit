@@ -272,6 +272,9 @@ export const start_monitor = async ( {
 } ) => {
 
     const idle_tracker = new IdleTracker()
+    // How long the pane itself has sat still. Background work never resets it: that holds the
+    // idle clock at zero, but readiness must still see an abandoned turn go stale
+    const pane_tracker = new IdleTracker()
     let session_id_captured = false
     let last_written_deadline = null
     let last_next_turn = null
@@ -411,6 +414,7 @@ export const start_monitor = async ( {
                 acked_mark = null
                 await on_frozen?.( null )
                 idle_tracker.reset()
+                pane_tracker.reset()
                 watchdog?.restart()
                 approval_ready_at = Date.now() + APPROVAL_COOLDOWN_MS
                 dialog_seen = { key: null, at: 0 }
@@ -419,11 +423,13 @@ export const start_monitor = async ( {
             on_tick?.()
             if( control_bridge && control_bridge.revision !== control_revision ) {
                 idle_tracker.reset()
+                pane_tracker.reset()
                 control_revision = control_bridge.revision
             }
 
             if( reset_after_action ) {
                 idle_tracker.reset()
+                pane_tracker.reset()
                 reset_after_action = false
                 action_task = null
             }
@@ -474,6 +480,7 @@ export const start_monitor = async ( {
 
             // Track idle state
             const idle_seconds = idle_tracker.update( clean_output )
+            const still_seconds = pane_tracker.update( clean_output )
 
             // Launch events refine pane activity when this launch reports turn
             // starts. Poll the channel at its fast cadence while the agent looks busy.
@@ -564,7 +571,7 @@ export const start_monitor = async ( {
                         screen: agent?.name === `claude` ? screen_view( agent, without_ghost_text( raw_output ) ) : clean_output,
                         activity: agent_status,
                         turn,
-                        idle_seconds,
+                        idle_seconds: agent_status === `waiting` ? still_seconds : idle_seconds,
                         input_allowed: can_type,
                         logout: logout_shown,
                         limit: limit_shown,
