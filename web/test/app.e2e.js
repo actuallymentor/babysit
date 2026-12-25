@@ -5151,7 +5151,7 @@ try {
         await phone.waitForFunction( () => document.title === `(8) Babysit` )
         await phone.waitForSelector( `[aria-label="Needs you"] [data-queued="q-failed"][data-state="failed"]` )
         assert.match( await text_of( phone, `[data-queued="q-failed"]` ), /No image/ )
-        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 ), `its whole title shows, on two lines` )
+        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 250 ), `its whole title shows, over the card's width` )
 
         await phone.evaluate( () => document.querySelector( `[aria-label^="New"]` ).click() )
         await phone.waitForSelector( `[aria-label="Launch options"]` )

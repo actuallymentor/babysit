@@ -25,7 +25,7 @@ const Wrap = styled.div`
     > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem 0.75rem; }
     /* As wide as the glyphs below it, so titles and names line up */
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
-    /* The title is never cut: too long to share its line with the repo, it takes as many as it needs and the repo goes below it */
+    /* The title is never cut to fit: too long to share its line with the repo, it takes as many as it needs and the repo goes below it */
     > header > [data-title] { align-items: center; display: flex; flex: 1; flex-wrap: wrap; gap: 0.0625rem 0.375rem; min-width: 0; }
     > header > [data-title] > strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
     > header > [data-title] > [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 12rem; }
