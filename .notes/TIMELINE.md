@@ -543,3 +543,4 @@
 - 2026-12-25: Compact board cards: options page published (4 choices), nothing built yet. See COMPACT_BOARD_CARDS.md.
 - 2026-12-25: Compact board built as 2.75.0 / web 0.100.0: one-line cards + ⌄ details, one row per agent in groups, no panels when stacked. See COMPACT_BOARD_CARDS.md.
 - 2026-12-25: 2.76.0 / web 0.101.0: Update Babysit button (Settings › System) runs the real `babysit update`; progress via a status file because the update restarts the dispatcher and web container. `~/.agents` pull falls back to https with the host token through the hardened clone pull. Checked live: compiled binary + dispatcher killed mid-update + browser.
+- 2026-12-25: 2.77.0 / web 0.102.0: board columns at least 320px, sideways scroll on tablets; only phones stack. See BOARD_COLUMN_WIDTH.md.

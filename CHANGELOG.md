@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.77.0 — 2026-12-25
+
+Board columns keep a readable width. Web 0.102.0.
+
+### Changed
+- Web: board columns are at least 320px wide. Where three do not fit, on tablets and small laptops, the board scrolls sideways and its heading stays put
+- Web: upright tablets show the three columns too. Phones, and windows under 768px, still stack them
+- Web: cards in the narrowest columns keep the title on its own line, with the repo and time below it
+
 ## 2.76.0 — 2026-12-25
 
 Update the whole host from the web, and `~/.agents` updates without an ssh key. Web 0.101.0.

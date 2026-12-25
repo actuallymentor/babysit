@@ -88,8 +88,8 @@ const Line = styled( Link )`
     [data-merge-ready] > span, [data-close-when-safe] > span { clip-path: inset(50%); height: 1px; overflow: hidden; position: absolute; width: 1px; }
     [data-merge-ready], [data-close-when-safe] { flex-shrink: 0; padding-left: 0.3125rem; padding-right: 0.3125rem; }
 
-    /* Narrow columns and enlarged text: the title keeps its own line, everything else goes below it */
-    @container thread-card (max-width: 17rem) {
+    /* Narrow columns (the board's narrowest included) and enlarged text: the title keeps its own line, everything else goes below it */
+    @container thread-card (max-width: 18.5rem) {
         > div { flex-wrap: wrap; }
         strong { flex-basis: 100%; }
         [data-repo-pill] { margin-left: 0; max-width: 60%; }
@@ -127,7 +127,7 @@ const Details = styled( Link )`
     p { -webkit-box-orient: vertical; -webkit-line-clamp: 12; display: -webkit-box; font-size: 0.875rem; line-height: 1.5; margin: 0; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
     [data-summary] { color: var(--muted); }
 
-    @container thread-card (max-width: 17rem) { padding-left: 0.75rem; }
+    @container thread-card (max-width: 18.5rem) { padding-left: 0.75rem; }
 `
 
 // Note to self as a post-it chip

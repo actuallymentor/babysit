@@ -29,7 +29,7 @@ const Wrap = styled.div`
     > header > [data-repo-pill] { flex-shrink: 0; font-size: 0.6875rem; max-width: 40%; }
 
     /* Narrow columns and enlarged text: a second line for the title before it is cut, the repo below it */
-    @container thread-card (max-width: 17rem) {
+    @container thread-card (max-width: 18.5rem) {
         > header > strong { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
         > header { flex-wrap: wrap; row-gap: 0; }
         > header > strong { flex-basis: calc(100% - 8rem); }
