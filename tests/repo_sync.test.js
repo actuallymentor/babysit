@@ -6,6 +6,7 @@ import { join } from 'path'
 
 import { prepare_clone_workspace, sync_default_branch } from '../src/clone.js'
 import { cmd_repo_sync } from '../src/web_host/repo_sync.js'
+import { slug_of_remote } from '../src/web_host/pulls.js'
 import { validate_host_request } from '../src/web_bridge/protocol.js'
 import { GrantError, assert_kind_allowed } from '../src/users/grants.js'
 
@@ -68,7 +69,7 @@ describe( `a repo's default branch against its remote`, () => {
 
     it( `pulls a clean fast-forward, and is up to date after`, () => {
         push( `b.txt`, `c.txt` )
-        expect( sync( true ) ).toMatchObject( { behind: 0, pulled: 2 } )
+        expect( sync( true ) ).toMatchObject( { ahead: 0, behind: 0 } )
         expect( existsSync( join( source, `c.txt` ) ) ).toBe( true )
         expect( git( source, `status`, `--porcelain` ) ).toBe( `` )
         expect( sync() ).toMatchObject( { ahead: 0, behind: 0 } )
@@ -101,11 +102,23 @@ describe( `a repo's default branch against its remote`, () => {
         git( source, `switch`, `-q`, `-c`, `feature` )
         writeFileSync( join( source, `a.txt` ), `half done\n` )
         const feature = head()
-        expect( sync( true ) ).toMatchObject( { branch: `trunk`, on: `feature`, behind: 0, pulled: 1 } )
+        expect( sync( true ) ).toMatchObject( { branch: `trunk`, on: `feature`, behind: 0 } )
         expect( head() ).toBe( feature )
         expect( head( `trunk` ) ).toBe( git( upstream, `rev-parse`, `HEAD` ) )
         expect( existsSync( join( source, `b.txt` ) ) ).toBe( false )
         expect( git( source, `status`, `--porcelain` ) ).toBe( `M a.txt` )
+    } )
+
+    it( `leaves another remote's tracking ref alone`, () => {
+        const other = join( root, `other.git` )
+        git( root, `clone`, `-q`, `--bare`, remote, other )
+        git( source, `remote`, `add`, `upstream`, other )
+        git( source, `fetch`, `-q`, `upstream` )
+        git( source, `branch`, `-q`, `--set-upstream-to=upstream/trunk` )
+        const before = head( `upstream/trunk` )
+        push( `b.txt` )
+        expect( sync( true ) ).toMatchObject( { behind: 0 } )
+        expect( head( `upstream/trunk` ) ).toBe( before )
     } )
 
     it( `never moves a branch another worktree has checked out`, () => {
@@ -151,6 +164,8 @@ for arg in "$@"; do
 done
 echo "$*" >> "${ root }/argv"
 if [ -n "$https" ] && [ "$BABYSIT_GITHUB_TOKEN" != "secret-token" ]; then echo "fatal: Authentication failed" >&2; exit 128; fi
+# The token rides along on https only; this stand-in is a local path
+if [ -n "$https" ]; then [ "$GIT_ALLOW_PROTOCOL" = https ] || exit 97; export GIT_ALLOW_PROTOCOL=file; fi
 exec ${ real } "\${args[@]}"
 ` )
         ;[ `ssh`, `gh`, `git` ].forEach( name => chmodSync( join( bin, name ), 0o755 ) )
@@ -178,6 +193,11 @@ exec ${ real } "\${args[@]}"
         expect( () => sync() ).toThrow( /Permission denied.*over https: .*Authentication failed/ )
     } )
 
+} )
+
+it( `takes only github.com for GitHub`, () => {
+    expect( slug_of_remote( `git@github.com-work:o/r.git` ) ).toBe( `o/r` )
+    expect( slug_of_remote( `https://github.com-mirror.example/o/r.git` ) ).toBe( null )
 } )
 
 describe( `the repo_sync request`, () => {

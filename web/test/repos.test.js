@@ -66,7 +66,7 @@ test( `a repo's remote in one line: only what needs a person is a warning`, () =
     assert.deepEqual( label( { behind: 1 } ), { text: `main is 1 commit behind`, tone: `warning` } )
     assert.equal( label( { behind: 3, ahead: 2, problem: `merge it by hand` } ).text, `main is 3 commits behind, 2 ahead. Not pulled: merge it by hand` )
     assert.equal( label( { ahead: null, behind: null } ).text, `No local main` )
-    assert.equal( remote_label( { status: { remote: false } } ).text, `No git remote` )
+    assert.equal( remote_label( { status: { remote: false } } ).text, `No remote to compare with` )
     assert.equal( remote_label( { error: `timed out` } ).text, `Can't check the remote: timed out` )
     assert.equal( remote_label( { status: main, busy: `pull` } ).text, `Pulling from the remote…` )
 } )

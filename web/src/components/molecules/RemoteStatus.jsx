@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
@@ -44,21 +44,15 @@ const Line = styled.div`
 export function RemoteStatus( { repo } ) {
 
     const [ { status, error, busy }, set_answer ] = useState( { status: null, error: null, busy: `check` } )
-    // The last question asked: a slow check never overwrites the pull after it
-    const asked_ref = useRef( 0 )
 
     const ask = pull => {
-        const asked = ++asked_ref.current
-        const answer = next => asked === asked_ref.current && set_answer( { status: null, error: null, busy: null, ...next } )
+        const answer = next => set_answer( { status: null, error: null, busy: null, ...next } )
         set_answer( current => ( { ...current, busy: pull ? `pull` : `check` } ) )
         sync_repo( repo.key, pull ).then( found => answer( { status: found } ), problem => answer( { error: problem.message } ) )
     }
 
     useEffect( () => {
         ask( false )
-        return () => {
-            asked_ref.current++
-        }
     }, [] )
 
     const { text, tone } = remote_label( { status, error, busy } )

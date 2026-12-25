@@ -91,7 +91,7 @@ export const remote_label = ( { status, error, busy } ) => {
 
     if( busy ) return { text: busy === `pull` ? `Pulling from the remote…` : `Checking the remote…` }
     if( error ) return { text: `Can't check the remote: ${ error }`, tone: `warning` }
-    if( !status?.remote ) return { text: `No git remote` }
+    if( !status?.remote ) return { text: `No remote to compare with` }
 
     const { branch, on, ahead, behind, problem } = status
     // Threads start from what is checked out, which may not be the branch compared here

@@ -1233,7 +1233,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( typeof status === `string` ) throw failure( 400, status )
             if( !body.pull || !status.behind || status.problem ) return { message: `Checked`, ref: body.pull ? status : { ...status, problem: undefined } }
             state.remotes[ body.repo_key ] = { ...status, behind: 0 }
-            return { message: `Checked`, ref: { ...status, behind: 0, pulled: status.behind } }
+            return { message: `Checked`, ref: state.remotes[ body.repo_key ] }
         }
 
         if( body.kind === `dismiss` ) {

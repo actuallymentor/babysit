@@ -122,7 +122,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         bridge_dir, roots, sessions, live_tmux, catalog,
         // The requester rides the environment, never the op JSON: the op takes it once (take_web_user)
         run_op: ( op, { log_path, user } ) => spawn_owned( [ ...command, `__web-op`, JSON.stringify( op ) ], { scope, log_path, env: { [ WEB_USER_ENV ]: user } } ),
-        // No short timeout: it bounds its own network calls, and a pull must never be killed halfway
+        // It bounds its own network calls; this far-off limit is for a stuck disk, not to cut a pull short
         sync_repo: async options => {
             const { status, error } = await capture_json( [ ...command, `__repo-sync`, JSON.stringify( options ) ], 10 * 60_000 )
             if( error ) throw new Error( error )

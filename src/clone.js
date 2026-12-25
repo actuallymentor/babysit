@@ -1032,7 +1032,7 @@ const remote_fetch_url = ( source, url ) => {
 // The same login the web's pull request list uses (github_token), read synchronously
 const host_github_token = () => {
     if( process.env.GH_TOKEN || process.env.GITHUB_TOKEN ) return process.env.GH_TOKEN || process.env.GITHUB_TOKEN
-    const { status, stdout } = spawnSync( `gh`, [ `auth`, `token` ], { encoding: `utf8`, stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 5_000 } )
+    const { status, stdout } = spawnSync( `gh`, [ `auth`, `token`, `--hostname`, `github.com` ], { encoding: `utf8`, stdio: [ `ignore`, `pipe`, `ignore` ], timeout: 5_000 } )
     return status === 0 ? stdout.trim() : null
 }
 
@@ -1045,24 +1045,37 @@ const TOKEN_HELPER = `!f() { test "$1" = get && echo username=x-access-token && 
  * @param {string} source - Repository root
  * @param {string} url - Remote url from its config
  * @param {Function} run - Receives `( url, config_args, env )`
+ * @param {Object} memory - Kept between calls: a remote that needed https is asked that way at once
  * @returns {*} What `run` returned
  */
-const with_remote = ( source, url, run ) => {
+const with_remote = ( source, url, run, memory ) => {
 
     const env = pull_transport_env( source )
+    if( memory.https ) return memory.https( run )
 
     try {
         return run( remote_fetch_url( source, url ), [], env )
     } catch ( error ) {
 
+        // Slow, not refused: https would start the same download over
+        if( error.reason?.includes( `ETIMEDOUT` ) ) throw error
+
         const slug = slug_of_remote( url )
         const token = slug && host_github_token()
         if( !token ) throw error
 
+        // The empty helper drops the host's own ones, which just had their chance; insteadOf
+        // itself outranks a host rule that would turn this back into ssh
+        const address = `https://github.com/${ slug }.git`
+        const config = [
+            `credential.https://github.com.helper=`, `credential.https://github.com.helper=${ TOKEN_HELPER }`, `url.${ address }.insteadOf=${ address }`,
+        ].flatMap( entry => [ `-c`, entry ] )
+        const over_https = attempt => attempt( address, config, { ...env, GIT_ALLOW_PROTOCOL: `https`, BABYSIT_GITHUB_TOKEN: token } )
+
         try {
-            // The empty helper drops the host's own ones, which just had their chance
-            const config = [ ``, TOKEN_HELPER ].flatMap( helper => [ `-c`, `credential.https://github.com.helper=${ helper }` ] )
-            return run( `https://github.com/${ slug }.git`, config, { ...env, BABYSIT_GITHUB_TOKEN: token } )
+            const answer = over_https( run )
+            memory.https = over_https
+            return answer
         } catch ( https_error ) {
             throw Object.assign( error, { reason: `${ git_reason( error ) }; over https: ${ git_reason( https_error ) }` } )
         }
@@ -1110,16 +1123,18 @@ const open_scratch = ( source, { git: in_source, hooks_path, timeout } ) => {
         throw error
     }
 
+    const memory = {}
     const network = ( url, args ) => with_remote( source, url, ( address, config, env ) => git( [
         `-c`, `http.lowSpeedLimit=1000`, `-c`, `http.lowSpeedTime=15`, `-c`, `credential.interactive=false`, ...config, ...args( address ),
-    ], { timeout, env } ) )
+    ], { timeout, env } ), memory )
 
+    const fetched = () => git( [ `rev-parse`, `--verify`, `refs/upstream^{commit}` ] )
     const fetch = ( url, ref ) => {
         network( url, address => [ `fetch`, `--quiet`, `--no-tags`, `--no-write-fetch-head`, `--no-recurse-submodules`, `--`, address, `+${ ref }:refs/upstream` ] )
-        return git( [ `rev-parse`, `--verify`, `refs/upstream^{commit}` ] )
+        return fetched()
     }
 
-    return { dir, git, network, fetch, remove }
+    return { dir, git, network, fetch, fetched, remove }
 
 }
 
@@ -1194,8 +1209,8 @@ export const try_source_pull_lock = ( lock_root, source, { wait_ms = PULL_LOCK_W
  * @param {Object} options
  * @param {string} options.hooks_path - Empty hooks directory
  * @param {number} [options.timeout] - Network fetch timeout in milliseconds
- * @param {Object|null} [options.target] - `{ branch, remote, merge }` to update instead. When it
- *   is not checked out only its ref moves; files stay as they are
+ * @param {Object|null} [options.target] - `{ branch, remote, merge, scratch }` to update instead,
+ *   from what `scratch` already fetched. When it is not checked out only its ref moves; files stay as they are
  * @returns {string|null} Fast-forward summary, or null when nothing moved
  */
 export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_TIMEOUT_MS, target = null } ) => {
@@ -1223,19 +1238,19 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
     const branch_ref = `refs/heads/${ branch }`
     const branch_commit = () => branch && git( [ `rev-parse`, `--verify`, `--quiet`, branch_ref ], { allow_failure: true } )
     const head = branch_commit()
+    if( head && !remote && remote_url( git, `origin` ) ) log.info( `${ branch } has no upstream; using it as it is` )
     if( !head || !remote || !merge || remote === `.` ) return null
 
     if( !/^refs\/[^\s:]+$/.test( merge ) ) abort( `unsupported upstream ${ merge }` )
     const borrow = borrow_problem( git, source )
     if( borrow ) abort( borrow )
 
-    const elsewhere = !in_place && git( [ `worktree`, `list`, `--porcelain` ], { allow_failure: true } )?.split( `\n` ).includes( `branch ${ branch_ref }` )
-    if( elsewhere ) abort( `${ branch } is checked out in another worktree` )
-
     const url = remote_url( git, remote )
     if( !url ) abort( `${ remote } has no URL` )
 
-    const tracking = git( [ `for-each-ref`, `--format=%(upstream)`, `refs/heads/${ branch }` ], { allow_failure: true } ) || ``
+    // Only when this branch tracks what is fetched here (it may track a second remote instead)
+    const tracks = config( `remote` ) === remote && config( `merge` ) === merge
+    const tracking = tracks && git( [ `for-each-ref`, `--format=%(upstream)`, branch_ref ], { allow_failure: true } ) || ``
     const tracking_before = tracking.startsWith( `refs/remotes/` ) && git( [ `rev-parse`, `--verify`, `--quiet`, tracking ], { allow_failure: true } ) || ``
 
     log.info( `Updating ${ branch } from ${ remote }...` )
@@ -1247,8 +1262,8 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
         // Network fetch with only the host's config, into a repo that sees the source's objects
         let upstream
         try {
-            scratch = open_scratch( source, { git, hooks_path, timeout } )
-            upstream = scratch.fetch( url, merge )
+            scratch = target?.scratch || open_scratch( source, { git, hooks_path, timeout } )
+            upstream = target ? scratch.fetched() : scratch.fetch( url, merge )
         } catch ( error ) {
             abort( `fetch failed: ${ git_reason( error ) }` )
         }
@@ -1299,6 +1314,11 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
         // goes by the index's timestamps, so bring those up to date first
         if( in_place ) git( [ `update-index`, `-q`, `--ignore-submodules`, `--refresh` ], { allow_failure: true } )
 
+        // Moving a branch under another worktree's files would show there as a pile of edits
+        const worktrees = in_place ? `` : git( [ `worktree`, `list`, `--porcelain` ], { allow_failure: true } )
+        if( worktrees === null ) abort( `the repository's worktrees could not be listed` )
+        if( worktrees.split( `\n` ).includes( `branch ${ branch_ref }` ) ) abort( `${ branch } is checked out in another worktree` )
+
         // Compare-and-swap the branch, then move index and files. read-tree keeps
         // local edits the update doesn't touch and refuses to overwrite the rest,
         // ignored files included. A refusal puts the branch back.
@@ -1324,7 +1344,7 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
 
     } finally {
         git( [ `update-ref`, `-d`, scratch_ref ], { allow_failure: true } )
-        scratch?.remove()
+        if( !target ) scratch?.remove()
     }
 
 }
@@ -1341,13 +1361,13 @@ export const pull_source_branch = ( source, { hooks_path, timeout = PULL_FETCH_T
  * @param {number} [options.timeout] - Timeout per network call, in milliseconds
  * @returns {Object} `{ remote: false }` without an origin, else `{ remote, branch, on, ahead, behind }`:
  *   `on` is the checked-out branch (null when detached), `ahead` is null when there is no local
- *   copy of the branch. After a pull also `pulled` (commits), or `problem` when it was refused
+ *   copy of the branch. `problem` says why a pull was refused
  * @throws {Error} When the remote could not be compared; the message is safe to show
  */
 export const sync_default_branch = ( source, { pull = false, clones_dir = CLONES_DIR, timeout = PULL_FETCH_TIMEOUT_MS } = {} ) => {
 
     const root = realpathSync( resolve( source ) )
-    if( inspect_git_source( root, () => {} ).kind !== `root` ) throw new Error( `Not a git repository` )
+    if( inspect_git_source( root, () => {} ).kind !== `root` ) return { remote: false }
 
     const clone_root = canonical_target_path( clones_dir )
     const { hooks: hooks_path } = clone_state_paths( clone_root )
@@ -1356,9 +1376,9 @@ export const sync_default_branch = ( source, { pull = false, clones_dir = CLONES
     const url = remote_url( git, `origin` )
     if( !url ) return { remote: false }
 
-    const compare = () => {
+    const scratch = open_scratch( root, { git, hooks_path, timeout } )
 
-        const scratch = open_scratch( root, { git, hooks_path, timeout } )
+    const compare = () => {
         try {
 
             // One round trip answers the usual case: nothing new
@@ -1381,30 +1401,33 @@ export const sync_default_branch = ( source, { pull = false, clones_dir = CLONES
             return { ...facts, ahead, behind }
 
         } catch ( error ) {
-            throw error.reason ? new Error( git_reason( error ) ) : error
-        } finally {
-            scratch.remove()
+            throw `reason` in error ? new Error( git_reason( error ) ) : error
         }
-
     }
 
-    const status = compare()
-    if( !pull || !status.behind ) return status
-
-    const { branch, ahead, behind } = status
-    if( ahead ) return { ...status, problem: `${ branch } has ${ ahead } commit${ ahead === 1 ? `` : `s` } the remote doesn't; merge it by hand` }
-
-    const release = try_source_pull_lock( clone_root, root )
-    if( !release ) return { ...status, problem: `a clone is copying this repo; try again shortly` }
-
+    let status = null
+    let release = null
     try {
-        pull_source_branch( root, { hooks_path, timeout, target: { branch, remote: `origin`, merge: `refs/heads/${ branch }` } } )
-        return { ...status, behind: 0, pulled: behind }
+
+        status = compare()
+        if( !pull || !status.behind ) return status
+
+        const { branch, ahead } = status
+        if( ahead ) return { ...status, problem: `${ branch } has ${ ahead } commit${ ahead === 1 ? `` : `s` } the remote doesn't; merge it by hand` }
+
+        release = try_source_pull_lock( clone_root, root )
+        if( !release ) return { ...status, problem: `a clone is copying this repo; try again shortly` }
+
+        const pulled = pull_source_branch( root, { hooks_path, target: { branch, remote: `origin`, merge: `refs/heads/${ branch }`, scratch } } )
+        // Nothing moved: the branch changed since the comparison, so look again
+        return pulled ? { ...status, behind: 0 } : compare()
+
     } catch ( error ) {
         if( error.code !== `CLONE_PULL_FAILED` ) throw error
         return { ...status, problem: redact_git_output( error.reason.replace( /^fast-forward refused: /, `` ) ) }
     } finally {
-        release()
+        release?.()
+        scratch.remove()
     }
 
 }
