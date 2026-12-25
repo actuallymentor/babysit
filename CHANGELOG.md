@@ -1,14 +1,21 @@
 # Changelog
 
-## 2.73.0 — 2026-12-25
+## 2.74.0 — 2026-12-25
 
-The Usage page keeps itself current: live model prices, and no more tapping refresh. Web 0.98.0.
+The Usage page keeps itself current: live model prices, and no more tapping refresh. Web 0.99.0.
 
 ### Changed
 - Usage: the estimated API cost uses current list prices. The host fetches them once a day from [models.dev](https://models.dev) (a plain download: no usage, model names or account data are sent), so price changes and new models no longer wait for a Babysit release. A price change applies to all 90 days
 - Usage: offline or models.dev down? The last known prices stay in use, it retries every hour, and the page shows the day its prices are from. Nothing is fetched while the transcript archive is off
 - Usage: costs now cover xAI, DeepSeek, Moonshot, Z.ai, MiniMax, Meta, Xiaomi, Mistral and Alibaba models too, at their maker's own price
 - Web: an open Usage page updates every 5 minutes and when you come back to it
+
+## 2.73.0 — 2026-12-25
+
+The Artifacts list opens pages in a new tab, like the card in the thread. Web 0.98.0.
+
+### Changed
+- Web: **Open** in a thread's Artifacts list opens a new tab; the **Open here** icon opens the in-app viewer. Pages that want answers can be submitted from either
 
 ## 2.72.0 — 2026-12-25
 
