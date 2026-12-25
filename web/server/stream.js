@@ -1,4 +1,6 @@
 import { log } from 'mentie'
+import { constants, createGzip } from 'node:zlib'
+import { chunks_of, encode, have_of } from './delta.js'
 import { security_headers } from './headers.js'
 
 const MAX_BUFFERED_BYTES = 1_048_576
@@ -9,6 +11,8 @@ const frame = ( event, data ) => `event: ${ event }\ndata: ${ JSON.stringify( da
 // so idle monitor heartbeats do not broadcast no-op SSE `sessions` frames every second.
 // What a grants edit changes: usage scope and the filtered host docs
 const grants_signature = view => JSON.stringify( view.identity?.grants ?? null )
+
+const accepts_gzip = request => /(^|[,\s])gzip\s*(,|$)/i.test( request.headers[ `accept-encoding` ] || `` )
 
 const overview_signature = overview => JSON.stringify( {
     sessions: ( overview.sessions || [] ).map( s => ( { ...s, updated_at: null } ) ),
@@ -26,6 +30,8 @@ const overview_signature = overview => JSON.stringify( {
  *   sessions     { sessions, usage, views }    session files, usage or prefs changed
  *   host         { changed: {name: marker} }   fleet/prefs/asks/results moved: refetch them
  *   thread:<id>  { thread_id, marker }         a thread doc moved (live or dormant): refetch it
+ * With `?delta` (the app), `snapshot` leaves out `threads`, and the session frames
+ * are deltas (delta.js) against the frame before: `{ delta: { body, check } }`.
  * Comment frames (`: heartbeat`) keep proxies from idling the connection out.
  *
  * Multi-user: each client streams through its own scoped view (scope.js), so
@@ -57,15 +63,19 @@ export class StreamHub {
      * @param {import('node:http').ServerResponse} response - Response to stream into
      * @param {Object} view - The viewer's scoped bridge (scope.js)
      * @param {Function} [refresh] - Every tick: the viewer's current view, or null to end the stream (rotated key, logout, disabled)
+     * @param {Object} [options]
+     * @param {boolean} [options.delta=false] - Session frames as deltas
      * @returns {boolean} False when the stream cap refused it (caller sends the 503)
      */
-    add( request, response, view, refresh = () => view ) {
+    add( request, response, view, refresh = () => view, { delta = false } = {} ) {
         if( this.clients.size >= this.max_clients ) return false
 
         request.socket.setTimeout( 0 )
         request.socket.setNoDelay( true )
+        const packed = accepts_gzip( request )
         response.writeHead( 200, {
             ...security_headers,
+            ...packed && { 'Content-Encoding': `gzip`, Vary: `Accept-Encoding` },
             'Cache-Control': `no-store`,
             Connection: `keep-alive`,
             'Content-Type': `text/event-stream; charset=utf-8`,
@@ -75,7 +85,15 @@ export class StreamHub {
         const overview = view.overview()
         const sig = overview_signature( overview )
 
+        // One compressor for the whole stream, out after every frame: it sees how a frame resembles the last
+        const out = packed ? createGzip( { flush: constants.Z_SYNC_FLUSH } ) : response
+        if( packed ) out.on( `error`, () => response.destroy() ).pipe( response )
+
         const client = {
+            delta,
+            out,
+            // What the app holds of the session list
+            held: [],
             grants: grants_signature( view ),
             last_write: Date.now(),
             refresh,
@@ -91,7 +109,10 @@ export class StreamHub {
         response.on( `error`, close )
 
         this.write( client, `retry: 3000\n\n` )
-        this.write( client, frame( `snapshot`, { ...overview, generated_at: new Date().toISOString(), host: client.sent.host, threads: client.sent.threads } ) )
+        const facts = { generated_at: new Date().toISOString(), host: client.sent.host }
+        this.write( client, frame( `snapshot`, delta
+            ? { ...facts, ...this.sessions_for( client, { overview } ) }
+            : { ...overview, ...facts, threads: client.sent.threads } ) )
         this.start()
 
         return true
@@ -100,7 +121,7 @@ export class StreamHub {
     remove( client ) {
         if( !this.clients.delete( client ) ) return
 
-        if( !client.response.writableEnded ) client.response.end()
+        if( !client.out.writableEnded ) client.out.end()
         if( !this.clients.size ) this.stop()
     }
 
@@ -121,15 +142,24 @@ export class StreamHub {
         this.timer = null
     }
 
+    /** The session list as this client gets it; `known` caches the chunks for the next one. */
+    sessions_for( client, known ) {
+        if( !client.delta ) return known.overview
+        known.chunks ||= chunks_of( known.overview )
+        const delta = encode( known.overview, have_of( client.held ), known.chunks )
+        client.held = delta ? known.chunks : []
+        return delta ? { delta } : known.overview
+    }
+
     write( client, chunk ) {
         // A client that stopped reading must not grow our memory without bound
-        if( client.response.writableLength > MAX_BUFFERED_BYTES ) {
+        if( client.response.writableLength + client.out.writableLength > MAX_BUFFERED_BYTES ) {
             client.response.destroy()
             return this.remove( client )
         }
 
         client.last_write = Date.now()
-        client.response.write( chunk )
+        client.out.write( chunk )
     }
 
     tick() {
@@ -200,7 +230,7 @@ export class StreamHub {
                     const { sig, frame: sessions_frame } = sessions_of( viewer )
                     if( client.sent.sessions_sig !== sig ) {
                         client.sent.sessions_sig = sig
-                        this.write( client, sessions_frame )
+                        this.write( client, client.delta ? frame( `sessions`, this.sessions_for( client, viewer ) ) : sessions_frame )
                         wrote = true
                     }
                 }

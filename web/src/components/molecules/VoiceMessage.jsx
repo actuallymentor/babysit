@@ -4,7 +4,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { confirm } from '../../modules/actions.js'
 import { disk_size } from '../../modules/format.js'
-import { host, toast, use_store } from '../../modules/store.js'
+import { forget_voice_launch, host, toast, use_store } from '../../modules/store.js'
 import { MAX_SECONDS, can_record, clip_url, clock_of, read_spoken, remove_clip, retry_clip, start_recording, stop_recording, use_voice } from '../../modules/voice.js'
 
 const breathe = keyframes`
@@ -289,7 +289,11 @@ export function OutgoingVoice( { place, thread_id } ) {
                     : voice.ready ? `Transcribing…` : `Waiting for the speech model. ${ voice.error || `` }`
 
     const retry = clip => clip.sends ? retry_clip( clip ) : host( `voice_clip`, { id: clip.id, op: `retry` }, `Retry` ).catch( error => toast( error.message, { error: true } ) )
-    const remove = clip => clip.sends ? remove_clip( clip ) : host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
+    const remove = clip => {
+        if( clip.sends ) return remove_clip( clip )
+        forget_voice_launch( clip.id )
+        return host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
+    }
 
     return [ ...local, ...on_host ].map( clip => {
         const spoken = read_spoken( clip.text )

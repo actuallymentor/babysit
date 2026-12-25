@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.78.0 — 2026-12-25
+
+The web app is quick on a slow connection. Web 0.103.0.
+
+### Changed
+- Web: opens at once with the threads from your last visit, while the server confirms who you are
+- Web: a first visit loads only what the first screen needs. The rest of the app, its fonts and the offline copy follow
+- Web: updates carry only what changed, over a compressed stream. An open thread no longer reloads whole for each new reply
+- Web: a thread opens with its newest messages; **Show older entries** and search get the rest. Threads you opened before show at once
+- Web: a sent message is in the conversation from the tap on, and New thread and Fork close right away. When the server refuses, the text or the sheet comes back as it was
+- Web: a voice message that starts a thread shows its Starting… row while it is transcribed
+- Web: a new name shows at once, and a thread you close or archive fades until it is gone
+- Web: artifact pages travel compressed
+- Web: the next message can be sent while the last one is still on its way; they arrive in order
+- Web: the server keeps idle connections open for 75 seconds instead of 5, so a tap after a pause needs no new one
+- Web: an interrupted live stream is tried again after 30 seconds, instead of polling until the next reload
+
+### Fixed
+- Web: a message still being sent when you log out, and unsent drafts, are not left in the browser for the next person
+- Web: two open tabs no longer erase each other's queued messages
+- Web: lists and threads the host removed leave the screen
+- Web: a download cut off halfway is tried again, instead of counting as an empty list
+- Web: messages queued when a login ends wait for the same person to sign in again
+- Web: logging out clears the browser also when the server had already ended the login
+
+### Added
+- `npm run bench:slow --prefix web`: how long the web app takes at 50 KB/s, and what it sends
+
 ## 2.77.0 — 2026-12-25
 
 Board columns keep a readable width. Web 0.102.0.

@@ -1,7 +1,9 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { brotliCompressSync } from 'node:zlib'
 
 const { version } = JSON.parse( readFileSync( new URL( `./package.json`, import.meta.url ), `utf8` ) )
 
@@ -15,11 +17,25 @@ const fixture_proxy = process.env.BABYSIT_FIXTURE && {
     },
 }
 
+// The slow, small kind of brotli, made once here; the server sends the `.br` beside a file (server/app.js)
+const pack = {
+    name: `pack`,
+    apply: `build`,
+    writeBundle: ( { dir } ) => {
+        const assets = join( dir, `assets` )
+        for( const name of readdirSync( assets ).filter( file => /\.(js|css)$/.test( file ) ) ) writeFileSync( join( assets, `${ name }.br` ), brotliCompressSync( readFileSync( join( assets, name ) ) ) )
+    },
+}
+
 export default defineConfig( {
     define: { __APP_VERSION__: JSON.stringify( version ) },
+    // Libraries change far less often than the app: an update then downloads only the app
+    // No preload polyfill: in Safari before 17 it downloaded every part twice (seen on iOS 16)
+    build: { modulePreload: { polyfill: false }, rolldownOptions: { output: { codeSplitting: { groups: [ { name: `libraries`, test: /node_modules\/(react|react-dom|scheduler|react-router|react-router-dom|styled-components|stylis|lucide-react|mentie)\// } ] } } } },
     ...fixture_proxy && { server: { proxy: fixture_proxy } },
     plugins: [
         react(),
+        pack,
         VitePWA( {
             injectRegister: null,
             registerType: `prompt`,

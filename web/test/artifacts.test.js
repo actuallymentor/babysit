@@ -445,6 +445,19 @@ test( `MIME types, attachments, ranges and HEAD`, async () => {
         assert.equal( html_download.status, 200 )
         assert.match( html_download.headers[ `content-disposition` ], /^attachment/ )
 
+        // Text travels packed, but never a part of a file or a download: their sizes are the file's own
+        const long = `long line `.repeat( 400 )
+        writeFileSync( join( server.state_dir, `artifacts`, SITE, `notes.md` ), long )
+        const packed = { 'Accept-Encoding': `gzip` }
+        const whole = await fetch( `${ server.origin }${ base }notes.md`, { headers: packed } )
+        assert.equal( whole.headers.get( `content-encoding` ), `gzip` )
+        assert.match( whole.headers.get( `vary` ), /Accept-Encoding/ )
+        assert.equal( await whole.text(), long )
+        const part = await server.get( `${ base }notes.md`, { headers: { ...packed, Range: `bytes=0-8` } } )
+        assert.deepEqual( [ part.status, part.headers[ `content-encoding` ], part.body ], [ 206, undefined, `long line` ] )
+        const plain = await server.get( `${ base }notes.md` )
+        assert.deepEqual( [ plain.headers[ `content-encoding` ], plain.body ], [ undefined, long ] )
+
         // Ranges
         const middle = await server.get( `${ base }digits.txt`, { headers: { Range: `bytes=2-4` } } )
         assert.equal( middle.status, 206 )

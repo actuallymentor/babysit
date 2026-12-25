@@ -9,8 +9,8 @@ import { ServerLoadFooter, ServerLoadRail } from '../molecules/ServerLoadFooter.
 import { UsageFooter } from '../molecules/UsageFooter.jsx'
 import { Overlays } from './Overlays.jsx'
 import { SectionRail } from './SectionRail.jsx'
-import { Settings } from './Settings.jsx'
 import { ThreadList } from './ThreadList.jsx'
+import { later } from '../../later.jsx'
 import { needs_count, select_model } from '../../modules/triage.js'
 import { is_system_stale, server_load_summary } from '../../modules/usage.js'
 import { get_state, patch_prefs, select_prefs, set_ui, use_store } from '../../modules/store.js'
@@ -18,6 +18,9 @@ import { use_clock } from '../../hooks/use_clock.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_keyboard_fit } from '../../hooks/use_keyboard_fit.js'
 import { use_app_signals, use_shortcuts, use_snooze_wake } from '../../hooks/use_shell.js'
+
+const Settings = later( `settings`, `Settings` )
+const SettingsWhenOpen = ( { menu } ) => use_store( state => Boolean( state.ui.settings ) ) && <Settings { ...menu } />
 
 // ── Desktop ─────────────────────────────────────────────────────────
 
@@ -128,7 +131,7 @@ const Brand = styled( Link )`
     border-radius: 0.5rem;
     color: var(--text);
     display: inline-flex;
-    font-family: 'Montserrat Variable', system-ui, sans-serif;
+    font-family: 'Montserrat', system-ui, sans-serif;
     font-size: 1.0625rem;
     gap: 0.5rem;
     margin-right: auto;
@@ -253,7 +256,7 @@ const PhoneMain = styled.main`
 /** Offline / reconnecting marker over a stale snapshot. */
 function StaleBar() {
     const stale = use_store( state => state.stale )
-    const outbox = use_store( state => state.outbox.length )
+    const outbox = use_store( state => state.outbox.filter( entry => !entry.sending ).length )
     // Always a grid child, so the shell rows never shift
     if( !stale && !outbox ) return <div role="status" />
     return <Stale role="status">
@@ -376,7 +379,7 @@ export function Shell( { menu, children } ) {
                 { children }
             </div>
         </Main>
-    </Desktop><Settings { ...menu } /><Overlays /></>
+    </Desktop><SettingsWhenOpen menu={ menu } /><Overlays /></>
 
     // Phone: a chat-app stack; inside a thread the thread header replaces the top bar and tabs
     const in_thread = Boolean( thread_match )
@@ -394,6 +397,6 @@ export function Shell( { menu, children } ) {
             <NavLink aria-label="Threads" to="/threads"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>
             <button aria-label="New thread" onClick={ () => new_thread() } type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></button>
         </Tabs> }
-    </Phone><Settings { ...menu } /><Overlays /></>
+    </Phone><SettingsWhenOpen menu={ menu } /><Overlays /></>
 
 }

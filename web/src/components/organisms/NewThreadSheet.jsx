@@ -15,7 +15,7 @@ import { use_menu_keys } from '../molecules/Popover.jsx'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_outside } from '../../hooks/use_outside.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
-import { launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
+import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
 import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, when_label, when_of } from '../../modules/launch_when.js'
@@ -1387,8 +1387,9 @@ export function NewThreadSheet( { prefill } ) {
     const [ when, set_when ] = useState( () => editing ? draft_of( editing.when ) : null )
     const [ first_when ] = useState( when )
     const [ busy, set_busy ] = useState( false )
+    const [ away, set_away ] = useState( false )
 
-    const close = () => set_ui( { sheet: null } )
+    const close = () => close_sheet( prefill )
     const known_repo = fresh || repos.find( repo => repo.key === repo_key || repo.path === repo_key )
     const message_ref = useRef( null )
 
@@ -1629,7 +1630,14 @@ export function NewThreadSheet( { prefill } ) {
                 const request = queue_fields( stored )
                 return [ host_op( `queue_launch`, { ...request, launch: { ...request.launch, ...spoken } } ).body ]
             }
-            await send_clip( clip, when || editing ? queued_launch() : requests.map( request => host_op( `launch`, { ...request, ...spoken } ).body ) )
+            const sends = when || editing ? queued_launch() : requests.map( request => host_op( `launch`, { ...request, ...spoken } ).body )
+            const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `Voice message`
+            // Before it goes out: a refusal takes these rows away again
+            if( !when && !editing ) sends.forEach( body => expect_launch( clip.id, body, { directory: known_repo.path, title, message } ) )
+            await send_clip( clip, sends ).catch( error => {
+                forget_voice_launch( clip.id )
+                throw error
+            } )
             toast( when ? `Queued once your voice message is transcribed` : `Starts once your voice message is transcribed` )
             close()
         } catch ( error ) {
@@ -1667,13 +1675,18 @@ export function NewThreadSheet( { prefill } ) {
             }
             return
         }
+        // The thread shows as Starting… at once, so the sheet has nothing left to say; a refusal brings it back
+        put_sheet_away( prefill )
+        set_away( true )
         try {
             // Stays on this page: the threads show up in the sidebar and board as Starting…
             // One at a time, so a refusal stops the rest instead of half a group failing silently.
             // Each launched agent leaves the sheet: a retry sends only the rest, into the same group
             for( const [ index, request ] of requests.entries() ) {
                 const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ request.agent ] } thread`
-                await launch( request, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
+                const answer = await launch( request, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
+                // The rest is not for the next person to launch
+                if( answer.signed_out ) return
                 set_agents( current => current.length > 1 ? current.filter( entry => entry.id !== agents[ index ].id ) : current )
                 set_launched( current => [ ...current, request.agent ] )
             }
@@ -1681,6 +1694,7 @@ export function NewThreadSheet( { prefill } ) {
             toast( requests.length > 1 ? `Launching ${ requests.length } agents in ${ where }…` : group ? `Adding ${ AGENT_NAMES[ requests[ 0 ].agent ] } to the group…` : `Launching in ${ where }…` )
             close()
         } catch ( error ) {
+            set_away( false )
             toast( `Launch: ${ error.message }${ requests.length > 1 ? ` · the agents still here did not launch; launch again to retry them` : `` }`, { error: true } )
         } finally {
             set_busy( false )
@@ -1723,7 +1737,7 @@ export function NewThreadSheet( { prefill } ) {
     const clip = recording ? <Recorder recording={ recording } /> : held && <HeldClip clip={ held } disabled={ busy } />
     const mic = can_speak && !recording && <MicButton disabled={ busy || Boolean( read_spoken( message ) ) } place={ NEW_THREAD } />
 
-    return <Sheet close={ close } max_height="60rem" title={ editing ? `Edit queued thread` : group ? `Add an agent` : `New thread` } width="54rem">
+    return <Sheet away={ away } close={ close } max_height="60rem" title={ editing ? `Edit queued thread` : group ? `Add an agent` : `New thread` } width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes (pwa.js can_swap) */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 
@@ -1791,7 +1805,9 @@ const NO_NATIVE_FORK = [ `antigravity` ]
  * @param {Object} props
  * @param {string} props.fork - The parent's session id
  */
-export function ForkSheet( { fork } ) {
+export function ForkSheet( { sheet } ) {
+
+    const { fork } = sheet
 
     const { usage, rows, fleet } = use_model()
 
@@ -1821,9 +1837,10 @@ export function ForkSheet( { fork } ) {
         return { ...own, clone: false, ports: [], account: initial_account, ...workspace_parent && !host_parent && own.mode === `regular` && { mode: `mudbox` } }
     } )
     const [ busy, set_busy ] = useState( false )
+    const [ away, set_away ] = useState( false )
     const message_ref = useRef( null )
 
-    const close = () => set_ui( { sheet: null } )
+    const close = () => close_sheet( sheet )
 
     // Straight to the message: there is no repo to pick
     useEffect( () => {
@@ -1905,10 +1922,15 @@ export function ForkSheet( { fork } ) {
         set_busy( true )
         try {
             const title = name.trim() || `${ parent.name }-fork`
-            await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
+            // As in New thread: gone at once, back when refused
+            put_sheet_away( sheet )
+            set_away( true )
+            const answer = await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
+            if( answer.signed_out ) return
             toast( `Forking ${ parent.name }…` )
             close()
         } catch ( error ) {
+            set_away( false )
             toast( `Fork: ${ error.message }`, { error: true } )
         } finally {
             set_busy( false )
@@ -1933,7 +1955,7 @@ export function ForkSheet( { fork } ) {
         <input id="thread-name" maxLength={ 80 } onChange={ event => set_name( event.target.value ) } placeholder={ `Optional · ${ parent.name }-fork` } type="text" value={ name } />
     </Field>
 
-    return <Sheet close={ close } max_height="60rem" title="Fork thread" width="54rem">
+    return <Sheet away={ away } close={ close } max_height="60rem" title="Fork thread" width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
 

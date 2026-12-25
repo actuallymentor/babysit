@@ -4,7 +4,11 @@
  * polling fallback), the offline cache, the outbox and host-result follow-up.
  */
 import { useSyncExternalStore } from 'react'
-import { host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
+import { chunks_of, decode } from '../../server/delta.js'
+import { empty_host_files, forget_thread, held_thread, host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
+import { drop_documents, forget_documents } from './held.js'
+import { clear_drafts_of_threads } from './drafts.js'
+import { read_last_read } from './last_read.js'
 import { merge_sections } from './sections.js'
 import { take_resume_ui } from './resume.js'
 
@@ -13,8 +17,11 @@ const OUTBOX_KEY = `babysit-outbox`
 const ALL_USERS_KEY = `babysit-all-users`
 // Who the cached snapshot and outbox belong to (missing: the admin, caches from before multi-user)
 const IDENTITY_KEY = `babysit-identity`
+// The last `/api/me`: the app opens as that person, and corrects itself if the server disagrees
+const ME_KEY = `babysit-me`
 const POLL_MS = 3_000
 const RETRY_MS = 5_000
+const STREAM_RETRY_MS = 30_000
 const STALE_MS = 12_000
 const FOLLOW_MS = 60_000
 const OVERRIDE_MS = 20_000
@@ -45,10 +52,14 @@ if( stored?.brief !== undefined ) {
     delete stored.prefs?.last_active_at
     write_storage( SNAPSHOT_KEY, stored )
 }
+// Which version of each host document it holds, so only moved ones are fetched. Another
+// app version may read more from them: then everything is fetched once
+const APP_VERSION = typeof __APP_VERSION__ === `undefined` ? `dev` : __APP_VERSION__
+if( stored && stored.app !== APP_VERSION ) delete stored.markers
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 // Overlays closed: the boot state, and what signing out returns to
-const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, publicize: null, protect: null, group_message: null } )
+const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, sheets_away: [], restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, publicize: null, protect: null, group_message: null } )
 
 let state = {
     snapshot: cached,
@@ -71,6 +82,12 @@ let state = {
     wake_tick: 0,
     // Login role from /api/me: `write` may submit, publicize and delete; `read` only looks
     role: null,
+    // Moves when a message is sent or dropped (sent_previews)
+    sent_tick: 0,
+    // The server confirmed who this is on this visit: queued writes wait for it
+    confirmed: false,
+    // The server said nobody is signed in
+    signed_out: false,
     // Who is signed in (modules/users.js normalize_me); null until /api/me lands
     me: null,
     // Colleagues, for the admin's owner pills and console (`/api/users`)
@@ -96,6 +113,18 @@ export const set_state = patch => {
     listeners.forEach( listener => listener() )
 }
 
+/** Resolves once there is something to show: at once with a cached snapshot, or the login page. */
+export const first_data = () => new Promise( resolve => {
+    const check = () => {
+        // The sessions, not just any small document that landed first
+        if( !state.snapshot?.status && !state.signed_out ) return
+        listeners.delete( check )
+        resolve()
+    }
+    listeners.add( check )
+    check()
+} )
+
 const subscribe = listener => {
     listeners.add( listener )
     return () => listeners.delete( listener )
@@ -119,26 +148,74 @@ export const reset_ui = () => {
  * docs, prefs patches and the persistent outbox. Queued writes must never
  * replay under another identity.
  */
+// Moves when somebody signs out: what they still had under way ends there
+let person = 0
+
 export const forget_identity_data = () => {
+    person++
+    clear_drafts_of_threads()
     clearTimeout( save_timer )
     stop_live()
-    for( const key of [ SNAPSHOT_KEY, OUTBOX_KEY, IDENTITY_KEY ] ) {
+    for( const key of [ SNAPSHOT_KEY, OUTBOX_KEY, IDENTITY_KEY, ME_KEY ] ) {
         try {
             localStorage.removeItem( key )
         } catch { /* Private mode: nothing was stored */ }
     }
-    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [] } )
+    forget_documents()
+    sent_previews.clear()
+    whole_threads.clear()
+    thread_lru.length = 0
+    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [], toasts: [] } )
+}
+
+// Older than this, the server is asked first
+const ME_TRUST_MS = 7 * 24 * 60 * 60_000
+
+/** Who was signed in here last, when their snapshot is here too; null otherwise. */
+export const last_identity = () => {
+    const { found = null, at = 0 } = read_storage( ME_KEY, null ) || {}
+    return state.loaded && Date.now() - at < ME_TRUST_MS ? found : null
 }
 
 /**
- * Signed in as `id`: when the cached data belongs to someone else, forget it
- * before anything renders or replays. Then remember whose it is.
- * @param {string} id - `/api/me` user id
+ * The server said who this is: when the cached data belongs to someone else, forget
+ * it before anything of it replays. Then remember whose it is.
+ * @param {Object} found - `/api/me` body
  */
-export const adopt_identity = id => {
-    if( !id ) return
-    if( read_storage( IDENTITY_KEY, `admin` ) !== id ) forget_identity_data()
-    write_storage( IDENTITY_KEY, id )
+export const adopt_identity = found => {
+    const id = found?.user?.id
+    if( id ) {
+        // The app may be open already, on the last person's word
+        const live = Boolean( source || poll_timer )
+        if( read_storage( IDENTITY_KEY, `admin` ) !== id ) {
+            forget_identity_data()
+            if( live ) start_live()
+        }
+        write_storage( IDENTITY_KEY, id )
+        write_storage( ME_KEY, { found, at: Date.now() } )
+    }
+    // Only now may queued writes go out
+    set_state( { confirmed: true, signed_out: false } )
+    retry_outbox()
+}
+
+// Another tab signed out, or in as somebody else: what this one holds is no longer
+// theirs to see, nor to be saved again
+globalThis.addEventListener?.( `storage`, ( { key, newValue: value, oldValue: before } ) => {
+    if( key !== IDENTITY_KEY || !before || value === before ) return
+    clearTimeout( save_timer )
+    drop_documents()
+    window.location.reload()
+} )
+
+/** The server does not know this browser (any more): no live view until the next sign-in. */
+export const sign_out_live = () => {
+    stop_live()
+    forget_documents()
+    set_state( { confirmed: false, signed_out: true } )
+    try {
+        localStorage.removeItem( ME_KEY )
+    } catch { /* Private mode: nothing was stored */ }
 }
 
 /** The admin's "All users" toggle: kept per device. */
@@ -176,7 +253,7 @@ const pending_notes = ( host = {}, local = {} ) => Object.fromEntries( Object.en
 let save_timer = null
 
 const accept = partial => {
-    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), system: null, files: [], ...state.snapshot, ...partial }
+    const snapshot = { status: null, fleet: null, asks: [], prefs: normalize_prefs( null ), results: [], artifacts: normalize_artifacts( null ), system: null, files: [], markers: {}, ...state.snapshot, ...partial, app: APP_VERSION }
     // Note edits the host now reflects are done: drop them, or a later edit on another device would be masked
     const notes = partial.prefs && state.prefs_patch.notes && pending_notes( partial.prefs.notes, state.prefs_patch.notes )
     const prefs_patch = notes ? { ...state.prefs_patch, notes } : state.prefs_patch
@@ -193,6 +270,7 @@ const accept = partial => {
 // ── Live connection ─────────────────────────────────────────────────
 
 let source = null
+let stream_timer = null
 let poll_timer = null
 let started = false
 const thread_listeners = new Map()
@@ -226,12 +304,17 @@ const evict_old_threads = () => {
     if( next ) set_state( { threads: next } )
 }
 
+// Counts the session frames of the stream
+let frames = 0
+
 const poll = async () => {
     if( document.visibilityState !== `visible` && state.loaded ) return
     try {
-        const snapshot = await load_snapshot()
-        accept( snapshot )
-        refresh_details( snapshot.status.sessions, { force: true } )
+        const before = frames
+        const { status, ...host_files } = await load_snapshot()
+        // The stream came back meanwhile: its sessions are newer
+        accept( frames === before ? { status, ...host_files } : host_files )
+        refresh_details( status.sessions, { force: true } )
         for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } catch ( error ) {
         if( error.status_code === 401 ) return
@@ -256,73 +339,83 @@ const listen_thread = thread_id => {
 
 // Session frames carry no container totals; keep the last ones
 const accept_sessions = data => {
+    frames++
     const status = normalize_status( data )
     accept( { status: { ...status, containers: status.containers || state.snapshot?.status?.containers || null } } )
     refresh_details( status.sessions )
 }
 
-const accept_host = async names => {
+/**
+ * Fetch host documents, each on screen as it lands: a big one never holds up the rest.
+ * @param {string[]} names - Keys of HOST_FILES
+ * @param {Object} [markers] - The version of each that made us ask
+ */
+const accept_host = ( names, markers = {} ) => Promise.all( names.map( async name => {
     try {
-        accept( await load_host_files( names ) )
-        return true
+        // A null marker: there is no such document (any more), asking would only bring a 404
+        const files = markers[ name ] === null ? empty_host_files( [ name ] ) : await load_host_files( [ name ] )
+        accept( { ...files, ...name in markers && name in files && { markers: { ...state.snapshot?.markers, [ name ]: markers[ name ] } } } )
     } catch ( error ) {
-        if( error.status_code !== 401 ) set_state( { stale: true } )
-        return false
+        if( error.status_code === 401 ) return
+        set_state( { stale: true } )
+        // The stream names a version once: ask again, as long as it is the same connection
+        const live = source
+        if( name in markers ) setTimeout( () => live && source === live && accept_host( [ name ], markers ), RETRY_MS )
     }
-}
+} ) )
+
+const CORE_HOSTS = [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ]
 
 const start_stream = () => {
 
     if( typeof EventSource === `undefined` ) return start_polling()
 
     let opened = false
-    let snapshots_seen = 0
-    let eager_host_ok = false
-    let eager_host_done = false
-    let initial_hosts = null
-    source = new EventSource( `/api/stream` )
+    // Session frames build on the one before (server/delta.js)
+    let held = []
+    source = new EventSource( `/api/stream?delta` )
+    const stream = source
     const on = ( type, handler ) => source.addEventListener( type, event => handler( JSON.parse( event.data || `{}` ) ) )
 
-    // Start core host-file fetches immediately in parallel with opening the SSE stream
-    // so cold load doesn't wait a full round-trip for the first `snapshot` event.
-    // `system` is omitted here and fetched only when `snapshot` advertises it (avoiding 404s on older hosts).
-    const EAGER_HOSTS = [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ]
-    const eager_set = new Set( EAGER_HOSTS )
-    accept_host( EAGER_HOSTS ).then( ok => {
-        eager_host_ok = ok
-        eager_host_done = true
-        // If the first snapshot arrived while this eager fetch was in flight and failed, retry once now
-        if( !ok && snapshots_seen === 1 && initial_hosts?.length ) accept_host( initial_hosts )
-    } )
+    const whole = data => {
+        if( !data.delta ) return data
+        const next = decode( data.delta.body, data.delta.check, held )
+        held = next?.chunks || []
+        // It doesn't add up: a new connection starts from a whole list
+        if( !next && stream === source ) {
+            stop_live()
+            start_stream()
+        }
+        return next && { ...data, ...next.document }
+    }
+
+    // Nothing on screen yet: don't wait a round trip for the first `snapshot`. It asks for
+    // these again (they may be older than its markers), which costs next to nothing by then
+    if( !state.snapshot?.markers ) accept_host( CORE_HOSTS )
 
     // snapshot: sessions inline, host files by marker; host: names that moved
-    on( `snapshot`, data => {
-        snapshots_seen += 1
+    on( `snapshot`, frame => {
+        held = []
+        const data = whole( frame )
+        if( !data ) return
         accept_sessions( data )
-        const host = data.host && Object.keys( data.host ).length ? data.host : null
-        // Skip null-marker host docs (e.g. older host without system.json) instead of causing 404s
-        const present = host ? Object.keys( host ).filter( name => host[ name ] !== null ) : [ `fleet`, `asks`, `prefs`, `results`, `artifacts`, `system` ]
-        const absent = host ? Object.keys( host ).filter( name => host[ name ] === null && name === `system` ) : []
-        if( absent.length ) accept( { system: null } )
+        const markers = data.host && Object.keys( data.host ).length ? data.host : null
+        const known = state.snapshot?.markers || {}
+        const moved = markers ? Object.keys( markers ).filter( name => markers[ name ] !== known[ name ] ) : [ ...CORE_HOSTS, `system` ]
         // An index from another host would skip uploads this one still needs
-        if( host && !host.files ) accept( { files: [] } )
-        if( snapshots_seen === 1 ) initial_hosts = present
-        // Skip refetching eager docs on the initial snapshot while the boot fetch succeeded or is in flight;
-        // still fetch any extra advertised docs (such as `system`) and refetch all on failure or SSE reconnect.
-        if( snapshots_seen > 1 || eager_host_done && !eager_host_ok ) {
-            if( present.length ) accept_host( present )
-        } else {
-            const extra = present.filter( name => !eager_set.has( name ) )
-            if( extra.length ) accept_host( extra )
-        }
+        if( markers && !markers.files ) accept( { files: [] } )
+        // Not moved, or not there at all: the list on screen is the host's
+        if( markers && !moved.includes( `artifacts` ) ) set_state( { artifacts_fresh: true } )
+        accept_host( moved, markers || {} )
         for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } )
-    on( `sessions`, accept_sessions )
+    on( `sessions`, frame => {
+        const data = whole( frame )
+        if( data ) accept_sessions( data )
+    } )
     on( `host`, data => {
         const changed = data.changed || {}
-        const present = Object.keys( changed ).filter( name => changed[ name ] !== null )
-        if( changed.system === null ) accept( { system: null } )
-        if( present.length ) accept_host( present )
+        accept_host( Object.keys( changed ), changed )
     } )
 
     source.addEventListener( `open`, () => {
@@ -334,13 +427,15 @@ const start_stream = () => {
         poll_timer = null
     } )
 
-    // A stream that never opened (old server, buffering proxy) means polling
-    // for good; a dropped one reconnects by itself while polling bridges the gap
+    // A stream that never opened (old server, buffering proxy) means polling,
+    // and another try later; a dropped one reconnects by itself while polling bridges the gap
     source.addEventListener( `error`, () => {
         if( !opened || source.readyState === EventSource.CLOSED ) {
             source.close()
             source = null
             thread_listeners.clear()
+            // Polling for now; a server that was restarting has its stream back later
+            stream_timer = setTimeout( () => !source && start_stream(), STREAM_RETRY_MS )
             return start_polling()
         }
         set_state( { stale: true } )
@@ -353,7 +448,8 @@ const start_stream = () => {
 
 // Close the stream and polling: the next start_live (the next sign-in) reconnects
 // as whoever is signed in then, so no frame of the last person's view lands after
-const stop_live = () => {
+function stop_live() {
+    clearTimeout( stream_timer )
     source?.close()
     source = null
     thread_listeners.clear()
@@ -371,6 +467,7 @@ export const start_live = () => {
     started = true
 
     start_stream()
+    state.outbox.forEach( remember_queued )
     retry_outbox()
 
     // A snapshot older than STALE_MS is marked stale even if no error fired
@@ -402,16 +499,40 @@ export const start_live = () => {
 
 const set_thread = ( thread_id, patch ) => set_state( { threads: { ...state.threads, [ thread_id ]: { ...state.threads[ thread_id ], ...patch } } } )
 
+// Threads whose older entries someone asked for
+const whole_threads = new Set()
+
+/** Get the older entries of a thread too (Show older entries, search). Resolves when they are here, or it failed: ask again then. */
+export const load_older = async thread_id => {
+    if( whole_threads.has( thread_id ) || !state.threads[ thread_id ]?.doc?.partial ) return
+    whole_threads.add( thread_id )
+    await refresh_thread( thread_id )
+    if( state.threads[ thread_id ]?.doc?.partial ) whole_threads.delete( thread_id )
+}
+
 /** Fetch one thread document; keeps the old copy on failure. */
 export const refresh_thread = async thread_id => {
     try {
-        const doc = await load_thread( thread_id )
+        // Nothing to read yet: this browser's copy first, still `stale`
+        if( !state.threads[ thread_id ]?.doc ) {
+            held_thread( thread_id ).then( held => {
+                if( held && thread_watchers.has( thread_id ) && !state.threads[ thread_id ]?.doc ) set_thread( thread_id, { doc: held, error: null } )
+            } )
+        }
+        const doc = await load_thread( thread_id, {
+            whole: () => whole_threads.has( thread_id ),
+            // Only on coming back: while reading along, nothing on screen may go
+            since: state.threads[ thread_id ]?.stale === false ? null : read_last_read( thread_id ),
+        } )
         // Don't resurrect an unwatched thread that was already LRU-evicted while in flight
         if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
         set_thread( thread_id, { doc, error: null, stale: !thread_watchers.has( thread_id ) } )
     } catch ( error ) {
         if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
-        set_thread( thread_id, { error, stale: !thread_watchers.has( thread_id ) } )
+        // Gone, or no longer theirs to read
+        const gone = error.status_code === 404
+        if( gone ) forget_thread( thread_id )
+        set_thread( thread_id, { error, ...gone && { doc: null }, stale: !thread_watchers.has( thread_id ) } )
     }
 }
 
@@ -454,6 +575,7 @@ const sent_previews = new Map()
 export const remember_send = ( request_id, text, session_id, files = 0 ) => {
     sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), text, session_id, files, at: Date.now() } )
     if( sent_previews.size > 40 ) sent_previews.delete( sent_previews.keys().next().value )
+    set_state( { sent_tick: state.sent_tick + 1 } )
 }
 
 export const sent_preview = request_id => sent_previews.get( request_id )?.preview
@@ -461,8 +583,53 @@ export const sent_preview = request_id => sent_previews.get( request_id )?.previ
 /** A remembered send: `{ preview, text, session_id, files, at }`, for resending a failed one. */
 export const sent_send = request_id => sent_previews.get( request_id )
 
-/** Drop a remembered send, so its message leaves the stream (callers re-render). */
-export const forget_send = request_id => sent_previews.delete( request_id )
+/**
+ * Put a New thread or Fork sheet away while its launch is on the way: another can be
+ * opened meanwhile, and a refusal shows this one again, as it was.
+ * @param {Object} sheet - Its `ui.sheet` value
+ */
+export const put_sheet_away = sheet => {
+    if( !state.ui.sheets_away.includes( sheet ) ) set_ui( { sheet: state.ui.sheet === sheet ? null : state.ui.sheet, sheets_away: [ ...state.ui.sheets_away, sheet ] } )
+}
+
+export const close_sheet = sheet => set_ui( { sheet: state.ui.sheet === sheet ? null : state.ui.sheet, sheets_away: state.ui.sheets_away.filter( other => other !== sheet ) } )
+
+/** Drop a remembered send, so its message leaves the stream. */
+export const forget_send = request_id => {
+    if( sent_previews.delete( request_id ) ) set_state( { sent_tick: state.sent_tick + 1 } )
+}
+
+// A message in the outbox may be from an earlier page: this one shows it too
+const remember_queued = ( { path, body, at } ) => {
+    const session_id = path.match( /^\/api\/sessions\/([^/]+)\/messages$/ )?.[ 1 ]
+    if( session_id && !sent_previews.has( body.request_id ) ) {
+        remember_send( body.request_id, body.text, decodeURIComponent( session_id ), body.attachments?.length )
+        // From when it was sent, so it is matched with the server's own copy
+        if( at ) sent_previews.get( body.request_id ).at = at
+    }
+    return Boolean( session_id )
+}
+
+/** A message that waited for the connection was refused: it stays in its thread, with Resend and Drop. */
+export const refuse_send = ( { path, body }, message ) => {
+    if( !remember_queued( { path, body } ) ) return
+    Object.assign( sent_previews.get( body.request_id ), { status: `failed`, message, heard: false } )
+    set_state( { sent_tick: state.sent_tick + 1 } )
+}
+
+const UNHEARD_MS = 5 * 60_000
+
+/** Sends the server has not mentioned yet: their messages show from the tap on. */
+export const unheard_sends = session_id => [ ...sent_previews ]
+    .filter( ( [ request_id, sent ] ) => sent.session_id === session_id && !sent.heard
+        && ( sent.status || Date.now() - sent.at < UNHEARD_MS || state.outbox.some( entry => entry.body.request_id === request_id ) ) )
+    .map( ( [ request_id, sent ] ) => ( { request_id, ...sent } ) )
+
+// From here on the server says how a send fares, also by no longer listing it
+const hear_sends = pending => pending.forEach( ( { request_id } ) => {
+    const sent = sent_previews.get( request_id )
+    if( sent ) sent.heard = true
+} )
 
 /** Request ids of this session's sends from the last `window_ms`. */
 export const recent_sends = ( session_id, window_ms = 30_000 ) => [ ...sent_previews ]
@@ -482,6 +649,7 @@ const set_detail = ( session_id, patch ) => set_state( { details: { ...state.det
 export const refresh_detail = async session_id => {
     try {
         const { session, pending } = await load_session( session_id )
+        hear_sends( pending || [] )
         set_detail( session_id, { session, pending, error: null } )
     } catch ( error ) {
         set_detail( session_id, { error } )
@@ -513,10 +681,17 @@ export const watch_session = session_id => {
 
 // ── Outbox: writes that survive offline ─────────────────────────────
 
-const save_outbox = outbox => {
-    set_state( { outbox } )
-    write_storage( OUTBOX_KEY, outbox )
+// Every tab has its own list, and the disk holds them all: a change is made to both, never copied over
+const change_outbox = change => {
+    set_state( { outbox: change( state.outbox ) } )
+    // `sending` is about this page's own request
+    write_storage( OUTBOX_KEY, change( read_storage( OUTBOX_KEY, [] ) ).map( ( { sending, ...entry } ) => entry ) )
 }
+const settle_outbox = request_id => change_outbox( list => list.filter( entry => entry.body.request_id !== request_id ) )
+// Known already: it keeps its place in line
+const add_to_outbox = entry => change_outbox( list => list.some( other => other.body.request_id === entry.body.request_id )
+    ? list.map( other => other.body.request_id === entry.body.request_id ? entry : other )
+    : [ ...list, entry ] )
 
 // Network failures and server hiccups retry; a 4xx is the server's final word
 export const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
@@ -524,25 +699,47 @@ export const retryable = error => !error.status_code || error.status_code >= 500
 let retrying = false
 
 const retry_outbox = async () => {
-    if( retrying || !state.outbox.length ) return
+    if( retrying || !state.confirmed || !state.outbox.length ) return
     retrying = true
+    const asked_by = person
     try {
         for( const entry of state.outbox ) {
             // Forgotten meanwhile (signed out, another person signed in): send nothing more
-            if( !state.outbox.includes( entry ) ) break
+            if( !state.confirmed || !state.outbox.includes( entry ) ) break
+            // On its way already, and nothing overtakes it
+            if( entry.sending ) break
             try {
                 const result = await send_op( entry )
-                save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
+                if( asked_by !== person ) break
+                settle_outbox( entry.body.request_id )
                 if( entry.follow ) follow( result.request_id || entry.body.request_id, entry.label )
             } catch ( error ) {
-                if( retryable( error ) ) break
-                save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
+                // Login ended (401): it waits for the same person to be back
+                if( asked_by !== person || error.status_code === 401 || retryable( error ) ) break
+                settle_outbox( entry.body.request_id )
                 forget_launch( entry.body.request_id )
+                refuse_send( entry, error.message )
                 toast( `${ entry.label }: ${ error.message }`, { error: true } )
             }
         }
     } finally {
         retrying = false
+    }
+}
+
+// path → the last `keep` write there: one at a time, so two quick messages can't swap places
+const lines = new Map()
+
+/** Wait for the write before this one; returns what lets the next one go. */
+const take_turn = async path => {
+    const before = lines.get( path )
+    let done = null
+    const turn = new Promise( resolve => done = resolve )
+    lines.set( path, turn )
+    await before
+    return () => {
+        done()
+        if( lines.get( path ) === turn ) lines.delete( path )
     }
 }
 
@@ -553,22 +750,60 @@ const retry_outbox = async () => {
  * @param {Object} [options]
  * @param {string} [options.label] - Human name for toasts
  * @param {boolean} [options.follow] - Watch host results for this request
+ * @param {Function} [options.undo] - Runs when the watched request fails on the host
+ * @param {boolean} [options.keep=false] - In the outbox from the start: a page that dies meanwhile loses nothing
  * @param {boolean} [options.queue=true] - Park in the outbox when offline; false throws instead (secrets never touch localStorage)
- * @returns {Promise<Object>} Server reply, or `{ queued: true }` when parked
+ * @returns {Promise<Object>} Server reply, `{ queued: true }` when parked, `{ signed_out: true }` when they left meanwhile
  */
-export const submit = async ( operation, { label = `Request`, follow: should_follow = false, queue = true } = {} ) => {
+export const submit = async ( operation, { label = `Request`, follow: should_follow = false, queue = true, keep = false, undo } = {} ) => {
+
+    const { request_id } = operation.body
+    const entry = { ...operation, label, follow: should_follow, at: Date.now() }
+    const asked_by = person
+    // The app is open on the last visit's word: this goes out as soon as the server says who it is
+    if( queue && !state.confirmed && state.me ) {
+        add_to_outbox( entry )
+        return { queued: true }
+    }
+    if( keep ) add_to_outbox( { ...entry, sending: true } )
+    // Can't wait in the outbox: the server refuses it when the login turns out to be someone else's
+    const signed_in_as = !state.confirmed && operation.path === `/api/host` ? state.me?.id : undefined
+
+    // Messages with files and saved prompts are not kept, but wait their turn like the others
+    const in_line = keep || operation.path.endsWith( `/messages` )
+    const finish = in_line ? await take_turn( operation.path ) : null
 
     try {
-        const result = await send_op( operation )
-        if( should_follow ) follow( result.request_id || operation.body.request_id, label )
+        if( asked_by !== person ) return { signed_out: true }
+        // The one before it is waiting for the connection: line up behind it
+        if( in_line && queue && state.outbox.some( other => other.path === entry.path && !other.sending && other.at < entry.at ) ) {
+            add_to_outbox( entry )
+            return { queued: true }
+        }
+        const result = await send_op( signed_in_as ? { ...operation, body: { ...operation.body, signed_in_as } } : operation )
+        if( asked_by !== person ) return { signed_out: true }
+        if( keep ) settle_outbox( request_id )
+        if( should_follow ) follow( result.request_id || operation.body.request_id, label, undo )
         return result
     } catch ( error ) {
-        if( !queue || !retryable( error ) ) throw error
+        // Signed out since: not a word of it to the next person, and never under their name
+        if( asked_by !== person ) return { signed_out: true }
+        // The login ended (the login page says so): it waits for the same person to be back
+        if( queue && error.status_code === 401 ) {
+            add_to_outbox( entry )
+            return { queued: true }
+        }
+        if( !queue || !retryable( error ) ) {
+            if( keep ) settle_outbox( request_id )
+            throw error
+        }
         // One toast per kind of write: autosaves while offline would otherwise stack them
-        const already = state.outbox.some( queued => queued.label === label )
-        save_outbox( [ ...state.outbox, { ...operation, label, follow: should_follow } ] )
+        const already = state.outbox.some( queued => queued.label === label && queued.body.request_id !== request_id )
+        add_to_outbox( entry )
         if( !already ) toast( `${ label } queued; sends when the connection is back` )
         return { queued: true }
+    } finally {
+        finish?.()
     }
 }
 
@@ -599,7 +834,7 @@ export const launch = async ( fields, placeholder, label, kind = `launch` ) => {
     const { request_id } = operation.body
     set_state( { launches: [ ...state.launches, { request_id, at: Date.now(), thread_id: null, fields, ...placeholder } ] } )
     try {
-        return await submit( operation, { label, follow: true } )
+        return await submit( operation, { label, follow: true, keep: true } )
     } catch ( error ) {
         forget_launch( request_id )
         throw error
@@ -610,6 +845,22 @@ const forget_launch = request_id => {
     if( state.launches.some( entry => entry.request_id === request_id ) ) set_state( { launches: state.launches.filter( entry => entry.request_id !== request_id ) } )
 }
 
+/**
+ * The same "Starting…" row for a launch that rides a voice message: the host runs
+ * it, under its own request id, once the recording is text.
+ * @param {string} clip - Recording id
+ * @param {Object} body - The `launch` request body
+ * @param {Object} placeholder - As for launch(), with `message`: what was typed along
+ */
+export const expect_launch = ( clip, { request_id, ...fields }, { message, ...placeholder } ) => set_state( {
+    launches: [ ...state.launches, { request_id, clip, at: Date.now(), thread_id: null, fields: { ...fields, message }, ...placeholder } ],
+} )
+
+/** Its recording failed or was removed: nothing is starting. */
+export const forget_voice_launch = clip => {
+    if( state.launches.some( entry => entry.clip === clip ) ) set_state( { launches: state.launches.filter( entry => entry.clip !== clip ) } )
+}
+
 // Learn each launch's thread id from its receipt; drop refused, landed and stale ones
 const settle_launches = snapshot => {
     if( !state.launches.length ) return
@@ -617,6 +868,7 @@ const settle_launches = snapshot => {
     const next = state.launches.flatMap( entry => {
         const result = ( snapshot.results || [] ).find( candidate => candidate.request_id === entry.request_id )
         if( result?.state === `failed` || Date.now() - entry.at > LAUNCH_PENDING_MS ) return []
+        if( entry.clip && snapshot.voice?.clips?.some( clip => clip.id === entry.clip && clip.state === `failed` ) ) return []
         const thread_id = result?.ref?.thread_id || entry.thread_id
         if( thread_id && live.has( thread_id ) ) return []
         return [ thread_id === entry.thread_id ? entry : { ...entry, thread_id } ]
@@ -627,8 +879,8 @@ const settle_launches = snapshot => {
 // ── Host result follow-up ───────────────────────────────────────────
 
 // A launch never navigates: the thread appears in place (launch()) and the toast says it started
-const follow = ( request_id, label ) => {
-    set_state( { follows: { ...state.follows, [ request_id ]: { label, at: Date.now() } } } )
+const follow = ( request_id, label, undo ) => {
+    set_state( { follows: { ...state.follows, [ request_id ]: { label, at: Date.now(), undo } } } )
     settle_follows( state.snapshot?.results || [] )
 }
 
@@ -637,10 +889,11 @@ const settle_follows = results => {
     const pending = Object.entries( state.follows )
     if( !pending.length ) return
 
-    const remaining = Object.fromEntries( pending.filter( ( [ request_id, { label, at } ] ) => {
+    const remaining = Object.fromEntries( pending.filter( ( [ request_id, { label, at, undo } ] ) => {
         const result = results.find( entry => entry.request_id === request_id )
         if( result && [ `done`, `failed` ].includes( result.state ) ) {
             toast( result.message || `${ label }: ${ result.state }`, { error: result.state === `failed` } )
+            if( result.state === `failed` ) undo?.()
             return false
         }
         if( Date.now() - at > FOLLOW_MS ) {
@@ -807,6 +1060,31 @@ const apply_notes = ( notes = {}, changes = {} ) => {
 export const override_session = ( session_id, patch ) => set_state( {
     overrides: { ...state.overrides, [ session_id ]: { ...state.overrides[ session_id ], ...patch, until: Date.now() + OVERRIDE_MS } },
 } )
+
+/**
+ * Ask the host for a change to a session and show it right away; a refusal, now or
+ * in the host's answer, takes it back.
+ * @param {Object} session - Normalized session
+ * @param {Object} patch - What the session looks like once done
+ * @param {string} kind - As for host()
+ * @param {Object} fields
+ * @param {string} label
+ */
+export const host_at_once = async ( session, patch, kind, fields, label ) => {
+    const undo = () => {
+        const now = state.overrides[ session.session_id ] || {}
+        // Not what a later change says
+        const kept = Object.entries( now ).filter( ( [ key, value ] ) => !( key in patch && patch[ key ] === value ) )
+        set_state( { overrides: { ...state.overrides, [ session.session_id ]: Object.fromEntries( kept ) } } )
+    }
+    override_session( session.session_id, patch )
+    try {
+        return await submit( host_op( kind, fields ), { label, follow: true, undo } )
+    } catch ( error ) {
+        undo()
+        throw error
+    }
+}
 
 /** Sessions with unexpired overrides applied. */
 export const apply_overrides = ( sessions, overrides ) => sessions.map( session => {

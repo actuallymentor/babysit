@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api.js'
 import { MAX_REQUEST_BYTES, host_op, new_request_id, send_op, upload_file } from './data.js'
-import { get_state, retryable, toast, wait_for_result } from './store.js'
+import { forget_voice_launch, get_state, retryable, toast, wait_for_result } from './store.js'
 import { normalize_me } from './users.js'
 
 /**
@@ -140,7 +140,10 @@ const show_stored = async () => {
 }
 
 /** Take a clip out of the message box, or out of the thread before it is offered to the server. */
-export const remove_clip = clip => delete_clip( clip.id, stored => stored.state === clip.state && !stored.attempt )
+export const remove_clip = clip => {
+    forget_voice_launch( clip.id )
+    return delete_clip( clip.id, stored => stored.state === clip.state && !stored.attempt )
+}
 
 /** Forget a clip and its sound. */
 const delete_clip = async ( id, may = () => true ) => {
@@ -361,6 +364,7 @@ const upload_clip = async clip => {
 }
 
 const fail_clip = async ( clip, message ) => {
+    forget_voice_launch( clip.id )
     const failed = await change_clip( clip.id, `sending`, { state: `failed`, error: message || `The server refused it`, attempt: null } )
     // Not when it was cancelled meanwhile
     if( failed ) toast( `Voice message not sent: ${ message }`, { error: true } )
@@ -370,7 +374,7 @@ let flushing = false
 let flush_again = false
 /** Send what waits, once somebody is signed in. */
 export async function flush_clips() {
-    if( !get_state().me ) return
+    if( !get_state().confirmed ) return
     // Sent while an earlier one is still going out: straight after it
     if( flushing ) return flush_again = true
     flushing = true

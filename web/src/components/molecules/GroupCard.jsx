@@ -73,7 +73,7 @@ function MemberRow( { row, open } ) {
     const agent = AGENT_NAMES[ row.session?.agent ] || row.session?.agent
     const asks = Boolean( ask ) && !row.snoozed
 
-    return <Member $asks={ asks } $lines={ open ? LINES.open : asks ? LINES.asks : LINES.rest } $stripe={ stripe } data-member="" data-thread={ row.thread_id } onContextMenu={ context_menu }>
+    return <Member $asks={ asks } $lines={ open ? LINES.open : asks ? LINES.asks : LINES.rest } $stripe={ stripe } data-leaving={ row.session?.leaving || undefined } data-member="" data-thread={ row.thread_id } onContextMenu={ context_menu }>
         <Link aria-describedby={ said_id } aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
             <StatusGlyph hollow={ Boolean( row.snoozed ) } state={ state } />
             <div id={ said_id }>

@@ -17,7 +17,7 @@ const Message = styled.article`
     > :last-child { margin-bottom: 0; }
 
     h1, h2, h3, h4 {
-        font-family: 'Montserrat Variable', system-ui, sans-serif;
+        font-family: 'Montserrat', system-ui, sans-serif;
         font-weight: 400;
         line-height: 1.3;
         margin: 1.6em 0 0.6em;
