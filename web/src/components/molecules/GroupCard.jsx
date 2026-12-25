@@ -16,7 +16,6 @@ const Wrap = styled.div`
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 0.625rem;
-    container: thread-card / inline-size;
     display: grid;
     font-size: 0.9375rem;
     grid-template-columns: minmax(0, 1fr);

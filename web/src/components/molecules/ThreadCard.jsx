@@ -54,8 +54,8 @@ const Head = styled.div`
     > [data-thread-menu] { align-self: stretch; opacity: 0; position: relative; transition: opacity 160ms ease; width: 0; }
     /* On the last line; its backdrop hides what is under it there, not the title above */
     > [data-thread-menu] > div { background: linear-gradient(var(--surface), var(--surface)) center / 100% 1.25rem no-repeat; bottom: 0; position: absolute; right: 0; }
-    /* Its reach stays inside the card */
-    > [data-thread-menu] button::before { bottom: 0; }
+    /* Its reach stays inside the card and off the title */
+    > [data-thread-menu] button::before { bottom: 0; top: 0; }
     &:hover > [data-thread-menu], &:has(:focus-visible) > [data-thread-menu], > [data-thread-menu]:has([aria-expanded='true']) { opacity: 1; z-index: 1; }
 
     /* Touch has no hover: holding the card opens its menu, as in the thread list. A keyboard still reaches ⋯ */

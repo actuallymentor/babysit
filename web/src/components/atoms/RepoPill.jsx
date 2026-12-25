@@ -33,7 +33,6 @@ const Dotted = styled.small`
     font-weight: 500;
     line-height: 1.5;
     max-width: 100%;
-    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
