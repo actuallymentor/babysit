@@ -34,7 +34,7 @@ export const newest = ( thread, { from = null, since = null } = {} ) => {
     const shown = from && arrived <= UNSEEN_CHARS ? entries.findIndex( entry => entry.id === from ) : -1
     if( shown >= 0 && shown < start ) start = shown
     // Begin at a prompt, so the first card isn't half a turn
-    else for( let back = 0; back < MAX_TURN && start > back; back++ ) if( entries[ start - back ]?.kind === `user` ) {
+    else for( let back = 0; back < MAX_TURN && start >= back; back++ ) if( entries[ start - back ]?.kind === `user` ) {
         start -= back
         break
     }

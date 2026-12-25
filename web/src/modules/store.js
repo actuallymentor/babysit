@@ -359,15 +359,16 @@ const accept_sessions = data => {
  * @param {Object} [markers] - The version of each that made us ask
  */
 const accept_host = ( names, markers = {} ) => Promise.all( names.map( async name => {
+    const live = source
     try {
         // A null marker: there is no such document (any more), asking would only bring a 404
         const files = markers[ name ] === null ? empty_host_files( [ name ] ) : await load_host_files( [ name ] )
         accept( { ...files, ...name in markers && name in files && { markers: { ...state.snapshot?.markers, [ name ]: markers[ name ] } } } )
     } catch ( error ) {
-        if( error.status_code === 401 ) return
+        // A newer connection has asked for its own by now
+        if( error.status_code === 401 || source !== live ) return
         set_state( { stale: true } )
         // The stream names a version once: ask again, as long as it is the same connection
-        const live = source
         if( name in markers ) setTimeout( () => live && source === live && accept_host( [ name ], markers ), RETRY_MS )
     }
 } ) )
@@ -553,11 +554,14 @@ export const watch_thread = thread_id => {
     const count = ( thread_watchers.get( thread_id ) || 0 ) + 1
     thread_watchers.set( thread_id, count )
     touch_thread_lru( thread_id )
-    // A copy cached from an earlier visit shows at once, but stays stale until
-    // the refetch lands: what arrived meanwhile is "new since you left"
-    set_thread( thread_id, { doc: state.threads[ thread_id ]?.doc || null, error: null, stale: true } )
-    refresh_thread( thread_id )
-    listen_thread( thread_id )
+    // The route watches before the page's own code is here: once is enough
+    if( count === 1 ) {
+        // A copy cached from an earlier visit shows at once, but stays stale until
+        // the refetch lands: what arrived meanwhile is "new since you left"
+        set_thread( thread_id, { doc: state.threads[ thread_id ]?.doc || null, error: null, stale: true } )
+        refresh_thread( thread_id )
+        listen_thread( thread_id )
+    }
     return () => {
         const remaining = ( thread_watchers.get( thread_id ) || 1 ) - 1
         if( remaining > 0 ) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BrowserRouter, useLocation } from 'react-router-dom'
 import { api } from './modules/api.js'
-import { adopt_identity, first_data, forget_identity_data, last_identity, reset_ui, set_state, sign_out_live } from './modules/store.js'
+import { adopt_identity, first_data, forget_identity_data, last_identity, reset_ui, set_state, sign_out_live, use_store } from './modules/store.js'
 import { fetch_rest } from './later.jsx'
 import { force_update, navigated, register_pwa } from './modules/pwa.js'
 import { flush_clips, start_voice } from './modules/voice.js'
@@ -57,9 +57,14 @@ export function App() {
     useEffect( () => {
         const me = identity ? normalize_me( identity ) : null
         set_state( { role: identity?.role || null, me, users: [] } )
-        // The admin's owner pills and console name colleagues
-        if( me?.admin && me.multi ) load_users().then( users => set_state( { users } ) )
     }, [ identity ] )
+
+    // The admin's owner pills and console name colleagues. Again once the server answered: opened offline, there were none to get
+    const confirmed = use_store( state => state.confirmed )
+    useEffect( () => {
+        const me = identity ? normalize_me( identity ) : null
+        if( me?.admin && me.multi ) load_users().then( users => users.length && set_state( { users } ) )
+    }, [ identity, confirmed ] )
     const reading = use_reading_preferences()
 
     useEffect( () => {

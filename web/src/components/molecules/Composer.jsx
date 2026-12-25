@@ -467,7 +467,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         try {
             await submit( operation, { label: `Send`, keep: true } )
             unsnooze( thread_id )
-            clear_answer?.()
+            // Not a question picked while this was on its way
+            if( answer ) clear_answer?.()
         } catch ( error ) {
             toast( `Send: ${ error.message }`, { error: true } )
             // This thread was left meanwhile: the message waits in it, with Resend
