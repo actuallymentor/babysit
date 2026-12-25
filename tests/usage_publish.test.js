@@ -120,8 +120,11 @@ it( `counts at once at fresh prices when asked, after the pass under way; people
     passes[0].resolve( { document: { status: `ok`, rows: [ 1 ] }, errors: [] } )
     await later()
     expect( passes.map( ( { options } ) => options.fresh ) ).toEqual( [ false, true ] )
+    // Somebody else, while that fresh pass runs: no third one
+    const joined = publisher.recount_usage()
     passes[1].resolve( { document: { status: `ok`, rows: [ 2 ] }, errors: [] } )
     await asked
+    await joined
     expect( files.usage_stats ).toEqual( { status: `ok`, rows: [ 2 ] } )
     expect( passes ).toHaveLength( 2 )
 

@@ -479,6 +479,7 @@ export const create_publisher = ( {
     const disk_cache = new Map()
     let measuring = null
     let counting = null
+    let counting_fresh = false
     let counted_at = -Infinity
     let last_usage = null
     const stopping = new AbortController()
@@ -592,6 +593,7 @@ export const create_publisher = ( {
         if( !collect_usage || counting ) return
         if( !fresh && now() - counted_at < USAGE_REFRESH_MS ) return
         counted_at = now()
+        counting_fresh = fresh
         counting = Promise.resolve()
             .then( () => collect_usage( {
                 archive: archive_root(),
@@ -757,12 +759,12 @@ export const create_publisher = ( {
         },
 
         /**
-         * Count usage now, at newly fetched prices, and publish it. A pass already under way
-         * may have its prices, so it ends first; people asking together share the next one.
+         * Count usage now, at newly fetched prices, and publish it. A scheduled pass under
+         * way may have older prices, so it ends first; one that somebody asked for is shared.
          * @returns {Promise<void>} Once published; a failed count is published as such, see refresh_usage
          */
         async recount_usage() {
-            await counting
+            while( counting && !counting_fresh ) await counting
             refresh_usage( sessions(), users(), { fresh: true } )
             await counting
         },

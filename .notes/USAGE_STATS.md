@@ -49,4 +49,6 @@
 - `$13K` looked frozen because live prices equal the built-in list (41 of 41 shared models) and the rounding hid the rest. The date on the page tells which list is in use
 - New host kind `count_usage`, open to colleagues (they still see only their own numbers). The catalog is fetched at most once a minute
 - A failed recount shows in the page's own notice: a toast covers the refresh button
+- Known limits: when models.dev is down a refresh counts at the last prices, and only the date on the page tells; the page waits 2 min for the host. Axis ticks are exact, so they show `$10K`
+- Council: 8.0 in one round (9/8/8/8/8/7)
 - `web/test/app.e2e.js`: steps before the snooze one share a page and only pass in order; the snooze right-click step still flakes (1 in 4 here), rerun it

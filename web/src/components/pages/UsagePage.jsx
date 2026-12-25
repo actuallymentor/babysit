@@ -163,7 +163,7 @@ export function UsagePage() {
             </div>
         </Header>
 
-        { error && <Notice $error role="alert">Could not load usage: { error }. <Button $quiet disabled={ loading || counting } onClick={ recount } type="button">Try again</Button></Notice> }
+        { error && <Notice $error role="alert">Could not refresh usage: { error }. <Button $quiet disabled={ loading || counting } onClick={ recount } type="button">Try again</Button></Notice> }
         { notice && <Notice role="status">{ notice }</Notice> }
 
         { first_load && <Skeleton /> }

@@ -5228,7 +5228,7 @@ try {
         // A count that fails says so and keeps the numbers
         fixture.state.usage_error = `No python3`
         await page.click( REFRESH )
-        await says( `Could not load usage: No python3` )
+        await says( `Could not refresh usage: No python3` )
         await idle()
         await says( `$13.5K` )
 
