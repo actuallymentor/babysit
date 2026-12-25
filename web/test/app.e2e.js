@@ -3026,12 +3026,13 @@ try {
             await press( `${ card } [aria-label^="Details of"][aria-expanded="true"]` )
             await tab.waitForFunction( selector => !document.querySelector( selector ), {}, `${ card } [data-details]` )
 
-            // A group's ⌄ gives every agent its whole text
+            // A group's ⌄ gives every agent its whole text, an asking one its summary too
             const agent_text = `main [data-group] [data-thread="th-grp-claude"] p`
             const cut = () => tab.$eval( agent_text, node => node.scrollHeight > node.clientHeight + 1 )
             await press( `main [data-group] > header [aria-label^="Details of"]` )
             await tab.waitForSelector( `main [data-group] > header [aria-expanded="true"][aria-label^="Details of"]` )
             assert.equal( await cut(), false, `agent text cut, ${ at }` )
+            await tab.waitForSelector( `main [data-group] [data-thread="th-grp-claude"] [data-summary]` )
 
             // The details open the thread, like the line does
             await press( `${ card } [aria-label^="Details of"]` )
@@ -3725,7 +3726,7 @@ try {
             const face = fold.getBoundingClientRect()
             const reach = getComputedStyle( fold, `::before` )
             return {
-                dots: wrap.querySelector( `[aria-haspopup="menu"]` ).checkVisibility(),
+                dots: wrap.querySelector( `[aria-haspopup="menu"]` ).checkVisibility( { opacityProperty: true } ),
                 clear: wrap.querySelector( `time` ).getBoundingClientRect().right <= face.left,
                 roomy: Math.min( parseFloat( reach.width ), parseFloat( reach.height ) ) >= 44,
             }

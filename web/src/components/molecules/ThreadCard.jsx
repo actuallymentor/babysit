@@ -15,6 +15,7 @@ import { effective_muted, muted_for } from '../../modules/muted.js'
 import { note_of } from '../../modules/notes.js'
 import { set_ui } from '../../modules/store.js'
 import { AGENT_NAMES, ago } from '../../modules/format.js'
+import { use_coarse } from '../../hooks/use_media.js'
 import { swallow_release_click, use_long_press } from '../../hooks/use_long_press.js'
 
 // The card: its line on top, the details under it once unfolded
@@ -34,6 +35,10 @@ const Wrap = styled.div`
     &:hover { box-shadow: var(--stripe), 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
     &:has(> div > a:focus-visible) { box-shadow: var(--stripe), 0 0 0 5px var(--halo); }
     a { color: inherit; outline: none; text-decoration: none; }
+    /* The card wears the focus ring */
+    && a:focus-visible { box-shadow: none; }
+    /* A hold is ours: no link preview, no text selection */
+    @media (pointer: coarse) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
     @media (prefers-reduced-motion: reduce) { &:hover { transform: none; } }
 `
 
@@ -50,27 +55,14 @@ const Head = styled.div`
     > [data-thread-menu] > div { background: var(--surface); border-radius: 999px; position: absolute; right: 0; top: -1rem; }
     &:hover > [data-thread-menu], &:has(:focus-visible) > [data-thread-menu], > [data-thread-menu]:has([aria-expanded='true']) { opacity: 1; z-index: 1; }
 
-    /* Touch has no hover: holding the card opens its menu, as in the thread list */
-    @media (pointer: coarse) {
-        -webkit-touch-callout: none;
-        user-select: none;
-        -webkit-user-select: none;
-        > [data-thread-menu] { display: none; }
-    }
+    /* Touch has no hover: holding the card opens its menu, as in the thread list. A keyboard still reaches ⋯ */
+    @media (pointer: coarse) { > [data-thread-menu]:not(:focus-within) { opacity: 0; pointer-events: none; } }
 
-    /* A wake time is long: in a column it drops below the title, beside the repo */
+    /* A wake time is long: in a column it gets the line below, clear of ⋯ */
     > [data-snooze] { flex-shrink: 0; margin-left: 0.375rem; }
     @container thread-card (max-width: 20rem) {
-        > [data-snooze] { bottom: 0.25rem; position: absolute; right: 2.5rem; }
-        &:has(> [data-snooze]) > a > div { flex-wrap: wrap; }
-        &:has(> [data-snooze]) > a strong { flex-basis: 100%; }
-        &:has(> [data-snooze]) [data-repo-pill] { margin-left: 0; max-width: calc(100% - 7.5rem); }
-        /* Marks beside the repo leave it no room: a line of its own */
-        &:has(> [data-snooze]):has([data-note-mark], [data-owner], [data-merge-ready], [data-close-when-safe]) { padding-bottom: 1.625rem; }
-    }
-    @container thread-card (max-width: 13rem) {
-        &&:has(> [data-snooze]) { padding-bottom: 1.625rem; }
-        &&:has(> [data-snooze]) [data-repo-pill] { max-width: 100%; }
+        &:has(> [data-snooze]) { padding-bottom: 1.5rem; }
+        > [data-snooze] { bottom: 0.3125rem; position: absolute; right: 2.5rem; }
     }
 `
 
@@ -166,6 +158,7 @@ const CARD_EDGES = { ...EDGES, question: `var(--warning)`, starting: `var(--acce
 export const use_card = row => {
 
     const { prefs, fleet } = use_model()
+    const coarse = use_coarse()
 
     // The stripe uses the sidebar's edge colors: a color says "look here" or "busy",
     // resting states (idle, frozen, snoozed) have none
@@ -176,16 +169,15 @@ export const use_card = row => {
     const muted = muted_for( effective_muted( prefs, fleet ) )
     const summary = [ row.session?.summary, row.session?.preview ].find( said => said && !muted( said ) )
 
-    // Same rules as the sidebar: the ⋯ menu where it shows, else the touch sheet.
+    // Same rules as the sidebar: the ⋯ menu for a mouse, the sheet for touch.
     // Shift/⌘ keep the browser's menu (open in new tab); the menu's portal is not the card's
     const context_menu = event => {
         if( row.pending || !event.currentTarget.contains( event.target ) || event.shiftKey || event.metaKey ) return
         event.preventDefault()
         // Held by touch: lifting the finger must not press what the menu put under it
         swallow_release_click()
-        const trigger = event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` )
-        if( trigger?.offsetParent ) trigger.click()
-        else set_ui( { menu: row.thread_id } )
+        if( coarse ) return set_ui( { menu: row.thread_id } )
+        event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` ).click()
     }
 
     return { state, stripe, ask: row.open_asks?.[ 0 ]?.text, summary, note: row.note ?? note_of( prefs, row.thread_id )?.text, context_menu }
@@ -240,8 +232,8 @@ export function ThreadCard( { row, ...props } ) {
             { live && row.snoozed && <span data-snooze=""><SnoozeChip row={ row } /></span> }
             { live && <FoldButton aria-controls={ open ? details_id : undefined } aria-expanded={ open } aria-label={ `Details of ${ title }` } onClick={ () => set_open( !open ) }><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></FoldButton> }
         </Head>
-        { /* Opens the thread too, like the line; the keyboard already has that one */ }
-        { live && open && <Details data-details="" draggable={ false } id={ details_id } tabIndex={ -1 } to={ to }>
+        { /* Opens the thread and drags like the line; the keyboard already has that one */ }
+        { live && open && <Details data-details="" id={ details_id } onDragStart={ props.onDragStart } tabIndex={ -1 } to={ to }>
             <div>
                 <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
                 { session && <small>{ AGENT_NAMES[ session.agent ] || session.agent }</small> }

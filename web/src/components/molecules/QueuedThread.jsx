@@ -68,6 +68,13 @@ const Wrap = styled.div`
         font-size: 0.9375rem;
         > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
+        [data-title] { width: 100%; }
+        [data-repo-pill] { flex-shrink: 0; font-size: 0.6875rem; margin-left: auto; max-width: 40%; }
+        /* What it waits for, on one line; an error keeps its full text */
+        [data-why] { align-items: center; display: flex; gap: 0.375rem; max-width: 100%; }
+        [data-why] > :first-child { flex: 0 1 auto; }
+        &[data-state='failed'] [data-why] { flex-wrap: wrap; }
+        &:not([data-state='failed']) [data-hold] { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
 `
 
@@ -104,17 +111,21 @@ export function QueuedThread( { entry, card = false } ) {
     const glyph = failed ? `queue_failed` : starting ? `starting` : `queued`
     const repo = entry.repo?.name || entry.launch.project || ``
 
+    const when_text = when_label( entry.when, { name_of } )
+    const hold_text = waiting_line( entry, { name_of, now } )
+    const when = <When title={ when_text }><ListEnd aria-hidden="true" strokeWidth={ 2 } /><span>{ when_text }</span></When>
+    const hold = <small data-hold="" title={ hold_text }>{ hold_text }{ !card && repo && ` · ${ repo }` }</small>
+
     return <Wrap $card={ card } $failed={ failed } data-queued={ entry.id } data-state={ entry.state }>
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
             <span data-title="">
                 <StatusGlyph state={ glyph } />
                 <strong>{ entry.title }</strong>
                 <OwnerPill name={ entry.owner_name } />
+                { card && <RepoPill row={ { repo } } /> }
             </span>
             { /* Reading order: when, then what holds it */ }
-            <When title={ when_label( entry.when, { name_of } ) }><ListEnd aria-hidden="true" strokeWidth={ 2 } /><span>{ when_label( entry.when, { name_of } ) }</span></When>
-            <small data-hold="">{ waiting_line( entry, { name_of, now } ) }{ !card && repo && ` · ${ repo }` }</small>
-            { card && <RepoPill row={ { repo } } /> }
+            { card ? <span data-why="">{ when }{ hold }</span> : <>{ when }{ hold }</> }
         </button>
         { !starting && <Popover items={ () => queued_menu( entry ) } label={ `Actions for queued ${ entry.title }` } /> }
     </Wrap>

@@ -10,6 +10,7 @@ A compact board: every thread is one line, and a chevron unfolds the rest. Web 0
 ### Changed
 - Web: board cards are one line on every device: state icon, title, repo, time. A note, Ready to merge and Closes when safe are icons there. In narrow columns the repo and time sit below the title
 - Web: a group's card has one row per agent; one that asks you something shows three lines
+- Web: a queued launch on the board takes two lines, it was four; one that failed keeps its full error
 - Web, touch: hold a board card for its menu, as in the thread list. Its ⋯ is gone there; groups keep theirs
 - Web, phones and upright tablets: the board's columns lose their tinted panels, and "Board" shares a line with shorter counts ("7 need you · 14 live · 2 loops")
 

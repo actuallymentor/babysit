@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronDown, Layers } from 'lucide-react'
 import styled from 'styled-components'
@@ -33,7 +33,7 @@ const Wrap = styled.div`
         > header > strong { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow-wrap: anywhere; white-space: normal; }
         > header { flex-wrap: wrap; row-gap: 0; }
         > header > strong { flex-basis: calc(100% - 8rem); }
-        > header > [data-repo-pill] { margin: 0 0 0.125rem 2rem; order: 1; }
+        > header > [data-repo-pill] { margin: 0 0 0.125rem 2rem; max-width: 60%; order: 1; }
     }
 `
 
@@ -47,10 +47,12 @@ const Member = styled.div`
 
     &:last-child { border-radius: 0 0 0.5625rem 0.5625rem; }
     &:hover { background: var(--hover); }
+    && > a:focus-visible { box-shadow: none; }
     &:has(> a:focus-visible) { box-shadow: inset 0 0 0 3px var(--halo); }
 
     > a { align-items: center; color: inherit; display: grid; flex: 1; gap: 0.5rem; grid-template-columns: auto minmax(0, 1fr); min-width: 0; outline: none; padding: 0.375rem 0.25rem 0.375rem 0.75rem; text-decoration: none; }
     p { -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; color: ${ ( { $asks } ) => $asks ? `var(--text)` : `var(--muted)` }; display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
+    [data-summary] { color: var(--muted); margin-top: 0.25rem; }
     strong { color: var(--text); font-weight: 600; margin-right: 0.375rem; }
 
     /* ⋯ shows on hover, keyboard focus and while its menu is open; always on touch */
@@ -67,13 +69,17 @@ function MemberRow( { row, open } ) {
 
     const navigate = useNavigate()
     const { state, stripe, ask, summary, context_menu } = use_card( row )
+    const said_id = useId()
     const agent = AGENT_NAMES[ row.session?.agent ] || row.session?.agent
     const asks = Boolean( ask ) && !row.snoozed
 
     return <Member $asks={ asks } $lines={ open ? LINES.open : asks ? LINES.asks : LINES.rest } $stripe={ stripe } data-member="" data-thread={ row.thread_id } onContextMenu={ context_menu }>
-        <Link aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
+        <Link aria-describedby={ said_id } aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
             <StatusGlyph hollow={ Boolean( row.snoozed ) } state={ state } />
-            <p><strong title={ row.session?.model || undefined }>{ agent }</strong>{ ask || summary }</p>
+            <div id={ said_id }>
+                <p><strong title={ row.session?.model || undefined }>{ agent }</strong>{ ask || summary }</p>
+                { open && ask && summary && summary !== ask && <p data-summary="">{ summary }</p> }
+            </div>
         </Link>
         { !row.pending && <div data-thread-menu=""><Popover items={ () => thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
     </Member>
