@@ -6,8 +6,10 @@ import { cells, panel_column, split_cells } from '../agents/screens/columns.js'
 // Readiness types into what this calls empty, so it only ever strips the live
 // composer at the bottom, and only when everything in it is dim
 
-// Footer rows Claude draws below the composer's bottom border (status, mode, agent list)
-const MAX_FOOTER_ROWS = 20
+// Footer rows Claude draws below the composer's bottom border (status, mode), next to
+// one row per subagent: "◯ general-purpose  Checking MTU   2m 59s"
+const MAX_FOOTER_ROWS = 10
+const AGENT_ROW = /^\s*[○◯◉]\s+\S/
 
 /**
  * A styled capture (`capture-pane -e`) as plain text minus the dim ghost text
@@ -30,7 +32,7 @@ export const without_ghost_text = styled => {
     if( start < 0 || end < 0 ) return strip_ansi( styled )
 
     // Only the live composer: its border near the bottom, no dialog options inside
-    const footer = main.slice( end + 1 ).filter( line => line.trim() ).length
+    const footer = main.slice( end + 1 ).filter( line => line.trim() && !AGENT_ROW.test( line ) ).length
     const options = main.slice( start, end ).some( line => /^\s*[❯›]\s*\d+\.\s/.test( line ) )
     if( footer > MAX_FOOTER_ROWS || options ) return strip_ansi( styled )
 
