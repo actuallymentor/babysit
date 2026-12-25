@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Copy, Download, ExternalLink, Globe, KeyRound, Maximize2, Minimize2, RefreshCw, Send, Trash2 } from 'lucide-react'
+import { AppWindow, Copy, Download, ExternalLink, Globe, KeyRound, Maximize2, Minimize2, RefreshCw, Send, Trash2 } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -70,8 +70,8 @@ const DangerIcon = styled( Button )`
 // ── Artifacts of one thread ─────────────────────────────────────────
 
 /**
- * Everything a thread published, newest first: open in the viewer or a new
- * tab, download, delete.
+ * Everything a thread published, newest first: open in a new tab or the
+ * in-app viewer, download, delete.
  * @param {Object} props
  * @param {string} props.thread_id
  */
@@ -94,8 +94,9 @@ export function ArtifactsSheet( { thread_id } ) {
                 <ArtifactStatus artifact={ artifact } />
                 <div>
                     { artifact.serving && <>
-                        <Button $quiet onClick={ () => set_ui( { artifact: artifact.id } ) } type="button">Open</Button>
-                        <IconLink href={ tab_url( artifact ) } icon={ ExternalLink } label="New tab" rel="noopener" target="_blank" />
+                        { /* Same pair as the stream card: Open is a new tab, Open here the in-app viewer */ }
+                        <Button $quiet as="a" href={ tab_url( artifact ) } rel="noopener" target="_blank" title="Open in a new tab">Open</Button>
+                        <Button $bare $icon aria-label="Open here" onClick={ () => set_ui( { artifact: artifact.id } ) } title="Open here" type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                         <IconLink download href={ download_url( artifact ) } icon={ Download } label="Download" />
                     </> }
                     { write && <DangerIcon $bare $icon aria-label="Delete" onClick={ () => delete_artifact( artifact ) } title="Delete" type="button"><Trash2 aria-hidden="true" strokeWidth={ 1.5 } /></DangerIcon> }

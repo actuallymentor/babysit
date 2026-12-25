@@ -115,7 +115,7 @@ export function ArtifactCard( { entry, unseen, node } ) {
         { ( state === `live` || artifact && write ) && <div>
             { /* Open defaults to a new tab; the in-app viewer (and its Submit for asks) stays one tap away */ }
             { state === `live` && <>
-                <Button $quiet as="a" href={ tab_url( artifact ) } rel="noopener" target="_blank">Open</Button>
+                <Button $quiet as="a" href={ tab_url( artifact ) } rel="noopener" target="_blank" title="Open in a new tab">Open</Button>
                 <Button $bare $icon aria-label="Open here" onClick={ () => set_ui( { artifact: artifact.id } ) } title="Open here" type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                 <Button $bare $icon aria-label="Download" as="a" download href={ download_url( artifact ) } title="Download"><Download aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </> }
