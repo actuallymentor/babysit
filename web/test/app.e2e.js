@@ -3002,7 +3002,7 @@ try {
         }
     } )
 
-    await step( `board: cards are one line, ⌄ unfolds the ask, the whole summary and the note in place (phone and desktop)`, async () => {
+    await step( `board: cards are compact, ⌄ unfolds the ask, the whole summary and the note in place (phone and desktop)`, async () => {
         fixture.reset()
         fixture.remote_prefs( { notes: { 'th-ask': { text: `Ask about tablets too`, at: new Date().toISOString() } } } )
         const { summary } = fixture.state.sessions.find( session => session.thread_id === `th-ask` )
@@ -3043,6 +3043,62 @@ try {
             await tab.waitForSelector( `${ card } [data-summary]` )
             await press( `${ card } [data-summary]` )
             await tab.waitForFunction( () => location.pathname === `/t/th-ask` )
+            await tab.close()
+
+        }
+        fixture.reset()
+    } )
+
+    await step( `board: long titles show in full, on as many lines as they need; short ones stay on one`, async () => {
+
+        fixture.reset()
+        const long = `Investigate why the nightly dependency loop keeps reopening pull requests that were already merged and closed by hand`
+        fixture.state.sessions.forEach( session => {
+            if( session.thread_id === `th-ask` ) session.title = long
+            if( session.group ) session.first_message = long
+        } )
+        // One card snoozed: its wake time takes the line under the title in a column
+        fixture.remote_prefs( { snooze: { 'th-done': { until: new Date( Date.now() + 86_400_000 ).toISOString(), at: new Date().toISOString() } } } )
+
+        for( const [ width, height ] of [ [ 390, 844 ], [ 700, 900 ], [ 1280, 820 ], [ 1440, 900 ], [ 1800, 1000 ] ] ) {
+
+            const at = `${ width }px`
+            const tab = await open_page( { width, height, mobile: width < 1000 } )
+            await tab.waitForSelector( `main [data-group]` )
+
+            const cards = await tab.$$eval( `main section > [data-thread], main [data-group] > header`, nodes => nodes.map( node => {
+                const title = node.querySelector( `strong` )
+                const range = document.createRange()
+                range.selectNodeContents( title )
+                const [ text, box, meta, card ] = [ range, title, node.querySelector( `[data-meta], [data-repo-pill]` ), node ].map( part => part.getBoundingClientRect() )
+                return {
+                    title: title.textContent,
+                    lines: Math.round( text.height / parseFloat( getComputedStyle( title ).lineHeight ) ),
+                    cut: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1 || text.right > card.right || box.bottom > card.bottom,
+                    beside: meta.top < box.bottom,
+                }
+            } ) )
+            assert.deepEqual( cards.filter( card => card.cut ), [], `cut titles, ${ at }` )
+            const long_ones = cards.filter( card => card.title === long )
+            assert.ok( long_ones.length === 2 && long_ones.every( card => card.lines >= 2 && !card.beside ), `a thread's and a group's long title: ${ JSON.stringify( long_ones ) }, ${ at }` )
+            // Only the narrowest columns (1280px here) always give the title its own line
+            const short = cards.find( card => card.title === `Pick a database` )
+            assert.ok( short?.lines === 1 && short.beside === ( width !== 1280 ), `short card ${ JSON.stringify( short ) }, ${ at }` )
+
+            // ⋯ opens on the last line: its dots stay below a long title
+            if( width >= 1000 ) {
+                const card = `main section > [data-thread="th-ask"]`
+                await tab.hover( `${ card } a` )
+                const [ dots, title ] = await tab.$eval( card, node => [ `[data-thread-menu] svg`, `strong` ].map( part => node.querySelector( part ).getBoundingClientRect().toJSON() ) )
+                assert.ok( dots.top >= title.bottom - 2, `⋯ covers the title: ${ dots.top } < ${ title.bottom }, ${ at }` )
+                // On a snoozed one it stays inside the card, clear of the wake time
+                const snoozed = await tab.$eval( `main section > [data-thread="th-done"]`, node => {
+                    const [ card, menu, chip ] = [ node, ...[ `[data-thread-menu] svg`, `[data-snooze]` ].map( part => node.querySelector( part ) ) ].map( part => part.getBoundingClientRect() )
+                    const apart = menu.bottom <= chip.top + 1 || menu.right <= chip.left + 1
+                    return { inside: menu.top >= card.top && menu.bottom <= card.bottom, apart }
+                } )
+                assert.deepEqual( snoozed, { inside: true, apart: true }, at )
+            }
             await tab.close()
 
         }
@@ -4014,7 +4070,7 @@ try {
             // A card's line, marks and all, stays clear of its ⌄, and its title stays readable
             const lines = await admin.$$eval( `main section > [data-thread]`, cards => cards.map( card => {
                 const fold = card.querySelector( `[aria-label^="Details of"]` ).getBoundingClientRect()
-                const parts = [ ...card.querySelectorAll( `a > div > *` ) ].map( part => part.getBoundingClientRect() )
+                const parts = [ ...card.querySelectorAll( `a > div > strong, [data-meta] > *` ) ].map( part => part.getBoundingClientRect() )
                 return { under: parts.some( part => part.right > fold.left + 1 ), title: card.querySelector( `strong` ).getBoundingClientRect().width }
             } ) )
             assert.ok( lines.length && lines.every( ( { under, title } ) => !under && title >= 48 ), `card lines ${ JSON.stringify( lines ) }, ${ at }` )
@@ -5091,11 +5147,12 @@ try {
     } )
 
     await step( `launch queue: a failed one needs you; phone fits; older hosts keep the plain button`, async () => {
-        fixture.state.launch_queue = [ { id: `q-failed`, owner: `admin`, state: `failed`, when: { kind: `all_closed`, scope: `repo` }, launch: { repo_key: `babysit`, message: `Rebuild the image` }, agents: [ { agent: `claude` } ], repo: { key: `babysit`, name: `babysit`, path: `/home/me/babysit` }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: `No image` } ]
+        fixture.state.launch_queue = [ { id: `q-failed`, owner: `admin`, state: `failed`, when: { kind: `all_closed`, scope: `repo` }, launch: { repo_key: `babysit`, message: `Rebuild the image, then check that every agent still starts from it` }, agents: [ { agent: `claude` } ], repo: { key: `babysit`, name: `babysit`, path: `/home/me/babysit` }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: `No image` } ]
         const phone = await open_page( { width: 390, height: 844, mobile: true } )
         await phone.waitForFunction( () => document.title === `(8) Babysit` )
         await phone.waitForSelector( `[aria-label="Needs you"] [data-queued="q-failed"][data-state="failed"]` )
         assert.match( await text_of( phone, `[data-queued="q-failed"]` ), /No image/ )
+        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 250 ), `its whole title shows, over the card's width` )
 
         await phone.evaluate( () => document.querySelector( `[aria-label^="New"]` ).click() )
         await phone.waitForSelector( `[aria-label="Launch options"]` )

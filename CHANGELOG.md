@@ -2,7 +2,7 @@
 
 ## 2.78.0 — 2026-12-25
 
-The web app is quick on a slow connection. Web 0.103.0.
+The web app is quick on a slow connection, and the board shows full titles. Web 0.103.0.
 
 ### Changed
 - Web: opens at once with the threads from your last visit, while the server confirms who you are
@@ -16,6 +16,8 @@ The web app is quick on a slow connection. Web 0.103.0.
 - Web: the next message can be sent while the last one is still on its way; they arrive in order
 - Web: the server keeps idle connections open for 75 seconds instead of 5, so a tap after a pause needs no new one
 - Web: an interrupted live stream is tried again after 30 seconds, instead of polling until the next reload
+- Web: board cards show their whole title, on as many lines as it needs, on every device. Where the repo and time no longer fit beside it, they go below. Short titles keep their one-line card. Groups and queued launches too; a group's title runs up to 200 characters there, it was 80
+- Web: a card's ⋯ opens over the time, clear of the title
 
 ### Fixed
 - Web: a message still being sent when you log out, and unsent drafts, are not left in the browser for the next person

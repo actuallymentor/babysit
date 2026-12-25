@@ -56,7 +56,7 @@ const Wrap = styled.div`
     > button:disabled { cursor: default; }
     > button:focus-visible { border-radius: 0.5rem; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
 
-    [data-title] { align-items: center; display: flex; gap: 0.5rem; max-width: 100%; min-width: 0; }
+    [data-title], [data-line] { align-items: center; display: flex; gap: 0.5rem; max-width: 100%; min-width: 0; }
     strong { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     [data-hold] { color: ${ ( { $failed } ) => $failed ? `var(--danger)` : `var(--muted)` }; font-size: 0.8125rem; max-width: 100%; overflow-wrap: anywhere; }
 
@@ -69,7 +69,9 @@ const Wrap = styled.div`
         > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
         [data-title] { width: 100%; }
-        [data-title] strong { flex: 0 9999 auto; min-width: 3rem; }
+        /* The whole title, as on its neighbours: whose and which repo go below it once it needs the line */
+        [data-line] { flex: 1; flex-wrap: wrap; gap: 0.0625rem 0.375rem; }
+        [data-line] strong { overflow-wrap: anywhere; white-space: normal; }
         [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 40%; }
         /* What it waits for, on one line where both fit; an error keeps its full text */
         [data-why] { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem 0.375rem; width: 100%; }
@@ -120,9 +122,11 @@ export function QueuedThread( { entry, card = false } ) {
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
             <span data-title="">
                 <StatusGlyph state={ glyph } />
-                <strong>{ entry.title }</strong>
-                <OwnerPill name={ entry.owner_name } />
-                { card && <RepoPill row={ { repo } } /> }
+                <span data-line="">
+                    <strong>{ entry.title }</strong>
+                    <OwnerPill name={ entry.owner_name } />
+                    { card && <RepoPill row={ { repo } } /> }
+                </span>
             </span>
             { /* Reading order: when, then what holds it */ }
             { card ? <span data-why="">{ when }{ hold }</span> : <>{ when }{ hold }</> }
