@@ -85,7 +85,7 @@ describe( `readiness`, () => {
         const turn = { reports_turns: true, state: `closed` }
         expect( assess_readiness( { agent: codex, screen: leftover, activity: `waiting`, turn } ) ).toEqual( { ready: false, blocked: `background`, turn_over: true } )
 
-        for( const draft of [ `› half typed`, `›\n\n\n  text after blank rows`, `› Ask Codex to do anything\n  and more`, `› quoting a prompt:\n  ›` ] ) {
+        for( const draft of [ `› half typed`, `›\n\n\n  text after blank rows`, `› Ask Codex to do anything\n  and more`, `› quoting a prompt:\n  ›`, `›\n──────────────\n  a pasted rule` ] ) {
             const screen = idle.replace( `› Ask Codex to do anything`, draft )
             expect( [ draft, assess_readiness( { agent: codex, screen, activity: `idle` } ).blocked ] ).toEqual( [ draft, `unknown` ] )
         }

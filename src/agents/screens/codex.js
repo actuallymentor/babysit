@@ -38,8 +38,8 @@ const composer_rows = lines => {
     const start = lines.findLastIndex( line => PROMPT.test( line ) )
     if( start === -1 ) return null
 
-    const bottom = lines.findIndex( ( line, index ) => index > start && BORDER.test( line ) )
-    if( bottom !== -1 ) {
+    const bottom = lines.findLastIndex( line => BORDER.test( line ) )
+    if( bottom > start ) {
         const top = lines.slice( 0, start ).findLastIndex( line => BORDER.test( line ) )
         const [ first = ``, ...rest ] = lines.slice( top + 1, bottom )
         if( top === -1 || !PROMPT.test( first ) ) return null
@@ -85,7 +85,7 @@ const activity = ( { screen, footer } ) => {
 // past `› message` with no composer below it) is not ready, so queued text
 // never joins it.
 const composer = screen => {
-    const rows = composer_rows( screen.trimEnd().split( `\n` ).slice( -8 ) )
+    const rows = composer_rows( screen.trimEnd().split( `\n` ).slice( -12 ) )
     return rows !== null && empty_composer( rows )
 }
 

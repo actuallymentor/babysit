@@ -272,7 +272,7 @@ export const start_monitor = async ( {
 } ) => {
 
     const idle_tracker = new IdleTracker()
-    // How long the pane itself has sat still. Never reset: background work holds the
+    // How long the pane itself has sat still. Background work never resets it: that holds the
     // idle clock at zero, but readiness must still see an abandoned turn go stale
     const pane_tracker = new IdleTracker()
     let session_id_captured = false
@@ -414,6 +414,7 @@ export const start_monitor = async ( {
                 acked_mark = null
                 await on_frozen?.( null )
                 idle_tracker.reset()
+                pane_tracker.reset()
                 watchdog?.restart()
                 approval_ready_at = Date.now() + APPROVAL_COOLDOWN_MS
                 dialog_seen = { key: null, at: 0 }
@@ -422,11 +423,13 @@ export const start_monitor = async ( {
             on_tick?.()
             if( control_bridge && control_bridge.revision !== control_revision ) {
                 idle_tracker.reset()
+                pane_tracker.reset()
                 control_revision = control_bridge.revision
             }
 
             if( reset_after_action ) {
                 idle_tracker.reset()
+                pane_tracker.reset()
                 reset_after_action = false
                 action_task = null
             }

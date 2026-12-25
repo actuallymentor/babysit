@@ -23,7 +23,7 @@ const view = ( screen = `` ) => {
 /**
  * Activity from Claude's footer, once the shared interrupt scan found nothing.
  * @param {{ screen: string[], footer: string }} pane - ANSI-free rows; footer is the last 8 joined
- * @returns {'idle'|'waiting'|null}
+ * @returns {'idle'|'running'|'waiting'|null}
  */
 const activity = ( { screen, footer } ) => {
 
@@ -35,6 +35,8 @@ const activity = ( { screen, footer } ) => {
     // above the last 8 rows, so search the whole pane but require the composer.
     const composer = screen.findLastIndex( line => /^\s*[❯›]/.test( line ) )
     const controls = composer < 0 ? `` : screen.slice( composer + 1 ).join( `\n` )
+    // A long agent list pushes the footer's hint out of the shared scan's last 8 rows
+    if( /[·•]\s*esc to interrupt\b/.test( controls ) ) return `running`
     const counts = controls.match( /(?:^|[·•])\s*(\d+ [a-z]+(?:,\s*\d+ [a-z]+)*)\s*[·•]\s*← for agents\s*(?:[·•].*)?$/m )
     if( counts && /\b[1-9]\d* [a-z]+/.test( counts[ 1 ] ) ) return `waiting`
 

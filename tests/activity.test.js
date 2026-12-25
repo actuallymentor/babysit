@@ -159,6 +159,13 @@ describe( `agent activity controls`, () => {
         expect( agent_status( main_only, `claude`, 300 ) ).toBe( `idle` )
     } )
 
+    it( `a working Claude stays running above a long subagent list`, () => {
+        const agents = Array.from( { length: 9 }, ( _, i ) => `  ◯ general-purpose  Task ${ i }   2m 59s · ↓ 35.6k tokens` )
+        const screen = hint => [ `❯ `, `────────────`, `  ⏵⏵ bypass permissions on${ hint } · ↓ to manage`, `  ● main`, ...agents ].join( `\n` )
+        expect( agent_status( screen( ` · esc to interrupt` ), `claude`, 300 ) ).toBe( `running` )
+        expect( agent_status( screen( `` ), `claude`, 300 ) ).toBe( `waiting` )
+    } )
+
     it( `reads Claude shell counts followed by extra footer segments`, () => {
         const screen = `❯ \n────\n  ⏵⏵ bypass permissions on · 1 shell · ← for agents · 1 feedback draft`
         expect( agent_status( screen, `claude`, 300 ) ).toBe( `waiting` )
