@@ -69,12 +69,12 @@ const Wrap = styled.div`
         > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
         [data-title] { width: 100%; }
-        [data-repo-pill] { flex-shrink: 0; font-size: 0.6875rem; margin-left: auto; max-width: 40%; }
-        /* What it waits for, on one line; an error keeps its full text */
-        [data-why] { align-items: center; display: flex; gap: 0.375rem; max-width: 100%; }
+        [data-title] strong { flex: 0 9999 auto; min-width: 3rem; }
+        [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 40%; }
+        /* What it waits for, on one line where both fit; an error keeps its full text */
+        [data-why] { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem 0.375rem; width: 100%; }
         [data-why] > :first-child { flex: 0 1 auto; }
-        &[data-state='failed'] [data-why] { flex-wrap: wrap; }
-        &:not([data-state='failed']) [data-hold] { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        &:not([data-state='failed']) [data-hold] { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
 `
 

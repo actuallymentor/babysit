@@ -53,7 +53,7 @@ const Member = styled.div`
     > a { align-items: center; color: inherit; display: grid; flex: 1; gap: 0.5rem; grid-template-columns: auto minmax(0, 1fr); min-width: 0; outline: none; padding: 0.375rem 0.25rem 0.375rem 0.75rem; text-decoration: none; }
     p { -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; color: ${ ( { $asks } ) => $asks ? `var(--text)` : `var(--muted)` }; display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
     [data-summary] { color: var(--muted); margin-top: 0.25rem; }
-    strong { color: var(--text); font-weight: 600; margin-right: 0.375rem; }
+    strong { color: var(--text); font-weight: 600; margin-right: 0.125rem; }
 
     /* ⋯ shows on hover, keyboard focus and while its menu is open; always on touch */
     > [data-thread-menu] { opacity: 0; transition: opacity 160ms ease; }
@@ -77,7 +77,7 @@ function MemberRow( { row, open } ) {
         <Link aria-describedby={ said_id } aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
             <StatusGlyph hollow={ Boolean( row.snoozed ) } state={ state } />
             <div id={ said_id }>
-                <p><strong title={ row.session?.model || undefined }>{ agent }</strong>{ ask || summary }</p>
+                <p><strong title={ row.session?.model || undefined }>{ agent }</strong>{ ` ` }{ ask || summary }</p>
                 { open && ask && summary && summary !== ask && <p data-summary="">{ summary }</p> }
             </div>
         </Link>

@@ -56,13 +56,15 @@ const Head = styled.div`
     &:hover > [data-thread-menu], &:has(:focus-visible) > [data-thread-menu], > [data-thread-menu]:has([aria-expanded='true']) { opacity: 1; z-index: 1; }
 
     /* Touch has no hover: holding the card opens its menu, as in the thread list. A keyboard still reaches ⋯ */
-    @media (pointer: coarse) { > [data-thread-menu]:not(:focus-within) { opacity: 0; pointer-events: none; } }
+    @media (pointer: coarse) { > [data-thread-menu]:not(:focus-within, :has([aria-expanded='true'])) { opacity: 0; pointer-events: none; } }
 
     /* A wake time is long: in a column it gets the line below, clear of ⋯ */
     > [data-snooze] { flex-shrink: 0; margin-left: 0.375rem; }
     @container thread-card (max-width: 20rem) {
         &:has(> [data-snooze]) { padding-bottom: 1.5rem; }
         > [data-snooze] { bottom: 0.3125rem; position: absolute; right: 2.5rem; }
+        /* Its reach upwards would cover the title's line */
+        > [data-snooze] button::before { top: 0; }
     }
 `
 
