@@ -2,14 +2,16 @@ import { readFileSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
-import { brotliCompressSync, constants as zlib_constants, gzipSync } from 'node:zlib'
+import { brotliCompressSync, brotliDecompressSync, constants as zlib_constants, gzipSync } from 'node:zlib'
 import { log } from 'mentie'
 import { AccessStore, ApiKeyStore, cookie_value, LoginLimiter, public_user, SessionStore } from './auth.js'
 import { artifact_prefixed, create_artifact_handler, is_artifact_target } from './artifacts.js'
 import { BridgeStore } from './bridge.js'
+import { chunks_of, encode } from './delta.js'
 import { make_lock, PASSWORD_LENGTH } from './link_lock.js'
 import { REQUEST_ID } from './protocol.js'
 import { scope } from './scope.js'
+import { newest } from './newest.js'
 import { StreamHub } from './stream.js'
 import { serve_recording } from './voice.js'
 import { security_headers } from './headers.js'
@@ -58,28 +60,46 @@ const etag_matches = ( header, etag ) => {
     } )
 }
 
-// WeakMap caches serialized + gzipped buffers per immutable cached bridge object
-// (host_file / thread) so repeated GETs skip both JSON.stringify and gzipSync.
+// Per immutable cached bridge object (host_file / thread): serialized and compressed
+// buffers, and its delta chunks, so repeated GETs skip all of that work.
 const JSON_BUFFER_CACHE = new WeakMap()
+const CHUNK_CACHE = new WeakMap()
+
+// Fast and still a fifth smaller than gzip
+const JSON_BROTLI = { params: { [ zlib_constants.BROTLI_PARAM_QUALITY ]: 4 } }
+const HAVE = /^[0-9a-z]*$/
+
+const chunks_for = ( body, cacheable ) => {
+    if( !cacheable ) return chunks_of( body )
+    if( !CHUNK_CACHE.has( body ) ) CHUNK_CACHE.set( body, chunks_of( body ) )
+    return CHUNK_CACHE.get( body )
+}
 
 const json = ( response, status_code, body, headers={}, request=null, { cacheable = false } = {} ) => {
+
+    // The app lists what it holds of this document (`X-Have`): send references for that (delta.js)
+    const have = status_code === 200 ? request?.headers?.[ `x-have` ] : undefined
+    const delta = have && HAVE.test( have ) ? encode( body, have, chunks_for( body, cacheable ) ) : null
+    if( delta ) return json( response, status_code, delta.body, { ...headers, 'X-Delta': delta.check }, { headers: { 'accept-encoding': request.headers[ `accept-encoding` ] } } )
+
     let entry = cacheable && body && typeof body === `object` ? JSON_BUFFER_CACHE.get( body ) : null
     if( !entry ) {
-        entry = { raw: Buffer.from( JSON.stringify( body ) ), gz: null }
+        entry = { raw: Buffer.from( JSON.stringify( body ) ) }
         if( cacheable && body && typeof body === `object` ) JSON_BUFFER_CACHE.set( body, entry )
     }
-    const use_gzip = entry.raw.length >= COMPRESS_MIN_BYTES && accepts_encoding( request, `gzip` )
-    if( use_gzip && !entry.gz ) entry.gz = gzipSync( entry.raw, { level: 4 } )
-    const payload = use_gzip ? entry.gz : entry.raw
+    const encoding = entry.raw.length < COMPRESS_MIN_BYTES ? null : [ `br`, `gzip` ].find( name => accepts_encoding( request, name ) )
+    if( encoding ) entry[ encoding ] ||= encoding === `br` ? brotliCompressSync( entry.raw, JSON_BROTLI ) : gzipSync( entry.raw, { level: 4 } )
+    const payload = encoding ? entry[ encoding ] : entry.raw
     response.writeHead( status_code, {
         ...security_headers,
         'Cache-Control': `no-store`,
         'Content-Type': JSON_CONTENT_TYPE,
         'Content-Length': payload.length,
-        ...use_gzip ? { 'Content-Encoding': `gzip`, Vary: `Accept-Encoding` } : {},
+        ...encoding ? { 'Content-Encoding': encoding, Vary: `Accept-Encoding` } : {},
         ...headers,
     } )
     response.end( payload )
+
 }
 
 const text = ( response, status_code, body ) => {
@@ -231,10 +251,22 @@ const read_static_asset = asset_path => {
     return entry
 }
 
+// The build leaves a `.br` beside big files: slower to make than a request can wait for, a tenth smaller
+const prebuilt_brotli = ( asset_path, { raw } ) => {
+    try {
+        const packed = readFileSync( `${ asset_path }.br` )
+        return brotliDecompressSync( packed ).equals( raw ) ? packed : null
+    } catch {
+        return null
+    }
+}
+
 const serve_static = ( request, response, pathname, config ) => {
     const requested_path = static_path( pathname, config.static_dir )
     let asset_path = requested_path
     let asset = requested_path ? read_static_asset( requested_path ) : null
+    // A part of an older version: gone, not the app's page (later.jsx loads the new version then)
+    if( !asset && pathname.startsWith( `/assets/` ) ) return text( response, 404, `Not found` )
     if( !asset ) {
         asset_path = resolve( config.static_dir, `index.html` )
         asset = read_static_asset( asset_path )
@@ -263,7 +295,7 @@ const serve_static = ( request, response, pathname, config ) => {
     let encoding = null
     if( compressible ) {
         if( accepts_encoding( request, `br` ) ) {
-            asset.br ||= brotliCompressSync( asset.raw, { params: { [ zlib_constants.BROTLI_PARAM_QUALITY ]: 6 } } )
+            asset.br ||= prebuilt_brotli( asset_path, asset ) || brotliCompressSync( asset.raw, { params: { [ zlib_constants.BROTLI_PARAM_QUALITY ]: 6 } } )
             payload = asset.br
             encoding = `br`
         } else if( accepts_encoding( request, `gzip` ) ) {
@@ -289,7 +321,7 @@ const SESSION_ID = `([A-Za-z0-9-]+)`
  * GET endpoints, shared by browser sessions and API keys. `view` is the
  * identity's scoped bridge (scope.js): every read here is already filtered.
  */
-const read_route = ( request, response, pathname, identity, { access, view, hub, revalidate } ) => {
+const read_route = ( request, response, pathname, identity, { access, query, view, hub, revalidate } ) => {
 
     if( pathname === `/api/me` ) return json( response, 200, { role: identity.role, user: me( identity ) }, {}, request )
     if( pathname === `/api/sessions` ) return json( response, 200, view.overview(), {}, request )
@@ -302,7 +334,7 @@ const read_route = ( request, response, pathname, identity, { access, view, hub,
     }
 
     if( pathname === `/api/stream` ) {
-        if( hub.add( request, response, view, revalidate ) ) return
+        if( hub.add( request, response, view, revalidate, { delta: query.has( `delta` ) } ) ) return
         return json( response, 503, { error: `Too many open streams` }, { 'Retry-After': `5` }, request )
     }
 
@@ -314,8 +346,10 @@ const read_route = ( request, response, pathname, identity, { access, view, hub,
 
     const thread_match = pathname.match( /^\/api\/threads\/([A-Za-z0-9-]+)$/ )
     if( thread_match ) {
-        const thread = view.thread( thread_match[ 1 ] )
-        return thread ? json( response, 200, thread, {}, request, { cacheable: true } ) : json( response, 404, { error: `Thread is unavailable` }, {}, request )
+        // `?newest`: only the last entries, older ones when someone asks for them
+        const whole = view.thread( thread_match[ 1 ] )
+        const thread = whole && query.has( `newest` ) ? newest( whole, { from: query.get( `from` ), since: Number( query.get( `since` ) ) } ) : whole
+        return thread ? json( response, 200, thread, {}, request, { cacheable: thread === whole } ) : json( response, 404, { error: `Thread is unavailable` }, {}, request )
     }
 
     const session_match = pathname.match( new RegExp( `^/api/sessions/${ SESSION_ID }$` ) )
@@ -441,7 +475,7 @@ const accept_invite = async ( { invite, token } = {}, { access, bridge, timeout_
 // `Authorization: Bearer <key>` — null when the header carries no bearer token
 const bearer_token = request => request.headers.authorization?.match( /^Bearer\s+(\S+)$/i )?.[ 1 ] || null
 
-const api_route = async ( request, response, pathname, stores, config ) => {
+const api_route = async ( request, response, { pathname, searchParams: query }, stores, config ) => {
     const { access, api_keys, bridge, hub, limiter, sessions } = stores
 
     // API keys: stateless and read-only, so no cookie, renewal or origin check
@@ -455,7 +489,7 @@ const api_route = async ( request, response, pathname, stores, config ) => {
             const current = api_keys.authenticate( bearer )
             return current ? scope( bridge, current ) : null
         }
-        return read_route( request, response, pathname, key_identity, { access, view: scope( bridge, key_identity ), hub, revalidate } )
+        return read_route( request, response, pathname, key_identity, { access, query, view: scope( bridge, key_identity ), hub, revalidate } )
     }
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
@@ -514,7 +548,7 @@ const api_route = async ( request, response, pathname, stores, config ) => {
             const current = authenticated_session( request, sessions, access )
             return current?.user === identity.user ? scope( bridge, current ) : null
         }
-        return read_route( request, response, pathname, identity, { access, view, hub, revalidate } )
+        return read_route( request, response, pathname, identity, { access, query, view, hub, revalidate } )
     }
 
     if( request.method === `POST` ) {
@@ -568,7 +602,7 @@ export const create_app = config => {
             if( artifact_prefixed( url.pathname ) ) return stores.artifacts.not_found( request, response )
 
             if( url.pathname === `/healthz` ) return text( response, 200, `ok\n` )
-            if( url.pathname.startsWith( `/api/` ) ) return await api_route( request, response, url.pathname, stores, config )
+            if( url.pathname.startsWith( `/api/` ) ) return await api_route( request, response, url, stores, config )
             if( ![ `GET`, `HEAD` ].includes( request.method ) ) return text( response, 405, `Method not allowed` )
             return serve_static( request, response, url.pathname, config )
         } catch ( error ) {
@@ -580,6 +614,9 @@ export const create_app = config => {
 
     // Node's default (5 min per request) would cut off a big file on a slow connection
     server.requestTimeout = 30 * 60_000
+    // Node's 5 s makes nearly every tap open a new connection, a round trip extra. Longer than
+    // the minute proxies keep theirs, so they never send into one that just closed
+    server.keepAliveTimeout = 75_000
 
     // Open event streams would hold close() forever: end them first
     const close = server.close.bind( server )

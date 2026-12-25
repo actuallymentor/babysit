@@ -9,14 +9,10 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { MenuItems } from '../molecules/Popover.jsx'
 import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
-import { ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog } from './Artifacts.jsx'
-import { ForkSheet, NewThreadSheet } from './NewThreadSheet.jsx'
-import { GroupMessageSheet } from './GroupMessageSheet.jsx'
 import { Palette } from './Palette.jsx'
-import { PromptsSheet } from './PromptsSheet.jsx'
-import { RestartSheet } from './RestartSheet.jsx'
 import { SnoozeSheet } from './SnoozeSheet.jsx'
 import { LoopMoveSheet } from './LoopMove.jsx'
+import { later } from '../../later.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { close_look } from '../../modules/close_check.js'
@@ -27,6 +23,16 @@ import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.
 import { use_remembered_open } from '../../hooks/use_section_open.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
+
+const [ ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog ] = [ `ArtifactViewer`, `ArtifactsSheet`, `LinkPasswordDialog`, `PublicDialog` ].map( name => later( `artifacts`, name ) )
+const [ ForkSheet, NewThreadSheet, GroupMessageSheet, PromptsSheet, RestartSheet ] = [ `ForkSheet`, `NewThreadSheet`, `GroupMessageSheet`, `PromptsSheet`, `RestartSheet` ].map( name => later( `sheets`, name ) )
+
+const sheet_keys = new WeakMap()
+let sheets_opened = 0
+const key_of_sheet = sheet => {
+    if( !sheet_keys.has( sheet ) ) sheet_keys.set( sheet, ++sheets_opened )
+    return sheet_keys.get( sheet )
+}
 
 // ── Toasts ──────────────────────────────────────────────────────────
 
@@ -591,6 +597,7 @@ export function Overlays() {
     // Narrow selectors per overlay flag so unrelated UI updates (search query,
     // list cursor, order, selection, note_edit) never re-render Overlays.
     const sheet = use_store( state => state.ui.sheet )
+    const sheets_away = use_store( state => state.ui.sheets_away )
     const group_message = use_store( state => state.ui.group_message )
     const palette = use_store( state => state.ui.palette )
     const help = use_store( state => state.ui.help )
@@ -615,8 +622,8 @@ export function Overlays() {
     const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id || protect_id )
 
     return <>
-        { /* Keyed: one fork's sheet never carries over into another's */ }
-        { sheet && ( sheet.fork ? <ForkSheet fork={ sheet.fork } key={ sheet.fork } /> : <NewThreadSheet key={ sheet.group || `new` } prefill={ sheet } /> ) }
+        { /* Keyed: one sheet never carries over into another, and one put away stays itself */ }
+        { [ ...sheets_away, ...sheet ? [ sheet ] : [] ].map( open => open.fork ? <ForkSheet key={ key_of_sheet( open ) } sheet={ open } /> : <NewThreadSheet key={ key_of_sheet( open ) } prefill={ open } /> ) }
         { group_message && <GroupMessageSheet group={ group_message } key={ group_message } /> }
         { palette && <Palette /> }
         { help && <Help /> }

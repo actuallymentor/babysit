@@ -1027,6 +1027,19 @@ export const create_web_bridge = ( {
                 throw error
             }
 
+            // A folder lists its files in any order: two quick messages go in as they were written
+            const written = ( { filename } ) => {
+                try {
+                    return lstatSync( join( paths.requests, filename ) ).mtimeMs
+                } catch {
+                    return 0
+                }
+            }
+            if( candidates.length > 1 ) {
+                const at = new Map( candidates.map( candidate => [ candidate, written( candidate ) ] ) )
+                candidates.sort( ( one, two ) => at.get( one ) - at.get( two ) )
+            }
+
             let sent = false
             let acted = false
             let processed = 0

@@ -120,9 +120,10 @@ const use_keyboard = ref => useEffect( () => {
  * @param {string} [props.width='34rem']
  * @param {string} [props.max_height='52rem']
  * @param {boolean} [props.full=false] - Near-fullscreen (whole screen on phones); the body fills it
+ * @param {boolean} [props.away=false] - Off the screen but kept, as it was left: what it asked for is on its way
  * @param {Object} [props.actions] - Extra header controls, left of ×
  */
-export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, full = false, actions = null, children } ) {
+export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, full = false, away = false, actions = null, children } ) {
     const ref = useRef( null )
     const close_ref = useRef( close )
     close_ref.current = close
@@ -138,6 +139,8 @@ export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, fu
         // a sheet's preferred control (a confirm's action) takes focus back
         dialog.querySelector( `[data-autofocus]` )?.focus()
         return () => {
+            // Put away earlier: the focus went back then, and may be somewhere else by now
+            if( !dialog.open ) return
             dialog.close()
             // The opener can be gone (a pill that became a button once prompts were saved):
             // stay inside the sheet underneath, if any, so its keyboard shortcuts still work
@@ -146,6 +149,11 @@ export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, fu
             below?.querySelector( `textarea, input, button` )?.focus()
         }
     }, [] )
+
+    useEffect( () => {
+        if( away ) ref.current.close()
+        else if( !ref.current.open ) ref.current.showModal()
+    }, [ away ] )
 
     // Backdrop clicks land on the dialog element itself, outside its box
     const on_backdrop = event => {

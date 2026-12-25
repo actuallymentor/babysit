@@ -3002,7 +3002,7 @@ try {
         }
     } )
 
-    await step( `board: cards are one line, ⌄ unfolds the ask, the whole summary and the note in place (phone and desktop)`, async () => {
+    await step( `board: cards are compact, ⌄ unfolds the ask, the whole summary and the note in place (phone and desktop)`, async () => {
         fixture.reset()
         fixture.remote_prefs( { notes: { 'th-ask': { text: `Ask about tablets too`, at: new Date().toISOString() } } } )
         const { summary } = fixture.state.sessions.find( session => session.thread_id === `th-ask` )
@@ -3043,6 +3043,62 @@ try {
             await tab.waitForSelector( `${ card } [data-summary]` )
             await press( `${ card } [data-summary]` )
             await tab.waitForFunction( () => location.pathname === `/t/th-ask` )
+            await tab.close()
+
+        }
+        fixture.reset()
+    } )
+
+    await step( `board: long titles show in full, on as many lines as they need; short ones stay on one`, async () => {
+
+        fixture.reset()
+        const long = `Investigate why the nightly dependency loop keeps reopening pull requests that were already merged and closed by hand`
+        fixture.state.sessions.forEach( session => {
+            if( session.thread_id === `th-ask` ) session.title = long
+            if( session.group ) session.first_message = long
+        } )
+        // One card snoozed: its wake time takes the line under the title in a column
+        fixture.remote_prefs( { snooze: { 'th-done': { until: new Date( Date.now() + 86_400_000 ).toISOString(), at: new Date().toISOString() } } } )
+
+        for( const [ width, height ] of [ [ 390, 844 ], [ 700, 900 ], [ 1280, 820 ], [ 1440, 900 ], [ 1800, 1000 ] ] ) {
+
+            const at = `${ width }px`
+            const tab = await open_page( { width, height, mobile: width < 1000 } )
+            await tab.waitForSelector( `main [data-group]` )
+
+            const cards = await tab.$$eval( `main section > [data-thread], main [data-group] > header`, nodes => nodes.map( node => {
+                const title = node.querySelector( `strong` )
+                const range = document.createRange()
+                range.selectNodeContents( title )
+                const [ text, box, meta, card ] = [ range, title, node.querySelector( `[data-meta], [data-repo-pill]` ), node ].map( part => part.getBoundingClientRect() )
+                return {
+                    title: title.textContent,
+                    lines: Math.round( text.height / parseFloat( getComputedStyle( title ).lineHeight ) ),
+                    cut: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1 || text.right > card.right || box.bottom > card.bottom,
+                    beside: meta.top < box.bottom,
+                }
+            } ) )
+            assert.deepEqual( cards.filter( card => card.cut ), [], `cut titles, ${ at }` )
+            const long_ones = cards.filter( card => card.title === long )
+            assert.ok( long_ones.length === 2 && long_ones.every( card => card.lines >= 2 && !card.beside ), `a thread's and a group's long title: ${ JSON.stringify( long_ones ) }, ${ at }` )
+            // Only the narrowest columns (1280px here) always give the title its own line
+            const short = cards.find( card => card.title === `Pick a database` )
+            assert.ok( short?.lines === 1 && short.beside === ( width !== 1280 ), `short card ${ JSON.stringify( short ) }, ${ at }` )
+
+            // ⋯ opens on the last line: its dots stay below a long title
+            if( width >= 1000 ) {
+                const card = `main section > [data-thread="th-ask"]`
+                await tab.hover( `${ card } a` )
+                const [ dots, title ] = await tab.$eval( card, node => [ `[data-thread-menu] svg`, `strong` ].map( part => node.querySelector( part ).getBoundingClientRect().toJSON() ) )
+                assert.ok( dots.top >= title.bottom - 2, `⋯ covers the title: ${ dots.top } < ${ title.bottom }, ${ at }` )
+                // On a snoozed one it stays inside the card, clear of the wake time
+                const snoozed = await tab.$eval( `main section > [data-thread="th-done"]`, node => {
+                    const [ card, menu, chip ] = [ node, ...[ `[data-thread-menu] svg`, `[data-snooze]` ].map( part => node.querySelector( part ) ) ].map( part => part.getBoundingClientRect() )
+                    const apart = menu.bottom <= chip.top + 1 || menu.right <= chip.left + 1
+                    return { inside: menu.top >= card.top && menu.bottom <= card.bottom, apart }
+                } )
+                assert.deepEqual( snoozed, { inside: true, apart: true }, at )
+            }
             await tab.close()
 
         }
@@ -3662,6 +3718,7 @@ try {
         await page.evaluate( () => localStorage.removeItem( `babysit-reading-width` ) )
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Resize reading width"]` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
         const body_width = () => page.$eval( `[aria-label="Timeline"]`, list => list.parentElement.getBoundingClientRect().width )
         const root = await page.evaluate( () => parseFloat( getComputedStyle( document.documentElement ).fontSize ) )
         const initial = await body_width()
@@ -4013,7 +4070,7 @@ try {
             // A card's line, marks and all, stays clear of its ⌄, and its title stays readable
             const lines = await admin.$$eval( `main section > [data-thread]`, cards => cards.map( card => {
                 const fold = card.querySelector( `[aria-label^="Details of"]` ).getBoundingClientRect()
-                const parts = [ ...card.querySelectorAll( `a > div > *` ) ].map( part => part.getBoundingClientRect() )
+                const parts = [ ...card.querySelectorAll( `a > div > strong, [data-meta] > *` ) ].map( part => part.getBoundingClientRect() )
                 return { under: parts.some( part => part.right > fold.left + 1 ), title: card.querySelector( `strong` ).getBoundingClientRect().width }
             } ) )
             assert.ok( lines.length && lines.every( ( { under, title } ) => !under && title >= 48 ), `card lines ${ JSON.stringify( lines ) }, ${ at }` )
@@ -5090,11 +5147,12 @@ try {
     } )
 
     await step( `launch queue: a failed one needs you; phone fits; older hosts keep the plain button`, async () => {
-        fixture.state.launch_queue = [ { id: `q-failed`, owner: `admin`, state: `failed`, when: { kind: `all_closed`, scope: `repo` }, launch: { repo_key: `babysit`, message: `Rebuild the image` }, agents: [ { agent: `claude` } ], repo: { key: `babysit`, name: `babysit`, path: `/home/me/babysit` }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: `No image` } ]
+        fixture.state.launch_queue = [ { id: `q-failed`, owner: `admin`, state: `failed`, when: { kind: `all_closed`, scope: `repo` }, launch: { repo_key: `babysit`, message: `Rebuild the image, then check that every agent still starts from it` }, agents: [ { agent: `claude` } ], repo: { key: `babysit`, name: `babysit`, path: `/home/me/babysit` }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), error: `No image` } ]
         const phone = await open_page( { width: 390, height: 844, mobile: true } )
         await phone.waitForFunction( () => document.title === `(8) Babysit` )
         await phone.waitForSelector( `[aria-label="Needs you"] [data-queued="q-failed"][data-state="failed"]` )
         assert.match( await text_of( phone, `[data-queued="q-failed"]` ), /No image/ )
+        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 250 ), `its whole title shows, over the card's width` )
 
         await phone.evaluate( () => document.querySelector( `[aria-label^="New"]` ).click() )
         await phone.waitForSelector( `[aria-label="Launch options"]` )
@@ -5137,6 +5195,167 @@ try {
         await back.evaluate( () => document.dispatchEvent( new Event( `visibilitychange` ) ) )
         await back.waitForFunction( () => document.querySelector( `main` ).innerText.includes( `$12.60` ), { timeout: 5_000 } )
         await back.close()
+    } )
+
+    await step( `slow line: sent messages, new threads and closes show before the server answers, and come back when refused`, async () => {
+
+        const page = await open_page()
+        page_ref.current = page
+        // Every write waits until the test lets it through (or refuses it)
+        const held = []
+        const hold = request => request.method() === `POST` ? held.push( request ) : request.continue()
+        const answer = async refuse => {
+            const until = Date.now() + 5_000
+            while( !held.length && Date.now() < until ) await wait( 20 )
+            const request = held.shift()
+            assert.ok( request, `no write to answer` )
+            if( refuse ) await request.respond( { status: 400, contentType: `application/json`, body: JSON.stringify( { error: refuse } ) } )
+            else await request.continue()
+        }
+        const COMPOSER = `textarea[aria-label="Message"]`
+        const box = () => page.$eval( COMPOSER, field => field.value )
+        const in_stream = text => page.waitForFunction( wanted => document.querySelector( `[data-transcript]` ).textContent.includes( wanted ), { timeout: 3_000 }, text )
+
+        await go( page, `/t/th-done` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await page.waitForSelector( COMPOSER )
+        await wait( 500 )
+        await page.setRequestInterception( true )
+        page.on( `request`, hold )
+        try {
+
+            // The message is in the stream and out of the box while its request waits
+            await page.type( COMPOSER, `Straight into the stream` )
+            await click_text( page, `form button[type="submit"]`, `Send` )
+            await in_stream( `Straight into the stream` )
+            assert.equal( await box(), `` )
+            // Refused: out of the stream and back in the box, ahead of what was typed since
+            await page.type( COMPOSER, `And one more` )
+            while( !held.some( request => request.url().endsWith( `/messages` ) ) ) await answer()
+            await answer( `Refused for the test` )
+            await page.waitForFunction( css => document.querySelector( css ).value === `Straight into the stream\n\nAnd one more`, { timeout: 3_000 }, COMPOSER )
+            await page.waitForFunction( () => !document.querySelector( `[data-transcript]` ).textContent.includes( `Straight into the stream` ), { timeout: 3_000 } )
+
+            // Sent for real, it stays through the server's own word for it
+            await click_text( page, `form button[type="submit"]`, `Send` )
+            await in_stream( `And one more` )
+            while( !held.some( request => request.url().endsWith( `/messages` ) ) ) await answer()
+            await answer()
+            await posted( request => request.path.endsWith( `/messages` ) )
+            await wait( 1_000 )
+            await in_stream( `And one more` )
+
+            // The next message needn't wait for the one before it, and never overtakes it
+            const waiting = () => held.filter( request => request.url().endsWith( `/messages` ) )
+            for( const text of [ `Quick one`, `Quick two` ] ) {
+                await page.type( COMPOSER, text )
+                await click_text( page, `form button[type="submit"]`, `Send` )
+                await in_stream( text )
+            }
+            while( !waiting().length ) await answer()
+            await wait( 300 )
+            assert.deepEqual( waiting().map( request => JSON.parse( request.postData() ).text ), [ `Quick one` ] )
+            const arrived = () => fixture.requests.map( request => request.body?.text ).filter( text => /^Quick/.test( text ) )
+            while( arrived().length < 2 ) {
+                if( held.length ) await answer()
+                else await wait( 50 )
+            }
+            assert.deepEqual( arrived(), [ `Quick one`, `Quick two` ] )
+
+            // Not lost with the page: it waits in the outbox until the server has it
+            await page.type( COMPOSER, `Survives the page` )
+            await click_text( page, `form button[type="submit"]`, `Send` )
+            await in_stream( `Survives the page` )
+            assert.match( await page.evaluate( () => localStorage.getItem( `babysit-outbox` ) ), /Survives the page/ )
+            assert.equal( await page.$( `::-p-text(queued action)` ), null, `not called queued while it is simply on its way` )
+            await page.evaluate( () => localStorage.setItem( `babysit-outbox`, JSON.stringify( [ ...JSON.parse( localStorage.getItem( `babysit-outbox` ) ), { path: `/api/host`, body: { request_id: `other-tab` }, label: `From another tab` } ] ) ) )
+            while( !held.some( request => request.url().endsWith( `/messages` ) ) ) await answer()
+            held.splice( 0 ).forEach( request => request.continue() )
+            await page.waitForFunction( () => !/Survives/.test( localStorage.getItem( `babysit-outbox` ) ), { timeout: 5_000 } )
+            // What another tab parked there meanwhile is still there
+            assert.match( await page.evaluate( () => localStorage.getItem( `babysit-outbox` ) ), /From another tab/ )
+            await page.evaluate( () => localStorage.setItem( `babysit-outbox`, `[]` ) )
+
+            // Launch: the sheet is gone and the row there; a refusal brings the sheet back as it was
+            held.splice( 0 ).forEach( request => request.continue() )
+            await go( page, `/` )
+            await page.keyboard.press( `Escape` )
+            await page.evaluate( () => document.activeElement?.blur() )
+            await page.keyboard.press( `c` )
+            await page.waitForSelector( `dialog[open] #first-message` )
+            await page.type( `#first-message`, `Start without waiting` )
+            await page.keyboard.down( `Meta` )
+            await page.keyboard.press( `KeyS` )
+            await page.keyboard.up( `Meta` )
+            await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) && document.body.innerText.includes( `Start without waiting` ), { timeout: 3_000 } )
+            // Another one can be started meanwhile
+            await page.keyboard.press( `c` )
+            await page.waitForFunction( () => [ ...document.querySelectorAll( `dialog[open] #first-message` ) ].some( field => !field.value ), { timeout: 3_000 } )
+            await page.click( `dialog[open] [aria-label="Close"]` )
+            await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+            while( !held.some( request => /"launch"/.test( request.postData() ) ) ) await answer()
+            held.splice( 0, held.findIndex( request => /"launch"/.test( request.postData() ) ) ).forEach( request => request.continue() )
+            await answer( `No room for the test` )
+            await page.waitForSelector( `dialog[open] #first-message`, { timeout: 3_000 } )
+            assert.equal( await page.$eval( `#first-message`, field => field.value ), `Start without waiting` )
+            await page.click( `dialog[open] [aria-label="Close"]` )
+
+            // Close: its row fades at once, and is back to normal when the host won't
+            held.splice( 0 ).forEach( request => request.continue() )
+            const closing = `[data-thread="th-done"][data-leaving]`
+            await go( page, `/t/th-done` )
+            await page.click( `header [aria-label="Close"]` )
+            await page.waitForSelector( `dialog[open] [data-confirm]` )
+            await page.click( `dialog[open] [data-confirm]` )
+            await page.waitForSelector( closing, { timeout: 3_000 } )
+            while( !held.some( request => /"close"/.test( request.postData() ) ) ) await answer()
+            held.splice( 0, held.findIndex( request => /"close"/.test( request.postData() ) ) ).forEach( request => request.continue() )
+            await answer( `Kept for the test` )
+            await page.waitForFunction( css => !document.querySelector( css ), { timeout: 3_000 }, closing )
+
+        } finally {
+            page.off( `request`, hold )
+            held.forEach( request => request.continue().catch( () => {} ) )
+            await page.setRequestInterception( false )
+            await page.close()
+        }
+
+    } )
+
+    await step( `a launch that waited for the connection and is refused gives its words back`, async () => {
+
+        const page = await open_page()
+        page_ref.current = page
+        const refuse = request => request.method() === `POST` && /Waited offline/.test( request.postData() )
+            ? request.respond( { status: 400, contentType: `application/json`, body: JSON.stringify( { error: `Repo is gone` } ) } )
+            : request.continue()
+        await page.evaluate( () => localStorage.setItem( `babysit-outbox`, JSON.stringify( [ { path: `/api/host`, body: { kind: `launch`, request_id: `r-waited`, agent: `claude`, repo_key: `gone`, message: `Waited offline for this` }, label: `Launch Claude` }, { path: `/api/host`, body: { kind: `fork`, request_id: `r-fork`, message: `Waited offline too` }, label: `Fork` } ] ) ) )
+        await page.setRequestInterception( true )
+        page.on( `request`, refuse )
+        try {
+            await page.reload( { waitUntil: `domcontentloaded` } )
+            await page.waitForSelector( `dialog[open] #first-message`, { timeout: 5_000 } )
+            assert.equal( await page.$eval( `#first-message`, field => field.value ), `Waited offline for this` )
+            // A fork has no sheet to come back to by itself: the toast has its words
+            await page.waitForSelector( `::-p-text(Waited offline too)`, { timeout: 3_000 } )
+            await page.waitForFunction( () => localStorage.getItem( `babysit-outbox` ) === `[]`, { timeout: 3_000 } )
+        } finally {
+            page.off( `request`, refuse )
+            await page.setRequestInterception( false )
+            await page.close()
+        }
+
+    } )
+
+    await step( `a thread opened by its address shows, on a slow phone too`, async () => {
+        const page = await open_page()
+        const device = await page.createCDPSession()
+        for( const rate of [ 1, 1, 1, 1, 4, 4, 4, 4 ] ) {
+            await device.send( `Emulation.setCPUThrottlingRate`, { rate } )
+            await page.goto( `${ fixture.origin }/t/th-done`, { waitUntil: `domcontentloaded` } )
+            await page.waitForSelector( `[data-transcript]`, { timeout: 8_000 } )
+        }
+        await page.close()
     } )
 
     assert.deepEqual( errors, [] )

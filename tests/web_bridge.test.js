@@ -210,6 +210,19 @@ describe( `per-session web bridge`, () => {
         expect( sent ).toHaveLength( 1 )
     } )
 
+    it( `types quick messages in the order they were written, whatever order the folder lists them in`, async () => {
+        const { bridge, directory, sent } = setup()
+        await bridge.publish( { output: `ready`, activity: `idle` } )
+
+        // Written 1 to 6, under ids that sort the other way in half of the cases
+        const numbers = [ 1, 2, 3, 4, 5, 6 ]
+        const start = Date.now() - 5_000
+        for( const n of numbers ) write_request( directory, make_request( { request_id: `${ n * 5 % 7 }23e4567-e89b-12d3-a456-426614174000`, text: `Message ${ n }` } ), { mtime: new Date( start + n * 100 ) } )
+        for( const _ of numbers ) await bridge.process_requests()
+
+        expect( JSON.stringify( sent ).match( /Message \d/g ) ).toEqual( numbers.map( n => `Message ${ n }` ) )
+    } )
+
     it( `refuses a colleague's request on a launch they do not own; the owner and admin pass`, async () => {
         const ada = `u_00000000000a`
         const ben = `u_00000000000b`

@@ -6,10 +6,10 @@ import { Popover } from './Popover.jsx'
 import { HeldClip, MicButton, Recorder, use_can_speak } from './VoiceMessage.jsx'
 import { SLASH_MENU_ID, SlashMenu, slash_option_id } from './SlashMenu.jsx'
 import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, discard_upload, find_stored, host_op, message_op, new_request_id, queue_op, upload_file } from '../../modules/data.js'
-import { patch_prefs, refresh_detail, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
+import { forget_send, patch_prefs, refresh_detail, refuse_send, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, disk_size, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
-import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
+import { fresh_history, history_draft, history_step, message_history, with_older } from '../../modules/history.js'
 import { match_skills } from '../../modules/skills.js'
 import { leave_place, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import { use_draft } from '../../hooks/use_draft.js'
@@ -253,11 +253,12 @@ const QueueMenu = styled.fieldset`
  * @param {Object} [props.chip] - Queue chip for the action row
  * @param {string} [props.title] - The thread's display name, for the placeholder
  * @param {boolean} [props.wakes=false] - Archived thread on a dispatcher that wakes: sending wakes it with the message
+ * @param {Function} [props.on_recall] - ↑ reached the oldest sent message there is
  * @param {Object[]} [props.history] - Sent messages `{ text, at }`, any order, for ↑/↓ recall
  * @param {Function} [props.on_typing] - Phones: told `open` or `full` while the box is used for typing, null when it rests
  * @param {Object[]} [props.skills] - What the thread's agent can run (modules/skills.js)
  */
-export const Composer = memo( function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [], skills = NO_SKILLS, on_typing } ) {
+export const Composer = memo( function Composer( { session, thread_id, answer, clear_answer, textarea_ref, chip = null, title, wakes = false, history = [], skills = NO_SKILLS, on_typing, on_recall } ) {
 
     const coarse = use_coarse()
     const phone = !use_desktop()
@@ -448,10 +449,37 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             reset( ...sent )
             if( engage ) unsnooze( thread_id )
             clear_answer?.()
+            return true
         } catch ( error ) {
             toast( `${ label }: ${ error.message }`, { error: true } )
+            return false
         } finally {
             set_sending( false )
+        }
+    }
+
+    // Text only: the message is in the stream and the box is empty from the tap on. Refused, it comes back.
+    // Never `sending`: the next message can follow at once, the store keeps them in order
+    const send_at_once = async operation => {
+        const sent_id = request_ref.current
+        set_slash_open( false )
+        reset( text, [], Date.now() )
+        try {
+            await submit( operation, { label: `Send`, keep: true } )
+            unsnooze( thread_id )
+            // Not a question picked while this was on its way
+            if( answer ) clear_answer?.()
+        } catch ( error ) {
+            // Left the thread: its session may be gone too, so the toast has the words
+            toast( `Send: ${ error.message }${ editor.current ? `` : `: "${ text }"` }`, { error: true } )
+            // This thread was left meanwhile: the message waits in it, with Resend
+            if( !editor.current ) return refuse_send( operation, error.message )
+            forget_send( sent_id )
+            // Ahead of what was typed since
+            const typed = editor.current.value
+            const back = [ text, typed ].filter( Boolean ).join( `\n\n` )
+            set_text( back )
+            if( !typed ) request_ref.current = sent_id
         }
     }
 
@@ -514,7 +542,9 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         operation.body.request_id = request_id()
         remember_send( operation.body.request_id, text, session.session_id, files.length )
         // Pull the server's delivery status for the bubble right away
-        return attempt( operation, `Send` ).then( () => refresh_detail( session.session_id ) )
+        const { request_id: sent_id } = operation.body
+        const send = files.length ? attempt( operation, `Send` ).then( sent => sent || forget_send( sent_id ) ) : send_at_once( operation )
+        return send.then( () => refresh_detail( session.session_id ) )
     }
 
     // Archived: the message rides the wake as its first queue item
@@ -535,8 +565,12 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     const recall = event => {
         const { selectionStart: start, selectionEnd: end } = event.target
-        const step = history_step( browse_ref.current, recallable, { key: event.key, text, start, end } )
+        // None here yet: maybe further back
+        if( event.key === `ArrowUp` && !text && !recallable.length ) on_recall?.()
+        const step = history_step( with_older( browse_ref.current, recallable ), recallable, { key: event.key, text, start, end } )
         if( !step ) return
+        // The oldest one that is here: fetch older ones for the next ↑
+        if( step.state.index === 0 ) on_recall?.()
         event.preventDefault()
         browse_ref.current = step.state
         // Same text means no re-render: place the caret now instead of on the next one
@@ -702,6 +736,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
+            if( live ) forget_send( operation.body.request_id )
             toast( `${ prompt.name }: ${ error.message }`, { error: true } )
         } finally {
             quick_ref.current = false

@@ -11,6 +11,8 @@ COPY web/index.html web/vite.config.js ./
 COPY web/public ./public
 COPY web/scripts ./scripts
 COPY web/src ./src
+# Shared with the app (src/modules/held.js)
+COPY web/server/delta.js ./server/delta.js
 RUN npm run build
 
 FROM node:24-alpine AS runtime

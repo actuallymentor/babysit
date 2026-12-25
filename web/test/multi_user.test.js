@@ -512,6 +512,11 @@ test( `invite links in results: only the write-role admin's browser login sees t
         write_json( join( env.fixture, `access.json` ), { protocol: 1, role: `read`, token_sha256: sha256( `admin-key` ) } )
         const viewer = await env.login( `admin-key` )
         assert.deepEqual( ref_of( await env.call( `/api/results`, { cookie: viewer } ) ), { id: ADA } )
+        // Another version than the write admin's, so a browser holding that one lets go of it
+        const viewer_stream = await open_stream( env.origin, viewer )
+        const snapshot = await viewer_stream.wait_for( is_event( `snapshot` ) )
+        viewer_stream.close()
+        assert.match( event_data( snapshot ).host.results, /no-invites/ )
         assert.doesNotMatch( ( await env.call( `/api/results`, { cookie: viewer } ) ).text, /secret/ )
     } finally {
         env.stop()
