@@ -35,7 +35,7 @@ describe( `what an update leaves for the web`, () => {
             return `value`
         } )
         expect( changed ).toBe( `value` )
-        await step( `agents_repo`, async () => say( `      ✗ git pull failed: https://me:secret@github.com/o/r refused\nmore stderr` ) )
+        await step( `agents_repo`, async () => say( `      ✗ git pull failed: https://me:secret@github.com/o/r refused\nprogress\nfatal: the reason` ) )
         // One agent failing is a failed step, and only that one is worth reading
         await step( `clis`, async () => [ `      claude: ✓ updated via npm`, `      codex: ✗ all strategies failed` ].forEach( say ) )
 
@@ -46,7 +46,7 @@ describe( `what an update leaves for the web`, () => {
         expect( state ).toBe( `done` )
         expect( steps.map( ( { id } ) => id ) ).toEqual( UPDATE_STEPS.map( ( { id } ) => id ) )
         expect( steps[0] ).toMatchObject( { state: `skipped`, detail: `skipped (already on latest)` } )
-        expect( steps[1] ).toMatchObject( { state: `failed`, detail: `git pull failed: https://***@github.com/o/r refused` } )
+        expect( steps[1] ).toMatchObject( { state: `failed`, detail: `git pull failed: https://***@github.com/o/r refused … fatal: the reason` } )
         expect( steps[4] ).toMatchObject( { state: `failed`, detail: `codex: all strategies failed` } )
     } ) )
 
@@ -74,6 +74,11 @@ describe( `starting one from the web`, () => {
         expect( await begin_update( { launch: () => expect.unreachable(), read } ) ).toBe( `Already updating` )
     } )
 
+    it( `joins one that took the lock a moment earlier`, async () => {
+        const launch = async () => void setTimeout( () => create_update_report( { path } ), 400 )
+        expect( [ `Already updating`, `Updating…` ] ).toContain( await begin_update( { launch, read } ) )
+    } )
+
     it( `says so when nothing started`, async () => {
         await expect( begin_update( { launch: async () => 1, read } ) ).rejects.toThrow( /did not start/ )
         await expect( begin_update( { launch: () => new Promise( () => {} ), read, wait_ms: 300 } ) ).rejects.toThrow( /did not start/ )
@@ -88,7 +93,7 @@ describe( `starting one from the web`, () => {
         for( const name of [ `git`, `docker` ] ) writeFileSync( join( bin, name ), `#!/bin/sh\necho "no ${ name } here" >&2\nexit 1\n`, { mode: 0o755 } )
 
         const status_path = join( home, `.babysit`, `update-status.json` )
-        const env = { ...process.env, HOME: home, BABYSIT_HOME: join( home, `.babysit` ), PATH: `${ bin }:/bin` }
+        const env = { ...process.env, HOME: home, BABYSIT_HOME: join( home, `.babysit` ), PATH: bin }
         let exit
         const launch = () => exit = new Promise( resolve => {
             spawn( process.execPath, [ join( import.meta.dir, `../src/index.js` ), `update` ], { env, stdio: `ignore` } ).on( `exit`, resolve )

@@ -101,8 +101,9 @@ export const cmd_update = async ( { flags = {} } = {} ) => {
         await step( `image`, () => update_docker_image() )
         await step( `web`, () => update_web_container( run, { restart: changed === true } ) )
         await step( `clis`, update_host_agent_clis )
-    } finally {
+        // Not in finally: one that broke off reads as stopped, once this process is gone
         report.finish()
+    } finally {
         release()
     }
 
@@ -319,8 +320,8 @@ export const update_agents_repo = async ( { dir = AGENTS_DIR, clones_dir } = {} 
     }
 
     try {
-        const pulled = pull_checkout( dir, { clones_dir } )
-        say( `      ✓ ${ pulled || `nothing new to pull` }\n` )
+        const { pulled, remote } = pull_checkout( dir, { clones_dir } )
+        say( remote ? `      ✓ ${ pulled || `nothing new to pull` }\n` : `      → skipped (no remote to pull from)\n` )
     } catch ( e ) {
         say( `      ✗ git pull failed: ${ e.reason ? git_reason( e ) : e.message }\n` )
     }

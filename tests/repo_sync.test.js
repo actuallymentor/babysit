@@ -278,11 +278,16 @@ exec ${ real } "\${args[@]}"
     it( `babysit update says why ~/.agents was not pulled, and leaves edits alone`, async () => {
         push( `skill.md` )
         fake_github()
-        expect( await update_agents() ).toMatch( /✗ git pull failed: .*Permission denied \(publickey\)/ )
+        expect( await update_agents() ).toMatch( /✗ git pull failed: .*Permission denied \(publickey\).*no GitHub login to try https with/ )
         process.env.GH_TOKEN = `secret-token`
         writeFileSync( join( source, `skill.md` ), `mine\n` )
         expect( await update_agents() ).toMatch( /✗ git pull failed: .*overwrite untracked skill\.md/ )
         expect( readFileSync( join( source, `skill.md` ), `utf8` ) ).toBe( `mine\n` )
+        expect( readFileSync( join( source, `skill.md` ), `utf8` ) ).toBe( `mine\n` )
+        // Kept without a remote: nothing is wrong with that
+        git( source, `config`, `--rename-section`, `remote.origin`, `kept.origin` )
+        git( source, `config`, `--remove-section`, `branch.trunk` )
+        expect( await update_agents() ).toContain( `→ skipped (no remote to pull from)` )
         git( source, `checkout`, `-q`, `--detach` )
         expect( await update_agents() ).toContain( `✗ git pull failed: no branch is checked out` )
     } )

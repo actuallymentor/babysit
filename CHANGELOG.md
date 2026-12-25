@@ -10,7 +10,7 @@ Update the whole host from the web, and `~/.agents` updates without an ssh key. 
 
 ### Changed
 - `babysit update` says why `~/.agents` could not be pulled, instead of only that it failed
-- `~/.agents` updates by clean fast-forward only. Shallow clones, linked worktrees and repos with LFS or git-crypt filters are no longer pulled; it says so
+- `~/.agents` updates by clean fast-forward only. Shallow clones, linked worktrees and repos with LFS or git-crypt filters are no longer pulled; it says so (shallow: run `git fetch --unshallow` there once)
 
 ### Security
 - `babysit update` no longer runs `git pull` in `~/.agents`. Agents can write that repo's git config and hooks, and the pull ran them on the host, with your environment

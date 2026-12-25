@@ -89,8 +89,9 @@ export const create_update_report = ( { path = UPDATE_STATUS_PATH, now = Date.no
 
         say( line ) {
             console.log( line )
-            // First line only: a failed command brings its whole stderr
-            lines.push( String( line ).trim().split( `\n` )[0] )
+            // A failed command brings its whole stderr: what failed is on the first line, why on the last
+            const said = String( line ).trim().split( `\n` ).map( part => part.trim() ).filter( Boolean )
+            lines.push( said.length > 1 ? `${ said[0] } … ${ said.at( -1 ) }` : said[0] || `` )
         },
 
         async step( id, run ) {
@@ -163,9 +164,14 @@ export const begin_update = async ( { launch, read = read_update_status, wait_ms
     while( Date.now() < deadline ) {
         const at = read()?.started_at
         if( at && at !== before?.started_at ) return `Updating…`
-        // Another update held the lock, or this one could not run at all
         if( exited ) break
         await new Promise( resolve => setTimeout( resolve, 200 ) )
+    }
+
+    // Another update took the lock a moment earlier: its status is there by now
+    if( exited ) {
+        await new Promise( resolve => setTimeout( resolve, 1_000 ) )
+        if( read()?.state === `running` ) return `Already updating`
     }
 
     throw new Error( `The update did not start; see ~/.babysit/auto-update.log on the host` )
