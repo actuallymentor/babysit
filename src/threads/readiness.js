@@ -116,8 +116,11 @@ export const assess_readiness = ( {
     // a silent tool. A stale open turn is an Escape that fired no hook, or Antigravity,
     // which reports the end only once its background tasks are done too
     if( activity === `waiting` ) {
-        const ended = Boolean( turn?.reports_turns ) && ( turn.state === `closed` || turn.state === `open` && !fresh )
-        return { ...not( `background` ), turn_over: ended && shows_composer( agent, screen ) }
+        const empty = shows_composer( agent, screen )
+        // A permission wait never ages into typeable background work without its composer back
+        if( turn?.reports_turns && turn.state === `blocked` && !empty ) return not( `dialog` )
+        const ended = Boolean( turn?.reports_turns ) && ( turn.state === `closed` || !fresh )
+        return { ...not( `background` ), turn_over: ended && empty }
     }
     if( activity !== `idle` ) return not( null )
 

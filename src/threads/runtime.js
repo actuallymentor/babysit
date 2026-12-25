@@ -709,7 +709,7 @@ export const create_thread_runtime = ( {
         /**
          * One monitor tick: readiness, stats, wakeups, asks, publication.
          * @param {Object} input - assess_readiness input plus `turn`, `stuck` and the yaml idle loop's `rule_timer`
-         * @returns {{ ready: boolean, blocked: string|null }}
+         * @returns {{ ready: boolean, blocked: string|null, turn_over?: boolean }}
          */
         observe( { screen, activity, turn = null, idle_seconds = 0, input_allowed = true, logout = false, limit = false, stuck: is_stuck = false, rule_timer: rule_deadline = null } ) {
 

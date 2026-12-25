@@ -80,6 +80,8 @@ describe( `readiness`, () => {
 
         // A terminal that outlives the turn: waiting, yet open to messages
         expect( agent_status( leftover, `codex`, 300 ) ).toBe( `waiting` )
+        // Still seen past a draft and a footer wrapped on a narrow pane
+        expect( agent_status( `${ leftover.trimEnd().replace( `› Ask Codex to do anything`, `› a\n  b\n  c` ) }\n  wrapped`, `codex`, 300 ) ).toBe( `waiting` )
         const turn = { reports_turns: true, state: `closed` }
         expect( assess_readiness( { agent: codex, screen: leftover, activity: `waiting`, turn } ) ).toEqual( { ready: false, blocked: `background`, turn_over: true } )
 

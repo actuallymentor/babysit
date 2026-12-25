@@ -61,16 +61,17 @@ const empty_composer = rows => !rows.length || rows.length === 1 && CODEX_PLACEH
 
 /**
  * Activity from Codex's composer, once the shared interrupt scan found nothing.
- * @param {{ lines: string[], footer: string }} pane - Last 8 ANSI-free rows, and joined
+ * @param {{ screen: string[], footer: string }} pane - ANSI-free rows; footer is the last 8 joined
  * @returns {'idle'|'waiting'|null}
  */
-const activity = ( { lines, footer } ) => {
+const activity = ( { screen, footer } ) => {
 
     // A turn can end while a shell it started keeps running. The native
     // line sits right above the composer (and its border); tool output quoting it does not:
     // "1 background terminal running · /ps to view · /stop to close"
-    const composer = lines.findLastIndex( line => PROMPT.test( line ) )
-    const above = lines.slice( 0, Math.max( composer, 0 ) ).findLast( line => line.trim() && !BORDER.test( line ) )
+    // Read from the whole pane: borders, a draft or a wrapped footer push it past 8 rows
+    const composer = screen.findLastIndex( line => PROMPT.test( line ) )
+    const above = screen.slice( 0, Math.max( composer, 0 ) ).findLast( line => line.trim() && !BORDER.test( line ) )
     if( /^\s*[1-9]\d* background terminals? running · \/ps to view\b/.test( above || `` ) ) return `waiting`
     const rows = composer_rows( footer.split( `\n` ) )
     if( rows?.length && empty_composer( rows ) ) return `idle`

@@ -5,12 +5,12 @@
 Queued messages no longer wait for background shells, and reach Codex again.
 
 ### Fixed
-- Queue: a message or answer queued for the next idle never arrived while a background shell or subagent outlived the turn. A watcher waiting on you could hold your own answer forever. Messages from the web, `babysit queue`, answers and other threads now go out 5 seconds after the turn ends, background work or not. Loops, `on: idle` rules and `babysit.yaml` queue steps still wait for that work
+- Queue: a message or answer queued for the next idle never arrived while a background shell or subagent outlived the turn. A watcher waiting on you could hold your own answer forever. Messages from the web, `babysit queue`, answers and other threads now go out 5 seconds after the turn ends, background work or not. Loops, `on: idle` rules and `babysit.yaml` `idle` queue steps still wait for that work
 - Queue, Codex 0.180: messages queued for the next idle were never delivered, even with nothing running. Codex now draws lines around its input box and Babysit read the lower one as unsent text. A background terminal shows as waiting again too
 
 ### Notes
 - Running sessions need `babysit restart` to pick this up; until then use **Send now** on the queued item
-- After an Escape, and on Antigravity (which reports a turn's end only once its tasks finish), a message goes out after the screen has been still for 2 minutes. Agents that report no turns at all still wait for the background work
+- After an Escape, and on Antigravity (which reports a turn's end only once its tasks finish), a message goes out once the screen has been still for 2 minutes; a running subagent's timer keeps it moving, so there it waits for the subagent. Agents that report no turns at all still wait for the background work
 
 ## 2.72.0 — 2026-12-25
 

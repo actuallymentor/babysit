@@ -132,14 +132,21 @@ describe( `background work left after a turn`, () => {
         }
     } )
 
-    it( `an abandoned turn (Escape, no hook) lets messages through once the pane is stale; a permission wait never`, () => {
-        for( const [ state, expected ] of [ [ `open`, `m` ], [ `blocked`, undefined ] ] ) {
+    it( `an abandoned turn (Escape, no hook) lets messages through once the pane is stale, like on idle`, () => {
+        for( const [ state, expected ] of [ [ `open`, `m` ], [ `blocked`, `m` ] ] ) {
             const thread = runtime_for( session_for( `stale-${ state }` ) )
             thread.runtime.start()
             queue_one( `stale-${ state }`, `web` )
             linger( thread, { turn: { reports_turns: true, state }, idle_seconds: 120 } )
             expect( [ state, thread.runtime.next_delivery()?.item.id ] ).toEqual( [ state, expected ] )
         }
+    } )
+
+    it( `a permission wait without its composer stays a dialog, however long it sits`, () => {
+        const screen = `Some new permission layout\n  Allow this?\n  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage`
+        const readiness = assess_readiness( { agent: get_agent( `claude` ), screen, activity: `waiting`, turn: { reports_turns: true, state: `blocked` }, idle_seconds: 900 } )
+        expect( readiness ).toEqual( { ready: false, blocked: `dialog` } )
+        expect( interruptible( readiness ) ).toBe( false )
     } )
 
     it( `other input makes a message settle again`, () => {
