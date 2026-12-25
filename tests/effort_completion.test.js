@@ -90,9 +90,10 @@ describe( `Codex app-server completion bridge`, () => {
 
     it( `lets a slow notification finish while the observer shuts down`, async () => {
         // Scaled-down deadlines: the notification outlives the lookup limit
-        // (production 5s vs 12s) yet still lands before close returns
-        const limits = { lookup_ms: 100, notify_ms: 2_000, close_ms: 2_000 }
-        const test = await fixture( { delay_ms: 400, limits } )
+        // (production 5s vs 12s) yet still lands before close returns. Starting the
+        // lookup's node process alone takes 70ms or more on a busy CI runner
+        const limits = { lookup_ms: 1_000, notify_ms: 4_000, close_ms: 4_000 }
+        const test = await fixture( { delay_ms: 1_200, limits } )
         test.emit( `turn/completed`, { threadId: `root`, turn: completed( `slow`, [ message( `final` ) ] ) } )
         await until( () => test.calls.some( call => call.method === `thread/read` ) )
         await test.observer.close()
