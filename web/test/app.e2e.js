@@ -2247,8 +2247,10 @@ try {
             await go( tab, path )
             await tab.waitForSelector( `[data-group]` )
             const wide = await tab.$$eval( `[data-thread], [data-group]`, rows => rows.filter( row => {
+                // A board column may itself be off screen: its cards answer to the column
                 const list = row.closest( `section` )
-                return row.getBoundingClientRect().right > list.parentElement.getBoundingClientRect().right + 1
+                const edge = list.closest( `[data-columns]` ) ? list : list.parentElement
+                return row.getBoundingClientRect().right > edge.getBoundingClientRect().right + 1
             } ).length )
             assert.equal( wide, 0, `sidebar rows overflow at ${ width }px` )
             // Short landscape phone: the columns stack and scroll, never squash
@@ -3047,6 +3049,51 @@ try {
         fixture.reset()
     } )
 
+    await step( `board: columns stay 320px wide and scroll sideways where they do not fit; phones stack them`, async () => {
+
+        // [ width, height, scrolls sideways, stacked ]
+        const views = [ [ 1440, 900, false, false ], [ 1180, 820, true, false ], [ 820, 1180, true, false ], [ 844, 390, false, true ], [ 390, 844, false, true ] ]
+        for( const [ width, height, scrolls, stacks ] of views ) {
+
+            const at = `${ width }x${ height }`
+            const tab = await open_page( { width, height, mobile: width < 1280 } )
+            await tab.waitForSelector( `main section[aria-label="Idle"] [data-thread]` )
+            const board = () => tab.$eval( `main [data-columns]`, columns => {
+                const boxes = [ ...columns.children ].map( column => column.getBoundingClientRect() )
+                return {
+                    narrowest: Math.min( ...boxes.map( box => box.width ) ),
+                    stacked: boxes[ 0 ].bottom <= boxes[ 1 ].top,
+                    scrolls: columns.scrollWidth > columns.clientWidth + 1,
+                    idle_shown: boxes[ 2 ].right <= innerWidth + 1,
+                    heading: Math.round( document.querySelector( `main h1` ).getBoundingClientRect().left ),
+                }
+            } )
+
+            const before = await board()
+            assert.equal( before.stacked, stacks, `stacked, ${ at }` )
+            assert.equal( before.scrolls, scrolls, `sideways, ${ at }` )
+            assert.equal( before.idle_shown, !scrolls, `Idle in view, ${ at }` )
+            if( !stacks ) assert.ok( before.narrowest >= 320, `column is ${ before.narrowest }px, ${ at }` )
+
+            if( scrolls ) {
+
+                // At their narrowest the columns still show whole titles
+                const cut = await tab.$$eval( `main section > [data-thread] strong`, titles => titles.filter( title => title.scrollWidth > title.clientWidth + 1 ).map( title => title.textContent ) )
+                assert.deepEqual( cut, [], `cut titles, ${ at }` )
+
+                // A sideways wheel or swipe over a card reaches the end of Idle; the heading stays
+                const card = await ( await tab.$( `main section[aria-label="Needs you"] [data-thread]` ) ).boundingBox()
+                await tab.mouse.move( card.x + 100, card.y + 20 )
+                await tab.mouse.wheel( { deltaX: 2_000 } )
+                await tab.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).getBoundingClientRect().right <= innerWidth )
+                assert.equal( ( await board() ).heading, before.heading, `heading moved, ${ at }` )
+
+            }
+            await tab.close()
+
+        }
+    } )
+
     await step( `board: drag a card onto Idle snoozes it for 24 hours`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `main section[aria-label="Needs you"] [data-thread="th-question"]` )
@@ -3736,7 +3783,7 @@ try {
         assert.deepEqual( card, { dots: false, clear: true, roomy: true } )
 
         // A real hold (iPhones fire no contextmenu) → Terminal… opens the viewer without leaving the board
-        // Stacked columns run past the fold: scroll there first, since scrolling cancels a hold
+        // Its column may be off screen: scroll there first, since scrolling cancels a hold
         await tablet.$eval( `main [data-thread="th-run"]`, card => card.scrollIntoView( { block: `center`, behavior: `instant` } ) )
         await wait( 200 )
         const held = await ( await tablet.$( `main [data-thread="th-run"] a` ) ).boundingBox()
@@ -3761,7 +3808,8 @@ try {
         }
 
         // What sticks out sideways of its pane (the collapse handle straddles the border on purpose),
-        // stacked board columns squashed below their cards, and a document that scrolls behind the app
+        // stacked board columns squashed below their cards, and a document that scrolls behind the app.
+        // The board's columns may run off its edge, there you scroll sideways: they answer to themselves
         const spills = tab => tab.evaluate( () => {
             const panes = [ ...document.querySelectorAll( `[data-sidebar], main, #rail-flyout` ) ]
             const outside = panes.flatMap( pane => {
@@ -3769,6 +3817,7 @@ try {
                 return [ ...pane.querySelectorAll( `li, summary, summary ~ *, h1, h2, h3, header, section, button, a` ) ]
                     .filter( node => !node.closest( `[title$="sidebar"], pre, table` ) && node.checkVisibility() )
                     .filter( node => pane.id === `rail-flyout` || !node.closest( `#rail-flyout` ) )
+                    .filter( node => !node.closest( `[data-columns]` ) )
                     .filter( node => {
                         const box = node.getBoundingClientRect()
                         return box.width > 1 && ( box.right > right + 1 || box.left < left - 1 )
@@ -3918,9 +3967,11 @@ try {
             await tab.mouse.wheel( { deltaY: 20_000 } )
             await wait( 150 )
             const last_reached = await tab.$$eval( `main section`, sections => {
-                // In columns each one scrolls: the middle one is under the mouse
+                // In columns each one scrolls: look at the one under the mouse
+                const { left, width } = document.querySelector( `main` ).getBoundingClientRect()
                 const columns = sections[ 0 ].getBoundingClientRect().top === sections.at( -1 ).getBoundingClientRect().top
-                const card = [ ...( columns ? sections[ 1 ] : sections.at( -1 ) ).querySelectorAll( `[data-thread]` ) ].at( -1 )
+                const under = sections.find( section => section.getBoundingClientRect().right >= left + width / 2 )
+                const card = [ ...( columns ? under : sections.at( -1 ) ).querySelectorAll( `[data-thread]` ) ].at( -1 )
                 return card.getBoundingClientRect().bottom <= document.querySelector( `main` ).getBoundingClientRect().bottom + 1
             } )
             assert.equal( last_reached, true, `board scrolls to its end, ${ at }` )

@@ -12,20 +12,9 @@ import { set_all_users, set_ui, use_store } from '../../modules/store.js'
 import { board_items, column_of, needs_count, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
-// The board answers to its own width: the sidebar and enlarged text both take from it
-const Fit = styled.div`
-    container: board / inline-size;
-    height: 100%;
-    min-height: 0;
-    /* Scrolls itself: some engines cannot scroll to what overflows a container from outside it */
-    overflow-y: auto;
-    position: relative;
-`
-
-// Phones, and boards too narrow for three columns: they stack and the page scrolls
+// Phones, upright and sideways: the columns stack and the page scrolls
 const stacked = rules => css`
-    @media (max-width: 47.99rem) { ${ rules } }
-    @container board (max-width: 46rem) { ${ rules } }
+    @media (max-width: 47.99rem), (max-width: 64rem) and (max-height: 30rem) { ${ rules } }
 `
 
 // Wide: one viewport tall, header then the columns, each column scrolls on its
@@ -59,15 +48,22 @@ const Page = styled.div`
     ` ) }
 `
 
-// Three full-height columns, or stacked and content-sized
+// Three full-height columns that never get narrower than a readable card: where they
+// do not fit (tablets, narrow windows) they scroll sideways, up to the board's edges.
+// Or stacked and content-sized
 const Columns = styled.div`
     display: grid;
     gap: 1rem;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    /* 100%: with enlarged text a column still fits the screen */
+    grid-template-columns: repeat(3, minmax(min(20rem, 100%), 1fr));
+    margin: 0 -1rem;
     min-height: 0;
+    overflow-x: auto;
+    padding: 0 1rem;
+    scroll-padding: 0 1rem;
 
     /* Stacked: as tall as its cards (min-height 0 would squash them on a short landscape phone) */
-    ${ stacked( `gap: 0.5rem; grid-template-columns: minmax(0, 1fr); min-height: auto;` ) }
+    ${ stacked( `gap: 0.5rem; grid-template-columns: minmax(0, 1fr); margin: 0; min-height: auto; overflow-x: visible; padding: 0;` ) }
 `
 
 const Column = styled.section`
@@ -234,7 +230,7 @@ export function BoardColumns() {
         },
     }
 
-    return <Columns>
+    return <Columns data-columns="">
         { BOARD_COLUMNS.map( column => {
             const target = column === `idle` && armed
             // Queued launches rest at the end of Idle; one that could not start leads Needs you
@@ -260,7 +256,7 @@ export function BoardColumns() {
 
 /**
  * Home, the Board: live threads by status, Needs you first. Full-height
- * columns when wide; phones and narrow windows stack them in one scrolling page.
+ * columns side by side, scrolling sideways where they do not fit; phones stack them in one page.
  * Usage and host live in Settings → System (and the sidebar footer).
  */
 export function BoardPage() {
@@ -272,7 +268,7 @@ export function BoardPage() {
     const all_users = use_store( state => state.all_users )
     const live = `${ model.rows.length } live${ loops ? ` · ${ loops } ${ loops === 1 ? `loop` : `loops` }` : `` }`
 
-    return <Fit><Page>
+    return <Page>
         <header>
             <div>
                 <h1>Board</h1>
@@ -287,5 +283,5 @@ export function BoardPage() {
         </header>
 
         <BoardColumns />
-    </Page></Fit>
+    </Page>
 }

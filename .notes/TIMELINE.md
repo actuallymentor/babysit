@@ -542,3 +542,4 @@
 - 2026-12-25: 2.74.0 / web 0.99.0: user noticed a clone on an outdated main. The 2.59 pull existed but could not authenticate on the host (evidence: `/original` had no new objects, reflog or touched files). Fixed with an https fallback; added `repo_sync` (host kind + feature): status line and pull button under the picked repo in New thread. The button always pulls the remote's default branch, also when another one is checked out (ref only).
 - 2026-12-25: Compact board cards: options page published (4 choices), nothing built yet. See COMPACT_BOARD_CARDS.md.
 - 2026-12-25: Compact board built as 2.75.0 / web 0.100.0: one-line cards + ⌄ details, one row per agent in groups, no panels when stacked. See COMPACT_BOARD_CARDS.md.
+- 2026-12-25: 2.76.0 / web 0.101.0: board columns at least 320px, sideways scroll on tablets; only phones stack. See BOARD_COLUMN_WIDTH.md.
