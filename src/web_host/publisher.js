@@ -17,6 +17,7 @@ import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { prune_files, stored_files } from '../threads/files.js'
+import { sync_images } from '../threads/images.js'
 import { prefs_path_for } from '../users/files.js'
 import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
@@ -622,6 +623,7 @@ export const create_publisher = ( {
     const offer_files = limits => {
         try {
             prune_files( limits, { root: files_root, now: now() } )
+            sync_images( { root: files_root, bridge_dir } )
             return publish_if_changed( `files`, { files: stored_files( { root: files_root } ) } )
         } catch ( error ) {
             log.debug( `Uploaded files not published: ${ error.message }` )

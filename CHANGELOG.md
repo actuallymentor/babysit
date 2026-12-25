@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.79.0 — 2026-12-26
+
+See the images you send. Web 0.104.0.
+
+### Added
+- Web: images sent with a message show in the conversation, one or several, instead of their file paths. They show from the tap on Send. A tap on one shows it whole
+- Web: images sent earlier show too, for as long as the host keeps the file (Settings › Files). After that, only the name is left
+- Web: a recent image picked from the paperclip menu shows its picture in the message box
+- Web API: `GET /api/images/:id`, for browser logins; colleagues get only what they sent themselves
+
 ## 2.78.1 — 2026-12-25
 
 Calmer board cards. Web 0.103.1.

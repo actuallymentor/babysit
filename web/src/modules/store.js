@@ -583,16 +583,23 @@ export const watch_thread = thread_id => {
 
 const sent_previews = new Map()
 
-/** Remember a short preview of a text send, keyed by its request id. */
-export const remember_send = ( request_id, text, session_id, files = 0 ) => {
-    sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), text, session_id, files, at: Date.now() } )
-    if( sent_previews.size > 40 ) sent_previews.delete( sent_previews.keys().next().value )
+/**
+ * Remember a short preview of a text send, keyed by its request id. `images` are its
+ * pictures, `{ name, src }`: this browser's own copies show until the message is in the journal.
+ */
+export const remember_send = ( request_id, text, session_id, files = 0, images = [] ) => {
+    sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), text, session_id, files, images, at: Date.now() } )
+    if( sent_previews.size > 40 ) {
+        const [ [ oldest, { images: seen } ] ] = sent_previews
+        seen.forEach( ( { src } ) => URL.revokeObjectURL( src ) )
+        sent_previews.delete( oldest )
+    }
     set_state( { sent_tick: state.sent_tick + 1 } )
 }
 
 export const sent_preview = request_id => sent_previews.get( request_id )?.preview
 
-/** A remembered send: `{ preview, text, session_id, files, at }`, for resending a failed one. */
+/** A remembered send: `{ preview, text, session_id, files, images, at }`, for resending a failed one. */
 export const sent_send = request_id => sent_previews.get( request_id )
 
 /**

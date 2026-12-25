@@ -607,6 +607,7 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" https://babysit.example.com/api/sta
 | `GET /api/sessions/:id` | `{ session, pending }` incl. queue + plan |
 | `GET /api/threads/:id` · `/api/fleet` · `/api/asks` · `/api/prefs` · `/api/results` · `/api/launch-queue` · `/api/voice` | Published thread / host documents |
 | `GET /api/voice/:id` | A voice message's sound (`audio/mp4`, ranges); write logins only, colleagues their own |
+| `GET /api/images/:id` | An image sent with a message; browser logins only, colleagues their own. `id` = the 12 characters in the message's `[Attached image: …]` line |
 | `GET /api/stream` | SSE: `snapshot`, `sessions`, `host`, `thread:<id>` |
 | `POST /api/sessions/:id/messages` · `/queue` · `/keys` · `/actions` · `/report` | Write key only; `request_id` = retry-safe operation id. Report outcome → `session.report` |
 | `POST /api/host` | Lifecycle, prefs, asks, `archive` / `wake` / `unarchive` / `dismiss`: `{ request_id?, kind, … }`; supported kinds in `/api/fleet` `host_kinds` |

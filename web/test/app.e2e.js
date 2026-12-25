@@ -424,6 +424,49 @@ try {
         await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [aria-label^="Remove "]` ) )
     } )
 
+    await step( `images: a message shows the pictures sent with it, on its way, in the conversation and whole on a tap`, async () => {
+        // Its own page: the reload would close what later steps left open on the shared one
+        const page = await open_page()
+        await go( page, `/t/th-run` )
+        const input = await page.waitForSelector( `form[aria-label="Composer"] input[type="file"]` )
+        // Two real pictures, drawn here
+        const [ red, blue ] = await page.evaluate( () => [ [ `crimson`, 640, 400 ], [ `royalblue`, 300, 600 ] ].map( ( [ color, width, height ] ) => {
+            const canvas = Object.assign( document.createElement( `canvas` ), { width, height } )
+            const painter = canvas.getContext( `2d` )
+            painter.fillStyle = color
+            painter.fillRect( 0, 0, width, height )
+            painter.fillStyle = `white`
+            painter.fillRect( width / 4, height / 4, width / 2, height / 2 )
+            return canvas.toDataURL( `image/png` ).split( `,` )[ 1 ]
+        } ) )
+        await input.uploadFile( write_temp( `red.png`, Buffer.from( red, `base64` ) ), write_temp( `blue.png`, Buffer.from( blue, `base64` ) ) )
+        await page.waitForFunction( () => document.querySelectorAll( `form[aria-label="Composer"] img[src^="blob:"]` ).length === 2 && !document.querySelector( `form[aria-label="Composer"] [data-unsaved]` ) )
+        await page.type( `form[aria-label="Composer"] textarea`, `Compare these two` )
+
+        // Before the answer to Send: this browser's own copies
+        const shown = prefix => page.waitForFunction( prefix => {
+            const images = [ ...document.querySelectorAll( `[aria-label="Timeline"] [data-images] img` ) ]
+            return images.length === 2 && images.every( image => image.getAttribute( `src` ).startsWith( prefix ) && image.complete && image.naturalWidth > 0 )
+        }, {}, prefix )
+        const own_copies = shown( `blob:` )
+        await click_text( page, `button`, `Send` )
+        await own_copies
+        // Then the host's, and still after a reload
+        await shown( `/api/images/` )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await shown( `/api/images/` )
+        assert.equal( ( await text_of( page, `[aria-label="Timeline"]` ) ).includes( `/tmp/babysit-attachments` ), false )
+
+        await page.click( `[aria-label="Open blue.png"]` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open] img[alt="blue.png"]` )?.naturalHeight === 600 )
+        await animations_done( page )
+        const { bottom, screen } = await page.$eval( `dialog[open] img`, image => ( { bottom: image.getBoundingClientRect().bottom, screen: innerHeight } ) )
+        assert.ok( bottom <= screen, `the whole image fits: ends at ${ bottom } of ${ screen }` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await page.close()
+    } )
+
     await step( `settings: file limits save in range, and cap the next upload`, async () => {
         await go( page, `/t/th-run` )
         await page.click( `[aria-label="Settings"]` )

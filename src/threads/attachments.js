@@ -71,7 +71,12 @@ const image_type = descriptor => {
     return Object.keys( MAGIC ).find( type => magic_matches( head.subarray( 0, length ), type ) ) || null
 }
 
-const image_type_at = path => {
+/**
+ * Image type of a stored file.
+ * @param {string} path - File on the host
+ * @returns {string|null} png | jpg | gif | webp, or null for anything else
+ */
+export const image_type_at = path => {
     const descriptor = openSync( path, constants.O_RDONLY | NO_FOLLOW )
     try {
         return image_type( descriptor )
