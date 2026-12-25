@@ -69,7 +69,8 @@ const Wrap = styled.div`
         > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
         [data-title] { width: 100%; }
-        [data-title] strong { flex: 0 9999 auto; min-width: 3rem; }
+        /* The whole title, as on its neighbours */
+        [data-title] strong { flex: 0 9999 auto; min-width: 3rem; overflow-wrap: anywhere; white-space: normal; }
         [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 40%; }
         /* What it waits for, on one line where both fit; an error keeps its full text */
         [data-why] { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem 0.375rem; width: 100%; }

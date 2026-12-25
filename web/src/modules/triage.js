@@ -329,7 +329,8 @@ export const group_members = ( rows, id ) => rows.filter( row => group_of( row )
  */
 export const group_title = ( members, max = 80 ) => {
     // Members title themselves apart and reorder as they work: the shared prompt stays put
-    const prompt = members.find( row => row.session?.first_message )?.session.first_message.trim().split( `\n` )[ 0 ].slice( 0, max )
+    const prompt = members.find( row => row.session?.first_message )?.session.first_message.trim().split( `\n` )[ 0 ]
+    if( prompt?.length > max ) return `${ prompt.slice( 0, max - 1 ).trimEnd() }…`
     return prompt || members[ 0 ]?.title || members[ 0 ]?.name || `Group`
 }
 

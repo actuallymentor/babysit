@@ -31,6 +31,11 @@ describe( `thread groups`, () => {
 
     it( `a group goes by its first member's title`, () => {
         assert.equal( group_title( [ row( `a`, `g`, `Find bugs` ), row( `b`, `g`, `Other` ) ] ), `Find bugs` )
+
+        // A long shared prompt: cut with an …, later on the board
+        const asked = [ { ...row( `a`, `g` ), session: { first_message: `x`.repeat( 100 ) } } ]
+        assert.equal( group_title( asked ), `${ `x`.repeat( 79 ) }…` )
+        assert.equal( group_title( asked, 200 ), `x`.repeat( 100 ) )
     } )
 
 } )

@@ -5,7 +5,7 @@
 Full titles on the board. Web 0.103.0.
 
 ### Changed
-- Web: board cards show their whole title, on as many lines as it needs, on every device. Where the repo and time no longer fit beside it, they go below. Short titles keep their one-line card. Groups too
+- Web: board cards show their whole title, on as many lines as it needs, on every device. Where the repo and time no longer fit beside it, they go below. Short titles keep their one-line card. Groups and queued launches too; a group's title runs up to 200 characters there, it was 80
 - Web: a card's ⋯ opens over the time, clear of the title
 
 ## 2.77.0 — 2026-12-25
