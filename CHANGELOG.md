@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.72.1 — 2026-12-25
+## 2.73.1 — 2026-12-25
 
 Queued messages no longer wait for background shells, and reach Codex again.
 
@@ -11,6 +11,13 @@ Queued messages no longer wait for background shells, and reach Codex again.
 ### Notes
 - Running sessions need `babysit restart` to pick this up; until then use **Send now** on the queued item
 - After an Escape, and on Antigravity (which reports a turn's end only once its tasks finish), a message goes out once the screen has been still for 2 minutes; a running subagent's timer keeps it moving, so there it waits for the subagent. Agents that report no turns at all still wait for the background work
+
+## 2.73.0 — 2026-12-25
+
+The Artifacts list opens pages in a new tab, like the card in the thread. Web 0.98.0.
+
+### Changed
+- Web: **Open** in a thread's Artifacts list opens a new tab; the **Open here** icon opens the in-app viewer. Pages that want answers can be submitted from either
 
 ## 2.72.0 — 2026-12-25
 
