@@ -20,6 +20,9 @@ The web app is quick on a slow connection, and the board shows full titles. Web 
 - Web: a card's ⋯ opens over the time, clear of the title
 
 ### Fixed
+- Web: messages sent in quick succession reach the agent in the order you sent them
+- Web: a message, launch or queued item that is refused after waiting for the connection gives its text back
+- Web server: memory of closed connections is freed right away
 - Web: a message still being sent when you log out, and unsent drafts, are not left in the browser for the next person
 - Web: two open tabs no longer erase each other's queued messages
 - Web: lists and threads the host removed leave the screen

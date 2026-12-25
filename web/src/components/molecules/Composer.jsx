@@ -470,7 +470,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             // Not a question picked while this was on its way
             if( answer ) clear_answer?.()
         } catch ( error ) {
-            toast( `Send: ${ error.message }`, { error: true } )
+            // Left the thread: its session may be gone too, so the toast has the words
+            toast( `Send: ${ error.message }${ editor.current ? `` : `: "${ text }"` }`, { error: true } )
             // This thread was left meanwhile: the message waits in it, with Resend
             if( !editor.current ) return refuse_send( operation, error.message )
             forget_send( sent_id )
