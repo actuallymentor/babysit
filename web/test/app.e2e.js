@@ -3081,9 +3081,17 @@ try {
                 const cut = await tab.$$eval( `main section > [data-thread] strong`, titles => titles.filter( title => title.scrollWidth > title.clientWidth + 1 ).map( title => title.textContent ) )
                 assert.deepEqual( cut, [], `cut titles, ${ at }` )
 
-                // A sideways wheel or swipe over a card reaches the end of Idle; the heading stays
+                // Swiped (or wheeled) sideways over a card, the board moves; no thread or menu opens
                 const card = await ( await tab.$( `main section[aria-label="Needs you"] [data-thread]` ) ).boundingBox()
-                await tab.mouse.move( card.x + 100, card.y + 20 )
+                const [ x, y ] = [ card.x + card.width - 20, card.y + 20 ]
+                if( width < 1280 ) {
+                    await tab.touchscreen.touchStart( x, y )
+                    for( let moved = 20; moved <= 240; moved += 20 ) await tab.touchscreen.touchMove( x - moved, y )
+                    await tab.touchscreen.touchEnd()
+                    await tab.waitForFunction( () => document.querySelector( `main [data-columns]` ).scrollLeft > 100 )
+                    assert.equal( await tab.evaluate( () => location.pathname + document.querySelectorAll( `dialog[open]` ).length ), `/0`, `swipe opened something, ${ at }` )
+                }
+                await tab.mouse.move( x, y )
                 await tab.mouse.wheel( { deltaX: 2_000 } )
                 await tab.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).getBoundingClientRect().right <= innerWidth )
                 assert.equal( ( await board() ).heading, before.heading, `heading moved, ${ at }` )
