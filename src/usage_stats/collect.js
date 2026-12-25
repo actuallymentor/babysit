@@ -251,19 +251,20 @@ export const pack_usage = ( { rows, launches, people, max_bytes = MAX_DOCUMENT_B
  * @param {string} options.index - Index file
  * @param {Object[]} options.sessions - Stored session records
  * @param {Object[]} options.people - `{ id, name }`, the admin first
+ * @param {{ prices: Object, prices_at: string }} [options.pricing] - From current_prices; the built-in list without it
  * @param {AbortSignal} [options.signal] - Stops the reader
  * @param {Function} [options.now=Date.now] - Clock seam
  * @param {Function} [options.read=run_reader] - Reader seam
  * @returns {Promise<{ document: Object, errors: string[] }>}
  */
-export const collect_usage_stats = async ( { archive, index, sessions, people, signal, now = Date.now, read = run_reader } ) => {
+export const collect_usage_stats = async ( { archive, index, sessions, people, pricing = { prices: PRICES, prices_at: PRICES_AT }, signal, now = Date.now, read = run_reader } ) => {
 
     const since = Math.floor( ( now() - KEEP_DAYS * 24 * HOUR_MS ) / HOUR_MS )
-    const base = { generated_at: new Date( now() ).toISOString(), since, prices_at: PRICES_AT }
+    const base = { generated_at: new Date( now() ).toISOString(), since, prices_at: pricing.prices_at }
     if( !archive || !existsSync( archive ) ) return { document: { ...base, status: `archive_off`, models: [], repos: [], people: [], rows: [] }, errors: [] }
 
     const launches = await known_launches( archive, sessions )
-    const { rows, complete, errors } = await read( { archive, index, since, seconds: PASS_SECONDS, prices: PRICES, ...reader_job( launches ) }, { signal } )
+    const { rows, complete, errors } = await read( { archive, index, since, seconds: PASS_SECONDS, prices: pricing.prices, ...reader_job( launches ) }, { signal } )
     return { document: { ...base, status: complete ? `ok` : `building`, ...pack_usage( { rows, launches, people } ) }, errors }
 
 }

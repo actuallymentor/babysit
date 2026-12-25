@@ -4897,6 +4897,33 @@ try {
         await old.close()
     } )
 
+    await step( `usage: an open page follows the host's count and prices without a tap`, async () => {
+        const count = ( tokens, dollars ) => {
+            const hour = Math.floor( Date.now() / 3_600_000 )
+            fixture.state.usage_stats = { ...fixture.state.usage_stats, generated_at: new Date().toISOString(), rows: [ [ hour, 0, 0, 0, tokens, dollars ] ] }
+        }
+        count( 1_000, 4.2 )
+        // The page's five minutes pass in half a second
+        const page = await open_page( { init: () => {
+            const { setInterval: real } = window
+            window.setInterval = ( run, ms, ...rest ) => real( run, ms === 300_000 ? 500 : ms, ...rest )
+        } } )
+        await go( page, `/usage` )
+        await page.waitForFunction( () => document.querySelector( `main` ).innerText.includes( `$4.20` ) )
+        count( 2_000, 8.4 )
+        await page.waitForFunction( () => document.querySelector( `main` ).innerText.includes( `$8.40` ), { timeout: 5_000 } )
+        await page.close()
+
+        // Coming back to the tab counts too, long before the timer
+        const back = await open_page()
+        await go( back, `/usage` )
+        await back.waitForFunction( () => document.querySelector( `main` ).innerText.includes( `$8.40` ) )
+        count( 3_000, 12.6 )
+        await back.evaluate( () => document.dispatchEvent( new Event( `visibilitychange` ) ) )
+        await back.waitForFunction( () => document.querySelector( `main` ).innerText.includes( `$12.60` ), { timeout: 5_000 } )
+        await back.close()
+    } )
+
     assert.deepEqual( errors, [] )
     console.log( `app e2e: all passed` )
 

@@ -359,7 +359,8 @@ def price_of(model):
 
 def dollars(price, output, input, cached, stored, stored_long, fast):
     fresh, reread, written, *long = price
-    if long and input + cached + stored > long[0][0]: _, fresh, reread, written = long[0]
+    for over, *more in long:
+        if input + cached + stored > over: fresh, reread, written = more
     cost = (input + max(0, stored - stored_long) * ${ CACHE_WRITE } + stored_long * ${ CACHE_WRITE_LONG }) * fresh + cached * reread + output * written
     return cost / 1e6 * (${ FAST } if fast else 1)
 

@@ -14,6 +14,7 @@ import { read_mounts } from '../mounts/store.js'
 import { published_settings } from '../settings/store.js'
 import { create_publisher, retire_brief } from './publisher.js'
 import { collect_usage_stats } from '../usage_stats/collect.js'
+import { current_prices } from '../usage_stats/live_prices.js'
 import { prune_receipts } from './receipts.js'
 import { sweep_orphans } from '../threads/files.js'
 import { WEB_USER_ENV, detect_scope, spawn_owned } from './spawn.js'
@@ -116,7 +117,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         },
         recover_candidates: () => capture_json( [ ...command, `recover`, `--dry-run`, `--json` ] ),
         sample_system: create_system_sampler(),
-        collect_usage: collect_usage_stats,
+        collect_usage: async options => collect_usage_stats( { ...options, pricing: await current_prices( { signal: options.signal } ) } ),
     } )
     const dispatcher = create_dispatcher( {
         bridge_dir, roots, sessions, live_tmux, catalog,

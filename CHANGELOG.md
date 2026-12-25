@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.73.0 — 2026-12-25
+
+The Usage page keeps itself current: live model prices, and no more tapping refresh. Web 0.98.0.
+
+### Changed
+- Usage: the estimated API cost uses current list prices. The host fetches them once a day from [models.dev](https://models.dev) (a plain download, nothing about you is sent), so price changes and new models no longer wait for a Babysit release. A price change applies to all 90 days
+- Usage: offline or models.dev down? The last known prices stay in use, it retries every hour, and the page shows the day its prices are from
+- Usage: costs now cover xAI, DeepSeek, Moonshot, Z.ai, MiniMax, Meta, Xiaomi, Mistral and Alibaba models too, at their maker's own price
+- Web: an open Usage page updates every 5 minutes and when you come back to it
+
 ## 2.72.0 — 2026-12-25
 
 Calmer phones: threads open with a one-line header, and New thread keeps to one line per thing. Launch later says what it waits for. Web 0.97.0.
