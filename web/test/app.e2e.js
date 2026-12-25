@@ -1199,14 +1199,14 @@ try {
         assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ], [ FOLDER, `` ] ] )
         const tab = await page.$eval( `dialog[open] li[data-artifact="${ PAGE }"] a[target="_blank"]`, link => [ link.textContent, link.getAttribute( `href` ), link.rel ] )
         assert.deepEqual( tab, [ `Open`, `/artifact/${ PAGE }`, `noopener` ] )
+        // Only pages that want answers need the viewer around them
+        assert.equal( await page.$eval( `dialog[open] li[data-artifact="${ FOLDER }"] a[target="_blank"]`, link => link.getAttribute( `href` ) ), `/a/${ FOLDER }/` )
 
         // Open is a new tab and leaves the viewer shut; Open here is the in-app viewer
-        const opened = new Promise( resolve => browser.once( `targetcreated`, resolve ) )
+        const opened = browser.waitForTarget( target => target.type() === `page` && target.url().endsWith( `/artifact/${ PAGE }` ), { timeout: 10_000 } )
         await page.click( `dialog[open] li[data-artifact="${ PAGE }"] a[target="_blank"]` )
-        const target = await opened
-        const opened_tab = await target.page()
+        const opened_tab = await ( await opened ).page()
         await opened_tab.waitForSelector( `[data-own-tab] iframe` )
-        assert.equal( new URL( opened_tab.url() ).pathname, `/artifact/${ PAGE }` )
         await opened_tab.close()
         await page.bringToFront()
         assert.ok( !await page.$( `dialog[open][aria-label="Density options"]` ), `Open leaves the in-app viewer shut` )

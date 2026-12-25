@@ -95,7 +95,7 @@ export function ArtifactsSheet( { thread_id } ) {
                 <div>
                     { artifact.serving && <>
                         { /* Same pair as the stream card: Open is a new tab, Open here the in-app viewer */ }
-                        <Button $quiet as="a" href={ tab_url( artifact ) } rel="noopener" target="_blank">Open</Button>
+                        <Button $quiet as="a" href={ tab_url( artifact ) } rel="noopener" target="_blank" title="Open in a new tab">Open</Button>
                         <Button $bare $icon aria-label="Open here" onClick={ () => set_ui( { artifact: artifact.id } ) } title="Open here" type="button"><AppWindow aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                         <IconLink download href={ download_url( artifact ) } icon={ Download } label="Download" />
                     </> }
