@@ -16,7 +16,6 @@ const Wrap = styled.div`
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 0.625rem;
-    container: thread-card / inline-size;
     display: grid;
     font-size: 0.9375rem;
     grid-template-columns: minmax(0, 1fr);
@@ -25,16 +24,10 @@ const Wrap = styled.div`
     > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem 0.75rem; }
     /* As wide as the glyphs below it, so titles and names line up */
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
-    /* The title is never cut to fit: too long to share its line with the repo, it takes as many as it needs and the repo goes below it */
-    > header > [data-title] { align-items: center; display: flex; flex: 1; flex-wrap: wrap; gap: 0.0625rem 0.375rem; min-width: 0; }
-    > header > [data-title] > strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-    > header > [data-title] > [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 12rem; }
-
-    /* Narrow columns and enlarged text: the repo starts below the title, as on a thread's card */
-    @container thread-card (max-width: 18.5rem) {
-        > header > [data-title] > strong { flex-basis: 100%; }
-        > header > [data-title] > [data-repo-pill] { margin-left: 0; }
-    }
+    /* As on a thread's card: the whole title, the repo right under it */
+    > header > [data-title] { flex: 1; min-width: 0; }
+    > header > [data-title] > :is(strong, [data-repo-pill]) { display: block; }
+    > header > [data-title] > strong { font-weight: 600; overflow-wrap: anywhere; }
 `
 
 const Member = styled.div`
@@ -105,7 +98,7 @@ export function GroupCard( { group, rows } ) {
             <Layers aria-hidden="true" strokeWidth={ 1.5 } />
             <div data-title="">
                 <strong>{ title }</strong>
-                <RepoPill row={ rows[ 0 ] } />
+                <RepoPill quiet row={ rows[ 0 ] } />
             </div>
             <Popover items={ group_menu( group, rows ) } label={ `Actions for group ${ title }` } />
             <FoldButton aria-expanded={ open } aria-label={ `Details of ${ title }` } onClick={ () => set_open( !open ) }><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></FoldButton>

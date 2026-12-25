@@ -36,6 +36,7 @@ const dark_colors = `
     --cold: #8ec2ef;
     --repo-fill: 38% 0.09;
     --repo-ink: 90% 0.09;
+    --repo-dot: 74% 0.13;
     --usage-1: #338ced; --usage-2: #e76624; --usage-3: #00a888; --usage-4: #d28e05; --usage-5: #e24d8b;
     --usage-other: #9fb0ba; --usage-unlinked: #4f7480;
     --heat-0: #0b3f4c; --heat-1: #0e4a80; --heat-2: #1b64be; --heat-3: #338ced; --heat-4: #84b9f3; --heat-5: #cce3fd;
@@ -75,9 +76,10 @@ const GlobalStyle = createGlobalStyle`
         --success: #2f7a55;
         --loop: #7a5fb8;
         --cold: #3f7fb8;
-        /* Repo pills: oklch lightness + chroma, the hue comes per repo (lightness in %: iOS 16.0–16.1 refuse a bare number) */
+        /* Repo pills and dots: oklch lightness + chroma, the hue comes per repo (lightness in %: iOS 16.0–16.1 refuse a bare number) */
         --repo-fill: 91% 0.07;
         --repo-ink: 40% 0.13;
+        --repo-dot: 62% 0.14;
         /* Usage charts: five series in this order (checked for color blindness side by side), Other, Unlinked, then heat 0–5 */
         --usage-1: #257de0; --usage-2: #f47230; --usage-3: #00b894; --usage-4: #f2a600; --usage-5: #ee7fac;
         --usage-other: #7d8894; --usage-unlinked: #c5ccd3;

@@ -28,3 +28,12 @@ Not built: ⋯ tap area in the mock is 36×24, the build needs 44px. Keyboard fo
 - A group's title is the first prompt's first line, cut by `group_title` (triage.js): 200 characters on the board, as thread titles are, 80 elsewhere. A queued launch without a name shows its prompt's first 80 (`queued_title`).
 - ⋯ on a card: `bottom` centers it on a 2.75rem head and pins it to the last line of a taller one, so it covers the time, not the title. Known limit: a snoozed card without repo or badges has nothing under a long title to cover.
 - Council: 3 rounds, about 7.5 / 7.7 / 7.7; its last shared finding (queued cards) was fixed after round 3 and not re-scored.
+
+## Repo and time placement (2026-12-25): A `quiet` picked, built in 2.78.1 / web 0.103.1
+- User: the 2.78.0 full-title change is "too messy". Cause: repo + time sit beside a short title, but below and to the right of a long one.
+- Page: https://babysit.mylentor.life/?artifact=87e8886959c56e7ddd333a85b1f01ad4 → `babysit artifact answers 87e8886959c56e7ddd333a85b1f01ad4` → `{ picks: { card }, comment }`
+- `card`: ★ `quiet` (A, dot + gray repo · time always under the title), `pill` (B, today's pill, same line), `column` (C, dot + time at the right), `bare` (D, title only, runner-up). All widths, group headers too.
+- Build notes: with A/B a snoozed card in a narrow column shares the repo's line with its wake time. Repo and time baselines are 1px apart in the trial.
+- Dropped: repo running on after the title (names break mid-line). Council, 2 rounds: page 7.3 → 8; reviewers split on A or D, several like A without the dot (the page invites that as a comment).
+- Built: `RepoPill quiet`; thread, group and queued cards. ⋯ always sits on the last line. Snoozed in a column: 9.25rem is kept free for the longest wake label ("Tomorrow 11:53 PM"), so a long repo name is cut there.
+- Repo is public: screenshots with the user's thread titles stay out of it.

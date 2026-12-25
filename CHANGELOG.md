@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.78.1 — 2026-12-25
+
+Calmer board cards. Web 0.103.1.
+
+### Changed
+- Web: on every board card the repo and time sit right under the title, however short it is. They no longer move between beside and below it. Groups and queued launches too
+- Web: the repo on a board card is gray text with a dot in its color, so titles stand out
+- Web: in narrow columns a snoozed card's wake time shares the repo's line, which makes the card one line shorter
+
 ## 2.78.0 — 2026-12-25
 
 The web app is quick on a slow connection, and the board shows full titles. Web 0.103.0.

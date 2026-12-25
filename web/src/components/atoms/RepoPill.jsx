@@ -26,6 +26,30 @@ const Pill = styled.small`
     }
 `
 
+// Quiet: gray text, the hue only in a dot, so a title next to it stands out
+const Dotted = styled.small`
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.5;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &::before {
+        background: var(--muted);
+        border-radius: 50%;
+        content: '';
+        display: inline-block;
+        height: 0.4375rem;
+        margin-right: 0.3125rem;
+        vertical-align: 0.0625rem;
+        width: 0.4375rem;
+    }
+    @supports (color: oklch(50% 0.1 200)) { &::before { background: oklch(var(--repo-dot) var(--hue)); } }
+`
+
 /**
  * Every listed repo's hue, shared by all pills: distinct repos get distinct
  * colors (until there are more repos than hues). Recomputed only when the set of names changes.
@@ -38,16 +62,18 @@ const use_repo_hues = () => {
 }
 
 /**
- * The repo as a tinted pill: the same repo name has the same color on every card,
+ * The repo as a tinted pill, or `quiet` as a dot and gray text: the same repo name has the same color on every card,
  * and no two repos on screen share one while the palette lasts.
  * @param {Object} props
  * @param {Object} props.row - Thread row (`repo`)
+ * @param {boolean} [props.quiet=false] - A dot and gray text (board cards)
  */
-export function RepoPill( { row, ...props } ) {
+export function RepoPill( { row, quiet = false, ...props } ) {
 
     const hues = use_repo_hues()
     if( !row?.repo ) return null
 
     const hue = hues.get( row.repo ) ?? repo_hue( row.repo )
-    return <Pill data-repo-pill="" style={ { '--hue': hue } } { ...props }>{ row.repo }</Pill>
+    const Look = quiet ? Dotted : Pill
+    return <Look data-repo-pill="" style={ { '--hue': hue } } { ...props }>{ row.repo }</Look>
 }
