@@ -659,7 +659,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
     const ask_older = () => {
         set_asked_older( true )
         set_limit( limit + 30 )
-        load_older()
+        load_older().finally( () => set_asked_older( false ) )
     }
     useEffect( () => {
         if( searching ) load_older?.()

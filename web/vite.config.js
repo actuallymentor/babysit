@@ -30,7 +30,8 @@ const pack = {
 export default defineConfig( {
     define: { __APP_VERSION__: JSON.stringify( version ) },
     // Libraries change far less often than the app: an update then downloads only the app
-    build: { rolldownOptions: { output: { codeSplitting: { groups: [ { name: `libraries`, test: /node_modules\/(react|react-dom|scheduler|react-router|react-router-dom|styled-components|stylis|lucide-react|mentie)\// } ] } } } },
+    // No preload polyfill: in Safari before 17 it downloaded every part twice (seen on iOS 16)
+    build: { modulePreload: { polyfill: false }, rolldownOptions: { output: { codeSplitting: { groups: [ { name: `libraries`, test: /node_modules\/(react|react-dom|scheduler|react-router|react-router-dom|styled-components|stylis|lucide-react|mentie)\// } ] } } } },
     ...fixture_proxy && { server: { proxy: fixture_proxy } },
     plugins: [
         react(),

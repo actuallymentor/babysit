@@ -1154,6 +1154,7 @@ export function ThreadView( { thread_id } ) {
                     clear_answer={ clear_answer }
                     history={ history }
                     key={ thread_id }
+                    on_recall={ older }
                     on_typing={ typing_changed }
                     session={ session }
                     skills={ skills }

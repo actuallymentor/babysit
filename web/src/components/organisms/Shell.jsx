@@ -256,7 +256,7 @@ const PhoneMain = styled.main`
 /** Offline / reconnecting marker over a stale snapshot. */
 function StaleBar() {
     const stale = use_store( state => state.stale )
-    const outbox = use_store( state => state.outbox.length )
+    const outbox = use_store( state => state.outbox.filter( entry => !entry.sending ).length )
     // Always a grid child, so the shell rows never shift
     if( !stale && !outbox ) return <div role="status" />
     return <Stale role="status">

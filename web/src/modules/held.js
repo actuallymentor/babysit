@@ -7,6 +7,7 @@ import { chunks_of, decode, have_of } from '../../server/delta.js'
 import { request } from './api.js'
 
 const MAX_IN_MEMORY = 40
+const DISK_MS = 250
 const MAX_ON_DISK = 40
 const SAVE_MS = 30_000
 // Live state goes stale in seconds: not worth a disk write
@@ -82,7 +83,8 @@ const held_for = async path => {
     if( memory.has( path ) ) return memory.get( path )
     if( !KEPT.test( path ) ) return null
     const started = generation
-    const saved = await on_disk( `readonly`, store => store.get( path ) )
+    // Busy storage (the offline copy being installed on a phone) can take seconds: the server is quicker then
+    const saved = await Promise.race( [ on_disk( `readonly`, store => store.get( path ) ), new Promise( resolve => setTimeout( resolve, DISK_MS ) ) ] )
     if( !saved || started !== generation ) return null
     return memory.get( path ) || hold( path, { document: saved.document, chunks: chunks_of( saved.document ) }, { changed: false } )
 }
@@ -90,11 +92,16 @@ const held_for = async path => {
 /** The copy this browser has of a document, or null. May be old: read it too. */
 export const held_document = async path => ( await held_for( path ) )?.document || null
 
-/** Signed out: nothing of theirs stays, in memory or on disk. */
-export const forget_documents = () => {
+/** Nothing of theirs stays in this page, or reaches the disk from it. */
+export const drop_documents = () => {
     generation++
     memory.clear()
     unsaved.clear()
+}
+
+/** Signed out: nor on disk. */
+export const forget_documents = () => {
+    drop_documents()
     return on_disk( `readwrite`, store => store.clear() )
 }
 
@@ -115,7 +122,9 @@ const fetch_document = async ( path, query_for ) => {
         ( { body } = await ask( {} ) )
         next = { document: body, chunks: chunks_of( body ) }
     }
-    if( started === generation ) hold( path, next )
+    // Asked for by somebody who signed out since: nobody gets to see it
+    if( started !== generation ) throw new Error( `Signed out meanwhile` )
+    hold( path, next )
     return next.document
 
 }

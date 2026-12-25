@@ -5187,6 +5187,16 @@ try {
             await wait( 1_000 )
             await in_stream( `And one more` )
 
+            // Not lost with the page: it waits in the outbox until the server has it
+            await page.type( COMPOSER, `Survives the page` )
+            await click_text( page, `form button[type="submit"]`, `Send` )
+            await in_stream( `Survives the page` )
+            assert.match( await page.evaluate( () => localStorage.getItem( `babysit-outbox` ) ), /Survives the page/ )
+            assert.equal( await page.$( `::-p-text(queued action)` ), null, `not called queued while it is simply on its way` )
+            while( !held.some( request => request.url().endsWith( `/messages` ) ) ) await answer()
+            held.splice( 0 ).forEach( request => request.continue() )
+            await page.waitForFunction( () => !/Survives/.test( localStorage.getItem( `babysit-outbox` ) ), { timeout: 5_000 } )
+
             // Launch: the sheet is gone and the row there; a refusal brings the sheet back as it was
             held.splice( 0 ).forEach( request => request.continue() )
             await go( page, `/` )
@@ -5199,6 +5209,11 @@ try {
             await page.keyboard.press( `KeyS` )
             await page.keyboard.up( `Meta` )
             await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) && document.body.innerText.includes( `Start without waiting` ), { timeout: 3_000 } )
+            // Another one can be started meanwhile
+            await page.keyboard.press( `c` )
+            await page.waitForFunction( () => [ ...document.querySelectorAll( `dialog[open] #first-message` ) ].some( field => !field.value ), { timeout: 3_000 } )
+            await page.click( `dialog[open] [aria-label="Close"]` )
+            await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
             while( !held.some( request => /"launch"/.test( request.postData() ) ) ) await answer()
             held.splice( 0, held.findIndex( request => /"launch"/.test( request.postData() ) ) ).forEach( request => request.continue() )
             await answer( `No room for the test` )

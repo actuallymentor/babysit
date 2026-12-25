@@ -15,7 +15,7 @@ import { use_menu_keys } from '../molecules/Popover.jsx'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_outside } from '../../hooks/use_outside.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
-import { expect_launch, launch, patch_prefs, set_ui, toast } from '../../modules/store.js'
+import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
 import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, when_label, when_of } from '../../modules/launch_when.js'
@@ -1389,7 +1389,7 @@ export function NewThreadSheet( { prefill } ) {
     const [ busy, set_busy ] = useState( false )
     const [ away, set_away ] = useState( false )
 
-    const close = () => set_ui( { sheet: null } )
+    const close = () => close_sheet( prefill )
     const known_repo = fresh || repos.find( repo => repo.key === repo_key || repo.path === repo_key )
     const message_ref = useRef( null )
 
@@ -1631,9 +1631,13 @@ export function NewThreadSheet( { prefill } ) {
                 return [ host_op( `queue_launch`, { ...request, launch: { ...request.launch, ...spoken } } ).body ]
             }
             const sends = when || editing ? queued_launch() : requests.map( request => host_op( `launch`, { ...request, ...spoken } ).body )
-            await send_clip( clip, sends )
             const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `Voice message`
+            // Before it goes out: a refusal takes these rows away again
             if( !when && !editing ) sends.forEach( body => expect_launch( clip.id, body, { directory: known_repo.path, title, message } ) )
+            await send_clip( clip, sends ).catch( error => {
+                forget_voice_launch( clip.id )
+                throw error
+            } )
             toast( when ? `Queued once your voice message is transcribed` : `Starts once your voice message is transcribed` )
             close()
         } catch ( error ) {
@@ -1672,6 +1676,7 @@ export function NewThreadSheet( { prefill } ) {
             return
         }
         // The thread shows as Starting… at once, so the sheet has nothing left to say; a refusal brings it back
+        put_sheet_away( prefill )
         set_away( true )
         try {
             // Stays on this page: the threads show up in the sidebar and board as Starting…
@@ -1798,7 +1803,9 @@ const NO_NATIVE_FORK = [ `antigravity` ]
  * @param {Object} props
  * @param {string} props.fork - The parent's session id
  */
-export function ForkSheet( { fork } ) {
+export function ForkSheet( { sheet } ) {
+
+    const { fork } = sheet
 
     const { usage, rows, fleet } = use_model()
 
@@ -1831,7 +1838,7 @@ export function ForkSheet( { fork } ) {
     const [ away, set_away ] = useState( false )
     const message_ref = useRef( null )
 
-    const close = () => set_ui( { sheet: null } )
+    const close = () => close_sheet( sheet )
 
     // Straight to the message: there is no repo to pick
     useEffect( () => {
@@ -1914,6 +1921,7 @@ export function ForkSheet( { fork } ) {
         try {
             const title = name.trim() || `${ parent.name }-fork`
             // As in New thread: gone at once, back when refused
+            put_sheet_away( sheet )
             set_away( true )
             await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
             toast( `Forking ${ parent.name }…` )

@@ -58,8 +58,11 @@ export const chunks_of = document => {
     return chunks
 }
 
+// The last ones: a conversation changes at its end
+const listed = chunks => chunks.slice( -MAX_HAVE )
+
 /** What a receiver sends along: the hashes of the chunks it holds. */
-export const have_of = chunks => chunks.slice( 0, MAX_HAVE ).map( chunk => chunk.hash.slice( -SHORT ) ).join( `` )
+export const have_of = chunks => listed( chunks ).map( chunk => chunk.hash.slice( -SHORT ) ).join( `` )
 
 /**
  * The document with references for what the receiver holds.
@@ -109,11 +112,12 @@ export const encode = ( document, have, chunks = chunks_of( document ) ) => {
  */
 export const decode = ( body, check, held ) => {
 
+    const known = listed( held )
     let missing = false
     const take = item => {
         const run = is_object( item ) ? item[ REF ] : null
         if( !run ) return [ item ]
-        const found = held.slice( run[ 0 ], run[ 0 ] + run[ 1 ] )
+        const found = known.slice( run[ 0 ], run[ 0 ] + run[ 1 ] )
         missing ||= found.length !== run[ 1 ]
         return found.map( chunk => chunk.value )
     }

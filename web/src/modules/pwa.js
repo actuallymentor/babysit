@@ -102,7 +102,8 @@ const attempt = () => {
     window.location.reload()
 }
 
-const want_reload = () => {
+/** Reload into the newest version at the next natural break. */
+export const want_reload = () => {
     reload_wanted = true
     poller ||= window.setInterval( attempt, POLL_MS )
     attempt()

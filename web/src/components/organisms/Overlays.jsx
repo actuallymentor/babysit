@@ -27,6 +27,13 @@ import { MAC } from '../../modules/format.js'
 const [ ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog ] = [ `ArtifactViewer`, `ArtifactsSheet`, `LinkPasswordDialog`, `PublicDialog` ].map( name => later( `artifacts`, name ) )
 const [ ForkSheet, NewThreadSheet, GroupMessageSheet, PromptsSheet, RestartSheet ] = [ `ForkSheet`, `NewThreadSheet`, `GroupMessageSheet`, `PromptsSheet`, `RestartSheet` ].map( name => later( `sheets`, name ) )
 
+const sheet_keys = new WeakMap()
+let sheets_opened = 0
+const key_of_sheet = sheet => {
+    if( !sheet_keys.has( sheet ) ) sheet_keys.set( sheet, ++sheets_opened )
+    return sheet_keys.get( sheet )
+}
+
 // ── Toasts ──────────────────────────────────────────────────────────
 
 // Top-center: clear of the composer and the mobile tab bar
@@ -590,6 +597,7 @@ export function Overlays() {
     // Narrow selectors per overlay flag so unrelated UI updates (search query,
     // list cursor, order, selection, note_edit) never re-render Overlays.
     const sheet = use_store( state => state.ui.sheet )
+    const sheets_away = use_store( state => state.ui.sheets_away )
     const group_message = use_store( state => state.ui.group_message )
     const palette = use_store( state => state.ui.palette )
     const help = use_store( state => state.ui.help )
@@ -614,8 +622,8 @@ export function Overlays() {
     const has_model_overlay = Boolean( restart || snooze || loop_move || account || terminal || menu || artifacts_id || artifact_id || publicize_id || protect_id )
 
     return <>
-        { /* Keyed: one fork's sheet never carries over into another's */ }
-        { sheet && ( sheet.fork ? <ForkSheet fork={ sheet.fork } key={ sheet.fork } /> : <NewThreadSheet key={ sheet.group || `new` } prefill={ sheet } /> ) }
+        { /* Keyed: one sheet never carries over into another, and one put away stays itself */ }
+        { [ ...sheets_away, ...sheet ? [ sheet ] : [] ].map( open => open.fork ? <ForkSheet key={ key_of_sheet( open ) } sheet={ open } /> : <NewThreadSheet key={ key_of_sheet( open ) } prefill={ open } /> ) }
         { group_message && <GroupMessageSheet group={ group_message } key={ group_message } /> }
         { palette && <Palette /> }
         { help && <Help /> }

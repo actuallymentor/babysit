@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { capture_resume } from './modules/resume.js'
-import { get_state } from './modules/store.js'
+import styled from 'styled-components'
+import { want_reload } from './modules/pwa.js'
 
 /**
  * Parts of the app the first screen doesn't need, each its own file. They are
@@ -38,10 +38,34 @@ export const fetch_rest = async () => {
 // page: a second failure has another cause
 const reload_into_new_version = async () => {
     const reachable = await fetch( `/healthz` ).then( ( { ok } ) => ok, () => false )
-    if( !reachable || sessionStorage.getItem( RELOADED_KEY ) === __APP_VERSION__ ) return
-    sessionStorage.setItem( RELOADED_KEY, __APP_VERSION__ )
-    if( capture_resume( get_state().ui ) ) window.location.reload()
+    try {
+        if( !reachable || sessionStorage.getItem( RELOADED_KEY ) === __APP_VERSION__ ) return
+        sessionStorage.setItem( RELOADED_KEY, __APP_VERSION__ )
+    } catch {
+        // No storage to count in: better no reload than one after another
+        return
+    }
+    want_reload()
 }
+
+// Only when it takes a moment
+const Pill = styled.div`
+    animation: opening 0s 200ms both;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    left: 50%;
+    padding: 0.5rem 1rem;
+    position: fixed;
+    top: max(1rem, env(safe-area-inset-top));
+    transform: translateX(-50%);
+    z-index: 60;
+    @keyframes opening { from { visibility: hidden; } to { visibility: visible; } }
+`
+
+/** Something was tapped whose code is still on its way. */
+export const Opening = () => <Pill role="status">Opening…</Pill>
 
 /**
  * A component out of a part: there at once when the part is, else as soon as it lands.
@@ -49,7 +73,7 @@ const reload_into_new_version = async () => {
  * @param {string} component - Its export name
  * @param {Function} [Waiting] - Shown until then
  */
-export const later = ( name, component, Waiting = () => null ) => function Later( props ) {
+export const later = ( name, component, Waiting = Opening ) => function Later( props ) {
 
     const [ , set_ready ] = useState( Boolean( loaded[ name ] ) )
     useEffect( () => {

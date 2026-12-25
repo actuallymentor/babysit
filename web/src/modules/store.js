@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react'
 import { chunks_of, decode } from '../../server/delta.js'
 import { held_thread, host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
-import { forget_documents } from './held.js'
+import { drop_documents, forget_documents } from './held.js'
 import { read_last_read } from './last_read.js'
 import { merge_sections } from './sections.js'
 import { take_resume_ui } from './resume.js'
@@ -58,7 +58,7 @@ if( stored && stored.app !== APP_VERSION ) delete stored.markers
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 // Overlays closed: the boot state, and what signing out returns to
-const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, publicize: null, protect: null, group_message: null } )
+const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, sheets_away: [], restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, publicize: null, protect: null, group_message: null } )
 
 let state = {
     snapshot: cached,
@@ -153,11 +153,20 @@ export const forget_identity_data = () => {
         } catch { /* Private mode: nothing was stored */ }
     }
     forget_documents()
+    sent_previews.clear()
+    whole_threads.clear()
+    thread_lru.length = 0
     set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [] } )
 }
 
+// Older than this, the server is asked first
+const ME_TRUST_MS = 7 * 24 * 60 * 60_000
+
 /** Who was signed in here last, when their snapshot is here too; null otherwise. */
-export const last_identity = () => state.loaded ? read_storage( ME_KEY, null ) : null
+export const last_identity = () => {
+    const { found = null, at = 0 } = read_storage( ME_KEY, null ) || {}
+    return state.loaded && Date.now() - at < ME_TRUST_MS ? found : null
+}
 
 /**
  * The server said who this is: when the cached data belongs to someone else, forget
@@ -174,15 +183,25 @@ export const adopt_identity = found => {
             if( live ) start_live()
         }
         write_storage( IDENTITY_KEY, id )
-        write_storage( ME_KEY, found )
+        write_storage( ME_KEY, { found, at: Date.now() } )
     }
     // Only now may queued writes go out
     set_state( { confirmed: true } )
 }
 
+// Another tab signed out, or in as somebody else: what this one holds is no longer
+// theirs to see, nor to be saved again
+globalThis.addEventListener?.( `storage`, ( { key, newValue: value, oldValue: before } ) => {
+    if( key !== IDENTITY_KEY || !before || value === before ) return
+    clearTimeout( save_timer )
+    drop_documents()
+    window.location.reload()
+} )
+
 /** The server does not know this browser (any more): no live view until the next sign-in. */
 export const sign_out_live = () => {
     stop_live()
+    forget_documents()
     set_state( { confirmed: false } )
     try {
         localStorage.removeItem( ME_KEY )
@@ -430,6 +449,7 @@ export const start_live = () => {
     started = true
 
     start_stream()
+    state.outbox.forEach( remember_queued )
     retry_outbox()
 
     // A snapshot older than STALE_MS is marked stale even if no error fired
@@ -464,11 +484,12 @@ const set_thread = ( thread_id, patch ) => set_state( { threads: { ...state.thre
 // Threads whose older entries someone asked for
 const whole_threads = new Set()
 
-/** Get the older entries of a thread too (Show older entries, search, recalling sent messages). */
-export const load_older = thread_id => {
+/** Get the older entries of a thread too (Show older entries, search). Resolves when they are here, or it failed: ask again then. */
+export const load_older = async thread_id => {
     if( whole_threads.has( thread_id ) || !state.threads[ thread_id ]?.doc?.partial ) return
     whole_threads.add( thread_id )
-    refresh_thread( thread_id )
+    await refresh_thread( thread_id )
+    if( state.threads[ thread_id ]?.doc?.partial ) whole_threads.delete( thread_id )
 }
 
 /** Fetch one thread document; keeps the old copy on failure. */
@@ -536,16 +557,42 @@ export const sent_preview = request_id => sent_previews.get( request_id )?.previ
 /** A remembered send: `{ preview, text, session_id, files, at }`, for resending a failed one. */
 export const sent_send = request_id => sent_previews.get( request_id )
 
+/**
+ * Put a New thread or Fork sheet away while its launch is on the way: another can be
+ * opened meanwhile, and a refusal shows this one again, as it was.
+ * @param {Object} sheet - Its `ui.sheet` value
+ */
+export const put_sheet_away = sheet => {
+    if( !state.ui.sheets_away.includes( sheet ) ) set_ui( { sheet: state.ui.sheet === sheet ? null : state.ui.sheet, sheets_away: [ ...state.ui.sheets_away, sheet ] } )
+}
+
+export const close_sheet = sheet => set_ui( { sheet: state.ui.sheet === sheet ? null : state.ui.sheet, sheets_away: state.ui.sheets_away.filter( other => other !== sheet ) } )
+
 /** Drop a remembered send, so its message leaves the stream. */
 export const forget_send = request_id => {
     if( sent_previews.delete( request_id ) ) set_state( { sent_tick: state.sent_tick + 1 } )
+}
+
+// A message in the outbox may be from an earlier page: this one shows it too
+const remember_queued = ( { path, body } ) => {
+    const session_id = path.match( /^\/api\/sessions\/([^/]+)\/messages$/ )?.[ 1 ]
+    if( session_id && !sent_previews.has( body.request_id ) ) remember_send( body.request_id, body.text, decodeURIComponent( session_id ), body.attachments?.length )
+    return Boolean( session_id )
+}
+
+/** A message that waited for the connection was refused: it stays in its thread, with Resend and Drop. */
+export const refuse_send = ( { path, body }, message ) => {
+    if( !remember_queued( { path, body } ) ) return
+    Object.assign( sent_previews.get( body.request_id ), { status: `failed`, message, heard: false } )
+    set_state( { sent_tick: state.sent_tick + 1 } )
 }
 
 const UNHEARD_MS = 5 * 60_000
 
 /** Sends the server has not mentioned yet: their messages show from the tap on. */
 export const unheard_sends = session_id => [ ...sent_previews ]
-    .filter( ( [ , sent ] ) => sent.session_id === session_id && !sent.heard && Date.now() - sent.at < UNHEARD_MS )
+    .filter( ( [ request_id, sent ] ) => sent.session_id === session_id && !sent.heard
+        && ( sent.status || Date.now() - sent.at < UNHEARD_MS || state.outbox.some( entry => entry.body.request_id === request_id ) ) )
     .map( ( [ request_id, sent ] ) => ( { request_id, ...sent } ) )
 
 // From here on the server says how a send fares, also by no longer listing it
@@ -606,13 +653,16 @@ export const watch_session = session_id => {
 
 const save_outbox = outbox => {
     set_state( { outbox } )
-    write_storage( OUTBOX_KEY, outbox )
+    // `sending` is about this page's own request
+    write_storage( OUTBOX_KEY, outbox.map( ( { sending, ...entry } ) => entry ) )
 }
 
 // Network failures and server hiccups retry; a 4xx is the server's final word
 export const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
 
 let retrying = false
+
+const settle_outbox = request_id => save_outbox( state.outbox.filter( entry => entry.body.request_id !== request_id ) )
 
 const retry_outbox = async () => {
     if( retrying || !state.confirmed || !state.outbox.length ) return
@@ -621,15 +671,17 @@ const retry_outbox = async () => {
         for( const entry of state.outbox ) {
             // Forgotten meanwhile (signed out, another person signed in): send nothing more
             if( !state.outbox.includes( entry ) ) break
+            // On its way already, and nothing overtakes it
+            if( entry.sending ) break
             try {
                 const result = await send_op( entry )
-                save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
+                settle_outbox( entry.body.request_id )
                 if( entry.follow ) follow( result.request_id || entry.body.request_id, entry.label )
             } catch ( error ) {
                 if( retryable( error ) ) break
-                save_outbox( state.outbox.filter( other => other.body.request_id !== entry.body.request_id ) )
+                settle_outbox( entry.body.request_id )
                 forget_launch( entry.body.request_id )
-                forget_send( entry.body.request_id )
+                refuse_send( entry, error.message )
                 toast( `${ entry.label }: ${ error.message }`, { error: true } )
             }
         }
@@ -646,20 +698,29 @@ const retry_outbox = async () => {
  * @param {string} [options.label] - Human name for toasts
  * @param {boolean} [options.follow] - Watch host results for this request
  * @param {Function} [options.undo] - Runs when the watched request fails on the host
+ * @param {boolean} [options.keep=false] - In the outbox from the start: a page that dies meanwhile loses nothing
  * @param {boolean} [options.queue=true] - Park in the outbox when offline; false throws instead (secrets never touch localStorage)
  * @returns {Promise<Object>} Server reply, or `{ queued: true }` when parked
  */
-export const submit = async ( operation, { label = `Request`, follow: should_follow = false, queue = true, undo } = {} ) => {
+export const submit = async ( operation, { label = `Request`, follow: should_follow = false, queue = true, keep = false, undo } = {} ) => {
+
+    const { request_id } = operation.body
+    const entry = { ...operation, label, follow: should_follow }
+    if( keep ) save_outbox( [ ...state.outbox, { ...entry, sending: true } ] )
 
     try {
         const result = await send_op( operation )
+        if( keep ) settle_outbox( request_id )
         if( should_follow ) follow( result.request_id || operation.body.request_id, label, undo )
         return result
     } catch ( error ) {
-        if( !queue || !retryable( error ) ) throw error
+        if( !queue || !retryable( error ) ) {
+            if( keep ) settle_outbox( request_id )
+            throw error
+        }
         // One toast per kind of write: autosaves while offline would otherwise stack them
-        const already = state.outbox.some( queued => queued.label === label )
-        save_outbox( [ ...state.outbox, { ...operation, label, follow: should_follow } ] )
+        const already = state.outbox.some( queued => queued.label === label && queued.body.request_id !== request_id )
+        save_outbox( [ ...state.outbox.filter( queued => queued.body.request_id !== request_id ), entry ] )
         if( !already ) toast( `${ label } queued; sends when the connection is back` )
         return { queued: true }
     }
