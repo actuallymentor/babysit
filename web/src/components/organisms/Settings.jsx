@@ -8,6 +8,7 @@ import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { BabysitSettingsPane } from '../molecules/BabysitSettingsPane.jsx'
+import { HostUpdate } from '../molecules/HostUpdate.jsx'
 import { LoginsPane } from '../molecules/LoginsPane.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { PublicLinksPane } from './Artifacts.jsx'
@@ -449,6 +450,7 @@ function FilesPane() {
 function SystemPane() {
     const model = use_model()
     const old = model.rows.filter( row => row.old_helpers )
+    const can_update = use_store( state => state.me?.admin !== false && state.role === `write` ) && model.fleet?.host_kinds?.includes( `update` )
 
     return <>
         { old.length > 0 && <Notice $warning>{ old.length } { old.length === 1 ? `thread runs` : `threads run` } older helpers; restart to update: { old.map( row => row.name ).join( `, ` ) }</Notice> }
@@ -457,6 +459,7 @@ function SystemPane() {
             : <Hint>Host and account usage appear once a session monitor or dispatcher reports them.</Hint> }
         <h3 style={ { fontSize: `1rem`, margin: 0 } }>Versions</h3>
         <Hint>Babysit web { __APP_VERSION__ }{ model.fleet?.version ? ` · host ${ model.fleet.version }` : `` }</Hint>
+        { can_update && <HostUpdate update={ model.fleet.update } /> }
         { model.rows.length > 0 && <Versions aria-label="Thread versions">
             { model.rows.map( row => <li key={ row.thread_id }>
                 <Link onClick={ () => set_ui( { settings: null } ) } to={ `/t/${ row.thread_id }` }>{ row.name }</Link>

@@ -66,6 +66,16 @@ export const sync_repo = async ( repo_key, pull = false ) => {
     return result.ref
 }
 
+/**
+ * Run `babysit update` on the host. Resolves once it is under way; fleet `update` tells the rest.
+ * Throws why it did not start.
+ */
+export const update_host = async () => {
+    const { request_id } = await host( `update`, {}, `Update`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
+}
+
 // ── Confirm dialog ──────────────────────────────────────────────────
 
 /**

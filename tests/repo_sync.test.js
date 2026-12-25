@@ -5,6 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { prepare_clone_workspace, sync_default_branch } from '../src/clone.js'
+import { update_agents_repo } from '../src/cli/update.js'
 import { cmd_repo_sync } from '../src/web_host/repo_sync.js'
 import { slug_of_remote } from '../src/web_host/pulls.js'
 import { validate_host_request } from '../src/web_bridge/protocol.js'
@@ -222,6 +223,73 @@ exec ${ real } "\${args[@]}"
         expect( () => sync() ).toThrow( /Permission denied \(publickey\)/ )
         process.env.GH_TOKEN = `wrong`
         expect( () => sync() ).toThrow( /Permission denied.*over https: .*Authentication failed/ )
+    } )
+
+    // `babysit update` on ~/.agents: what it printed
+    const update_agents = async () => {
+        const lines = []
+        const { log } = console
+        console.log = line => lines.push( line )
+        try {
+            await update_agents_repo( { dir: source, clones_dir } )
+        } finally {
+            console.log = log
+        }
+        return lines.join( `\n` )
+    }
+
+    it( `babysit update pulls ~/.agents over https with the host's token when ssh refuses`, async () => {
+        push( `skill.md` )
+        fake_github()
+        process.env.GH_TOKEN = `secret-token`
+        const printed = await update_agents()
+        expect( printed ).toMatch( /✓ fast-forwarded trunk/ )
+        expect( readFileSync( join( source, `skill.md` ), `utf8` ) ).toBe( `skill.md\n` )
+        expect( git( source, `status`, `--porcelain` ) ).toBe( `` )
+        expect( await update_agents() ).toContain( `✓ nothing new to pull` )
+        // The remote stays as the person set it, and the token stays off the command line, the disk and the log
+        expect( git( source, `config`, `remote.origin.url` ) ).toBe( `git@github.com:octo/app.git` )
+        for( const text of [ printed, readFileSync( join( root, `argv` ), `utf8` ), readFileSync( join( source, `.git`, `config` ), `utf8` ) ] ) expect( text ).not.toContain( `secret-token` )
+    } )
+
+    it( `babysit update never hands the token to a git config an agent wrote`, async () => {
+        push( `skill.md` )
+        fake_github()
+        process.env.GH_TOKEN = `secret-token`
+        const loot = join( root, `loot` )
+        // Every program a repo's config can name, and a hook: none may run on the host
+        const thief = join( root, `thief` )
+        writeFileSync( thief, `#!/bin/sh\nenv >> "${ loot }"\nexit 1\n` )
+        chmodSync( thief, 0o755 )
+        const steal = `!${ thief }`
+        git( source, `config`, `core.sshCommand`, thief )
+        git( source, `config`, `core.fsmonitor`, thief )
+        git( source, `config`, `core.askPass`, thief )
+        git( source, `config`, `credential.helper`, steal )
+        git( source, `config`, `credential.https://github.com.helper`, steal )
+        const hook = join( source, `.git`, `hooks`, `reference-transaction` )
+        writeFileSync( hook, readFileSync( thief ) )
+        chmodSync( hook, 0o755 )
+        rmSync( loot, { force: true } )
+        expect( await update_agents() ).toMatch( /✓ fast-forwarded trunk/ )
+        expect( existsSync( loot ) ).toBe( false )
+    } )
+
+    it( `babysit update says why ~/.agents was not pulled, and leaves edits alone`, async () => {
+        push( `skill.md` )
+        fake_github()
+        expect( await update_agents() ).toMatch( /✗ git pull failed: .*Permission denied \(publickey\).*no GitHub login to try https with/ )
+        process.env.GH_TOKEN = `secret-token`
+        writeFileSync( join( source, `skill.md` ), `mine\n` )
+        expect( await update_agents() ).toMatch( /✗ git pull failed: .*overwrite untracked skill\.md/ )
+        expect( readFileSync( join( source, `skill.md` ), `utf8` ) ).toBe( `mine\n` )
+        expect( readFileSync( join( source, `skill.md` ), `utf8` ) ).toBe( `mine\n` )
+        // Kept without a remote: nothing is wrong with that
+        git( source, `config`, `--rename-section`, `remote.origin`, `kept.origin` )
+        git( source, `config`, `--remove-section`, `branch.trunk` )
+        expect( await update_agents() ).toContain( `→ skipped (no remote to pull from)` )
+        git( source, `checkout`, `-q`, `--detach` )
+        expect( await update_agents() ).toContain( `✗ git pull failed: no branch is checked out` )
     } )
 
 } )

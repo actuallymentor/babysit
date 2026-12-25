@@ -165,7 +165,7 @@ describe( `clone creation pulls the source branch`, () => {
 
         expect( existsSync( join( root, `pwned` ) ) ).toBe( false )
         const args = ssh_args()
-        expect( args.slice( 0, 8 ) ).toEqual( [ `-o`, `BatchMode=yes`, `-o`, `ConnectTimeout=15`, `-o`, `ServerAliveInterval=10`, `-o`, `ServerAliveCountMax=2` ] )
+        expect( args.slice( 0, 8 ) ).toEqual( [ `-o`, `BatchMode=yes`, `-o`, `ConnectTimeout=10`, `-o`, `ServerAliveInterval=10`, `-o`, `ServerAliveCountMax=2` ] )
         expect( args ).toContain( `${ source }/.ssh_key` )
         expect( args.join( ` ` ) ).not.toContain( `missing` )
     } )
