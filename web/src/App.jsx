@@ -115,7 +115,10 @@ export function App() {
 
     const login = async token => set_identity( signed_in( await api( `/api/login`, { body: JSON.stringify( { token } ), method: `POST` } ) ) )
     const logout = async () => {
-        await api( `/api/logout`, { body: `{}`, method: `POST` } )
+        // Logged out already, by the server: this browser still has to forget
+        await api( `/api/logout`, { body: `{}`, method: `POST` } ).catch( error => {
+            if( error.status_code !== 401 ) throw error
+        } )
         forget_open_state()
         // Nothing of theirs stays in this browser for the next person
         forget_identity_data()

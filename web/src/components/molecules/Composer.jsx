@@ -9,7 +9,7 @@ import { MAX_TEXT_BYTES, UNSAFE_TEXT, can, discard_upload, find_stored, host_op,
 import { forget_send, patch_prefs, refresh_detail, refuse_send, remember_send, select_prefs, set_ui, submit, toast, use_store } from '../../modules/store.js'
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, disk_size, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
-import { fresh_history, history_draft, history_step, message_history } from '../../modules/history.js'
+import { fresh_history, history_draft, history_step, message_history, with_older } from '../../modules/history.js'
 import { match_skills } from '../../modules/skills.js'
 import { leave_place, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import { use_draft } from '../../hooks/use_draft.js'
@@ -458,10 +458,10 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         }
     }
 
-    // Text only: the message is in the stream and the box is empty from the tap on. Refused, it comes back
+    // Text only: the message is in the stream and the box is empty from the tap on. Refused, it comes back.
+    // Never `sending`: the next message can follow at once, the store keeps them in order
     const send_at_once = async operation => {
         const sent_id = request_ref.current
-        set_sending( true )
         set_slash_open( false )
         reset( text, [], Date.now() )
         try {
@@ -480,8 +480,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             // Signed out by this very answer: the box is gone before it can save
             write_draft( thread_id, back )
             if( !typed ) request_ref.current = sent_id
-        } finally {
-            set_sending( false )
         }
     }
 
@@ -567,9 +565,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     const recall = event => {
         const { selectionStart: start, selectionEnd: end } = event.target
-        const step = history_step( browse_ref.current, recallable, { key: event.key, text, start, end } )
+        // None here yet: maybe further back
+        if( event.key === `ArrowUp` && !text && !recallable.length ) on_recall?.()
+        const step = history_step( with_older( browse_ref.current, recallable ), recallable, { key: event.key, text, start, end } )
         if( !step ) return
-        // The oldest one that is here: fetch older ones for the next time
+        // The oldest one that is here: fetch older ones for the next ↑
         if( step.state.index === 0 ) on_recall?.()
         event.preventDefault()
         browse_ref.current = step.state

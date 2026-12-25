@@ -1684,7 +1684,9 @@ export function NewThreadSheet( { prefill } ) {
             // Each launched agent leaves the sheet: a retry sends only the rest, into the same group
             for( const [ index, request ] of requests.entries() ) {
                 const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ request.agent ] } thread`
-                await launch( request, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
+                const answer = await launch( request, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
+                // The rest is not for the next person to launch
+                if( answer.signed_out ) return
                 set_agents( current => current.length > 1 ? current.filter( entry => entry.id !== agents[ index ].id ) : current )
                 set_launched( current => [ ...current, request.agent ] )
             }

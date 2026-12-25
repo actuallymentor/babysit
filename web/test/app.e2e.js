@@ -3662,6 +3662,7 @@ try {
         await page.evaluate( () => localStorage.removeItem( `babysit-reading-width` ) )
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Resize reading width"]` )
+        await page.waitForSelector( `[aria-label="Timeline"]` )
         const body_width = () => page.$eval( `[aria-label="Timeline"]`, list => list.parentElement.getBoundingClientRect().width )
         const root = await page.evaluate( () => parseFloat( getComputedStyle( document.documentElement ).fontSize ) )
         const initial = await body_width()
@@ -5186,6 +5187,23 @@ try {
             await posted( request => request.path.endsWith( `/messages` ) )
             await wait( 1_000 )
             await in_stream( `And one more` )
+
+            // The next message needn't wait for the one before it, and never overtakes it
+            const waiting = () => held.filter( request => request.url().endsWith( `/messages` ) )
+            for( const text of [ `Quick one`, `Quick two` ] ) {
+                await page.type( COMPOSER, text )
+                await click_text( page, `form button[type="submit"]`, `Send` )
+                await in_stream( text )
+            }
+            while( !waiting().length ) await answer()
+            await wait( 300 )
+            assert.deepEqual( waiting().map( request => JSON.parse( request.postData() ).text ), [ `Quick one` ] )
+            const arrived = () => fixture.requests.map( request => request.body?.text ).filter( text => /^Quick/.test( text ) )
+            while( arrived().length < 2 ) {
+                if( held.length ) await answer()
+                else await wait( 50 )
+            }
+            assert.deepEqual( arrived(), [ `Quick one`, `Quick two` ] )
 
             // Not lost with the page: it waits in the outbox until the server has it
             await page.type( COMPOSER, `Survives the page` )

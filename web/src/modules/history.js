@@ -34,6 +34,19 @@ export const message_history = items => {
 /** Fresh browsing state: not browsing, no snapshot, no edits. */
 export const fresh_history = () => ( { index: null, shown: null, edits: {}, list: null } )
 
+/**
+ * Older messages arrived mid-browse: they go in front, and everything recalled keeps its place.
+ * @param {Object} state - Browsing state
+ * @param {string[]} history - message_history output now
+ * @returns {Object} Browsing state; the same one when there is nothing older
+ */
+export const with_older = ( state, history ) => {
+    const more = state.index === null ? 0 : history.length - state.list.length
+    if( more <= 0 || state.list.some( ( text, index ) => history[ index + more ] !== text ) ) return state
+    const edits = Object.fromEntries( Object.entries( state.edits ).map( ( [ index, text ] ) => [ Number( index ) + more, text ] ) )
+    return { ...state, index: state.index + more, edits, list: history }
+}
+
 /** The unsent draft: the box itself when not browsing, else what ↑ stashed. */
 export const history_draft = ( state, text ) => state.index === null ? text : state.edits[ state.list.length ] ?? ``
 

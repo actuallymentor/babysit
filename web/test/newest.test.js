@@ -41,3 +41,10 @@ test( `newest: never loses an entry the app already shows`, () => {
     // Gone from the thread (trimmed): as if nothing was held
     assert.equal( first_id( newest( thread( 500 ), { from: `entry-x` } ) ), first_id( newest( thread( 500 ) ) ) )
 } )
+
+test( `newest: back after a long run, what was on screen no longer pulls in everything since`, () => {
+    const look = newest( thread( 500 ), { from: `entry-10`, since: start + 10_000 } )
+    assert.ok( JSON.stringify( look ).length < 150_000 )
+    // Reading along, nothing on screen goes away
+    assert.equal( first_id( newest( thread( 500 ), { from: `entry-10`, since: start + 495_000 } ) ), `entry-10` )
+} )

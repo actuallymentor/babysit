@@ -10,7 +10,7 @@ const MAX_TURN = 12
  * slow line. `partial: true` says there is more. A short thread comes back whole.
  * @param {Object} thread - Published thread document
  * @param {Object} [reach]
- * @param {string} [reach.from] - Oldest entry the app shows: it never loses that one
+ * @param {string} [reach.from] - Oldest entry the app shows: it keeps that one, unless too much arrived since the last visit
  * @param {number} [reach.since] - When this reader last read the thread (epoch ms)
  * @returns {Object}
  */
@@ -28,7 +28,9 @@ export const newest = ( thread, { from = null, since = null } = {} ) => {
         start--
     }
 
-    const shown = from ? entries.findIndex( entry => entry.id === from ) : -1
+    // Back after a long run: a fresh start, not everything since
+    const arrived = entries.reduce( ( total, entry ) => unseen( entry ) ? total + JSON.stringify( entry ).length : total, 0 )
+    const shown = from && arrived <= UNSEEN_CHARS ? entries.findIndex( entry => entry.id === from ) : -1
     if( shown >= 0 && shown < start ) start = shown
     // Begin at a prompt, so the first card isn't half a turn
     else for( let back = 0; back < MAX_TURN && start > back; back++ ) if( entries[ start - back ]?.kind === `user` ) {

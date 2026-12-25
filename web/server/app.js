@@ -614,6 +614,9 @@ export const create_app = config => {
 
     // Node's default (5 min per request) would cut off a big file on a slow connection
     server.requestTimeout = 30 * 60_000
+    // Node's 5 s makes nearly every tap open a new connection, a round trip extra. Longer than
+    // the minute proxies keep theirs, so they never send into one that just closed
+    server.keepAliveTimeout = 75_000
 
     // Open event streams would hold close() forever: end them first
     const close = server.close.bind( server )

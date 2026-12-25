@@ -428,6 +428,19 @@ try {
         await page.close()
     } )
 
+    await step( `identity: logging out clears this browser too when the server had already ended the login`, async () => {
+        const page = await open_as( ADMIN, `/`, { fresh: true } )
+        await page.waitForFunction( () => localStorage.getItem( `babysit-snapshot` ), { timeout: 6_000 } )
+        await page.setRequestInterception( true )
+        page.on( `request`, request => request.url().endsWith( `/api/logout` ) ? request.respond( { status: 401, contentType: `application/json`, body: `{"error":"Sign in"}` } ) : request.continue() )
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `dialog#settings nav button`, `Account` )
+        await click_text( page, `dialog#settings button`, `Log out` )
+        await page.waitForSelector( `input[name="access-key"]` )
+        await page.waitForFunction( () => !localStorage.getItem( `babysit-snapshot` ) && !localStorage.getItem( `babysit-identity` ), { timeout: 3_000 } )
+        await page.close()
+    } )
+
     assert.deepEqual( errors, [] )
     console.log( `users e2e: all passed` )
 

@@ -39,14 +39,18 @@ const slow_proxy = async port => {
     const bytes = { down: 0, up: 0 }
     const make_pipe = direction => {
         let free_at = 0
-        return ( from, to ) => from.on( `data`, chunk => {
+        const pipe = ( from, to ) => from.on( `data`, chunk => {
             // Small pieces, or one big file would block a tiny answer behind it
             from.pause()
+            from.sending = true
             const pieces = []
             for( let at = 0; at < chunk.length; at += 1_460 ) pieces.push( chunk.subarray( at, at + 1_460 ) )
             const next = () => {
                 const piece = pieces.shift()
-                if( !piece ) return from.resume()
+                if( !piece ) {
+                    from.sending = false
+                    return from.resume()
+                }
                 const now = Date.now()
                 free_at = Math.max( free_at, now ) + piece.length / BYTES_PER_MS
                 bytes[ direction ] += piece.length
@@ -55,6 +59,11 @@ const slow_proxy = async port => {
             }
             next()
         } )
+        // Hang up on the other side once all that was sent has arrived
+        pipe.close = ( from, to ) => from.sending
+            ? setTimeout( () => pipe.close( from, to ), 20 )
+            : setTimeout( () => to.end(), Math.max( free_at - Date.now(), 0 ) + ONE_WAY_MS + 10 )
+        return pipe
     }
     const [ down, up ] = [ make_pipe( `down` ), make_pipe( `up` ) ]
 
@@ -62,11 +71,10 @@ const slow_proxy = async port => {
         const upstream = connect( port, `127.0.0.1` )
         up( client, upstream )
         down( upstream, client )
-        for( const [ socket, other ] of [ [ client, upstream ], [ upstream, client ] ] ) {
+        for( const [ socket, other, pipe ] of [ [ client, upstream, up ], [ upstream, client, down ] ] ) {
             socket.setNoDelay( true )
             socket.on( `error`, () => other.destroy() )
-            // After what is still on its way
-            socket.on( `close`, () => setTimeout( () => other.end(), 5_000 ) )
+            socket.on( `close`, () => pipe.close( socket, other ) )
         }
     } )
     await new Promise( done => server.listen( 0, `127.0.0.1`, done ) )

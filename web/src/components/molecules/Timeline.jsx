@@ -662,7 +662,9 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
         load_older().finally( () => set_asked_older( false ) )
     }
     useEffect( () => {
-        if( searching ) load_older?.()
+        if( !searching || !load_older ) return
+        set_asked_older( true )
+        load_older().finally( () => set_asked_older( false ) )
     }, [ searching, load_older ] )
 
     // The last search hit you landed on: `{ node, key, kind, probe, query, at }`
@@ -944,7 +946,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
         { /* The stream's end: the jump pill retires once this is in view */ }
         <div aria-hidden="true" ref={ end_ref } />
 
-        { searching && <ThreadSearch close={ () => end_search?.() } loading={ Boolean( load_older ) } key_of={ key_of } nodes={ search_nodes } pick={ pick } truncated={ truncated } /> }
+        { searching && <ThreadSearch close={ () => end_search?.() } loading={ asked_older } key_of={ key_of } nodes={ search_nodes } pick={ pick } truncated={ truncated } /> }
 
         { pill > 0 && jump_slot && createPortal( <Jump>
             <Button onClick={ jump } type="button">{ pill } new<ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>

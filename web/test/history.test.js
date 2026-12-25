@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fresh_history, history_draft, history_step, message_history } from '../src/modules/history.js'
+import { fresh_history, history_draft, history_step, message_history, with_older } from '../src/modules/history.js'
 
 const HISTORY = [ `first`, `second\nline two`, `third` ]
 
@@ -89,4 +89,18 @@ test( `history landing mid-browse never shifts entries or eats the draft`, () =>
     // Back at the draft, the next ↑ sees the new message
     step = history_step( step.state, grown, { key: `ArrowUp`, text: `draft`, start: 0, end: 0 } )
     assert.equal( step.text, `fourth` )
+} )
+
+test( `older messages that arrive mid-browse are one ↑ further, edits stay with their entry`, () => {
+    let step = history_step( fresh_history(), [ `third`, `fourth` ], { key: `ArrowUp`, text: ``, start: 0, end: 0 } )
+    step = history_step( step.state, [], { key: `ArrowUp`, text: `fourth, edited`, start: 0, end: 0 } )
+    assert.equal( step.text, `third` )
+
+    const all = [ `first`, `second`, `third`, `fourth` ]
+    const longer = with_older( step.state, all )
+    assert.equal( history_step( longer, all, { key: `ArrowUp`, text: `third`, start: 0, end: 0 } ).text, `second` )
+    assert.equal( history_step( longer, all, { key: `ArrowDown`, text: `third`, start: 5, end: 5 } ).text, `fourth, edited` )
+
+    // A message sent meanwhile shifts nothing
+    assert.equal( with_older( step.state, [ `third`, `fourth`, `fifth` ] ), step.state )
 } )

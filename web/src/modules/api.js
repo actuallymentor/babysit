@@ -1,5 +1,9 @@
 const parse_response = async response => {
-    const body = await response.json().catch( () => ( {} ) )
+    // An answer cut off halfway is no answer: only a refusal may come without a body
+    const body = await response.json().catch( error => {
+        if( response.ok ) throw error
+        return {}
+    } )
     if( !response.ok ) throw Object.assign( new Error( body.error || `Request failed` ), { status_code: response.status } )
     return body
 }

@@ -116,7 +116,8 @@ export const set_state = patch => {
 /** Resolves once there is something to show: at once with a cached snapshot, or the login page. */
 export const first_data = () => new Promise( resolve => {
     const check = () => {
-        if( !state.loaded && !state.signed_out ) return
+        // The sessions, not just any small document that landed first
+        if( !state.snapshot?.status && !state.signed_out ) return
         listeners.delete( check )
         resolve()
     }
@@ -164,7 +165,7 @@ export const forget_identity_data = () => {
     sent_previews.clear()
     whole_threads.clear()
     thread_lru.length = 0
-    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [] } )
+    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [], toasts: [] } )
 }
 
 // Older than this, the server is asked first
@@ -303,12 +304,17 @@ const evict_old_threads = () => {
     if( next ) set_state( { threads: next } )
 }
 
+// Counts the session frames of the stream
+let frames = 0
+
 const poll = async () => {
     if( document.visibilityState !== `visible` && state.loaded ) return
     try {
-        const snapshot = await load_snapshot()
-        accept( snapshot )
-        refresh_details( snapshot.status.sessions, { force: true } )
+        const before = frames
+        const { status, ...host_files } = await load_snapshot()
+        // The stream came back meanwhile: its sessions are newer
+        accept( frames === before ? { status, ...host_files } : host_files )
+        refresh_details( status.sessions, { force: true } )
         for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } catch ( error ) {
         if( error.status_code === 401 ) return
@@ -333,6 +339,7 @@ const listen_thread = thread_id => {
 
 // Session frames carry no container totals; keep the last ones
 const accept_sessions = data => {
+    frames++
     const status = normalize_status( data )
     accept( { status: { ...status, containers: status.containers || state.snapshot?.status?.containers || null } } )
     refresh_details( status.sessions )
@@ -504,8 +511,9 @@ export const refresh_thread = async thread_id => {
     try {
         // Nothing to read yet: this browser's copy first, still `stale`
         if( !state.threads[ thread_id ]?.doc ) {
-            const held = await held_thread( thread_id )
-            if( held && thread_watchers.has( thread_id ) && !state.threads[ thread_id ]?.doc ) set_thread( thread_id, { doc: held, error: null } )
+            held_thread( thread_id ).then( held => {
+                if( held && thread_watchers.has( thread_id ) && !state.threads[ thread_id ]?.doc ) set_thread( thread_id, { doc: held, error: null } )
+            } )
         }
         const doc = await load_thread( thread_id, { whole: () => whole_threads.has( thread_id ), since: read_last_read( thread_id ) } )
         // Don't resurrect an unwatched thread that was already LRU-evicted while in flight
@@ -584,9 +592,13 @@ export const forget_send = request_id => {
 }
 
 // A message in the outbox may be from an earlier page: this one shows it too
-const remember_queued = ( { path, body } ) => {
+const remember_queued = ( { path, body, at } ) => {
     const session_id = path.match( /^\/api\/sessions\/([^/]+)\/messages$/ )?.[ 1 ]
-    if( session_id && !sent_previews.has( body.request_id ) ) remember_send( body.request_id, body.text, decodeURIComponent( session_id ), body.attachments?.length )
+    if( session_id && !sent_previews.has( body.request_id ) ) {
+        remember_send( body.request_id, body.text, decodeURIComponent( session_id ), body.attachments?.length )
+        // From when it was sent, so it is matched with the server's own copy
+        if( at ) sent_previews.get( body.request_id ).at = at
+    }
     return Boolean( session_id )
 }
 
@@ -668,7 +680,10 @@ const change_outbox = change => {
     write_storage( OUTBOX_KEY, change( read_storage( OUTBOX_KEY, [] ) ).map( ( { sending, ...entry } ) => entry ) )
 }
 const settle_outbox = request_id => change_outbox( list => list.filter( entry => entry.body.request_id !== request_id ) )
-const add_to_outbox = entry => change_outbox( list => [ ...list.filter( other => other.body.request_id !== entry.body.request_id ), entry ] )
+// Known already: it keeps its place in line
+const add_to_outbox = entry => change_outbox( list => list.some( other => other.body.request_id === entry.body.request_id )
+    ? list.map( other => other.body.request_id === entry.body.request_id ? entry : other )
+    : [ ...list, entry ] )
 
 // Network failures and server hiccups retry; a 4xx is the server's final word
 export const retryable = error => !error.status_code || error.status_code >= 500 || error.status_code === 408 || error.status_code === 429
@@ -678,18 +693,21 @@ let retrying = false
 const retry_outbox = async () => {
     if( retrying || !state.confirmed || !state.outbox.length ) return
     retrying = true
+    const asked_by = person
     try {
         for( const entry of state.outbox ) {
             // Forgotten meanwhile (signed out, another person signed in): send nothing more
-            if( !state.outbox.includes( entry ) ) break
+            if( !state.confirmed || !state.outbox.includes( entry ) ) break
             // On its way already, and nothing overtakes it
             if( entry.sending ) break
             try {
                 const result = await send_op( entry )
+                if( asked_by !== person ) break
                 settle_outbox( entry.body.request_id )
                 if( entry.follow ) follow( result.request_id || entry.body.request_id, entry.label )
             } catch ( error ) {
-                if( retryable( error ) ) break
+                // Login ended (401): it waits for the same person to be back
+                if( asked_by !== person || error.status_code === 401 || retryable( error ) ) break
                 settle_outbox( entry.body.request_id )
                 forget_launch( entry.body.request_id )
                 refuse_send( entry, error.message )
@@ -698,6 +716,22 @@ const retry_outbox = async () => {
         }
     } finally {
         retrying = false
+    }
+}
+
+// path → the last `keep` write there: one at a time, so two quick messages can't swap places
+const lines = new Map()
+
+/** Wait for the write before this one; returns what lets the next one go. */
+const take_turn = async path => {
+    const before = lines.get( path )
+    let done = null
+    const turn = new Promise( resolve => done = resolve )
+    lines.set( path, turn )
+    await before
+    return () => {
+        done()
+        if( lines.get( path ) === turn ) lines.delete( path )
     }
 }
 
@@ -711,12 +745,12 @@ const retry_outbox = async () => {
  * @param {Function} [options.undo] - Runs when the watched request fails on the host
  * @param {boolean} [options.keep=false] - In the outbox from the start: a page that dies meanwhile loses nothing
  * @param {boolean} [options.queue=true] - Park in the outbox when offline; false throws instead (secrets never touch localStorage)
- * @returns {Promise<Object>} Server reply, or `{ queued: true }` when parked
+ * @returns {Promise<Object>} Server reply, `{ queued: true }` when parked, `{ signed_out: true }` when they left meanwhile
  */
 export const submit = async ( operation, { label = `Request`, follow: should_follow = false, queue = true, keep = false, undo } = {} ) => {
 
     const { request_id } = operation.body
-    const entry = { ...operation, label, follow: should_follow }
+    const entry = { ...operation, label, follow: should_follow, at: Date.now() }
     const asked_by = person
     // The app is open on the last visit's word: this goes out as soon as the server says who it is
     if( queue && !state.confirmed && state.me ) {
@@ -727,15 +761,23 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
     // Can't wait in the outbox: the server refuses it when the login turns out to be someone else's
     const signed_in_as = !state.confirmed && operation.path === `/api/host` ? state.me?.id : undefined
 
+    const finish = keep ? await take_turn( operation.path ) : null
+
     try {
+        if( asked_by !== person ) return { signed_out: true }
+        // The one before it is waiting for the connection: line up behind it
+        if( keep && state.outbox.some( other => other.path === entry.path && !other.sending && other.at < entry.at ) ) {
+            add_to_outbox( entry )
+            return { queued: true }
+        }
         const result = await send_op( signed_in_as ? { ...operation, body: { ...operation.body, signed_in_as } } : operation )
-        if( asked_by !== person ) return result
+        if( asked_by !== person ) return { signed_out: true }
         if( keep ) settle_outbox( request_id )
         if( should_follow ) follow( result.request_id || operation.body.request_id, label, undo )
         return result
     } catch ( error ) {
         // Signed out since: not a word of it to the next person, and never under their name
-        if( asked_by !== person ) return { queued: false }
+        if( asked_by !== person ) return { signed_out: true }
         if( !queue || !retryable( error ) ) {
             if( keep ) settle_outbox( request_id )
             throw error
@@ -745,6 +787,8 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
         add_to_outbox( entry )
         if( !already ) toast( `${ label } queued; sends when the connection is back` )
         return { queued: true }
+    } finally {
+        finish?.()
     }
 }
 
@@ -775,7 +819,7 @@ export const launch = async ( fields, placeholder, label, kind = `launch` ) => {
     const { request_id } = operation.body
     set_state( { launches: [ ...state.launches, { request_id, at: Date.now(), thread_id: null, fields, ...placeholder } ] } )
     try {
-        return await submit( operation, { label, follow: true } )
+        return await submit( operation, { label, follow: true, keep: true } )
     } catch ( error ) {
         forget_launch( request_id )
         throw error
