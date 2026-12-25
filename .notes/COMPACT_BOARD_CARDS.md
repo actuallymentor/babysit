@@ -31,7 +31,7 @@ Not built: ⋯ tap area in the mock is 36×24, the build needs 44px. Keyboard fo
 
 ## Repo and time placement (2026-12-25): waiting for the user's pick
 - User: the 2.78.0 full-title change is "too messy". Cause: repo + time sit beside a short title, but below and to the right of a long one.
-- Page: https://babysit.mylentor.life/?artifact=00a30a97a40261b61a5ca32ac79c95ee → `babysit artifact answers 00a30a97a40261b61a5ca32ac79c95ee` → `{ picks: { card }, comment }`
+- Page: https://babysit.mylentor.life/?artifact=87e8886959c56e7ddd333a85b1f01ad4 → `babysit artifact answers 87e8886959c56e7ddd333a85b1f01ad4` → `{ picks: { card }, comment }`
 - `card`: ★ `quiet` (A, dot + gray repo · time always under the title), `pill` (B, today's pill, same line), `column` (C, dot + time at the right), `bare` (D, title only, runner-up). All widths, group headers too.
 - Trial CSS per option: `artifacts/board-card-layout/options.css.mjs`, injected into the real app on the fixture server. C and D still need repo (+ time) in the ⌄ details, group cards too.
 - Build notes: with A/B a snoozed card in a narrow column shares the repo's line with its wake time. Repo and time baselines are 1px apart in the trial.
