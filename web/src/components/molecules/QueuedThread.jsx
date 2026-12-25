@@ -69,10 +69,9 @@ const Wrap = styled.div`
         > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
         [data-title] { width: 100%; }
-        /* The whole title, as on its neighbours: whose and which repo go below it once it needs the line */
+        /* The whole title, as on its neighbours: which repo and whose go right under it */
         [data-line] { flex: 1; flex-wrap: wrap; gap: 0.0625rem 0.375rem; }
-        [data-line] strong { overflow-wrap: anywhere; white-space: normal; }
-        [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 40%; }
+        [data-line] strong { flex-basis: 100%; overflow-wrap: anywhere; white-space: normal; }
         /* What it waits for, on one line where both fit; an error keeps its full text */
         [data-why] { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem 0.375rem; width: 100%; }
         [data-why] > :first-child { flex: 0 1 auto; }
@@ -124,8 +123,8 @@ export function QueuedThread( { entry, card = false } ) {
                 <StatusGlyph state={ glyph } />
                 <span data-line="">
                     <strong>{ entry.title }</strong>
+                    { card && <RepoPill quiet row={ { repo } } /> }
                     <OwnerPill name={ entry.owner_name } />
-                    { card && <RepoPill row={ { repo } } /> }
                 </span>
             </span>
             { /* Reading order: when, then what holds it */ }

@@ -3049,7 +3049,7 @@ try {
         fixture.reset()
     } )
 
-    await step( `board: long titles show in full, on as many lines as they need; short ones stay on one`, async () => {
+    await step( `board: titles show in full, on as many lines as they need; the repo and time always start right under them`, async () => {
 
         fixture.reset()
         const long = `Investigate why the nightly dependency loop keeps reopening pull requests that were already merged and closed by hand`
@@ -3057,8 +3057,8 @@ try {
             if( session.thread_id === `th-ask` ) session.title = long
             if( session.group ) session.first_message = long
         } )
-        // One card snoozed: its wake time takes the line under the title in a column
-        fixture.remote_prefs( { snooze: { 'th-done': { until: new Date( Date.now() + 86_400_000 ).toISOString(), at: new Date().toISOString() } } } )
+        // One card snoozed: in a column its wake time (the longest there is: Tomorrow 11:53 PM) shares the repo's line
+        fixture.remote_prefs( { snooze: { 'th-done': { until: new Date( new Date().setHours( 47, 53, 0, 0 ) ).toISOString(), at: new Date().toISOString() } } } )
 
         for( const [ width, height ] of [ [ 390, 844 ], [ 700, 900 ], [ 1280, 820 ], [ 1440, 900 ], [ 1800, 1000 ] ] ) {
 
@@ -3075,29 +3075,35 @@ try {
                     title: title.textContent,
                     lines: Math.round( text.height / parseFloat( getComputedStyle( title ).lineHeight ) ),
                     cut: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1 || text.right > card.right || box.bottom > card.bottom,
-                    beside: meta.top < box.bottom,
+                    // Right under the title, starting where it starts
+                    placed: meta.top >= box.bottom - 1 && meta.top <= box.bottom + 3 && Math.abs( meta.left - box.left ) <= 1,
                 }
             } ) )
             assert.deepEqual( cards.filter( card => card.cut ), [], `cut titles, ${ at }` )
+            assert.deepEqual( cards.filter( card => !card.placed ), [], `repo and time not under the title, ${ at }` )
             const long_ones = cards.filter( card => card.title === long )
-            assert.ok( long_ones.length === 2 && long_ones.every( card => card.lines >= 2 && !card.beside ), `a thread's and a group's long title: ${ JSON.stringify( long_ones ) }, ${ at }` )
-            // Only the narrowest columns (1280px here) always give the title its own line
+            assert.ok( long_ones.length === 2 && long_ones.every( card => card.lines >= 2 ), `a thread's and a group's long title: ${ JSON.stringify( long_ones ) }, ${ at }` )
             const short = cards.find( card => card.title === `Pick a database` )
-            assert.ok( short?.lines === 1 && short.beside === ( width !== 1280 ), `short card ${ JSON.stringify( short ) }, ${ at }` )
+            assert.ok( short?.lines === 1, `short card ${ JSON.stringify( short ) }, ${ at }` )
 
             // ⋯ opens on the last line: its dots stay below a long title
             if( width >= 1000 ) {
                 const card = `main section > [data-thread="th-ask"]`
                 await tab.hover( `${ card } a` )
+                await wait( 250 )
                 const [ dots, title ] = await tab.$eval( card, node => [ `[data-thread-menu] svg`, `strong` ].map( part => node.querySelector( part ).getBoundingClientRect().toJSON() ) )
                 assert.ok( dots.top >= title.bottom - 2, `⋯ covers the title: ${ dots.top } < ${ title.bottom }, ${ at }` )
                 // On a snoozed one it stays inside the card, clear of the wake time
+                await tab.hover( `main section > [data-thread="th-done"] a` )
+                await wait( 250 )
                 const snoozed = await tab.$eval( `main section > [data-thread="th-done"]`, node => {
                     const [ card, menu, chip ] = [ node, ...[ `[data-thread-menu] svg`, `[data-snooze]` ].map( part => node.querySelector( part ) ) ].map( part => part.getBoundingClientRect() )
                     const apart = menu.bottom <= chip.top + 1 || menu.right <= chip.left + 1
-                    return { inside: menu.top >= card.top && menu.bottom <= card.bottom, apart }
+                    const repo = node.querySelector( `[data-repo-pill]` ).getBoundingClientRect()
+                    const clear = repo.right <= chip.left + 1 || repo.bottom <= chip.top + 1
+                    return { inside: menu.top >= card.top && menu.bottom <= card.bottom, apart, clear }
                 } )
-                assert.deepEqual( snoozed, { inside: true, apart: true }, at )
+                assert.deepEqual( snoozed, { inside: true, apart: true, clear: true }, at )
             }
             await tab.close()
 

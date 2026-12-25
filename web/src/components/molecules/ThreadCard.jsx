@@ -50,19 +50,22 @@ const Head = styled.div`
     padding-right: 0.25rem;
     position: relative;
 
-    /* Takes no room: it opens leftwards, over the time (the last line, clear of a long title), on hover, keyboard focus and while its menu is open */
+    /* Takes no room: it opens leftwards, over the end of the last line (clear of a long title), on hover, keyboard focus and while its menu is open */
     > [data-thread-menu] { align-self: stretch; opacity: 0; position: relative; transition: opacity 160ms ease; width: 0; }
-    /* Centered on a one-line card (2.75rem), at the bottom of a taller one; its backdrop hides the time, not the title above */
-    > [data-thread-menu] > div { background: linear-gradient(var(--surface), var(--surface)) center / 100% 1.25rem no-repeat; bottom: max(0rem, min(3.125rem - 100%, 50% - 1rem)); position: absolute; right: 0; }
+    /* On the last line; its backdrop hides what is under it there, not the title above */
+    > [data-thread-menu] > div { background: linear-gradient(var(--surface), var(--surface)) center / 100% 1.25rem no-repeat; bottom: 0; position: absolute; right: 0; }
+    /* Its reach stays inside the card */
+    > [data-thread-menu] button::before { bottom: 0; }
     &:hover > [data-thread-menu], &:has(:focus-visible) > [data-thread-menu], > [data-thread-menu]:has([aria-expanded='true']) { opacity: 1; z-index: 1; }
 
     /* Touch has no hover: holding the card opens its menu, as in the thread list. A keyboard still reaches ⋯ */
     @media (pointer: coarse) { > [data-thread-menu]:not(:focus-within, :has([aria-expanded='true'])) { opacity: 0; pointer-events: none; } }
 
-    /* A wake time is long: in a column it gets the line below, clear of ⋯ */
+    /* A wake time is long: in a column it shares the repo's line, and ⋯ opens to its left */
     > [data-snooze] { flex-shrink: 0; margin-left: 0.375rem; }
     @container thread-card (max-width: 20rem) {
-        &:has(> [data-snooze]) { padding-bottom: 1.5rem; }
+        &:has(> [data-snooze]) [data-meta] { min-height: 1.25rem; padding-right: 9.25rem; }
+        &:has(> [data-snooze]) > [data-thread-menu] > div { right: 9.25rem; }
         > [data-snooze] { bottom: 0.3125rem; position: absolute; right: 2.5rem; }
         /* Its reach upwards would cover the title's line */
         > [data-snooze] button::before { top: 0; }
@@ -78,24 +81,20 @@ const Line = styled( Link )`
     min-width: 0;
     padding: 0.3125rem 0 0.3125rem 0.75rem;
 
-    /* The title is never cut: too long to share its line, it takes as many as it needs and the rest goes below it */
-    > div { align-items: center; display: flex; flex-wrap: wrap; gap: 0.0625rem 0.375rem; min-width: 0; }
-    > div > strong { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-    [data-meta] { align-items: center; display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 0.0625rem 0.375rem; justify-content: flex-end; min-width: 0; }
-    time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; white-space: nowrap; }
-    [data-repo-pill] { font-size: 0.6875rem; margin-left: auto; max-width: 12rem; }
+    /* The title is never cut. Everything else starts right under it, on every card, however short the title */
+    > div { min-width: 0; }
+    > div > strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
+    [data-meta] { align-items: center; display: flex; flex-wrap: wrap; gap: 0.0625rem 0.375rem; }
+    /* A long repo name gives way, the time never does */
+    [data-where] { align-items: center; display: flex; gap: 0.375rem; min-width: 0; }
+    time { color: var(--muted); flex-shrink: 0; font-size: 0.75rem; line-height: 1.5; white-space: nowrap; }
+    [data-repo-pill] + time::before { content: '·'; margin-right: 0.375rem; }
 
     [data-owner] { max-width: 9rem; }
 
     /* Rare marks are icons here; their words are in the details */
     [data-merge-ready] > span, [data-close-when-safe] > span { clip-path: inset(50%); height: 1px; overflow: hidden; position: absolute; width: 1px; }
     [data-merge-ready], [data-close-when-safe] { flex-shrink: 0; padding-left: 0.3125rem; padding-right: 0.3125rem; }
-
-    /* Narrow columns (the board's narrowest included) and enlarged text: the title keeps its own line, everything else goes below it */
-    @container thread-card (max-width: 18.5rem) {
-        > div > strong { flex-basis: 100%; }
-        [data-repo-pill] { margin: 0 auto 0 0; max-width: 60%; }
-    }
 `
 
 const NoteMark = styled.span`
@@ -189,7 +188,7 @@ export const use_card = row => {
 
 /**
  * A thread as a compact card (board columns): state glyph with a left-edge stripe in its color,
- * the full title (the slug is the tooltip), repo as a tinted pill, age or wake time. ⌄ unfolds the rest in
+ * the full title (the slug is the tooltip), and under it the repo and age, then rare marks. ⌄ unfolds the rest in
  * place: state and agent in words, the open ask, the summary and the note to self.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, right-click, or a long-press on touch.
  * @param {Object} props
@@ -223,13 +222,15 @@ export function ThreadCard( { row, ...props } ) {
                 <div>
                     <strong title={ row.title !== row.name ? row.name : undefined }>{ title }</strong>
                     <span data-meta="">
+                        <span data-where="">
+                            <RepoPill quiet row={ row } />
+                            { !row.snoozed && <time>{ ago( row.recent_at ) }</time> }
+                        </span>
                         { note && <NoteMark data-note-mark="" title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.75 } /></NoteMark> }
                         { /* The admin's view of a colleague's thread: whose, and whether its branch waits to merge */ }
                         <OwnerPill name={ row.owner_name } />
                         { session?.ready_to_merge && <ReadyBadge /> }
                         { session?.close_when_safe && <ClosingBadge /> }
-                        <RepoPill row={ row } />
-                        { !row.snoozed && <time>{ ago( row.recent_at ) }</time> }
                     </span>
                 </div>
             </Line>
