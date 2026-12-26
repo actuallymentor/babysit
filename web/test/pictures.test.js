@@ -22,6 +22,7 @@ test( `a picture reaches whoever sees its repository, once, and can do nothing o
     mkdirSync( request_dir )
     write( access_file, JSON.stringify( { protocol: 1, role: `write`, token_sha256: sha256( `admin-key` ) } ) )
     write( users_file, JSON.stringify( { protocol: 1, users: [ { id: ADA, name: `Ada`, disabled: false, created_at: new Date().toISOString(), token_sha256: sha256( `ada-key` ), invite_sha256: null, invite_expires_at: null, git_name: `Ada`, git_email: `ada@example.com`, grants: { folders: [ `/dev/shared` ], devices: [], ports: false, env: false, rc_names: [], mounts: [], logins: [], session_cap: 4 } } ] } ) )
+    write( join( fixture, `api-keys.json` ), JSON.stringify( { protocol: 1, keys: [ { name: `ci`, token_sha256: sha256( `api-key` ) } ] } ) )
     write( join( state_dir, `host`, `fleet.json` ), JSON.stringify( {
         protocol: 1, generated_at: new Date().toISOString(), roots: [ `/dev` ], repos: [ { key: `shared`, path: `/dev/shared`, name: `shared` }, { key: `private`, path: `/dev/private`, name: `private` } ],
         pictures: { shared: { id: SHARED, hue: 195 }, private: { id: PRIVATE, hue: 335 }, linked: { id: LINK, hue: 140 } },
@@ -58,6 +59,11 @@ test( `a picture reaches whoever sees its repository, once, and can do nothing o
     assert.equal( await status( `${ PRIVATE }.svg`, admin ), 200 )
     assert.equal( await status( `${ SHARED }.svg` ), 401 )
     for( const name of [ `${ LINK }.svg`, `${ UNLISTED }.svg`, SHARED, `..%2Fhost%2Ffleet.json`, `${ SHARED }-still.svg.tmp` ] ) assert.equal( await status( name, admin ), 404 )
+
+    // The README offers it to scripts too
+    const by_key = await fetch( `${ origin }/api/pictures/${ SHARED }.svg`, { headers: { Authorization: `Bearer api-key` } } )
+    assert.equal( by_key.status, 200 )
+    assert.equal( await by_key.text(), SVG )
 
     // Her fleet names only the pictures of repositories she has
     const fleet = await ( await fetch( `${ origin }/api/fleet`, { headers: { Cookie: ada } } ) ).json()

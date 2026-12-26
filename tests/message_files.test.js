@@ -190,8 +190,8 @@ describe( `intake`, () => {
         const files = [ { id: world.upload( `spec` ), name: `spec.md` } ]
         started.uploads = true
         const later = () => ( { kind: `queue_launch`, when: { kind: `at`, at: new Date( Date.now() + 3_600_000 ).toISOString() }, launch: { repo_key: world.repo_key, message: `go on` }, agents: [ { agent: `claude` } ], files } )
-        await Promise.all( [ world.ask( later() ), world.ask( later() ) ] )
-        expect( read_launch_queue( { root: world.host_root } ) ).toHaveLength( 2 )
+        await Promise.all( Array.from( { length: 12 }, () => world.ask( later() ) ) )
+        expect( read_launch_queue( { root: world.host_root } ) ).toHaveLength( 12 )
     } )
 
     it( `a voice message takes its files with it, behind what was said`, async () => {

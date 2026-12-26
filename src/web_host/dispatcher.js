@@ -71,7 +71,8 @@ import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js
  * from its environment before it starts anything.
  */
 
-const MAX_REQUESTS_PER_TICK = 8
+// Everything waiting, or the rest would expire while the first few store big files
+const MAX_REQUESTS_PER_TICK = 64
 const MAX_CHILDREN = 6
 const CATALOG_TTL_MS = 60_000
 const OP_FILE_TTL_MS = 7 * 24 * 60 * 60_000

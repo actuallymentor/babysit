@@ -478,6 +478,15 @@ const accept_invite = async ( { invite, token } = {}, { access, bridge, timeout_
 // `Authorization: Bearer <key>` — null when the header carries no bearer token
 const bearer_token = request => request.headers.authorization?.match( /^Bearer\s+(\S+)$/i )?.[ 1 ] || null
 
+// A repository's picture, for whoever sees that repository; nothing for any other path
+const picture_route = async ( request, response, pathname, { view, state_dir } ) => {
+    const [ , name ] = [ `GET`, `HEAD` ].includes( request.method ) && pathname.match( /^\/api\/pictures\/([^/]+)$/ ) || []
+    if( !name ) return false
+    const found = await serve_picture( request, response, { name, state_dir, pictures: view.host_file( `fleet` )?.pictures } )
+    if( !found ) json( response, 404, { error: `This picture was replaced` } )
+    return true
+}
+
 const api_route = async ( request, response, { pathname, searchParams: query }, stores, config ) => {
     const { access, api_keys, bridge, hub, limiter, sessions } = stores
 
@@ -487,12 +496,14 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
         const key_identity = api_keys.authenticate( bearer )
         if( !key_identity ) return json( response, 401, { error: `Invalid API key` } )
         if( request.method !== `GET` ) return json( response, 403, { error: `API keys are read-only` } )
+        const key_view = scope( bridge, key_identity )
+        if( await picture_route( request, response, pathname, { view: key_view, state_dir: bridge.state_dir } ) ) return
         // Streams re-read the key every tick: a removed key ends them
         const revalidate = () => {
             const current = api_keys.authenticate( bearer )
             return current ? scope( bridge, current ) : null
         }
-        return read_route( request, response, pathname, key_identity, { access, query, view: scope( bridge, key_identity ), hub, revalidate } )
+        return read_route( request, response, pathname, key_identity, { access, query, view: key_view, hub, revalidate } )
     }
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
@@ -551,12 +562,7 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
         return found || json( response, 404, { error: `This image is no longer stored` } )
     }
 
-    // A repository's picture, for whoever sees that repository
-    const picture = [ `GET`, `HEAD` ].includes( request.method ) && pathname.match( /^\/api\/pictures\/([^/]+)$/ )
-    if( picture ) {
-        const found = await serve_picture( request, response, { name: picture[ 1 ], state_dir: bridge.state_dir, pictures: view.host_file( `fleet` )?.pictures } )
-        return found || json( response, 404, { error: `This picture was replaced` } )
-    }
+    if( await picture_route( request, response, pathname, { view, state_dir: bridge.state_dir } ) ) return
 
     if( request.method === `GET` ) {
         // Streams rebuild this person's view from the current access files every
