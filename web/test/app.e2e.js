@@ -3469,7 +3469,7 @@ try {
             const press = selector => view.mobile ? tab.tap( selector ) : tab.click( selector )
             await tab.waitForSelector( `${ card } [data-note-mark]` )
             const height = () => tab.$eval( card, node => node.offsetHeight )
-            assert.ok( await height() <= 54, `card is ${ await height() }px, ${ at }` )
+            assert.ok( await height() <= 66, `card is ${ await height() }px, ${ at }` )
             assert.doesNotMatch( await text_of( tab, card ), /Should compact density/ )
 
             // Unfolds where it is, in words, uncut; the thread stays closed
@@ -3516,19 +3516,28 @@ try {
         const card = `[data-columns] [data-thread="th-stuck"] a [data-state]`
         assert.deepEqual( await page.$eval( card, icon => [ icon.title, icon.textContent ] ), [ `Stuck · Codex`, `Stuck · Codex` ] )
 
-        // The logo sits on the icon's right corner; on a picture the state has that one, and the logo the left.
-        // Whole, inside the card, and never over each other
-        const boxes = selector => page.$eval( selector, frame => Object.fromEntries( Object.entries( { frame: null, mark: `svg[data-agent]`, state: `a [data-state]`, picture: `[data-avatar]` } ).map( ( [ name, query ] ) => {
+        // The logo sits on the icon's right corner. A card with a picture has it on the line under the title:
+        // the picture fills the card's left side, with only the state on it
+        const boxes = selector => page.$eval( selector, frame => Object.fromEntries( Object.entries( { frame: null, mark: `svg[data-agent]`, state: `a [data-state]`, picture: `[data-avatar]`, repo: `[data-repo-pill]` } ).map( ( [ name, query ] ) => {
             const node = query ? frame.querySelector( query ) : frame
-            const { left, right, bottom, width } = node?.getBoundingClientRect() || {}
-            return [ name, node && { left, right, bottom, width } ]
+            const { left, right, top, bottom, width } = node?.getBoundingClientRect() || {}
+            return [ name, node && { left, right, top, bottom, width } ]
         } ) ) )
         const in_list = await boxes( `li[data-thread="th-stuck"], nav [data-thread="th-stuck"], aside [data-thread="th-stuck"]` )
         assert.equal( in_list.picture, null )
         assert.ok( in_list.mark.width === 13 && in_list.mark.left > in_list.state.left && in_list.mark.right > in_list.state.right && in_list.mark.bottom > in_list.state.bottom, `logo on the lower right corner of the status icon` )
         const on_card = await boxes( `[data-columns] [data-thread="th-stuck"]` )
-        assert.ok( on_card.mark.width === 13 && on_card.mark.left < on_card.picture.left && on_card.mark.right > on_card.picture.left && on_card.mark.right < on_card.state.left, `logo on the picture's left corner, clear of the state` )
-        assert.ok( on_card.mark.left > on_card.frame.left && on_card.mark.bottom < on_card.frame.bottom, `whole, inside the card` )
+        assert.ok( on_card.mark.width === 13 && on_card.mark.left > on_card.picture.right && Math.abs( on_card.mark.bottom - on_card.repo.bottom ) < 6, `logo on the repo's line, beside the picture` )
+        assert.ok( on_card.picture.width === 64 && on_card.picture.left - on_card.frame.left === 1 && on_card.frame.bottom - on_card.picture.bottom === 1 && on_card.picture.top - on_card.frame.top === 1, `picture up to the card's border` )
+        assert.ok( on_card.state.left > on_card.picture.left && on_card.state.right < on_card.picture.right && on_card.state.bottom < on_card.picture.bottom, `state on the picture` )
+
+        // All of the card's head opens the thread, up to its edges: the picture, the gap beside it and above the title
+        const dead = await page.$eval( `[data-columns] [data-thread="th-stuck"]`, card => {
+            const { left, top, bottom } = card.getBoundingClientRect()
+            const spots = { picture: [ 30, 30 ], gap: [ 70, 30 ], above: [ 120, 3 ], below: [ 120, bottom - top - 3 ] }
+            return Object.keys( spots ).filter( spot => !document.elementFromPoint( left + spots[ spot ][ 0 ], top + spots[ spot ][ 1 ] )?.closest( `a[href="/t/th-stuck"]` ) )
+        } )
+        assert.deepEqual( dead, [] )
 
         // The edge said the status a second time
         const edges = await page.$$eval( `[data-thread="th-stuck"]`, nodes => nodes.flatMap( node => [ node, node.firstElementChild ] ).filter( node => getComputedStyle( node ).borderLeftWidth === `3px` || getComputedStyle( node ).boxShadow.includes( `inset` ) ).length )
@@ -3587,9 +3596,18 @@ try {
                     const apart = menu.bottom <= chip.top + 1 || menu.right <= chip.left + 1
                     const repo = node.querySelector( `[data-repo-pill]` ).getBoundingClientRect()
                     const clear = repo.right <= chip.left + 1 || repo.bottom <= chip.top + 1
-                    return { inside: menu.top >= card.top && menu.bottom <= card.bottom, apart, clear }
+                    // Its picture takes room: the repo's name still shows in full
+                    const pill = node.querySelector( `[data-repo-pill]` )
+                    return { inside: menu.top >= card.top && menu.bottom <= card.bottom && chip.bottom < card.bottom, apart, clear, whole: pill.scrollWidth <= pill.clientWidth }
                 } )
-                assert.deepEqual( snoozed, { inside: true, apart: true, clear: true }, at )
+                // Beside the wake time the card still opens the thread
+                assert.ok( await tab.$eval( `main section > [data-thread="th-done"]`, node => {
+                    const [ chip, fold ] = [ `[data-snooze] button`, `[aria-expanded]:not([aria-haspopup])` ].map( part => node.querySelector( part ).getBoundingClientRect() )
+                    // Wide cards have it beside the title, against the arrow
+                    if( fold.left - chip.right < 20 ) return true
+                    return Boolean( document.elementFromPoint( chip.right + 10, chip.top + chip.height / 2 )?.closest( `a[href="/t/th-done"]` ) )
+                } ), `dead spot beside the wake time, ${ at }` )
+                assert.deepEqual( snoozed, { inside: true, apart: true, clear: true, whole: true }, at )
             }
             await tab.close()
 
@@ -5713,7 +5731,12 @@ try {
         await phone.waitForFunction( () => document.title === `(8) Babysit` )
         await phone.waitForSelector( `[aria-label="Needs you"] [data-queued="q-failed"][data-state="failed"]` )
         assert.match( await text_of( phone, `[data-queued="q-failed"]` ), /No image/ )
-        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 250 ), `its whole title shows, over the card's width` )
+        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 200 ), `its whole title shows, over the room beside its picture` )
+        // The gap beside its picture is part of the button too
+        assert.ok( await phone.$eval( `main [data-queued="q-failed"]`, card => {
+            const { left, top, height } = card.getBoundingClientRect()
+            return [ 30, 70 ].every( x => document.elementFromPoint( left + x, top + height / 2 )?.closest( `button[aria-label^="Edit queued"]` ) )
+        } ), `the whole card opens the editor` )
 
         await phone.evaluate( () => document.querySelector( `[aria-label^="New"]` ).click() )
         await phone.waitForSelector( `[aria-label="Launch options"]` )

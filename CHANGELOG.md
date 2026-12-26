@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.81.1 — 2026-12-26
+
+Bigger repository pictures on the board. Web 0.106.1.
+
+### Changed
+- Web: a repository's picture fills the left side of its board cards, edge to edge: 64px wide, was a 36px square. Groups and queued launches too. A card with a one-line title is 15px taller
+- Web: only the state sits on the picture. The agent's logo moved to the line under the title, before the repo's name
+- Web: a snoozed card with a picture has its wake time on a line of its own, so the repo's name shows in full
+- Web: the details of an unfolded card with a picture use the card's full width
+
 ## 2.81.0 — 2026-12-26
 
 Every repository gets a picture, New thread takes files and several repos at once, and cards show which agent runs. Web 0.106.0.
