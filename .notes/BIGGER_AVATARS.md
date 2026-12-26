@@ -1,0 +1,25 @@
+# Bigger pictures on board cards (2026-12-26): options stage, nothing built
+
+- Ask: the repo pictures on board cards are too small; options to make them more prominent, on a page.
+- Page: https://babysit.mylentor.life/?artifact=40839f4950e30adfbb1ed9ff427232d9 → `babysit artifact answers 40839f4950e30adfbb1ed9ff427232d9` (only from the thread that published it) → `{ picks: { size, badges }, comments, general }`
+- Source: `artifacts/bigger-avatars/`. `look.js` holds every option as CSS + DOM on the frozen app; `artifacts/bigger-avatars-snapshot.mjs` refreezes it.
+
+| Decision | ★ | Others |
+| --- | --- | --- |
+| `size` | `side` (64px wide, fills the card's left side) | `slim` (52px wide, card stays 51px), `medium` (48px square), `large` (64px square) |
+| `badges` | `status` (agent logo moves to the line under the title) | `both` (as today), `none` (both on that line) |
+
+## Measured (one-line title, phone 390px)
+| | today | side | slim | medium | large |
+| --- | --- | --- | --- | --- | --- |
+| card height | 51 | 66 | 51 | 60 | 76 |
+
+## Findings
+- At 36px the two badges cover much of the drawing: size is only half of "prominent".
+- `cover` (picture on top) is left out: it was offered in [REPO_PICTURES.md](REPO_PICTURES.md) and not picked.
+- The app drops an `<img>` that fails to load: a snapshot rewrites picture addresses in a clone, never in the live page.
+- Build: the unfolded details' left padding (`$pictured` in ThreadCard) and the picture's lower-left corner radius depend on the pick.
+- A full-side picture is as tall as its card: a three-line title cuts off about a third of its width. `slim` crops more.
+- Dropped: `fade` (picture dissolving into the card). It cropped the drawings badly and left the badges mid-picture.
+- Options page: resizing reloaded every preview (blank for a moment). Frames now load only when their content changes; a resize only rescales. Reuse this `page.js`, not the older pages'.
+- Council, 3 rounds: 7.3 → 7.7 → 7.3. The last round's 6 was mostly for blank previews (that reload, fixed) and matching options to pictures (each option now sits under its own); not scored again. In rounds 2 and 3, four of six picked `side`, one `slim`, one `medium`; everyone picked `status`.
