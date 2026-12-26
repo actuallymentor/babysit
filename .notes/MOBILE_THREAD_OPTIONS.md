@@ -17,7 +17,7 @@
 ## Verified on the test iPhone (iOS 16.7, Safari, fixture build over a cloudflared tunnel)
 - Fold, typing, full screen, Done, saved prompts, send from the resting row, note editing. Not tested: installed PWA, Android phone
 
-## Changed 2026-12-26 (2.83.0, voice request)
+## Changed 2026-12-26 (2.81.0, voice request)
 - Close is pinned in every thread header, the one-line phone header included; the rename pencil is gone, Rename lives in ⋯ only. Do not bring either back to save title room
 
 ## Changed 2026-12-24 (2.72.0, web 0.97.0): collapsed by default

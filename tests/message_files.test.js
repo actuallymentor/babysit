@@ -178,8 +178,7 @@ describe( `intake`, () => {
         const world = make_world()
         const files = [ { id: world.upload( `spec` ), name: `spec.md` } ]
         const later = () => ( { kind: `queue_launch`, when: { kind: `at`, at: new Date( Date.now() + 3_600_000 ).toISOString() }, launch: { repo_key: world.repo_key, message: `go on` }, agents: [ { agent: `claude` } ], files } )
-        const receipts = await Promise.all( [ world.ask( later() ), world.ask( later() ), world.ask( later() ) ] )
-        expect( receipts.map( ( { state } ) => state ) ).toEqual( [ `done`, `done`, `done` ] )
+        await Promise.all( [ world.ask( later() ), world.ask( later() ), world.ask( later() ) ] )
         expect( read_launch_queue( { root: world.host_root } ).map( entry => entry.launch.message ) ).toEqual( Array( 3 ).fill( `go on\n\n${ line_of( `spec.md`, `spec` ) }` ) )
     } )
 

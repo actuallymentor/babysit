@@ -320,7 +320,7 @@ export const normalize_fleet = raw => raw ? {
     history: list( raw.history ).map( thread => ( {
         ...thread,
         closed_at: time( thread.closed_at ),
-        // Ended for good (hosts before 2.82 don't say): a restart passes through history too
+        // Ended for good (hosts before 2.81 don't say): a restart passes through history too
         closed: thread.closed === true,
         ...normalize_archived( thread ),
         queue: {
