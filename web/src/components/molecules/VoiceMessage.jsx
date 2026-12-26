@@ -5,6 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { confirm } from '../../modules/actions.js'
 import { disk_size } from '../../modules/format.js'
 import { forget_voice_launch, host, toast, use_store } from '../../modules/store.js'
+import { read_files } from '../../modules/images.js'
 import { MAX_SECONDS, can_record, clip_url, clock_of, read_spoken, remove_clip, retry_clip, start_recording, stop_recording, use_voice } from '../../modules/voice.js'
 
 const breathe = keyframes`
@@ -296,7 +297,7 @@ export function OutgoingVoice( { place, thread_id } ) {
     }
 
     return [ ...local, ...on_host ].map( clip => {
-        const spoken = read_spoken( clip.text )
+        const spoken = read_spoken( read_files( clip.text ).text )
         const failed = clip.state === `failed`
         return <Pending data-voice={ clip.state } key={ clip.id }>
             <div>

@@ -110,6 +110,8 @@ const text = ( response, status_code, body ) => {
 
 const BODY_TIMEOUT_MS = 60_000
 
+// A full-length message plus the names of its files, under the host's MAX_REQUEST_BYTES
+const MAX_MESSAGE_BODY = 30_000
 const request_body = ( request, maximum_bytes=17_408 ) => new Promise( ( resolve_body, reject_body ) => {
     const chunks = []
     let bytes = 0
@@ -407,7 +409,7 @@ const write_route = async ( request, response, pathname, view, identity ) => {
     if( discarded ) return json( response, 200, view.discard_upload( discarded[ 1 ] ) )
 
     if( pathname === `/api/host` ) {
-        const full_body = without_user( await request_body( request ) )
+        const full_body = without_user( await request_body( request, MAX_MESSAGE_BODY ) )
         const request_id = client_request_id( full_body )
         const { request_id: _, signed_in_as, ...body } = full_body
         // Another tab changed the login: a recording made before that is not this person's
@@ -422,8 +424,7 @@ const write_route = async ( request, response, pathname, view, identity ) => {
     const state = view.session( match[ 1 ] )
     if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
 
-    // A full-length message plus its file names needs more room than the default
-    const body = without_user( await request_body( request, match[ 2 ] === `messages` ? 22_528 : undefined ) )
+    const body = without_user( await request_body( request, match[ 2 ] === `messages` ? MAX_MESSAGE_BODY : undefined ) )
     const request_id = client_request_id( body )
 
     if( match[ 2 ] === `messages` ) return json( response, 202, view.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )

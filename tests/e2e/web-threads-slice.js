@@ -310,6 +310,21 @@ try {
     await docker( [ `exec`, session.container_id, `test`, `-s`, typed[ 1 ] ] )
     step( `PASS 4b: an image reaches the agent, and the web can show it` )
 
+    // 4c. A queued message with more files than an older session takes: each one is there to read
+    const upload_text = async text => ( await store.receive_upload( Object.assign( Readable.from( [ Buffer.from( text ) ] ), { headers: { 'content-length': String( text.length ) } } ) ) ).id
+    const some_files = await Promise.all( [ 1, 2, 3, 4, 5, 6 ].map( async number => ( { id: await upload_text( `content ${ number }` ), name: `file ${ number }.txt` } ) ) )
+    const with_files_id = crypto.randomUUID()
+    store.host_request( { kind: `queue`, thread_id: babysit_id, op: `add`, item: { id: crypto.randomUUID(), text: `read all six`, trigger: `idle` }, files: some_files }, { request_id: with_files_id } )
+    const read_attached = async ( container_id, pattern ) => {
+        const paths_in = await until( `${ pattern } reaches the agent`, () => {
+            const found = [ ...agent_inputs().join( `\n` ).matchAll( new RegExp( `\\[Attached file: (/tmp/babysit-attachments/[0-9a-f]{12}/${ pattern }\\.txt)`, `g` ) ) ].map( ( [ , path ] ) => path )
+            return found.length && found
+        }, { timeout_ms: 60_000, diagnose: () => diagnostics( { request_id: with_files_id } ) } )
+        return Promise.all( paths_in.map( path => docker( [ `exec`, `-u`, `node`, container_id, `cat`, path ] ) ) )
+    }
+    assert.deepEqual( await read_attached( session.container_id, `file_\\d` ), [ 1, 2, 3, 4, 5, 6 ].map( number => `content ${ number }` ) )
+    step( `PASS 4c: a queued message brings six files, readable in the container` )
+
     // 5. Ask round-trip: in-container `babysit ask` → asks.json → respond → pane
     session = sessions_on_disk().find( entry => entry.babysit_id === babysit_id )
     assert.ok( session.container_id, `session runs in a container` )
@@ -362,16 +377,16 @@ try {
     step( `PASS 9: dispatcher stop/start leaves the session and its monitor running` )
 
     // 10a. Queue two launches: one for when the repo is empty, one after the first
-    const queue_launch = async ( name, when ) => {
+    const queue_launch = async ( name, when, files ) => {
         const id = crypto.randomUUID()
-        store.host_request( { kind: `queue_launch`, when, launch: { repo_key: repo.key, yolo: true, name, message: `${ name } message` }, agents: [ { agent: `codex` } ] }, { request_id: id } )
+        store.host_request( { kind: `queue_launch`, when, launch: { repo_key: repo.key, yolo: true, name, message: `${ name } message` }, agents: [ { agent: `codex` } ], ...files && { files } }, { request_id: id } )
         const answer = await until( `${ name } queued`, () => [ `done`, `failed` ].includes( receipt( id )?.state ) && receipt( id ), { diagnose: () => diagnostics( { request_id: id } ) } )
         assert.equal( answer.state, `done`, `queueing failed: ${ answer.message }` )
         return answer.ref.queued_id
     }
     const queue_entry = id => host_file( `launch_queue` )?.entries?.find( entry => entry.id === id ) || null
     const sessions_named = name => sessions_on_disk().filter( entry => entry.name === name )
-    const first_queued = await queue_launch( `queued-one`, { kind: `all_closed`, scope: `repo` } )
+    const first_queued = await queue_launch( `queued-one`, { kind: `all_closed`, scope: `repo` }, [ { id: await upload_text( `kept until it starts` ), name: `scheduled.txt` } ] )
     const next_queued = await queue_launch( `queued-two`, { kind: `threads`, entry_ids: [ first_queued ] } )
     await until( `the queue says what it waits for`, () => queue_entry( first_queued )?.waiting_on?.some( blocker => blocker.thread_id === thread_id ), { diagnose: () => JSON.stringify( host_file( `launch_queue` ) ) } )
     assert.equal( await stop_dispatcher(), 0 )
@@ -431,6 +446,8 @@ try {
     assert.equal( queue_entry( first_queued ), null, `a started launch leaves the queue` )
     assert.equal( queue_entry( next_queued )?.waiting_on?.[ 0 ]?.thread_id, one.thread_id || one.babysit_id, `the next one waits for the thread it became` )
     assert.equal( sessions_named( `queued-two` ).length, 0 )
+    assert.deepEqual( await read_attached( one.container_id, `scheduled` ), [ `kept until it starts` ] )
+    step( `PASS 10c: a scheduled thread finds its file when it starts` )
     await close_queued( one )
     await close_queued( await queued_session( `queued-two` ) )
     await until( `the queue is empty`, () => host_file( `launch_queue` )?.entries?.length === 0 )

@@ -14,6 +14,8 @@ import { seed_thread_queue } from '../queue/seed.js'
 import { loop_idle_timeout } from '../modes/loop.js'
 import { container_python, host_python, ingest_source, live_roots } from './ingest.js'
 import { session_host_roots } from '../runtime/host/layout.js'
+import { copy_attachments } from './attachments.js'
+import { named_files } from './named_files.js'
 import { append_journal, read_journal, read_thread_meta, update_thread_meta } from './journal.js'
 import { unarchive_thread } from './archive.js'
 import { edit_queue, mutate_queue, new_queue_item, settle_after_restart, settle_dropped_asks } from './queue.js'
@@ -25,6 +27,7 @@ import { CLOSE_CHECK_IDLE_MS, CLOSE_CHECK_MAX_TOKENS, CLOSE_CHECK_TIMEOUT_MS, cr
 import { create_titler } from './title.js'
 import { read_prefs, read_report_prompt } from '../web_host/prefs.js'
 import { prefs_path_for } from '../users/files.js'
+import { owner_of } from '../users/store.js'
 import { mark_unread } from '../tmux/session.js'
 import { send_heard } from '../voice/hear.js'
 import pkg from '../../package.json' with { type: 'json' }
@@ -138,7 +141,7 @@ const journal_digest = ( thread_id, store ) => read_journal( thread_id, { ...sto
  * @param {Function} [options.publishing] - () => whether the web bridge is open
  * @param {Function} [options.identity] - () => current native session id
  * @param {Function} [options.update_session_fn] - Session record writer (loop modifier sync)
- * @param {Object} [options.deps] - Seams: run_python, model, report_model, close_model, close_files, report_prompt, muted, mark_unread_fn, rename, send_text_fn, now, store, asks_store, bridge_directory, settings
+ * @param {Object} [options.deps] - Seams: run_python, model, report_model, close_model, close_files, report_prompt, muted, mark_unread_fn, rename, send_text_fn, copy_files_fn, files_root, now, store, asks_store, bridge_directory, settings
  * @returns {Object} Thread runtime
  */
 export const create_thread_runtime = ( {
@@ -159,6 +162,8 @@ export const create_thread_runtime = ( {
         asks_store = {},
         bridge_directory = WEB_BRIDGE_DIR,
         send_text_fn = send_text,
+        copy_files_fn = copy_attachments,
+        files_root = undefined,
         settings = summary_settings(),
         // Custom status report instructions, edited in the web (the thread owner's prefs)
         report_prompt = () => read_report_prompt( { path: prefs_path_for( session.owner ) } ),
@@ -447,7 +452,13 @@ export const create_thread_runtime = ( {
         store,
         now,
         segments_of,
-        send: ( item, text ) => send_heard( session, thread_id, text, typed => send_text_fn( executor.target, typed ) ),
+        send: async ( item, text ) => {
+            // Files a person sent along wait in the host store: in the container before the agent
+            // reads their paths. Only a person's own words can bring any
+            const files = session.container_id && [ `web`, `ask` ].includes( item.source ) ? named_files( text, { owner: owner_of( session ), root: files_root } ) : []
+            if( files.length ) await copy_files_fn( session.container_id, files )
+            await send_heard( session, thread_id, text, typed => send_text_fn( executor.target, typed ) )
+        },
         admit: item => {
             // A thread message is checked again against the launch that would type
             // it: relaunched with more access than its sender, it never arrives

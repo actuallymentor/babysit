@@ -29,7 +29,7 @@ import { run_babysit } from '../utils/run_babysit.js'
 import { WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL, web_bridge_paths } from './paths.js'
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { write_atomic_json } from './files.js'
-import { LAUNCH_SETTING, MAX_MOUNTS, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
+import { LAUNCH_SETTING, MAX_MOUNTS, MAX_REQUEST_BYTES, ProtocolError, setting_label, validate_monitor_request } from './protocol.js'
 import { refresh_account_usage } from './account_usage.js'
 import { is_closing, load_session, session_original_workspace } from '../sessions/store.js'
 import { AuthorizationError, authorize_workspace, read_web_roots } from '../web_host/authorize.js'
@@ -49,7 +49,6 @@ import { FILES_DIR } from '../utils/paths.js'
 // A string list published only when complete; otherwise null (unknown)
 const whole = ( list, max ) => Array.isArray( list ) && list.length <= max && list.every( item => typeof item === `string` ) ? list : null
 
-const MAX_REQUEST_BYTES = 24 * 1_024
 const MAX_SCREEN_CHARACTERS = 65_536
 const MAX_REQUESTS_PER_TICK = 8
 const MAX_DIRECTORY_ENTRIES_PER_TICK = 32
@@ -230,7 +229,9 @@ const read_claimed_request = ( path, now_ms ) => {
 // `move_loop` op: the loop's next run at a chosen time (repeat item next_at) (2.52.0).
 // `close_check` = state publishes the safe-to-close verdict (null while busy) (2.60.0).
 // `close_when_safe` = state publishes the mark of a close that waits for that verdict (2.70.0).
-export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe` ]
+// `many_files` = 20 files per message instead of 4, and files named in a queued message are
+// copied in before it is typed (2.80.0).
+export const MONITOR_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `report`, `report_prompt`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe`, `many_files` ]
 // Without a thread runtime (queue store, container) a bridge only types and presses keys
 const BASIC_CAPABILITIES = [ `text`, `action`, `keys`, `typing` ]
 
@@ -517,7 +518,7 @@ export const create_web_bridge = ( {
     // Handled requests whose outcome is not in the published state yet
     const handled_claims = new Set()
     const capabilities = thread
-        ? MONITOR_CAPABILITIES.filter( kind => ( ![ `attachments`, `files` ].includes( kind ) || stage_fn ) && ( ![ `report`, `report_prompt` ].includes( kind ) || thread.can_report ) )
+        ? MONITOR_CAPABILITIES.filter( kind => ( ![ `attachments`, `files`, `many_files` ].includes( kind ) || stage_fn ) && ( ![ `report`, `report_prompt` ].includes( kind ) || thread.can_report ) )
         : BASIC_CAPABILITIES
 
     // The monitor's sampler caches docker stats on the session record; reuse it.

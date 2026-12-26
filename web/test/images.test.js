@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { with_attachments } from '../../src/threads/attachments.js'
 import { create_app } from '../server/app.js'
-import { read_images } from '../src/modules/images.js'
+import { file_line, read_files, read_images, with_kept_files } from '../src/modules/images.js'
 
 const ADA = `u_aaaaaaaaaaaa`
 const [ ADMINS, ADAS, LINK, PAGE ] = [ `1`, `2`, `3`, `4` ].map( digit => digit.repeat( 12 ) )
@@ -76,6 +76,19 @@ test( `images reach their own people only, a cached copy too`, async t => {
 test( `a read-only login sees the images of the messages it reads`, async t => {
     const { get, login } = await start_server( t, { role: `read` } )
     assert.equal( ( await get( ADMINS, await login( `admin-key` ) ) ).status, 200 )
+} )
+
+test( `a waiting message gives up its files, and gets the same lines back`, () => {
+    const hash = `0123456789ab`
+    const files = [ `shot.png`, `notes (1).txt` ].map( ( name, at ) => ( { path: `/tmp/babysit-attachments/${ hash }/${ name }`, size: 1_024, image: !at } ) )
+    const text = with_attachments( `Read these`, files )
+    const read = read_files( text )
+    assert.equal( read.text, `Read these` )
+    assert.deepEqual( read.files.map( ( { name, preview } ) => [ name, preview ] ), [ [ `shot.png`, `/api/images/${ hash }` ], [ `notes (1).txt`, null ] ] )
+    assert.equal( with_kept_files( read.text, read.files ), text )
+    assert.deepEqual( read_files( `No files` ), { text: `No files`, files: [] } )
+    // The estimate is never short of the real line
+    read.files.forEach( ( { name, line } ) => assert.ok( file_line( name ).length >= line.length ) )
 } )
 
 test( `a message is taken apart as the host put it together`, () => {

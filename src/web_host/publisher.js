@@ -17,6 +17,7 @@ import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { prune_files, stored_files } from '../threads/files.js'
+import { held_files } from '../threads/held_files.js'
 import { sync_images } from '../threads/images.js'
 import { prefs_path_for } from '../users/files.js'
 import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
@@ -634,7 +635,7 @@ export const create_publisher = ( {
     // Pruned first, so the web never offers a file that is gone. A failing store never stops the pass
     const offer_files = limits => {
         try {
-            prune_files( limits, { root: files_root, now: now() } )
+            prune_files( limits, { root: files_root, now: now(), held: () => held_files( { threads_root, asks_root } ) } )
             return publish_if_changed( `files`, { files: stored_files( { root: files_root } ) } )
         } catch ( error ) {
             log.debug( `Uploaded files not published: ${ error.message }` )
@@ -690,8 +691,9 @@ export const create_publisher = ( {
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
                 // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
+                // `message_files`: `files` on every request that carries a message
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {

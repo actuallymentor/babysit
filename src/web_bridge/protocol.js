@@ -14,7 +14,8 @@ export const PROTOCOL = 1
 
 // ── Limits ──────────────────────────────────────────────────────────
 
-export const MAX_REQUEST_BYTES = 24 * 1_024
+// A full-length message plus the names of its files
+export const MAX_REQUEST_BYTES = 32 * 1_024
 export const MAX_TEXT_BYTES = 16 * 1_024
 export const MAX_ASK_CHARACTERS = 4_000
 export const MAX_NAME_CHARACTERS = 80
@@ -29,7 +30,9 @@ export const MAX_NOTES_PER_PATCH = 50
 export const MAX_SNOOZES = 200
 export const MAX_SNOOZES_PER_PATCH = 50
 export const MAX_KEYS = 32
-export const MAX_ATTACHMENTS = 4
+// Files per message; monitors without `many_files` take LEGACY_MAX_ATTACHMENTS
+export const MAX_ATTACHMENTS = 20
+export const LEGACY_MAX_ATTACHMENTS = 4
 export const MAX_QUEUE_ITEMS = 50
 export const MAX_REPORT_QUESTION_CHARACTERS = 2_000
 export const MAX_REPORT_CONTEXT = 8
@@ -42,7 +45,7 @@ export const MAX_MUTED = 32
 export const MAX_MUTED_CHARACTERS = 200
 // Monitors without the `files` capability take images up to this size only
 export const LEGACY_IMAGE_MAX_BYTES = 5 * 1_024 * 1_024
-export const UPLOAD_MAX_FILES = 20
+export const UPLOAD_MAX_FILES = 3 * MAX_ATTACHMENTS
 export const MAX_FILE_NAME_CHARACTERS = 255
 // Uploaded files (web prefs `files`, Settings › Files): largest upload, days a
 // file is kept after its last use, and the most the host store may hold
@@ -149,25 +152,27 @@ export const VOICE_ID = /^v[0-9a-f]{16}$/
 export const VOICE_MAX_SECONDS = 10 * 60
 export const VOICE_MARK = /\[Voice message (v[0-9a-f]{16}) (\d{1,2}:\d{2})(?:, (transcribed|no speech heard))?\]/
 export const VOICE_CLIP_OPS = [ `retry`, `delete` ]
-// Requests a clip can travel in, and where each keeps its text
-const VOICE_TEXT = { queue: [ `item`, `text` ], wake: [ `text` ], ask: [ `text` ], launch: [ `message` ], queue_launch: [ `launch`, `message` ] }
+// Host requests that carry a message, and where each keeps its text. All of them take
+// `files`; a voice message travels in any but a fork
+const MESSAGE_TEXT = { queue: [ `item`, `text` ], wake: [ `text` ], ask: [ `text` ], launch: [ `message` ], queue_launch: [ `launch`, `message` ], fork: [ `message` ] }
+const VOICE_KINDS = Object.keys( MESSAGE_TEXT ).filter( kind => kind !== `fork` )
 
 /**
- * The text of a request that carries a voice message.
- * @param {Object} send - Host request
+ * The message a host request carries.
+ * @param {Object} request - Host request
  * @returns {string|undefined}
  */
-export const voice_text = send => VOICE_TEXT[ send?.kind ]?.reduce( ( part, key ) => part?.[ key ], send )
+export const message_text = request => MESSAGE_TEXT[ request?.kind ]?.reduce( ( part, key ) => part?.[ key ], request )
 
 /**
- * A copy of a request with its text replaced.
- * @param {Object} send - Host request with a kind `voice` can carry
+ * A copy of a request with its message replaced.
+ * @param {Object} request - Host request that carries a message
  * @param {string} text - New text
  * @returns {Object}
  */
-export const with_voice_text = ( send, text ) => {
-    const [ first, second ] = VOICE_TEXT[ send.kind ]
-    return { ...send, [ first ]: second ? { ...send[ first ], [ second ]: text } : text }
+export const with_message_text = ( request, text ) => {
+    const [ first, second ] = MESSAGE_TEXT[ request.kind ]
+    return { ...request, [ first ]: second ? { ...request[ first ], [ second ]: text } : text }
 }
 
 // Artifact and public link ids: 128 random bits as lowercase hex
@@ -597,12 +602,14 @@ export const validate_monitor_request = request => {
 
 // ── Host requests ───────────────────────────────────────────────────
 
+// `files` = attachments of the message a request carries (is_attachment objects). The host
+// stores them on arrival and names them in the text (src/web_host/intake.js)
 const HOST_SHAPES = {
     // `group` ties the threads of one multi-agent submit together (fleet `host_features` has `groups`)
     // An existing repo (`repo_key`), or a new project: folder `project` made under launch root `root`
-    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `mounts`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort` ] ],
+    launch: [ [ `agent` ], [ `repo_key`, `project`, `root`, `mode`, ...LAUNCH_SWITCHES, `ports`, `env_exclude`, `mounts`, `name`, `account`, `dns`, `message`, `preset_id`, `group`, `model`, `effort`, `files` ] ],
     // Copies a live thread (history + files) into a new one with its own options
-    fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort` ] ],
+    fork: [ [ `babysit_id`, `epoch`, `agent` ], [ `mode`, `yolo`, `loop`, `docker`, `name`, `account`, `dns`, `message`, `model`, `effort`, `files` ] ],
     close: [ [ `babysit_id`, `epoch` ], [] ],
     // Mark (or unmark) a launch to close itself once its safe-to-close check is green
     close_when_safe: [ [ `babysit_id`, `on` ], [] ],
@@ -612,7 +619,7 @@ const HOST_SHAPES = {
     restart: [ [ `babysit_id`, `epoch` ], [ `force`, `mode`, ...RESTART_SWITCHES, `ports`, `env_exclude`, `mounts`, `account`, `dns`, `continue` ] ],
     freeze: [ [ `babysit_id`, `epoch` ], [ `unfreeze` ] ],
     archive: [ [ `babysit_id`, `epoch` ], [] ],
-    wake: [ [ `thread_id` ], [ `text`, `wake_at` ] ],
+    wake: [ [ `thread_id` ], [ `text`, `wake_at`, `files` ] ],
     unarchive: [ [ `thread_id` ], [] ],
     rename: [ [ `thread_id`, `name` ], [] ],
     // With `group`: join that group. Without: leave the current one (the rest stay grouped)
@@ -620,8 +627,8 @@ const HOST_SHAPES = {
     account: [ [ `babysit_id`, `epoch`, `account` ], [] ],
     prefs: [ [ `patch` ], [] ],
     notify: [ [ `thread_id`, `level` ], [] ],
-    ask: [ [ `ask_id`, `op` ], [ `text`, `deliver` ] ],
-    queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at` ] ],
+    ask: [ [ `ask_id`, `op` ], [ `text`, `deliver`, `files` ] ],
+    queue: [ [ `thread_id`, `op` ], [ `item`, `item_id`, `to`, `resolution`, `at`, `files` ] ],
     artifact: [ [ `artifact_id`, `op` ], [ `payload`, `version`, `expiry`, `lock`, `keep_lock` ] ],
     public_link: [ [ `public_id`, `op` ], [ `lock` ] ],
     // The browser makes the colleague's token; only hashes travel
@@ -641,7 +648,7 @@ const HOST_SHAPES = {
     // Launch later: `launch` holds the fields every agent shares, `agents` one `{ agent, model?, effort? }`
     // each. `replaces` = Edit: that queued launch, with its place in line, gets this content;
     // `rev` is the version the edit was made from
-    queue_launch: [ [ `when`, `launch`, `agents` ], [ `replaces`, `rev` ] ],
+    queue_launch: [ [ `when`, `launch`, `agents` ], [ `replaces`, `rev`, `files` ] ],
     // A queued launch, as of version `rev`: `run` it now (also: retry a failed one) or `remove` it
     queued_launch: [ [ `id`, `op`, `rev` ], [] ],
     // A repo's open pull requests, answered in the receipt's `ref.pulls`
@@ -650,8 +657,9 @@ const HOST_SHAPES = {
     // `pull: true` fast-forwards it first when that is clean
     repo_sync: [ [ `repo_key` ], [ `pull` ] ],
     // A recording and the requests to run with its transcript: one per agent on a group
-    // launch, else one. `clip` is `{ id, upload, seconds }`, `upload` its spool id
-    voice: [ [ `clip`, `sends` ], [] ],
+    // launch, else one. `clip` is `{ id, upload, seconds }`, `upload` its spool id.
+    // `files` go with every one of them
+    voice: [ [ `clip`, `sends` ], [ `files` ] ],
     // Transcribe a failed one again, or delete a recording
     voice_clip: [ [ `id`, `op` ], [] ],
     // Admin: download the speech model and turn voice messages on
@@ -799,12 +807,22 @@ const validate_voice = ( { clip, sends } ) => {
     if( !Number.isInteger( clip.seconds ) || clip.seconds < 0 || clip.seconds > VOICE_MAX_SECONDS ) fail( `A recording is at most ${ VOICE_MAX_SECONDS / 60 } minutes` )
     if( !Array.isArray( sends ) || !sends.length || sends.length > MAX_QUEUED_AGENTS ) fail( `A recording goes with one to ${ MAX_QUEUED_AGENTS } requests` )
     for( const send of sends ) {
-        // The wrapper names the person; a request inside must not name another
-        if( !Object.hasOwn( VOICE_TEXT, send?.kind ) || send.user !== undefined ) fail( `A recording cannot go with that` )
+        // The wrapper names the person and the files; a request inside must not name others
+        if( !VOICE_KINDS.includes( send?.kind ) || send.user !== undefined || send.files !== undefined ) fail( `A recording cannot go with that` )
         validate_host_request( send )
-        if( voice_text( send )?.match( VOICE_MARK )?.[ 1 ] !== clip.id ) fail( `The message does not name its recording` )
+        if( message_text( send )?.match( VOICE_MARK )?.[ 1 ] !== clip.id ) fail( `The message does not name its recording` )
         // The mark grows once transcribed
-        checked_text( voice_text( send ), { max_bytes: MAX_TEXT_BYTES - 64 } )
+        checked_text( message_text( send ), { max_bytes: MAX_TEXT_BYTES - 64 } )
+    }
+}
+
+// Files go with words, into a container
+const validate_files = request => {
+    const { files, kind, sends } = request
+    if( !Array.isArray( files ) || !files.length || files.length > MAX_ATTACHMENTS || !files.every( file => is_object( file ) && is_attachment( file ) ) ) fail( `Invalid files` )
+    for( const send of kind === `voice` ? sends : [ request ] ) {
+        if( message_text( send ) === undefined || send.kind === `queue` && send.op !== `add` ) fail( `Files need a message to go with` )
+        if( send.host || send.launch?.host ) fail( `A thread on the host runtime cannot take files` )
     }
 }
 
@@ -883,6 +901,7 @@ export const validate_host_request = request => {
     }
     if( kind === `user_disable` && ( !USER_ID.test( request.id ) || request.id === `admin` || typeof request.disabled !== `boolean` ) ) fail( `Invalid user` )
     if( kind === `voice` ) validate_voice( request )
+    if( request.files !== undefined ) validate_files( request )
     if( kind === `voice_clip` && ( typeof request.id !== `string` || !VOICE_ID.test( request.id ) || !is_one_of( request.op, VOICE_CLIP_OPS ) ) ) fail( `Unsupported recording operation` )
     if( kind === `ready` && typeof request.ready !== `boolean` ) fail( `Invalid ready flag` )
     if( kind === `close_when_safe` && typeof request.on !== `boolean` ) fail( `Invalid close when safe flag` )

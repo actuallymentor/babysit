@@ -327,13 +327,14 @@ export const clip_url = async clip => URL.createObjectURL( await read_blob( clip
  * on disk; the upload follows, and is retried until the host has it.
  * @param {Object} clip - Held clip
  * @param {Object[]} sends - Host request bodies (`host_op( … ).body`)
+ * @param {Object[]} [files] - What goes along with each of them (wire_files)
  */
-export const send_clip = async ( clip, sends ) => {
+export const send_clip = async ( clip, sends, files = [] ) => {
     // The transcript needs room in the message, and every agent of a group gets its own copy
     if( new Blob( [ JSON.stringify( sends ) ] ).size > MAX_SENDS_BYTES ) throw new Error( `too much text to go with a voice message. Shorten it, or send it separately` )
     const [ send ] = sends
     const text = send.item?.text ?? send.launch?.message ?? send.message ?? send.text
-    if( !await change_clip( clip.id, `held`, { state: `sending`, sends, text } ) ) throw new Error( `this recording was already sent or removed in another tab` )
+    if( !await change_clip( clip.id, `held`, { state: `sending`, sends, text, files } ) ) throw new Error( `this recording was already sent or removed in another tab` )
     flush_clips()
 }
 
@@ -353,7 +354,7 @@ const upload_clip = async clip => {
         if( !await change_clip( clip.id, `sending`, { attempt } ) ) return
     }
     const { request_id, upload } = attempt
-    if( !await wait_for_result( request_id, 0 ) ) await send_op( host_op( `voice`, { request_id, signed_in_as: clip.user, clip: { id: clip.id, upload, seconds: clip.seconds }, sends: clip.sends } ) )
+    if( !await wait_for_result( request_id, 0 ) ) await send_op( host_op( `voice`, { request_id, signed_in_as: clip.user, clip: { id: clip.id, upload, seconds: clip.seconds }, sends: clip.sends, ...clip.files?.length && { files: clip.files } } ) )
 
     const result = await wait_for_result( request_id )
     if( result?.state === `done` ) return delete_clip( clip.id )
