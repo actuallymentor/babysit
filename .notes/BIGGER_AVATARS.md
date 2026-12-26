@@ -28,3 +28,6 @@
 - `beside_picture` (RepoPicture.jsx) makes the room; the picture is absolute and as tall as the element that carries it. It must be an element with nothing under it, or add `square_foot`.
 - Not on the page, decided in the build: queued cards get the same picture along both lines; a snoozed card's wake time gets its own line up to 26rem (sharing the repo's line left "cou…"); unfolded details run across the whole card (aligned with the title they left a blank strip under the picture).
 - README screenshots (`docs/screenshots/`) predate even the compact cards; not redone here.
+- The room beside the picture belongs on the link or button itself. On the head around it, the gap beside the picture and the strips above and below it opened nothing. An absolute holder with both `left` and `right` swallows clicks the same way: `width: fit-content`.
+- Returning an element from puppeteer's `$eval` does not give a truthy value: return a Boolean.
+- Council on the build, 3 rounds: 7 → 7.7 → 7.7 (8/8/7 last, no broken behaviour). Accepted: on a one-line card ⋯ sits about 5px below the repo's line; the wake chip's tap height on phones is about 25px (holding the card has Snooze too); the logo under the title has no tooltip (the status icon's says the agent).
