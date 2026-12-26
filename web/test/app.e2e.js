@@ -1880,6 +1880,9 @@ try {
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Repos: babysit, couchcaster, dolist, mentie, change` )
         await page.type( `#first-message`, `Check the licenses` )
         await page.click( `dialog button[aria-label="Add an agent"]` )
+        // A file goes along to every repo, the retried one included
+        const picker = await page.waitForSelector( `dialog[open] input[type="file"]` )
+        await picker.uploadFile( write_temp( `rules.txt`, `rules` ) )
         const direct = host_posts( `launch` ).length
 
         // One answer gets lost: only that repo stays, and the retry is the same request
@@ -1904,6 +1907,7 @@ try {
         assert.equal( entries.find( ( { body } ) => body.launch.repo_key === `mentie` ).body.request_id, lost.at( -1 ) )
         assert.ok( entries.every( ( { body } ) => body.agents.length === 2 && Date.parse( body.when.at ) === 0 ) )
         assert.equal( new Set( entries.map( ( { body } ) => body.launch.group ) ).size, 4 )
+        assert.ok( entries.every( ( { body } ) => body.files.length === 1 && body.files[ 0 ].name === `rules.txt` && body.files[ 0 ].id === entries[ 0 ].body.files[ 0 ].id ) )
         assert.equal( host_posts( `launch` ).length, direct )
         fixture.reset()
     } )
