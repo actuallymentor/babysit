@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ImageOff } from 'lucide-react'
 import styled from 'styled-components'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { set_ui } from '../../modules/store.js'
 
-// A fixed height: the conversation never jumps when a picture lands
+// The host looks for new images every 3 seconds (src/web_host/serve.js PUBLISH_MS)
+const RETRY_MS = 4_000
+
+// A fixed height, so a picture that lands moves little
 const Strip = styled.div`
     display: flex;
     flex-wrap: wrap;
@@ -38,11 +41,18 @@ const Whole = styled.img`
 `
 
 function Thumbnail( { name, src, open } ) {
-    const [ gone, set_gone ] = useState( false )
+    const [ tries, set_tries ] = useState( 0 )
+    const timer = useRef( null )
+    useEffect( () => () => clearTimeout( timer.current ), [] )
+    // Once more a little later: a session from before 2.79 has its images offered by the host's next pass
+    const failed = () => {
+        if( tries ) return set_tries( 2 )
+        timer.current = setTimeout( () => set_tries( 1 ), RETRY_MS )
+    }
     // Mostly dropped by the host (Settings › Files), or the connection was gone
-    if( gone ) return <span title="Image not available"><ImageOff aria-hidden="true" strokeWidth={ 1.5 } />{ name }</span>
+    if( tries > 1 ) return <span title="Image not available"><ImageOff aria-hidden="true" strokeWidth={ 1.5 } />{ name }</span>
     return <button aria-label={ `Open ${ name }` } onClick={ open } title={ name } type="button">
-        <img alt="" loading="lazy" onError={ () => set_gone( true ) } src={ src } />
+        <img alt="" key={ tries } loading="lazy" onError={ failed } src={ src } />
     </button>
 }
 

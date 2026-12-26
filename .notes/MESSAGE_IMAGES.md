@@ -10,6 +10,7 @@ Asked by voice: an attached image (or several) must show in the web app; run in 
 ## Accepted limits
 - Full-size files, no thumbnails (would need an image library on the host). Loaded lazily, cached by the browser.
 - A colleague sees a name instead of a picture for images someone else (the admin) sent into their thread.
+- Blob copies of sent images stay until 40 newer sends, Drop or sign-out.
 - HEIC, SVG and AVIF count as files.
 
 ## Checking

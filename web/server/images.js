@@ -1,6 +1,7 @@
 import { constants, readdirSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { IMAGE_SIGNATURES } from './bridge.js'
 import { security_headers } from './headers.js'
 
@@ -50,10 +51,7 @@ export const serve_image = async ( request, response, { id, state_dir, sees } ) 
         }
 
         response.writeHead( 200, { ...headers, 'Content-Length': stat.size } )
-        const stream = handle.createReadStream( { start: 0 } )
-        stream.on( `error`, () => response.destroy() )
-        response.on( `close`, () => stream.destroy() )
-        stream.pipe( response )
+        await pipeline( handle.createReadStream( { start: 0 } ), response ).catch( () => response.destroy() )
         return true
     }
 

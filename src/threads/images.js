@@ -65,15 +65,15 @@ export const sync_images = ( { root = FILES_DIR, bridge_dir = WEB_BRIDGE_DIR } =
         ? readdirSync( images, { withFileTypes: true } ).filter( entry => entry.isDirectory() ).flatMap( ( { name: owner } ) => readdirSync( join( images, owner ) ).map( name => join( images, owner, name ) ) )
         : []
 
-    const wanted = new Set()
-    for( const { sha256, owner } of every_stored_file( { root } ) ) {
-        const path = join( root, sha256 )
-        // Bytes that went missing are the store's to sort out
-        if( !existsSync( path ) || !is_image( sha256, path ) ) continue
-        publish_image( { sha256, path }, owner, { bridge_dir } )
-        wanted.add( image_path( sha256, owner, bridge_dir ) )
-    }
+    // Bytes that went missing are the store's to sort out
+    const stored = every_stored_file( { root } )
+        .map( file => ( { ...file, path: join( root, file.sha256 ) } ) )
+        .filter( ( { sha256, path } ) => existsSync( path ) && is_image( sha256, path ) )
 
+    // Leftovers first: a full disk must not keep them
+    const wanted = new Set( stored.map( ( { sha256, owner } ) => image_path( sha256, owner, bridge_dir ) ) )
     offered.filter( path => !wanted.has( path ) ).forEach( path => rmSync( path, { force: true } ) )
+
+    stored.forEach( file => publish_image( file, file.owner, { bridge_dir } ) )
 
 }

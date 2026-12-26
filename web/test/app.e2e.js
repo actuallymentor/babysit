@@ -453,8 +453,17 @@ try {
         await own_copies
         // Then the host's, and still after a reload
         await shown( `/api/images/` )
+        // Also when the host is a moment late with one
+        let late = true
+        await page.setRequestInterception( true )
+        page.on( `request`, request => {
+            const refused = late && request.url().includes( `/api/images/` )
+            if( refused ) late = false
+            return refused ? request.respond( { status: 404 } ) : request.continue()
+        } )
         await page.reload( { waitUntil: `domcontentloaded` } )
         await shown( `/api/images/` )
+        assert.equal( late, false )
         assert.equal( ( await text_of( page, `[aria-label="Timeline"]` ) ).includes( `/tmp/babysit-attachments` ), false )
 
         await page.click( `[aria-label="Open blue.png"]` )
