@@ -3522,6 +3522,12 @@ try {
     } )
 
     await step( `archive: drawer with sizes, archived thread banner, wake and close for good`, async () => {
+        // The banner scrolls with the conversation, which may still be landing: a click by
+        // position then hits nothing (seen on slow runners), so press the button itself
+        const press_banner = async text => {
+            const button = await page.waitForFunction( wanted => [ ...document.querySelectorAll( `[aria-label="Archived thread"] button` ) ].find( element => element.textContent.includes( wanted ) && !element.disabled ), {}, text )
+            await button.evaluate( element => element.click() )
+        }
         await go( page, `/` )
         await click_text( page, `summary`, `Archive` )
         assert.match( await text_of( page, `summary::-p-text(Archive)` ), /Archive · 4 · 2 GB/ )
@@ -3550,26 +3556,21 @@ try {
         assert.equal( await page.$( `main ::-p-text(This thread is closed)` ), null )
 
         // Change wake date: only wake_at, nothing launches
-        // On a slow runner the banner can move under the pointer and the click hits nothing: click again
-        for( let attempt = 0; !await page.$( `#wake-at` ); attempt++ ) {
-            await click_text( page, `[aria-label="Archived thread"] button`, `Change wake date` )
-            await page.waitForSelector( `#wake-at`, { timeout: 5_000 } ).catch( error => {
-                if( attempt >= 2 ) throw error
-            } )
-        }
+        await press_banner( `Change wake date` )
         // datetime-local typing is locale-bound: set it the way React hears it
+        await page.waitForSelector( `#wake-at` )
         await page.$eval( `#wake-at`, input => {
             Object.getOwnPropertyDescriptor( HTMLInputElement.prototype, `value` ).set.call( input, `2030-01-01T09:00` )
             input.dispatchEvent( new Event( `input`, { bubbles: true } ) )
         } )
-        await click_text( page, `[aria-label="Archived thread"] button`, `Save wake date` )
+        await press_banner( `Save wake date` )
         const schedule = await posted( request => request.body?.kind === `wake` )
         assert.equal( schedule.body.thread_id, `th-arch-1` )
         assert.match( schedule.body.wake_at, /^2030-01-01T/ )
         assert.equal( schedule.body.text, undefined )
 
         // Close for good confirms, then unarchives
-        await click_text( page, `[aria-label="Archived thread"] button`, `Close for good` )
+        await press_banner( `Close for good` )
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         await page.click( `dialog[open] [data-confirm]` )
         await posted( request => request.body?.kind === `unarchive` && request.body.thread_id === `th-arch-1` )
@@ -3577,10 +3578,10 @@ try {
 
         // Wake and send… wakes with a first message
         await go( page, `/t/th-arch-2` )
-        await click_text( page, `[aria-label="Archived thread"] button`, `Wake and send` )
+        await press_banner( `Wake and send` )
         await page.waitForSelector( `#wake-text` )
         await page.type( `#wake-text`, `Pick it back up` )
-        await page.click( `[aria-label="Archived thread"] form button[type="submit"]` )
+        await page.$eval( `[aria-label="Archived thread"] form button[type="submit"]`, button => button.click() )
         const woken = await posted( request => request.body?.kind === `wake` && request.body.thread_id === `th-arch-2` )
         assert.equal( woken.body.text, `Pick it back up` )
         await page.waitForSelector( `section[aria-labelledby="threads-heading"] [data-thread="th-arch-2"]` )
