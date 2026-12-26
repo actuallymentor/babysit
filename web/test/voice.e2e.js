@@ -251,11 +251,32 @@ const scenarios = {
         await forgotten( page )
         await open_sheet()
         // The page has the host's list, with this recording in it
-        await Promise.all( [ page.waitForResponse( async response => response.url().endsWith( `/api/voice` ) && ( await response.text() ).includes( `waiting` ) ), fixture.touch_voice() ] )
-        await wait( 200 )
+        const reads_voice = async () => {
+            await Promise.all( [ page.waitForResponse( async response => response.url().endsWith( `/api/voice` ) && ( await response.text() ).includes( `waiting` ) ), fixture.touch_voice() ] )
+            await wait( 200 )
+        }
+        await reads_voice()
         await shot( page, `next-new-thread` )
         assert.ok( await starting_row(), `its row stands for it` )
         assert.equal( await page.$( `dialog [data-voice], dialog [data-voice-held]` ), null, `no recording of the thread before` )
+
+        // Held up by a missing speech model: its status and Cancel are here, until it moves along
+        fixture.state.voice.ready = false
+        fixture.touch_voice()
+        await page.waitForSelector( `dialog [data-voice="waiting"]` )
+        assert.ok( await starting_row() )
+        fixture.state.voice.ready = true
+        fixture.touch_voice()
+        await page.waitForSelector( `dialog [data-voice]`, { hidden: true } )
+
+        // A long one takes minutes: still the same
+        await page.evaluate( () => {
+            const real_now = Date.now
+            Date.now = () => real_now() + 6 * 60_000
+        } )
+        await reads_voice()
+        assert.ok( await starting_row(), `the row outlives a long transcription` )
+        assert.equal( await page.$( `dialog [data-voice]` ), null, `and the recording stays away` )
 
         // Failed: the row goes, so it is offered here, and stays in sight through a Retry
         const [ clip ] = fixture.state.voice.clips
