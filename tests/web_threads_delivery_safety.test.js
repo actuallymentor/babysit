@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
+import { Readable } from 'stream'
 import { join } from 'path'
 
 import { get_agent } from '../src/agents/index.js'
 import { read_asks, repo_key_for, respond_ask, add_ask, claim_deliveries, release_claim } from '../src/asks/store.js'
 import { agent_status } from '../src/babysit/activity.js'
 import { create_queue_executor, select_queue_item } from '../src/queue/executor.js'
+import { store_file } from '../src/threads/files.js'
 import { apply_queue_op, edit_queue, mutate_queue, new_queue_item, read_queue } from '../src/threads/queue.js'
 import { assess_readiness, interruptible } from '../src/threads/readiness.js'
 import { read_journal } from '../src/threads/journal.js'
@@ -46,6 +48,8 @@ const runtime_for = ( session, extra = {} ) => {
             run_python: null,
             model: null,
             settings: { enabled: false },
+            files_root: join( dir, `files` ),
+            ...extra.deps,
         },
     } )
     const tick = ( seconds = 1 ) => {
@@ -64,6 +68,51 @@ const session_for = ( thread_id, extra = {} ) => ( { babysit_id: `b-${ thread_id
 const threads = () => ( { root: join( dir, `threads` ) } )
 const asks = () => ( { root: join( dir, `asks` ) } )
 const repo_key = () => repo_key_for( join( dir, `repo` ) )
+
+describe( `files named in a queued message`, () => {
+
+    const store = content => store_file( Readable.from( [ content ] ), `${ content }.txt`, { limits: { max_mb: 1, keep_days: 30, store_gb: 1 }, root: join( dir, `files` ) } )
+    const text_with = ( { sha256, name } ) => `read it\n\n[Attached file: /tmp/babysit-attachments/${ sha256.slice( 0, 12 ) }/${ name } (1 KB)]`
+    const queue = ( thread_id, text, source ) => mutate_queue( thread_id, document => ( { ...document, items: [ new_queue_item( { id: `q1`, text }, source ) ] } ), threads() )
+
+    it( `are in the container before the message is typed`, async () => {
+        const order = []
+        const file = await store( `spec` )
+        const text = text_with( file )
+        queue( `t1`, text, `web` )
+        const { runtime, settle } = runtime_for( session_for( `t1`, { container_id: `c1` } ), { deps: {
+            copy_files_fn: async ( container, files ) => order.push( [ container, files.map( ( { path } ) => path ) ] ),
+            send_text_fn: async ( target, typed ) => order.push( typed ),
+        } } )
+        settle()
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( order ).toEqual( [ [ `c1`, [ file.path ] ], text ] )
+    } )
+
+    it( `that could not be copied stop the message, for the person to decide`, async () => {
+        const file = await store( `spec` )
+        queue( `t1`, text_with( file ), `web` )
+        const { runtime, sent, settle } = runtime_for( session_for( `t1`, { container_id: `c1` } ), { deps: { copy_files_fn: async () => {
+            throw new Error( `docker is gone` )
+        } } } )
+        settle()
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( sent ).toEqual( [] )
+        expect( read_queue( `t1`, threads() ).items[ 0 ].state ).toBe( `uncertain` )
+    } )
+
+    it( `are not fetched for another agent's message`, async () => {
+        const copied = []
+        const file = await store( `spec` )
+        queue( `t1`, text_with( file ), `cli` )
+        const { runtime, sent, settle } = runtime_for( session_for( `t1`, { container_id: `c1` } ), { deps: { copy_files_fn: async () => copied.push( 1 ) } } )
+        settle()
+        await runtime.deliver( runtime.next_delivery().item, `%1` )
+        expect( sent ).toHaveLength( 1 )
+        expect( copied ).toEqual( [] )
+    } )
+
+} )
 
 describe( `readiness: a blocked turn outranks activity`, () => {
 

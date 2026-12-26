@@ -1,6 +1,6 @@
-import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, GitMerge, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, GitMerge, ImagePlus, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
 import { close_look } from '../../modules/close_check.js'
-import { archive, can_snooze, close, mark_read, merge_branch, restart, set_group, set_ready, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
+import { archive, can_snooze, close, mark_read, merge_branch, new_picture, restart, set_group, set_ready, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
 import { get_state, set_ui } from '../../modules/store.js'
@@ -97,6 +97,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         { id: `notify`, group: `Organise`, label: `Notify level…`, icon: Bell, run: () => set_ui( { notify: row.thread_id } ) },
         info && { id: `info`, group: `Organise`, label: `Thread info…`, icon: Info, run: info },
         in_thread && { id: `rename`, group: `Organise`, label: `Rename`, icon: Pencil, run: () => set_ui( { rename: row.thread_id } ) },
+        // Its repository's, for every thread of it
+        fleet?.host_features?.includes( `pictures` ) && !colleague && row.repo_key && { id: `picture`, group: `Organise`, label: `New repo picture`, icon: ImagePlus, run: () => new_picture( row.repo_key ) },
         // Pull just this thread out of its group; the other agents stay together
         session?.group && fleet?.host_kinds?.includes( `group` ) && { id: `ungroup`, group: `Organise`, label: `Remove from group`, icon: Layers2, run: () => set_group( row.thread_id ) },
 

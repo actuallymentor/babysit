@@ -15,7 +15,7 @@ import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
 import { IMAGE_SIGNATURES } from '../server/bridge.js'
-import { DEFAULT_REPORT_PROMPT, PROTOCOL, queued_requests, validate_host_request, validate_prefs_patch, voice_text, with_voice_text } from '../server/protocol.js'
+import { DEFAULT_REPORT_PROMPT, PROTOCOL, queued_requests, validate_host_request, validate_prefs_patch, message_text, with_message_text } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { scope_usage } from '../server/scope.js'
 import { parse_range } from '../server/artifacts.js'
@@ -24,6 +24,7 @@ import { with_transcript } from '../../src/voice/store.js'
 import { parse_question } from '../../src/agents/question.js'
 // The host's own rules, so the fixture waits for what the real one waits for
 import { check_when } from '../../src/web_host/launch_when.js'
+import { picture_files, picture_id, read_drawing } from '../../src/web_host/picture_svg.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -46,7 +47,7 @@ const CONTENT_TYPES = {
 }
 
 const ALL_ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
-const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe` ]
+const ALL_CAPABILITIES = [ `text`, `action`, `keys`, `typing`, `queue`, `attachments`, `files`, `many_files`, `queue_now`, `loop_timer`, `loop_move`, `close_check`, `close_when_safe` ]
 
 // A real Claude AskUserQuestion walk-through, one pane per answered step
 const QUESTION_PANES = [ `ask-user-question-2.1.333`, `ask-user-question-multi-2.1.333`, `ask-user-question-multi-checked-2.1.333`, `ask-user-question-review-2.1.333` ]
@@ -61,6 +62,7 @@ const HOST_REQUIRED = {
     voice_clip: [ `id`, `op` ],
     voice_setup: [],
     count_usage: [],
+    repo_picture: [ `repo_key` ],
     update: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
@@ -200,6 +202,12 @@ const REPOS = [
     // A long name and path: the repo picker, chip and footer must truncate it, never overflow
     { key: `observability-pipeline`, path: `/home/me/work/clients/northwind-logistics/platform-observability-pipeline-multi-tenant-experiments`, name: `platform-observability-pipeline-multi-tenant-experiments` },
 ]
+
+// Real drawings, as the host would keep them
+const PICTURES = Object.fromEntries( Object.entries( { babysit: 195, couchcaster: 335, dolist: 140, mentie: 295 } ).map( ( [ key, hue ] ) => {
+    const { svg } = read_drawing( readFileSync( new URL( `./pictures/${ key }.svg`, import.meta.url ), `utf8` ) )
+    return [ key, { id: picture_id( svg ), hue, ...picture_files( svg ) } ]
+} ) )
 
 // The monitor's `directory` label: last two path levels
 const compact_directory = path => path.split( `/` ).filter( Boolean ).slice( -2 ).join( `/` )
@@ -618,7 +626,7 @@ const seed_archived = ( now, threads ) => ARCHIVED.map( entry => {
     }
     return {
         thread_id: entry.thread_id, name: entry.name, agent: entry.agent, repo_key: entry.repo_key, directory: compact_directory( repo.path ),
-        closed_at: archived_at, summary: entry.summary, launches: [ `bs-${ entry.name }` ],
+        closed_at: archived_at, closed: true, summary: entry.summary, launches: [ `bs-${ entry.name }` ],
         queue: { count: ( entry.queue || [] ).length, paused: true, uncertain: 0, rev: 1 },
         archived: { at: archived_at, wake_at: entry.wake_days ? iso( now, -entry.wake_days * DAY_MINUTES ) : null },
         disk_bytes: entry.mb * 1024 ** 2,
@@ -656,7 +664,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         }
         return {
             thread_id: closed.thread_id, name: closed.name, agent: closed.agent, repo_key: closed.repo_key, directory: compact_directory( repo.path ),
-            closed_at: iso( now, closed.closed ), summary: closed.summary, launches: [ `bs-${ closed.name }` ],
+            closed_at: iso( now, closed.closed ), closed: true, summary: closed.summary, launches: [ `bs-${ closed.name }` ],
             queue: { count: ( closed.queue || [] ).length, paused: false, uncertain: 0, rev: 1 },
         }
     } )
@@ -688,10 +696,12 @@ const seed_state = ( { no_roots = false } = {} ) => {
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage`, `repo_picture` ],
             // The last `babysit update`; none yet
             update: null,
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files`, `pictures` ],
+            // The other repos have none yet
+            pictures: Object.fromEntries( [ `babysit`, `couchcaster`, `dolist` ].map( key => [ key, { id: PICTURES[ key ].id, hue: PICTURES[ key ].hue } ] ) ),
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -947,7 +957,7 @@ const apply_queue_op = ( queue, body ) => {
  * @param {string|null} [options.static_dir=null] - Built app to serve for non-API GETs
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
- * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet }`
+ * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, end_session }`
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false } = {} ) {
 
@@ -1019,7 +1029,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.state.sessions = fixture.state.sessions.filter( other => other !== session )
         fixture.state.fleet.history.unshift( {
             thread_id: session.thread_id, name: session.name, agent: session.agent, repo_key: session.repo_key, directory: session.directory,
-            closed_at: new Date().toISOString(), summary: session.summary, launches: fixture.state.threads[ session.thread_id ]?.launches || [ session.babysit_id ],
+            closed_at: new Date().toISOString(), closed: true, summary: session.summary, launches: fixture.state.threads[ session.thread_id ]?.launches || [ session.babysit_id ],
         } )
         add_entry( session.thread_id, `event`, reason, { type: `close` } )
     }
@@ -1070,15 +1080,24 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         else {
             voice.clips = voice.clips.filter( entry => entry !== clip )
             for( const send of clip.sends ) {
-                const text = with_transcript( voice_text( send ), answer )
+                const text = with_transcript( message_text( send ), answer )
                 const session = send.kind === `queue` && state.sessions.find( ( { thread_id } ) => thread_id === send.thread_id )
                 // Send now lands in the conversation, as the monitor's journal would show it
                 if( session && send.item.trigger === `at` ) add_entry( send.thread_id, `user`, text, { source: `web` } )
-                else apply_host( with_voice_text( send, text ) )
+                else apply_host( with_message_text( send, text ) )
             }
         }
         changed( { sessions: true, host: [ `voice`, `fleet`, `asks`, `launch_queue` ], threads: clip.thread_ids } )
     }, fixture.state.voice_ms )
+
+    // Files become lines the agent reads, and images are offered to the web, as the host does
+    const name_files = ( text, files ) => with_attachments( text, files.map( ( { id, sha256, name } ) => {
+        const bytes = uploads.get( id ) || Buffer.alloc( 0 )
+        const hash = ( sha256 || createHash( `sha256` ).update( bytes ).digest( `hex` ) ).slice( 0, 12 )
+        const type = IMAGE_SIGNATURES.find( ( { matches } ) => matches( bytes ) )
+        if( type ) images.set( hash, { bytes, mime: type.mime } )
+        return { path: `/tmp/babysit-attachments/${ hash }/${ name }`, size: bytes.length, image: images.has( hash ) }
+    } ) )
 
     // Apply one dispatcher request; returns `{ message, ref?, sessions?, host?, threads? }`
     const apply_host = body => {
@@ -1089,13 +1108,21 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return session
         }
 
+        if( body.files ) {
+            // Tests set `state.files_error`: the host could not take them
+            if( state.files_error ) throw failure( 400, state.files_error )
+            const { files, ...rest } = body
+            const with_files = send => with_message_text( send, name_files( message_text( send ) || ``, files ) )
+            return apply_host( body.kind === `voice` ? { ...rest, sends: rest.sends.map( with_files ) } : with_files( rest ) )
+        }
+
         if( body.kind === `voice` ) {
             const { id, seconds, upload } = body.clip
             if( !uploads.has( upload ) ) throw failure( 400, `Attachment not found or expired` )
             recordings.set( id, uploads.get( upload ) )
             uploads.delete( upload )
             const thread_ids = body.sends.map( send => send.thread_id || state.asks.find( ask => ask.id === send.ask_id )?.thread_id ).filter( Boolean )
-            const clip = { id, owner: fixture.me.user?.id || `admin`, thread_ids, seconds, state: `waiting`, error: null, created_at: new Date().toISOString(), text: voice_text( body.sends[ 0 ] ), kind: body.sends[ 0 ].kind, sends: body.sends }
+            const clip = { id, owner: fixture.me.user?.id || `admin`, thread_ids, seconds, state: `waiting`, error: null, created_at: new Date().toISOString(), text: message_text( body.sends[ 0 ] ), kind: body.sends[ 0 ].kind, sends: body.sends }
             state.voice.clips.push( clip )
             transcribe( clip )
             return { message: `Transcribing…`, host: [ `voice` ] }
@@ -1127,6 +1154,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( state.usage_error ) throw failure( 400, state.usage_error )
             Object.assign( state.usage_stats, { generated_at: new Date().toISOString() }, state.usage_recount )
             return { message: `Counted`, host: [ `usage_stats` ] }
+        }
+
+        // The next one is always mentie's drawing, in the repo's own color
+        if( body.kind === `repo_picture` ) {
+            if( state.picture_error ) throw failure( 400, state.picture_error )
+            state.fleet.pictures[ body.repo_key ] = { ...state.fleet.pictures[ body.repo_key ], id: PICTURES.mentie.id }
+            return { message: `New picture`, host: [ `fleet` ] }
         }
 
         if( body.kind === `voice_setup` ) {
@@ -1194,6 +1228,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             state.sessions.unshift( build_session( { ...seed, forked_from: parent.thread_id }, Date.now() ) )
             state.threads[ thread_id ] = { ...build_thread( { ...seed, plan: [] }, Date.now() ), entries: [
                 { id: randomUUID(), at: new Date().toISOString(), kind: `event`, text: `Forked from ${ parent.name }`, meta: { type: `launch` } },
+                ...body.message ? [ { id: randomUUID(), at: new Date().toISOString(), kind: `user`, text: body.message } ] : [],
             ] }
             return { message: `Forked into ${ name }`, ref: { babysit_id: id, thread_id }, sessions: true, host: [ `fleet` ] }
         }
@@ -1648,7 +1683,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             // Only for the web server, which checks it against the login
             const { signed_in_as: _, ...host_body } = body
             // Queue requests too: a wrong shape here is a wrong shape on the host
-            if( [ `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip` ].includes( body.kind ) ) {
+            if( host_body.files || [ `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip` ].includes( body.kind ) ) {
                 try {
                     validate_host_request( { ...host_body, request_id } )
                 } catch ( error ) {
@@ -1704,15 +1739,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         if( verb === `messages` ) {
             if( typeof body.text !== `string` || !body.text.trim() ) throw failure( 400, `Message cannot be empty` )
             if( body.attachments?.length && !capable( `attachments` ) ) throw failure( 409, `Restart session to enable` )
-            // Files become lines the agent reads, and images are offered to the web, as the monitor does
-            const files = ( body.attachments || [] ).map( ( { id, sha256, name } ) => {
-                const bytes = uploads.get( id ) || Buffer.alloc( 0 )
-                const hash = ( sha256 || createHash( `sha256` ).update( bytes ).digest( `hex` ) ).slice( 0, 12 )
-                const type = IMAGE_SIGNATURES.find( ( { matches } ) => matches( bytes ) )
-                if( type ) images.set( hash, { bytes, mime: type.mime } )
-                return { path: `/tmp/babysit-attachments/${ hash }/${ name }`, size: bytes.length, image: images.has( hash ) }
-            } )
-            add_entry( session.thread_id, `user`, with_attachments( body.text, files ), body.attachments?.length ? { attachments: body.attachments } : undefined )
+            add_entry( session.thread_id, `user`, name_files( body.text, body.attachments || [] ), body.attachments?.length ? { attachments: body.attachments } : undefined )
             Object.assign( session, { activity: `running`, unread: false, needs: null, ready: false, last_activity_at: new Date().toISOString() } )
             changed( { sessions: true, threads: [ session.thread_id ] } )
             return ok()
@@ -1839,6 +1866,9 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 if( pathname === `/api/me` ) return json( response, 200, fixture.me )
                 if( pathname === `/api/users` ) return fixture.me.user?.admin === false ? json( response, 403, { error: `Admin only` } ) : json( response, 200, { users: fixture.users } )
                 if( pathname === `/api/stream` ) return handle_stream( request, response )
+                const [ , picture_name, still ] = pathname.match( /^\/api\/pictures\/([a-f0-9]{12})(-still)?\.svg$/ ) || []
+                const picture = Object.values( PICTURES ).find( ( { id } ) => id === picture_name )
+                if( picture ) return response.writeHead( 200, { 'Content-Type': `image/svg+xml`, 'Cache-Control': `private, max-age=31536000, immutable` } ).end( still ? picture.still : picture.moving )
                 if( request.method === `GET` ) return handle_get( pathname, response, request )
                 if( request.method === `POST` ) return await handle_post( pathname, request, response )
                 return json( response, 405, { error: `Method not allowed` } )
@@ -1939,11 +1969,21 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
     }
     const touch_sessions = () => changed( { sessions: true } )
 
+    // Test hook: a session ended elsewhere (terminal, the agent itself). `closed: false` is the
+    // moment between a restart's close and its next launch
+    const end_session = ( thread_id, { closed = true } = {} ) => {
+        const session = fixture.state.sessions.find( item => item.thread_id === thread_id )
+        retire( session, closed ? `Closed` : `Restarting` )
+        fixture.state.fleet.history[ 0 ].closed = closed
+        changed( { sessions: true, host: [ `fleet` ], threads: [ thread_id ] } )
+        return session
+    }
+
     // Test hook: a recording edited in place, announced as the host would
     const touch_voice = () => changed( { host: [ `voice` ] } )
 
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system, set_me, set_users, touch_sessions, touch_voice,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system, set_me, set_users, touch_sessions, touch_voice, end_session,
         get state() {
             return fixture.state
         },

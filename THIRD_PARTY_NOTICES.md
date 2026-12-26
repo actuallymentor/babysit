@@ -18,3 +18,10 @@ curl -fsSL 'https://raw.githubusercontent.com/moby/moby/b612274c5489b546ff8b4a4f
 
 Copyright 2012-2017 Docker, Inc. Licensed under the Apache License 2.0;
 see `LICENSES/Moby-Apache-2.0.txt` and `LICENSES/Moby-NOTICE.txt`.
+
+## Lobe Icons
+
+The agent logos in `web/src/components/atoms/AgentMark.jsx` are the one-color
+versions from `@lobehub/icons-static-svg` 1.107.0. Copyright (c) 2023 LobeHub,
+MIT License; see `LICENSES/lobe-icons-MIT.txt`. The logos are trademarks of
+their owners and only name the agents they belong to.

@@ -18,6 +18,7 @@ import { archive_thread, unarchive_thread } from '../threads/archive.js'
 import { session_probe } from '../threads/close_check.js'
 import { thread_id_of } from '../threads/identity.js'
 import { append_journal, update_thread_meta } from '../threads/journal.js'
+import { without_files } from '../threads/named_files.js'
 import { ASKS_DIR, THREADS_DIR } from '../utils/paths.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { log } from '../utils/log.js'
@@ -271,7 +272,7 @@ export const run_web_op = async ( op, {
         if( !session ) throw new Error( `The fork did not start` )
         // An unnamed fork (its parent had no name) titles from the person's words, never the
         // transcript (native forks open on the parent's turns). Only once it really started
-        if( message && !session.name ) update_thread_meta( session.thread_id || session.babysit_id, { first_message: message }, { root: threads_root } )
+        if( message && !session.name ) update_thread_meta( session.thread_id || session.babysit_id, { first_message: without_files( message ) }, { root: threads_root } )
         return { message: `Forked into ${ session.name || op.name || session.babysit_id }`, ref: { babysit_id: session.babysit_id, thread_id: session.thread_id || session.babysit_id } }
     }
 

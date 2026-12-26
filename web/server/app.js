@@ -13,6 +13,7 @@ import { REQUEST_ID } from './protocol.js'
 import { scope } from './scope.js'
 import { newest } from './newest.js'
 import { StreamHub } from './stream.js'
+import { serve_picture } from './pictures.js'
 import { serve_image } from './images.js'
 import { serve_recording } from './voice.js'
 import { security_headers } from './headers.js'
@@ -110,6 +111,8 @@ const text = ( response, status_code, body ) => {
 
 const BODY_TIMEOUT_MS = 60_000
 
+// A full-length message plus the names of its files, under the host's MAX_REQUEST_BYTES
+const MAX_MESSAGE_BODY = 30_000
 const request_body = ( request, maximum_bytes=17_408 ) => new Promise( ( resolve_body, reject_body ) => {
     const chunks = []
     let bytes = 0
@@ -407,7 +410,7 @@ const write_route = async ( request, response, pathname, view, identity ) => {
     if( discarded ) return json( response, 200, view.discard_upload( discarded[ 1 ] ) )
 
     if( pathname === `/api/host` ) {
-        const full_body = without_user( await request_body( request ) )
+        const full_body = without_user( await request_body( request, MAX_MESSAGE_BODY ) )
         const request_id = client_request_id( full_body )
         const { request_id: _, signed_in_as, ...body } = full_body
         // Another tab changed the login: a recording made before that is not this person's
@@ -422,8 +425,7 @@ const write_route = async ( request, response, pathname, view, identity ) => {
     const state = view.session( match[ 1 ] )
     if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
 
-    // A full-length message plus its file names needs more room than the default
-    const body = without_user( await request_body( request, match[ 2 ] === `messages` ? 22_528 : undefined ) )
+    const body = without_user( await request_body( request, [ `messages`, `queue` ].includes( match[ 2 ] ) ? MAX_MESSAGE_BODY : undefined ) )
     const request_id = client_request_id( body )
 
     if( match[ 2 ] === `messages` ) return json( response, 202, view.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )
@@ -547,6 +549,13 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
     if( image ) {
         const found = await serve_image( request, response, { id: image[ 1 ], state_dir: bridge.state_dir, sees: view.sees } )
         return found || json( response, 404, { error: `This image is no longer stored` } )
+    }
+
+    // A repository's picture, for whoever sees that repository
+    const picture = [ `GET`, `HEAD` ].includes( request.method ) && pathname.match( /^\/api\/pictures\/([^/]+)$/ )
+    if( picture ) {
+        const found = await serve_picture( request, response, { name: picture[ 1 ], state_dir: bridge.state_dir, pictures: view.host_file( `fleet` )?.pictures } )
+        return found || json( response, 404, { error: `This picture was replaced` } )
     }
 
     if( request.method === `GET` ) {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { create_app } from '../server/app.js'
+import { MAX_ATTACHMENTS, UPLOAD_MAX_FILES } from '../server/protocol.js'
 import { badge_count, compute_views, cost_shares, need_for, needs_you } from '../server/views.js'
 
 const PNG = Buffer.concat( [ Buffer.from( [ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a ] ), Buffer.alloc( 32 ) ] )
@@ -453,8 +454,8 @@ test( `uploads: any file, image detection, atomic spool, quota, expiry sweep`, a
         assert.deepEqual( readdirSync( uploads_dir ).filter( name => name.startsWith( `.` ) ), [], `no temporaries left` )
         assert.equal( ( await upload( Buffer.alloc( 0 ) ) ).status, 400 )
 
-        // The 20 file quota (5 stored above)
-        for( let index = 0; index < 15; index++ ) assert.equal( ( await upload( PNG ) ).status, 201 )
+        // Three full messages may wait (5 stored above)
+        for( let index = 5; index < UPLOAD_MAX_FILES; index++ ) assert.equal( ( await upload( PNG ) ).status, 201 )
         assert.equal( ( await upload( PNG ) ).status, 429 )
 
         // Expired files are swept and free the quota
@@ -462,8 +463,8 @@ test( `uploads: any file, image detection, atomic spool, quota, expiry sweep`, a
         assert.equal( ( await upload( PNG ) ).status, 201 )
         assert.equal( readdirSync( uploads_dir ).length, 1 )
 
-        // JSON bodies still cap at 17 KB
-        const big_json = await env.call( `/api/host`, { body: { kind: `rename`, name: `x`.repeat( 20_000 ), thread_id: `t` }, cookie, method: `POST` } )
+        // JSON bodies still cap: at a full message with 20 named files
+        const big_json = await env.call( `/api/host`, { body: { kind: `rename`, name: `x`.repeat( 31_000 ), thread_id: `t` }, cookie, method: `POST` } )
         assert.equal( big_json.status, 413 )
     } finally {
         env.stop()
@@ -500,9 +501,9 @@ test( `uploads: the host's size limit applies, declared or not, and parallel upl
         assert.deepEqual( await cut.json(), { error: `File is larger than 1 MB` } )
         assert.deepEqual( readdirSync( uploads_dir ), [] )
 
-        // Room for one full message (4 files) however many start at once
-        const statuses = await Promise.all( Array.from( { length: 6 }, () => upload( Buffer.alloc( MB ) ).then( response => response.status ) ) )
-        assert.equal( statuses.filter( code => code === 201 ).length, 4, statuses.join() )
+        // Room for one full message however many start at once
+        const statuses = await Promise.all( Array.from( { length: MAX_ATTACHMENTS + 2 }, () => upload( Buffer.alloc( MB ) ).then( response => response.status ) ) )
+        assert.equal( statuses.filter( code => code === 201 ).length, MAX_ATTACHMENTS, statuses.join() )
         assert.equal( statuses.filter( code => code === 413 ).length, 2, statuses.join() )
 
         // Removing one makes room again; discarding twice is fine

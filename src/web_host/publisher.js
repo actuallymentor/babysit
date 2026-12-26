@@ -17,6 +17,7 @@ import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { prune_files, stored_files } from '../threads/files.js'
+import { held_files } from '../threads/held_files.js'
 import { sync_images } from '../threads/images.js'
 import { prefs_path_for } from '../users/files.js'
 import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
@@ -158,7 +159,8 @@ export const archived_mark = ( meta, latest ) => {
 }
 
 /**
- * Closed threads: the latest launch has no live tmux session.
+ * Closed threads: the latest launch has no live tmux session. `closed` tells the ones
+ * that ended from the ones a restart or crash left without a session for now.
  * @param {Map<string, Object[]>} threads - From group_threads
  * @param {Set<string>} live - Live tmux session names
  * @param {string} threads_root - Thread store root
@@ -201,6 +203,11 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             return item.archived || index < MAX_HISTORY || per_owner.get( owner ) <= MAX_RECENT
         } )
 
+    // A restart closes a launch before starting the next one, and a crash leaves one behind:
+    // neither has a tmux session, and neither thread is closed
+    const by_id = new Map( [ ...threads.values() ].flat().map( session => [ session.babysit_id, session ] ) )
+    const is_closed = launches => thread_state( launches, { live, load: id => by_id.get( id ) || null } ) === null
+
     return candidates.map( ( { thread_id, launches, latest, known, meta, archived, closed_at } ) => {
         const queue = known ? get_queue( thread_id ) : { items: [] }
         const waiting = queue.items.filter( item => item.state !== `delivered` )
@@ -220,6 +227,8 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             isolated: latest.modifiers?.includes( `ignore-host-agents-md` ) === true,
             sandbox: latest.modifiers?.includes( `sandbox` ) === true,
             closed_at,
+            // For good, not between two launches of a restart: the web leaves its page then
+            closed: is_closed( launches ),
             summary: meta.summary || null,
             // Thread group (multi-agent launch); meta changes bump meta.rev, so the doc follows
             group: typeof meta.group === `string` && IDENTIFIER.test( meta.group ) ? meta.group : null,
@@ -453,6 +462,8 @@ export const create_publisher = ( {
     usage_index = USAGE_INDEX_PATH,
     // Off unless given (serve.js): tests must never count the real archive
     collect_usage = null,
+    // Pictures per repository (pictures.js); off unless given, for the same reason: they ask a model
+    pictures = null,
     // Skills per repo and from the user's home (src/web_host/skills.js)
     skills = () => ( { user: [], shared: false, repos: {} } ),
     defaults = () => ( {} ),
@@ -634,7 +645,7 @@ export const create_publisher = ( {
     // Pruned first, so the web never offers a file that is gone. A failing store never stops the pass
     const offer_files = limits => {
         try {
-            prune_files( limits, { root: files_root, now: now() } )
+            prune_files( limits, { root: files_root, now: now(), held: () => held_files( { threads_root, asks_root } ) } )
             return publish_if_changed( `files`, { files: stored_files( { root: files_root } ) } )
         } catch ( error ) {
             log.debug( `Uploaded files not published: ${ error.message }` )
@@ -670,6 +681,7 @@ export const create_publisher = ( {
             const asks = build_asks( asks_root )
             const current = catalog()
             refresh_recover( records )
+            pictures?.draw_missing( records, live )
             // Checked every publish, so a dismiss or archive clears its row at once:
             // archived threads live in the Archive drawer, closed ones are done
             const settled = new Set( records.filter( session => session.archived_at || session.expected_open === false ).map( session => session.babysit_id ) )
@@ -690,8 +702,11 @@ export const create_publisher = ( {
                 // Prefs features this dispatcher validates: the web hides saved prompts / section views without them.
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
                 // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
+                // `message_files`: `files` on every request that carries a message
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files`, ...pictures?.enabled() ? [ `pictures` ] : [] ],
+                // Repo key → `{ id, hue }`: its picture's file name and color
+                pictures: safely( () => pictures?.published() ),
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {
