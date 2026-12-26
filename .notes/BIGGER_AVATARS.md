@@ -1,4 +1,4 @@
-# Bigger pictures on board cards (2026-12-26): options stage, nothing built
+# Bigger pictures on board cards (2026-12-26): `side` · `status` picked, built in 2.81.1 / web 0.106.1
 
 - Ask: the repo pictures on board cards are too small; options to make them more prominent, on a page.
 - Page: https://babysit.mylentor.life/?artifact=40839f4950e30adfbb1ed9ff427232d9 → `babysit artifact answers 40839f4950e30adfbb1ed9ff427232d9` (only from the thread that published it) → `{ picks: { size, badges }, comments, general }`
@@ -23,3 +23,8 @@
 - Dropped: `fade` (picture dissolving into the card). It cropped the drawings badly and left the badges mid-picture.
 - Options page: resizing reloaded every preview (blank for a moment). Frames now load only when their content changes; a resize only rescales. Reuse this `page.js`, not the older pages'.
 - Council, 3 rounds: 7.3 → 7.7 → 7.3. The last round's 6 was mostly for blank previews (that reload, fixed) and matching options to pictures (each option now sits under its own); not scored again. In rounds 2 and 3, four of six picked `side`, one `slim`, one `medium`; everyone picked `status`.
+
+## Build
+- `beside_picture` (RepoPicture.jsx) makes the room; the picture is absolute and as tall as the element that carries it. It must be an element with nothing under it, or add `square_foot`.
+- Not on the page, decided in the build: queued cards get the same picture along both lines; a snoozed card's wake time gets its own line up to 26rem (sharing the repo's line left "cou…"); unfolded details run across the whole card (aligned with the title they left a blank strip under the picture).
+- README screenshots (`docs/screenshots/`) predate even the compact cards; not redone here.

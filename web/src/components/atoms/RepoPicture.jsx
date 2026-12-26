@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import styled from 'styled-components'
-import { AgentMark, has_logo } from './AgentMark.jsx'
+import styled, { css } from 'styled-components'
 import { use_reduced_motion } from '../../hooks/use_media.js'
 import { picture_of, picture_url } from '../../modules/pictures.js'
 import { use_model } from '../../modules/triage.js'
@@ -40,26 +39,39 @@ export function RepoPicture( { picture, moving = false, ...props } ) {
     </Frame>
 }
 
-const Face = styled.span`
-    display: block;
-    flex-shrink: 0;
+/**
+ * For a card, or its head: room for the picture that fills its left side. The picture is as tall as this element.
+ */
+export const beside_picture = css`
+    min-height: 4rem;
+    padding-left: 4.75rem;
     position: relative;
+`
 
-    > [data-picture] { height: 2.25rem; width: 2.25rem; }
-    /* The status has the right corner */
-    > [data-agent] { left: -0.3125rem; right: auto; }
+/** For a card's head with something under it: only the card's own corners are round. */
+export const square_foot = css`[data-avatar] > [data-picture] { border-bottom-left-radius: 0; }`
+
+const Face = styled.span`
+    bottom: 0;
+    left: 0;
+    position: absolute;
+    top: 0;
+    width: 4rem;
+
+    /* The card's radius, less its border */
+    > [data-picture] { border-radius: 0.5625rem 0 0 0.5625rem; height: 100%; }
 `
 
 const Badge = styled.span`
     background: var(--surface);
     border-radius: 50%;
-    bottom: -0.3125rem;
+    bottom: 0.25rem;
     box-shadow: 0 0 0 2px var(--surface);
     display: grid;
     height: 1.25rem;
     place-items: center;
     position: absolute;
-    right: -0.375rem;
+    right: 0.25rem;
     width: 1.25rem;
 
     && svg { height: 0.8125rem; width: 0.8125rem; }
@@ -71,14 +83,13 @@ const Badge = styled.span`
 `
 
 /**
- * The picture as a profile picture on a board card: the status as a badge on its right corner,
- * the agent's logo on its left one.
+ * The picture on a board card: it fills the card's left side, edge to edge, with the status as a badge on its lower right corner.
+ * The card makes the room for it with `beside_picture`.
  * @param {Object} props
  * @param {{ id: string, hue: number }|null} props.picture - Without one the status shows alone, as it always did
  * @param {boolean} [props.moving=false]
- * @param {string} [props.agent] - Whose thread it is; with a picture, the status icon goes `bare`
- * @param {Object} props.children - The status icon
+ * @param {Object} props.children - The status icon; with a picture, `bare`: the agent's logo goes on the line under the title
  */
-export const RepoAvatar = ( { picture, moving, agent, children } ) => picture
-    ? <Face data-avatar=""><RepoPicture moving={ moving } picture={ picture } />{ has_logo( agent ) && <AgentMark agent={ agent } /> }<Badge>{ children }</Badge></Face>
+export const RepoAvatar = ( { picture, moving, children } ) => picture
+    ? <Face data-avatar=""><RepoPicture moving={ moving } picture={ picture } /><Badge>{ children }</Badge></Face>
     : children

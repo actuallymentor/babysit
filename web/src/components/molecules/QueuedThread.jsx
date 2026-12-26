@@ -1,7 +1,7 @@
 import { ListEnd, Pencil, Rocket, Trash2 } from 'lucide-react'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
-import { RepoAvatar, use_picture } from '../atoms/RepoPicture.jsx'
+import { RepoAvatar, beside_picture, use_picture } from '../atoms/RepoPicture.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -78,6 +78,8 @@ const Wrap = styled.div`
         [data-why] > :first-child { flex: 0 1 auto; }
         &:not([data-state='failed']) [data-hold] { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
+    /* The picture runs along both lines */
+    ${ ( { $pictured } ) => $pictured && css`&& { ${ beside_picture } } > button { padding-left: 0; }` }
 `
 
 const queued_menu = entry => [
@@ -121,7 +123,7 @@ export function QueuedThread( { entry, card = false } ) {
     const when = <When title={ when_text }><ListEnd aria-hidden="true" strokeWidth={ 2 } /><span>{ when_text }</span></When>
     const hold = <small data-hold="" title={ hold_text }>{ hold_text }{ !card && repo && ` · ${ repo }` }</small>
 
-    return <Wrap $card={ card } $failed={ failed } data-queued={ entry.id } data-state={ entry.state }>
+    return <Wrap $card={ card } $pictured={ Boolean( picture ) } $failed={ failed } data-queued={ entry.id } data-state={ entry.state }>
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
             <span data-title="">
                 <RepoAvatar picture={ picture }><StatusGlyph state={ glyph } /></RepoAvatar>

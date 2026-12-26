@@ -1,8 +1,8 @@
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronDown, Layers } from 'lucide-react'
-import styled from 'styled-components'
-import { RepoAvatar, use_picture } from '../atoms/RepoPicture.jsx'
+import styled, { css } from 'styled-components'
+import { RepoAvatar, beside_picture, square_foot, use_picture } from '../atoms/RepoPicture.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -24,6 +24,7 @@ const Wrap = styled.div`
     line-height: 1.4;
 
     > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem 0.75rem; }
+    ${ ( { $pictured } ) => $pictured && css`> header { ${ beside_picture } ${ square_foot } }` }
     /* As wide as the glyphs below it, so titles and names line up */
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
     /* As on a thread's card: the whole title, the repo right under it */
@@ -96,7 +97,7 @@ export function GroupCard( { group, rows } ) {
     const title = group_title( rows, 200 )
     const picture = use_picture( rows[ 0 ]?.repo_key )
 
-    return <Wrap aria-label={ `Group: ${ title }` } data-group={ group } role="group">
+    return <Wrap $pictured={ Boolean( picture ) } aria-label={ `Group: ${ title }` } data-group={ group } role="group">
         <header>
             <RepoAvatar moving={ rows.some( is_working ) } picture={ picture }><Layers aria-hidden="true" strokeWidth={ 1.5 } /></RepoAvatar>
             <div data-title="">

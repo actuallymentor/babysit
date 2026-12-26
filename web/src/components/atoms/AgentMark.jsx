@@ -1,4 +1,4 @@
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { AGENT_ACCENTS } from './Monogram.jsx'
 
 // One-color product logos on a 24px grid, from @lobehub/icons-static-svg (MIT, see THIRD_PARTY_NOTICES.md)
@@ -25,12 +25,15 @@ const Mark = styled.svg`
     /* In step with the rows' hover tint */
     transition: background 160ms ease, box-shadow 160ms ease;
     width: 0.8125rem;
+
+    /* In a line of text, on whatever is behind it */
+    ${ ( { $inline } ) => $inline && css`background: none; box-shadow: none; flex-shrink: 0; position: static;` }
 `
 
 /** Whether this agent has a logo; a newer host may name one this page doesn't know. */
 export const has_logo = agent => Object.hasOwn( LOGOS, agent || `` )
 
-/** The agent's logo as a corner badge, for a positioned parent. Decoration: the parent says the name. */
-export const AgentMark = ( { agent } ) => <Mark $accent={ AGENT_ACCENTS[ agent ] } aria-hidden="true" data-agent={ agent } fill="currentColor" fillRule="evenodd" viewBox="0 0 24 24">
+/** The agent's logo as a corner badge, for a positioned parent, or `inline` in a line of text. Decoration: the parent says the name. */
+export const AgentMark = ( { agent, inline = false } ) => <Mark $accent={ AGENT_ACCENTS[ agent ] } $inline={ inline } aria-hidden="true" data-agent={ agent } fill="currentColor" fillRule="evenodd" viewBox="0 0 24 24">
     <path clipRule="evenodd" d={ LOGOS[ agent ] } />
 </Mark>
