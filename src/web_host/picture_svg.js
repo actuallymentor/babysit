@@ -8,10 +8,10 @@ import { createHash } from 'crypto'
 
 export const MAX_SVG_CHARS = 24_000
 
-const ELEMENTS = new Set( [ `svg`, `g`, `defs`, `style`, `title`, `desc`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `use`, `symbol`, `pattern` ] )
+const ELEMENTS = new Set( [ `svg`, `g`, `defs`, `style`, `title`, `desc`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `use`, `symbol` ] )
 
-// One tag with well-formed attributes: name="value" or name='value'
-const TAG = /^<(\/?)([a-zA-Z]+)((?:\s+[a-zA-Z_:][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>$/
+// One tag with well-formed attributes, name="value" or name='value'. No prefixes: one that is not declared breaks the whole image
+const TAG = /^<(\/?)([a-zA-Z]+)((?:\s+(?:xmlns:|xml:)?[a-zA-Z_][\w.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>$/
 const ATTRIBUTE = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
 
 // Links and loads: only to a part of the same drawing. A CSS escape could spell one we don't see
@@ -36,7 +36,9 @@ export const read_drawing = answer => {
     if( !found ) throw new Error( `no drawing in the answer` )
     if( found.length > MAX_SVG_CHARS ) throw new Error( `the drawing is too big` )
 
-    const source = found.replace( /<!--[\s\S]*?-->/g, `` )
+    // `xlink:href` needs its namespace declared; plain `href` does the same without
+    // Our own `!important` has to win: a picture that stands still, and reduced motion
+    const source = found.replace( /<!--[\s\S]*?-->/g, `` ).replace( /!\s*important/gi, `` ).replace( /\sxlink:href(?=\s*=)/g, ` href` )
     const open = []
     let subject = ``
 
@@ -44,7 +46,7 @@ export const read_drawing = answer => {
     for( const [ part ] of source.matchAll( /<[^>]*>|[^<]+/g ) ) {
 
         if( part[ 0 ] !== `<` ) {
-            if( open.at( -1 ) === `title` ) subject = part.replace( /\s+/g, ` ` ).trim().slice( 0, 80 )
+            if( open.at( -1 )?.name === `title` ) subject = part.replace( /\s+/g, ` ` ).trim().slice( 0, 80 )
             if( reaches_out( part ) ) throw new Error( `the drawing loads something` )
             continue
         }
@@ -52,7 +54,7 @@ export const read_drawing = answer => {
         const [ , closes, name, attributes, empty ] = part.match( TAG ) || []
         if( !name || !ELEMENTS.has( name ) ) throw new Error( `the drawing has ${ part.slice( 0, 40 ) }` )
         if( closes ) {
-            if( open.pop() !== name ) throw new Error( `the drawing is not valid XML` )
+            if( attributes || empty || open.pop()?.name !== name ) throw new Error( `the drawing is not valid XML` )
             continue
         }
 
@@ -64,16 +66,17 @@ export const read_drawing = answer => {
         }
         // Twice the same one breaks the whole image in a browser
         if( new Set( names ).size !== names.length ) throw new Error( `the drawing is not valid XML` )
+        // A copy inside something that can be copied too: a few of those lines, and a browser hangs
+        if( name === `use` && open.some( parent => parent.named ) ) throw new Error( `the drawing copies its copies` )
         if( name === `svg` && ( open.length || !/viewBox\s*=\s*["']0 0 400 400["']/.test( attributes ) ) ) throw new Error( `the drawing has another frame` )
-        if( !empty ) open.push( name )
+        if( !empty ) open.push( { name, named: names.includes( `id` ) } )
 
     }
 
     if( open.length ) throw new Error( `the drawing is not valid XML` )
     if( !/@keyframes/.test( source ) ) throw new Error( `the drawing does not move` )
 
-    // `xlink:href` needs its namespace declared; plain `href` does the same without
-    return { svg: source.replace( /^<svg([^>]*)>/, ( _, attributes ) => `${ framed( attributes ) }>` ).replace( /xlink:href/g, `href` ), subject }
+    return { svg: source.replace( /^<svg([^>]*)>/, ( _, attributes ) => `${ framed( attributes ) }>` ), subject }
 
 }
 

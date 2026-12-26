@@ -18,27 +18,30 @@ afterEach( () => rmSync( dir, { recursive: true, force: true } ) )
 describe( `a drawing in a model's answer`, () => {
 
     it( `is found between words and code fences, in our own frame`, () => {
-        const { svg, subject } = read_drawing( `Here you go:\n\`\`\`svg\n${ drawing( `<!-- eyes --><use href="#eye"/>`, `width="400" height="400" fill="none" viewBox="0 0 400 400"` ) }\n\`\`\`` )
+        const { svg, subject } = read_drawing( `Here you go:\n\`\`\`svg\n${ drawing( `<!-- eyes --><use xlink:href="#eye"/>`, `width="400" height="400" fill="none" viewBox="0 0 400 400"` ) }\n\`\`\`` )
         expect( subject ).toBe( `A robot` )
         expect( svg ).toStartWith( `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" fill="none">` )
         expect( svg ).not.toContain( `eyes` )
+        expect( svg ).toContain( `<use href="#eye"/>` )
     } )
 
     it( `is refused when it runs, loads or leads anywhere`, () => {
         for( const bad of [
             `<script>alert(1)</script>`, `<foreignObject><p>x</p></foreignObject>`, `<image href="https://x.test/a.png"/>`, `<a href="#x"><g/></a>`,
             `<g onload="alert(1)"/>`, `<use href="https://x.test/a.svg#b"/>`, `<use xlink:href="data:image/svg+xml,x"/>`, `<rect fill="url(https://x.test/a)"/>`,
-            `<rect style="fill:url('//x.test')"/>`, `<style>@import "https://x.test"</style>`, `<style>.b{fill:u\\72l(x)}</style>`, `<g>&xxe;</g>`, `<![CDATA[x]]>`, `<animate attributeName="x"/>`,
+            `<rect style="fill:url('//x.test')"/>`, `<style>@import "https://x.test"</style>`, `<style>.b{fill:u\\72l(x)}</style>`, `<g>&xxe;</g>`, `<![CDATA[x]]>`, `<g id="b"><use href="#a"/><use href="#a"/></g>`, `<animate attributeName="x"/>`,
         ] ) expect( () => read_drawing( drawing( bad ) ), bad ).toThrow()
         expect( () => read_drawing( drawing( `<rect fill="url(#sky)"/><rect style="fill:url('#sky')"/>` ) ) ).not.toThrow()
     } )
 
     it( `is refused when a browser could not show it, or it stands still`, () => {
-        for( const bad of [ ``, `I can't draw.`, drawing( `<g>` ), drawing( `</g>` ), drawing( `<g a="1" a="2"/>` ), drawing( `<g a=1/>` ), drawing( ``, `viewBox="0 0 24 24"` ), drawing().replace( /<style>.*<\/style>/, `` ), drawing( `<path d="${ `M0 0`.repeat( 9_000 ) }"/>` ) ] ) expect( () => read_drawing( bad ) ).toThrow()
+        for( const bad of [ ``, `I can't draw.`, drawing( `<g>` ), drawing( `</g>` ), drawing( `<g a="1" a="2"/>` ), drawing( `<g a=1/>` ), drawing( `<g></g/>` ), drawing( `<g sketch:name="a"/>` ), drawing( `<use href="#a" xlink:href="#a"/>` ), drawing( ``, `viewBox="0 0 24 24"` ), drawing().replace( /<style>.*<\/style>/, `` ), drawing( `<path d="${ `M0 0`.repeat( 9_000 ) }"/>` ) ] ) expect( () => read_drawing( bad ) ).toThrow()
     } )
 
     it( `has a copy that stands still`, () => {
-        const { moving, still } = picture_files( read_drawing( drawing() ).svg )
+        // Whatever the model insists on, standing still wins
+        const { moving, still } = picture_files( read_drawing( drawing( `<style>.a{animation:up 1s infinite ! important}</style>` ) ).svg )
+        expect( still.match( /important/g ) ).toHaveLength( 1 )
         expect( still ).toContain( `<style>*{animation:none!important}</style>` )
         expect( moving ).toContain( `prefers-reduced-motion` )
     } )
@@ -92,7 +95,7 @@ describe( `who draws`, () => {
     it( `on the host for a host thread, never in Docker, with its own account`, async () => {
         const { calls } = await asked( { agent: `claude`, runtime: `host`, claude_account: `work` }, { env: { PATH: `/bin` }, accounts: () => [ { name: `work`, token: `t1` } ], resolve_bin: name => `/bin/${ name }` } )
         expect( calls.map( ( { command } ) => command ) ).toEqual( [ `/bin/claude`, `/bin/codex`, `/bin/agy`, `/usr/bin/env` ] )
-        expect( calls[ 0 ].options.env.CLAUDE_CODE_OAUTH_TOKEN ).toBe( `t1` )
+        expect( calls.map( ( { options } ) => options.env.CLAUDE_CODE_OAUTH_TOKEN ) ).toEqual( [ `t1`, undefined, undefined, undefined ] )
         expect( calls[ 0 ].options.cwd ).not.toBe( process.cwd() )
     } )
 
@@ -170,7 +173,7 @@ describe( `the pictures`, () => {
 
     it( `need a thread that runs and has settled`, () => {
         const { pictures, prompts } = world( { claude: drawing() } )
-        const idle = [ thread( `closed` ), thread( `app`, { frozen_at: `2026-12-26T11:30:00Z` } ), thread( `site`, { started_at: `2026-12-26T11:59:50Z` } ), thread( `cast`, { container_id: null } ) ]
+        const idle = [ thread( `closed` ), thread( `app`, { frozen_at: `2026-12-26T11:30:00Z` } ), thread( `site`, { started_at: `2026-12-26T11:59:50Z` } ), thread( `cast`, { container_id: null } ), thread( `app`, { modifiers: [ `sandbox` ] } ) ]
         pictures.draw_missing( idle, live )
         expect( pictures.settled() ).toBe( null )
         expect( prompts ).toHaveLength( 0 )
@@ -195,6 +198,15 @@ describe( `the pictures`, () => {
         expect( second.hue ).toBe( first.hue )
         expect( prompts.at( -1 ).prompt ).toContain( `The last picture showed "A robot"` )
         expect( files() ).toEqual( [ `${ second.id }-still.svg`, `${ second.id }.svg` ].sort() )
+
+        // Three taps are one drawing
+        const asked = prompts.length
+        const taps = await Promise.allSettled( [ 1, 2, 3 ].map( () => pictures.redraw( key( `app` ), records, live ) ) )
+        expect( taps.map( ( { status } ) => status ) ).toEqual( [ `fulfilled`, `rejected`, `rejected` ] )
+        expect( prompts.length - asked ).toBe( 1 )
+
+        // Never on a colleague's login
+        await expect( pictures.redraw( key( `app` ), [ thread( `app`, { owner: `u_aaaaaaaaaaaa` } ) ], live ) ).rejects.toThrow( `start or resume one` )
 
         // A repository whose threads are closed borrows a running one's login
         await pictures.redraw( key( `closed` ), records, live )

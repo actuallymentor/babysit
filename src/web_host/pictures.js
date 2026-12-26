@@ -49,6 +49,7 @@ export const PICTURE_COLORS = new Map( [
 
 const MAX_README_CHARS = 5_000
 const MAX_NAMES = 40
+const MAX_LINE_CHARS = 500
 // A launch writes its record before its container can answer
 const SETTLE_MS = 20_000
 // Every login failed: 10 minutes, then twice as long each time, up to a day
@@ -87,7 +88,7 @@ export const repo_notes = path => {
     } catch { /* no package, or not one with a description */ }
 
     const readme = names.filter( name => /^readme(\.\w+)?$/i.test( name ) ).map( read ).find( Boolean ) || ``
-    return [ description, readme.slice( 0, MAX_README_CHARS ), names.length && `Files: ${ names.slice( 0, MAX_NAMES ).join( `, ` ) }` ].filter( Boolean ).join( `\n\n` )
+    return [ description.slice( 0, MAX_LINE_CHARS ), readme.slice( 0, MAX_README_CHARS ), names.length && `Files: ${ names.slice( 0, MAX_NAMES ).join( `, ` ).slice( 0, MAX_LINE_CHARS ) }` ].filter( Boolean ).join( `\n\n` )
 
 }
 
@@ -126,12 +127,18 @@ ${ notes }
 
 // ── Who draws ───────────────────────────────────────────────────────
 
-// One answer, no tools, little thinking, nothing kept where the CLI can do that.
+// A README is anybody's text: whatever it talks a model into, there must be no tool to do it
+// with. Asking is not enough, so each CLI's own switches take them away (every one tried with
+// a planted secret: .notes/REPO_PICTURES.md). A CLI too old to know its switch fails, and the next one draws
+const CODEX_TOOLS = [ `shell_tool`, `unified_exec`, `view_image`, `apps`, `image_generation`, `browser_use`, `computer_use` ]
+const AGY_SETTINGS = { permissions: { deny: [ `read_file`, `write_file`, `command`, `read_url`, `execute_url`, `mcp` ].map( tool => `${ tool }(*)` ) } }
+
+// One answer, little thinking, nothing kept where the CLI can do that.
 // `--tools ''` stays last: it is variadic
 const ARTISTS = {
     claude: prompt => [ `claude`, `-p`, prompt, `--model`, `sonnet`, `--no-session-persistence`, `--safe-mode`, `--strict-mcp-config`, `--tools`, `` ],
-    codex: prompt => [ `codex`, `exec`, `--ephemeral`, `--skip-git-repo-check`, `--sandbox`, `read-only`, `--color`, `never`, `-c`, `mcp_servers={}`, `-c`, `model_reasoning_effort=low`, prompt ],
-    antigravity: prompt => [ `agy`, `--effort`, `low`, `--print`, prompt ],
+    codex: prompt => [ `codex`, `exec`, `--ephemeral`, `--skip-git-repo-check`, `--sandbox`, `read-only`, `--color`, `never`, `-c`, `mcp_servers={}`, `-c`, `web_search="disabled"`, ...CODEX_TOOLS.flatMap( tool => [ `-c`, `features.${ tool }=false` ] ), `-c`, `model_reasoning_effort=low`, prompt ],
+    antigravity: prompt => [ `agy`, `--effort`, `low`, `--disable-slash-commands`, `--settings`, JSON.stringify( AGY_SETTINGS ), `--print`, prompt ],
     opencode: ( prompt, model ) => [ `env`, `OPENCODE_PERMISSION={"*":"deny"}`, `opencode`, `run`, `--pure`, ...model ? [ `--model`, model ] : [], prompt ],
 }
 
@@ -150,7 +157,8 @@ export const artists_of = ( session, { run_command = run, accounts = list_claude
     const on_host = async ( [ name, ...args ], { signal } ) => {
         const bin = name === `env` ? `/usr/bin/env` : resolve_bin( name, env.PATH || ``, { run_root: RUN_DIR } )
         if( !bin ) throw new Error( `not installed` )
-        const account = session.claude_account ? accounts( { env } ).find( account => account.name === session.claude_account ) || null : null
+        // Claude's login is nobody else's business
+        const account = name === `claude` && session.claude_account ? accounts( { env } ).find( account => account.name === session.claude_account ) || null : null
         // A folder of its own keeps project settings and instructions out of the answer
         const cwd = mkdtempSync( join( tmpdir(), `babysit-picture-` ) )
         try {
@@ -191,6 +199,7 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
     const { repos = {} } = read_json_store( path, () => ( {} ) )
     // Repo key → { tries, at }. Not kept: a restart may as well try again
     const failed = new Map()
+    const redrawing = new Set()
     const stopping = new AbortController()
     let drawing = null
 
@@ -256,7 +265,8 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
         return attempt
     }
 
-    const can_draw = ( session, live ) => live.has( session.tmux_session ) && !session.frozen_at
+    // A sandbox thread was kept away from its repository on purpose: it sends nothing of it anywhere
+    const can_draw = ( session, live ) => live.has( session.tmux_session ) && !session.frozen_at && !session.modifiers?.includes( `sandbox` )
         && Boolean( is_host_session( session ) || session.container_id )
         && now() - Date.parse( session.started_at ) >= SETTLE_MS
 
@@ -302,12 +312,19 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
             if( !enabled() ) throw new Error( `Pictures are turned off on the host` )
             const workspace = session_original_workspace( records.find( session => key_of( session ) === key ) )
             if( !workspace ) throw new Error( `Unknown repository` )
-            // Its own threads first, else any of the admin's
-            const usable = records.filter( session => can_draw( session, live ) )
-            const session = usable.find( session => key_of( session ) === key ) || usable.find( ( { owner } ) => is_admin( owner ) )
+            // Only the admin asks for one, so on the admin's login: a thread of this repository first, else any
+            const usable = records.filter( session => can_draw( session, live ) && is_admin( session.owner ) )
+            const session = usable.find( session => key_of( session ) === key ) || usable[ 0 ]
             if( !session ) throw new Error( `A picture is drawn with a running thread's login: start or resume one first` )
-            while( drawing ) await drawing
-            return start( key, workspace, session )
+            // Every tap would be a drawing of its own
+            if( redrawing.has( key ) ) throw new Error( `Already drawing one` )
+            redrawing.add( key )
+            try {
+                while( drawing ) await drawing
+                await start( key, workspace, session )
+            } finally {
+                redrawing.delete( key )
+            }
         },
 
         /** The drawing under way, if any (tests await it). */

@@ -9,7 +9,7 @@ Every repository gets a picture of its own. Web 0.106.0.
 - Web: a thread's header shows its repository's picture, and the thread takes its colour. Warnings, errors and Finished keep theirs. On phones it is a small square beside the back arrow
 - Any login can draw: the thread's own agent goes first, then Claude, Codex, Antigravity or OpenCode, whichever works on the host. Until one has, the board looks as before
 - Web: ⋯ → Organise → New repo picture draws another one (admin)
-- `web: { pictures: false }` in `~/.babysitrc.yaml` turns it off. The start of the README goes to the AI that draws
+- `web: { pictures: false }` in `~/.babysitrc.yaml` turns it off. The start of the README goes to the AI that draws, which has no tools: a hostile README can't make it read or change anything. A `--sandbox` thread never starts a drawing
 - Web API: `GET /api/pictures/:id.svg`, `pictures` in `GET /api/fleet`, and the `repo_picture` request
 
 ### Changed

@@ -146,6 +146,9 @@ const context_menu = async ( page, selector ) => {
     }
 }
 
+// Toasts from earlier steps lie over the middle of a thread's header, its note included
+const clear_toasts = page => page.$$eval( `[aria-label="Dismiss"]`, buttons => buttons.forEach( button => button.click() ) )
+
 // Where we're at lives in the thread page's ⋯ menu, ungrouped at the top
 const open_where = async page => {
     await click_menu( page, `[aria-label="Thread actions"]` )
@@ -3692,8 +3695,8 @@ try {
         // Leaving the field goes back to reading; clicking the text types in it again
         await leave_note()
         await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
-        // Near its start: toasts from earlier steps can sit over the middle
-        await page.click( `section[aria-label="Note to self"] p`, { offset: { x: 8, y: 8 } } )
+        await clear_toasts( page )
+        await page.click( `section[aria-label="Note to self"] p` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
         await page.waitForFunction( () => document.activeElement?.matches( `textarea[data-note]` ) )
         await page.keyboard.press( `End` )
@@ -3719,6 +3722,7 @@ try {
         await page.waitForSelector( `header button[aria-label="Edit note (n)"]` )
         await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
         assert.ok( await page.$( `section[aria-label="Note to self"] a[href="https://example.com/swipe-spec"]` ) )
+        await clear_toasts( page )
         await click_text( page, `section[aria-label="Note to self"] button`, `Show all` )
         await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"] p[data-clamped]` ) )
         await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )

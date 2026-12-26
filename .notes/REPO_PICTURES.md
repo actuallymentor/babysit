@@ -6,6 +6,8 @@
 - Order: the thread's own agent, then claude, codex, antigravity, opencode. In the thread's container, or on the host for a host thread.
 - Real runs, all four (2026-12-26): Claude 12–18 s, OpenCode 18 s, Codex 25–41 s, Antigravity 28–34 s with `--effort low` (161 s without).
 - OpenCode: `run` uses its *default* model, which a ChatGPT login may refuse (`Unsupported service_tier: flex`), so the launch's `--model` is passed. `OPENCODE_PERMISSION={"*":"deny"}` takes its tools away (tried: it had no shell).
+- **A README is untrusted, so the artists have no tools.** Tried with a planted secret: plain `agy --print` read a file outside its folder and printed it; `codex exec -s read-only` kept a shell. What works: agy `--settings '{"permissions":{"deny":["read_file(*)",…]}}'` (a bare `"*"` does nothing), codex `-c features.shell_tool=false` and friends, claude `--tools ''`, opencode `OPENCODE_PERMISSION`. After changing a CLI's flags, plant a secret and try again.
+- Never drawn from a sandbox thread; a redraw runs only on the admin's own threads, one at a time per repo.
 - Seven colors (`PICTURE_COLORS`), never red or yellow, least used first; an eighth repo shares one.
 - `web/src/modules/data.js` `normalize_fleet` keeps only fields it knows: a new fleet field needs a line there, or nothing shows and nothing complains.
 - Fixture pictures: `web/dev/pictures/`.

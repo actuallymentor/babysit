@@ -96,7 +96,7 @@ const PICTURE_MS = 9 * 60_000
 export const new_picture = async repo_key => {
     try {
         const { request_id } = await host( `repo_picture`, { repo_key }, `Picture`, { queue: false, follow: false } )
-        toast( `Drawing a new picture. It shows up here in about half a minute` )
+        toast( `Drawing a new picture, about half a minute` )
         const result = await wait_for_result( request_id, PICTURE_MS )
         if( result?.state === `failed` ) throw new Error( result.message )
     } catch ( error ) {

@@ -532,7 +532,7 @@ Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summarie
 **Repository pictures**: when a repository has its first running thread, an AI reads its README and draws it a small animated picture, once. It shows on the board and in the thread's header.
 
 - Needs no login in particular: the thread's own agent draws, else the next of Claude, Codex, Antigravity and OpenCode that can. None can: the coloured dot stays, and it tries again after 10 minutes, then ever later (at most a day)
-- Sent to that AI: the repository's name, description, file names and the first 5,000 characters of the README
+- Sent to that AI: the repository's name, description, file names and the first 5,000 characters of the README. It has no tools, so a README can't make it read or change anything; a `--sandbox` thread never starts one
 - Don't like it? A thread's ⋯ → Organise → **New repo picture** (admin) draws another subject in the same colour
 - Off: `web: { pictures: false }` in `~/.babysitrc.yaml`
 
