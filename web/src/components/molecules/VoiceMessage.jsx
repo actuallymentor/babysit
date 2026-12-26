@@ -278,6 +278,7 @@ export function OutgoingVoice( { place, thread_id } ) {
     const voice = use_store( state => state.snapshot?.voice )
     const me = use_store( state => state.me )
     const launches = use_store( state => state.launches )
+    const stale = use_store( state => state.stale )
     const { outgoing } = use_voice( place )
     const on_host = ( voice?.clips || [] ).filter( clip => starts_thread( clip.kind ) ? !thread_id && clip.owner === me?.id : clip.thread_ids.includes( thread_id ) )
     // The host has it a moment before this browser hears so
@@ -302,7 +303,8 @@ export function OutgoingVoice( { place, thread_id } ) {
     const is_starting = clip => {
         if( clip.state === `failed` ) return false
         if( clip.state === `sending` && !clip.sends ) return true
-        return voice?.ready && navigator.onLine && launches.some( entry => entry.clip === clip.id )
+        const held_up = !voice?.ready || clip.sends && ( stale || !navigator.onLine )
+        return !held_up && launches.some( entry => entry.clip === clip.id )
     }
     const shown = [ ...local, ...on_host ].filter( clip => thread_id || !is_starting( clip ) )
 
