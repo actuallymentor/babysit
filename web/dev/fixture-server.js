@@ -14,10 +14,12 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
+import { IMAGE_SIGNATURES } from '../server/bridge.js'
 import { DEFAULT_REPORT_PROMPT, PROTOCOL, queued_requests, validate_host_request, validate_prefs_patch, voice_text, with_voice_text } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { scope_usage } from '../server/scope.js'
 import { parse_range } from '../server/artifacts.js'
+import { with_attachments } from '../../src/threads/attachments.js'
 import { with_transcript } from '../../src/voice/store.js'
 import { parse_question } from '../../src/agents/question.js'
 // The host's own rules, so the fixture waits for what the real one waits for
@@ -58,6 +60,7 @@ const HOST_REQUIRED = {
     voice: [ `clip`, `sends` ],
     voice_clip: [ `id`, `op` ],
     voice_setup: [],
+    count_usage: [],
     update: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
@@ -685,7 +688,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage` ],
             // The last `babysit update`; none yet
             update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
@@ -1055,6 +1058,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
     const uploads = new Map()
     const recordings = new Map()
+    // Sent images by short hash, as the host publishes them
+    const images = new Map()
 
     const transcribe = clip => later( () => {
         const { state } = fixture
@@ -1115,6 +1120,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 steps: Object.entries( labels ).map( ( [ id, label ], index ) => ( { id, label, state: index ? `waiting` : `running`, detail: `` } ) ),
             }
             return { message: `Updating…`, host: [ `fleet` ] }
+        }
+
+        // Tests set `state.usage_recount`: what the host finds when it counts again
+        if( body.kind === `count_usage` ) {
+            if( state.usage_error ) throw failure( 400, state.usage_error )
+            Object.assign( state.usage_stats, { generated_at: new Date().toISOString() }, state.usage_recount )
+            return { message: `Counted`, host: [ `usage_stats` ] }
         }
 
         if( body.kind === `voice_setup` ) {
@@ -1553,6 +1565,11 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             response.writeHead( range ? 206 : 200, { 'Accept-Ranges': `bytes`, 'Content-Type': `audio/webm`, 'Content-Length': end - start + 1, ...range && { 'Content-Range': `bytes ${ start }-${ end }/${ bytes.length }` } } )
             return response.end( bytes.subarray( start, end + 1 ) )
         }
+        const image = images.get( pathname.match( /^\/api\/images\/([0-9a-f]{12})$/ )?.[ 1 ] )
+        if( image ) {
+            response.writeHead( 200, { 'Content-Type': image.mime, 'Content-Length': image.bytes.length } )
+            return response.end( image.bytes )
+        }
         if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
         if( pathname === `/api/usage-stats` && !fixture.state.usage_stats ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
@@ -1687,7 +1704,15 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         if( verb === `messages` ) {
             if( typeof body.text !== `string` || !body.text.trim() ) throw failure( 400, `Message cannot be empty` )
             if( body.attachments?.length && !capable( `attachments` ) ) throw failure( 409, `Restart session to enable` )
-            add_entry( session.thread_id, `user`, body.text, body.attachments?.length ? { attachments: body.attachments } : undefined )
+            // Files become lines the agent reads, and images are offered to the web, as the monitor does
+            const files = ( body.attachments || [] ).map( ( { id, sha256, name } ) => {
+                const bytes = uploads.get( id ) || Buffer.alloc( 0 )
+                const hash = ( sha256 || createHash( `sha256` ).update( bytes ).digest( `hex` ) ).slice( 0, 12 )
+                const type = IMAGE_SIGNATURES.find( ( { matches } ) => matches( bytes ) )
+                if( type ) images.set( hash, { bytes, mime: type.mime } )
+                return { path: `/tmp/babysit-attachments/${ hash }/${ name }`, size: bytes.length, image: images.has( hash ) }
+            } )
+            add_entry( session.thread_id, `user`, with_attachments( body.text, files ), body.attachments?.length ? { attachments: body.attachments } : undefined )
             Object.assign( session, { activity: `running`, unread: false, needs: null, ready: false, last_activity_at: new Date().toISOString() } )
             changed( { sessions: true, threads: [ session.thread_id ] } )
             return ok()

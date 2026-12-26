@@ -220,15 +220,15 @@ export const axis_ticks = max => {
 /** Shade 0–5 for one cell; square root, so a single spike never flattens the rest. */
 export const heat_level = ( value, max ) => value > 0 ? Math.max( 1, Math.ceil( Math.sqrt( value / max ) * 5 ) ) : 0
 
-/** Tokens in few characters: `850`, `12K`, `4.2M`, `112M`. */
+/** Tokens in few characters: `850`, `12.4K`, `4.2M`, `112M`. Thousands always show a decimal, or small changes would not show. */
 export const token_count = value => {
     const short = ( size, unit ) => `${ ( value / size ).toFixed( value / size < 9.95 ? 1 : 0 ).replace( /\.0$/, `` ) }${ unit }`
     if( value >= 999.5e6 ) return short( 1e9, `B` )
-    if( value >= 999.5e3 ) return short( 1e6, `M` )
-    return value >= 1e3 ? short( 1e3, `K` ) : String( Math.round( value ) )
+    if( value >= 999.95e3 ) return short( 1e6, `M` )
+    return value >= 999.5 ? `${ ( value / 1e3 ).toFixed( 1 ) }K` : String( Math.round( value ) )
 }
 
-/** Dollars in few characters: `<$0.01`, `$4.20`, `$310`, `$12K`; null (no known price) is `–`. */
+/** Dollars in few characters: `<$0.01`, `$4.20`, `$310`, `$12.4K`; null (no known price) is `–`. */
 export const dollar_count = value => {
     if( value === null ) return `–`
     if( value > 0 && value < 0.01 ) return `<$0.01`

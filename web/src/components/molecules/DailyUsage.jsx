@@ -54,7 +54,7 @@ export function DailyUsage( { days, series, text } ) {
             { width > 0 && <ChartSvg aria-label={ `${ text.title } per day` } height={ HEIGHT } role="group" width={ width }>
                 { ticks.map( tick => <g key={ tick }>
                     <line x1={ LEFT } x2={ width } y1={ y( tick ) } y2={ y( tick ) } />
-                    <text textAnchor="end" x={ LEFT - 8 } y={ y( tick ) + 4 }>{ text.format( tick ) }</text>
+                    <text textAnchor="end" x={ LEFT - 8 } y={ y( tick ) + 4 }>{ text.format( tick ).replace( `.0K`, `K` ) }</text>
                 </g> ) }
                 { days.map( ( day, index ) => {
                     const left = LEFT + index * step

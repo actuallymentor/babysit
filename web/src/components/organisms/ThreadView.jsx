@@ -29,7 +29,7 @@ import { effective_muted } from '../../modules/muted.js'
 import { artifacts_on } from '../../modules/artifacts.js'
 import { display_name, glyph_state, use_model } from '../../modules/triage.js'
 import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
-import { forget_send, get_state, host, load_older, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, unheard_sends, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
+import { drop_send, forget_send, get_state, host, load_older, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, unheard_sends, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
 import { close_look, close_title } from '../../modules/close_check.js'
 import { answer_question, clear_woke, close, mark_read, merge_branch, rename, resume, set_ready, unsnooze } from '../../modules/actions.js'
@@ -39,6 +39,7 @@ import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
+import { read_images } from '../../modules/images.js'
 import { spoken_words } from '../../modules/voice.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
 import { kept, use_draft } from '../../hooks/use_draft.js'
@@ -765,7 +766,7 @@ export function ThreadView( { thread_id } ) {
     ], [ pending_entries, session_id, sent_tick ] )
     // ↑/↓ recall in the composer: what you said here (journal + sends not echoed yet); the composer orders them
     const doc_entries = doc?.entries || EMPTY_ENTRIES
-    const history = useMemo( () => [ ...doc_entries.filter( entry => entry.kind === `user` ).map( entry => ( { ...entry, text: spoken_words( entry.text ) } ) ), ...sends ], [ doc_entries, sends ] )
+    const history = useMemo( () => [ ...doc_entries.filter( entry => entry.kind === `user` ).map( entry => ( { ...entry, text: spoken_words( read_images( entry.text ).text ) } ) ), ...sends ], [ doc_entries, sends ] )
     // Poll while a recent send has no final status yet (status changes move no revision)
     const settled = new Set( sends.filter( entry => !sending( entry ) ).map( entry => entry.request_id ) )
     const unsettled = Boolean( session_id ) && recent_sends( session_id ).some( request_id => !settled.has( request_id ) )
@@ -784,7 +785,7 @@ export function ThreadView( { thread_id } ) {
     // A failed send leaves the stream when dropped, or is sent again as a new request
     const resending = useRef( new Set() )
     const drop = useCallback( send => {
-        forget_send( send.request_id )
+        drop_send( send.request_id )
     }, [] )
     const session_ref = useRef( session )
     session_ref.current = session

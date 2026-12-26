@@ -17,6 +17,7 @@ import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { prune_files, stored_files } from '../threads/files.js'
+import { sync_images } from '../threads/images.js'
 import { prefs_path_for } from '../users/files.js'
 import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
@@ -58,6 +59,8 @@ const SYSTEM_REFRESH_MS = 10_000
 const SYSTEM_HEARTBEAT_MS = 60_000
 // The transcript archive itself is refreshed every 10 minutes
 const USAGE_REFRESH_MS = 10 * 60_000
+// Asked for again this soon: the last fresh count is the answer, so nobody can keep the host counting
+const RECOUNT_MS = 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
@@ -479,6 +482,9 @@ export const create_publisher = ( {
     const disk_cache = new Map()
     let measuring = null
     let counting = null
+    let counting_fresh = false
+    let recounted_at = -Infinity
+    let count_error = null
     let counted_at = -Infinity
     let last_usage = null
     const stopping = new AbortController()
@@ -587,15 +593,20 @@ export const create_publisher = ( {
     }
 
     // Counting reads the whole archive: one pass at a time, never awaited by the publish loop
-    const refresh_usage = ( records, colleagues ) => {
-        if( !collect_usage || counting || now() - counted_at < USAGE_REFRESH_MS ) return
+    // `fresh`: someone asked, so not in ten minutes but now, at newly fetched prices
+    const refresh_usage = ( records, colleagues, { fresh = false } = {} ) => {
+        if( !collect_usage || counting ) return
+        if( !fresh && now() - counted_at < USAGE_REFRESH_MS ) return
         counted_at = now()
+        counting_fresh = fresh
+        count_error = null
         counting = Promise.resolve()
             .then( () => collect_usage( {
                 archive: archive_root(),
                 index: usage_index,
                 sessions: records,
                 people: [ { id: ADMIN_ID, name: `Admin` }, ...colleagues ],
+                fresh,
                 signal: stopping.signal,
                 now,
             } ) )
@@ -605,9 +616,11 @@ export const create_publisher = ( {
                 publish_if_changed( `usage_stats`, document )
                 // A cut-short first pass goes on right away
                 if( document.status === `building` ) counted_at = -Infinity
+                else if( fresh ) recounted_at = now()
             } )
             .catch( error => {
                 if( stopping.signal.aborted ) return
+                count_error = error
                 log.warn( `Usage statistics unavailable: ${ error.message }` )
                 // The page keeps the last numbers and says they stopped
                 last_usage ||= published_usage( bridge_dir )
@@ -626,6 +639,15 @@ export const create_publisher = ( {
         } catch ( error ) {
             log.debug( `Uploaded files not published: ${ error.message }` )
             return false
+        }
+    }
+
+    // Apart from the list: a picture that can't be shown must not hold back what can be sent again
+    const offer_images = () => {
+        try {
+            sync_images( { root: files_root, bridge_dir } )
+        } catch ( error ) {
+            log.debug( `Images not offered to the web: ${ error.message }` )
         }
     }
 
@@ -721,6 +743,7 @@ export const create_publisher = ( {
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
             if( offer_files( prefs.files ) ) written.push( `files` )
+            offer_images()
 
             // Whole-host CPU, RAM, swap and disk usage (sampled every 10s; republished on change or every 60s)
             if( now() - system_at >= SYSTEM_REFRESH_MS ) {
@@ -751,6 +774,20 @@ export const create_publisher = ( {
             if( colleagues ) refresh_usage( records, colleagues )
             return written
 
+        },
+
+        /**
+         * Count usage now, at newly fetched prices, and publish it. A scheduled pass under
+         * way may have older prices, so it ends first; one that somebody asked for is shared,
+         * also for a minute after it.
+         * @returns {Promise<void>} Once published; throws why a count failed (the page's document says so too)
+         */
+        async recount_usage() {
+            while( counting && !counting_fresh ) await counting
+            if( now() - recounted_at < RECOUNT_MS ) return
+            refresh_usage( sessions(), users(), { fresh: true } )
+            await counting
+            if( count_error ) throw count_error
         },
 
         /** Stop the usage reader: the service's children outlive it otherwise */

@@ -34,7 +34,7 @@ afterEach( () => {
     rmSync( dir, { recursive: true, force: true } )
 } )
 
-const at = time => current_prices( { path, url: `http://127.0.0.1:${ server.address().port }`, now: () => time } )
+const at = ( time, options ) => current_prices( { ...options, path, url: `http://127.0.0.1:${ server.address().port }`, now: () => time } )
 // The three makers every real catalog has
 const with_makers = ( { anthropic = {}, ...others } ) => ( {
     openai: { models: { 'gpt-9': listed( 1, 1 ) } },
@@ -114,6 +114,24 @@ describe( `live model prices`, () => {
         expect( next.prices[ `claude-opus-5-6` ] ).toEqual( [ 2, expect.closeTo( 0.1 ), 10 ] )
         expect( next.prices[ `claude-old` ] ).toEqual( [ 1, 1, 2 ] )
         expect( next.prices_at ).toBe( day( START + 24 * HOUR ) )
+
+    } )
+
+    it( `fetches again when someone asks, at most once a minute`, async () => {
+
+        const MINUTE = HOUR / 60
+        answer = catalog( { 'claude-opus-5-6': listed( 3, 15 ) } )
+        await at( START )
+        answer = catalog( { 'claude-opus-5-6': listed( 2, 10 ) } )
+        await at( START + MINUTE / 2, { fresh: true } )
+        expect( requests ).toBe( 1 )
+        expect( ( await at( START + MINUTE, { fresh: true } ) ).prices[ `claude-opus-5-6` ] ).toEqual( [ 2, expect.closeTo( 0.1 ), 10 ] )
+
+        // Asking also skips the hour's wait after a failure
+        answer = () => ( { status: 503, body: `down` } )
+        await at( START + 3 * MINUTE, { fresh: true } )
+        await at( START + 5 * MINUTE, { fresh: true } )
+        expect( requests ).toBe( 4 )
 
     } )
 

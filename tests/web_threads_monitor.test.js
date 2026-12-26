@@ -907,6 +907,8 @@ describe( `keys and attachments`, () => {
         await settle()
         expect( calls.text ).toEqual( [ `see\n\n[Attached image: ${ folder( PNG ) }/${ old }.png]\n[Attached file: ${ folder( `a,b` ) }/my_data.csv (1 KB)]` ] )
         expect( readdirSync( uploads ) ).toEqual( [] )
+        // The web can show the image, and only the image
+        expect( readdirSync( join( directory, `state`, `images`, `admin` ) ) ).toEqual( [ folder( PNG ).split( `/` ).at( -1 ) ] )
 
         // The same bytes again, by hash: nothing uploaded
         const sha256 = createHash( `sha256` ).update( `a,b` ).digest( `hex` )
