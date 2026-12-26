@@ -728,7 +728,8 @@ try {
         assert.equal( continues(), sent_before + 1 )
         assert.equal( await focused(), `Saved prompts` )
 
-        // Another prompt sent from the list leaves the one loaded on the pill
+        // Sent from the list, it leaves the pill alone: the one it held by default, and one loaded on it
+        await page.waitForSelector( `[aria-label="Composer"] button[title="Send “Review it”"]` )
         await page.click( `button[aria-label="Saved prompts"]` )
         await click_menu( page, `[role="menu"] [data-item="prompt-${ second.id }"]` )
         await page.waitForSelector( `[aria-label="Composer"] button[title="Send “Review it”"]` )
@@ -4633,6 +4634,7 @@ try {
         await archived.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
         await archived.waitForSelector( `[role="menu"] [aria-label="Wake and send “Ship it”"]`, { visible: true } )
         await archived.tap( `[role="menu"] [aria-label="Wake and send “Ship it”"]` )
+        await archived.waitForFunction( () => /Sending “Ship it”…/.test( document.body.textContent ) )
         await posted( request => request.body?.kind === `wake` && request.body.thread_id === `th-arch-4` && request.body.text === `One tap: ship.` )
         await archived.waitForFunction( () => /Woke old-auth-refactor/.test( document.body.textContent ) )
         await archived.close()
