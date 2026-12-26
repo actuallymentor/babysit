@@ -268,7 +268,7 @@ export const use_voice_failures = () => {
 
 /**
  * Voice messages on their way: still in this browser, or being transcribed on the host.
- * New thread lists only what shows nowhere else: a launch on its way is no part of the next one.
+ * New thread leaves out launches that move along: they are no part of the next one.
  * @param {Object} props
  * @param {string} props.place - Thread id, or NEW_THREAD
  * @param {string} [props.thread_id] - Left out for messages that start a thread
@@ -297,8 +297,13 @@ export function OutgoingVoice( { place, thread_id } ) {
         return host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
     }
 
-    // Its Starting… row stands for it. Once the host sends it out (no `sends` here) that row can go a moment early
-    const is_starting = clip => launches.some( entry => entry.clip === clip.id ) || clip.state === `sending` && !clip.sends
+    // Its Starting… row stands for it, unless it is held up: then its status and Cancel are here.
+    // Once the host sends it out (no `sends` here) there is nothing left to cancel, row or no row
+    const is_starting = clip => {
+        if( clip.state === `failed` ) return false
+        if( clip.state === `sending` && !clip.sends ) return true
+        return voice?.ready && navigator.onLine && launches.some( entry => entry.clip === clip.id )
+    }
     const shown = [ ...local, ...on_host ].filter( clip => thread_id || !is_starting( clip ) )
 
     return shown.map( clip => {

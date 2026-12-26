@@ -23,7 +23,7 @@
 
 ## New thread and launches on their way (2.79.1)
 - Reported by the user: the last launch's recording and transcript sat in the next New thread. It was built that way on purpose
-- Now: hidden while its Starting… row stands in for it, and once the host sends it out. Without a row (queued, retried, after a reload, on another device) New thread is the only place that shows it, so it stays there
+- Now: hidden while its Starting… row stands in for it, and once the host sends it out. Held up (offline, no speech model yet) it shows with its status and Cancel. Accepted: no Cancel while it is just being transcribed. Without a row (queued, retried, after a reload, on another device) New thread is the only place that shows it, so it stays there
 - Tried first and dropped: hiding by age (5 minutes). All six reviewers found recordings that were then visible nowhere
 
 ## Council

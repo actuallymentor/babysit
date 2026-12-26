@@ -250,7 +250,9 @@ const scenarios = {
         await wait_until( () => sent().length, `the host has the recording` )
         await forgotten( page )
         await open_sheet()
-        await wait( 500 )
+        // The page has the host's list, with this recording in it
+        await Promise.all( [ page.waitForResponse( async response => response.url().endsWith( `/api/voice` ) && ( await response.text() ).includes( `waiting` ) ), fixture.touch_voice() ] )
+        await wait( 200 )
         await shot( page, `next-new-thread` )
         assert.ok( await starting_row(), `its row stands for it` )
         assert.equal( await page.$( `dialog [data-voice], dialog [data-voice-held]` ), null, `no recording of the thread before` )
@@ -265,10 +267,47 @@ const scenarios = {
         await page.waitForSelector( `dialog [data-voice="waiting"]` )
 
         // The thread starts with its transcript: not this one's message, row or no row
-        Object.assign( clip, { state: `sending`, text: `${ clip.text }\nMake the login button blue` } )
+        Object.assign( clip, { state: `sending`, text: `${ clip.text.replace( `]`, `, transcribed]` ) }\nMake the login button blue` } )
         fixture.touch_voice()
         await page.waitForSelector( `dialog [data-voice]`, { hidden: true } )
         assert.ok( await page.$( `dialog[open]` ) )
+    },
+
+    'keeps a launch that is held up in New thread, with Cancel': async ( { open, fixture, sent } ) => {
+        const page = await open( `/` )
+        const open_sheet = async () => {
+            await page.keyboard.press( `c` )
+            await page.waitForSelector( `dialog [role="option"][data-active="true"]` )
+            await page.keyboard.press( `Enter` )
+            await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        }
+        const launch_spoken = async () => {
+            await record( page, 1_500 )
+            await click( page, `dialog button[type="submit"]` )
+            await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        }
+
+        // Offline: it can still be taken back
+        await open_sheet()
+        await page.setOfflineMode( true )
+        await launch_spoken()
+        await open_sheet()
+        await has_text( page, `Sends when you are back online` )
+        await shot( page, `next-new-thread-offline` )
+        await press( page, `Cancel`, `dialog [data-voice]` )
+        await forgotten( page )
+        await page.setOfflineMode( false )
+
+        // After a reload there is no Starting… row: this is the only place that shows it
+        fixture.state.voice_ms = 60_000
+        await launch_spoken()
+        await wait_until( () => sent().length, `the host has the recording`, 20_000 )
+        await forgotten( page )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await page.waitForSelector( `[data-thread]` )
+        await open_sheet()
+        await page.waitForSelector( `dialog [data-voice="waiting"]` )
+        assert.equal( sent().length, 1, `the cancelled one never went out` )
     },
 
     'asks the admin once to download the model': async ( { open, fixture } ) => {

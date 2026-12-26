@@ -5,7 +5,8 @@
 New thread starts empty after a voice launch. Web 0.104.1.
 
 ### Fixed
-- Web: New thread no longer shows the recording, or its text, of the thread you just launched by voice; that launch has its Starting… row. New thread still lists a recording that has no such row: it failed, is queued for later, or the page was reloaded
+- Web: New thread no longer shows the recording, or its text, of the thread you just launched by voice; that launch has its Starting… row. New thread still lists a recording that failed, waits for a connection or the speech model, or has no such row (queued for later, page reloaded)
+- Web: a voice launch keeps its Starting… row while a long recording is transcribed; it went after 5 minutes
 
 ## 2.79.0 — 2026-12-26
 
