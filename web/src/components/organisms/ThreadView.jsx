@@ -45,6 +45,7 @@ import { read_images } from '../../modules/images.js'
 import { spoken_words } from '../../modules/voice.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
 import { kept, use_draft } from '../../hooks/use_draft.js'
+import { use_leave_closed } from '../../hooks/use_leave_closed.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { READING_WIDTH, use_reading_width } from '../../hooks/use_reading_width.js'
 
@@ -714,6 +715,7 @@ export function ThreadView( { thread_id } ) {
     const closed = !row && model.history.find( thread => thread.thread_id === thread_id )
     const summary_session = row?.session || null
     const session_id = summary_session?.session_id
+    use_leave_closed( thread_id, summary_session, closed )
     const detail = use_store( state => session_id ? state.details[ session_id ] : null )
     const thread = use_store( state => state.threads[ thread_id ] )
     const answer_id = use_store( state => state.ui.answer?.thread_id === thread_id ? state.ui.answer.ask_id : null )

@@ -159,7 +159,8 @@ export const archived_mark = ( meta, latest ) => {
 }
 
 /**
- * Closed threads: the latest launch has no live tmux session.
+ * Closed threads: the latest launch has no live tmux session. `closed` tells the ones
+ * that ended from the ones a restart or crash left without a session for now.
  * @param {Map<string, Object[]>} threads - From group_threads
  * @param {Set<string>} live - Live tmux session names
  * @param {string} threads_root - Thread store root
@@ -202,6 +203,11 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             return item.archived || index < MAX_HISTORY || per_owner.get( owner ) <= MAX_RECENT
         } )
 
+    // A restart closes a launch before starting the next one, and a crash leaves one behind:
+    // neither has a tmux session, and neither thread is closed
+    const by_id = new Map( [ ...threads.values() ].flat().map( session => [ session.babysit_id, session ] ) )
+    const is_closed = launches => thread_state( launches, { live, load: id => by_id.get( id ) || null } ) === null
+
     return candidates.map( ( { thread_id, launches, latest, known, meta, archived, closed_at } ) => {
         const queue = known ? get_queue( thread_id ) : { items: [] }
         const waiting = queue.items.filter( item => item.state !== `delivered` )
@@ -221,6 +227,8 @@ export const build_history = ( threads, live, threads_root, disk_bytes = () => n
             isolated: latest.modifiers?.includes( `ignore-host-agents-md` ) === true,
             sandbox: latest.modifiers?.includes( `sandbox` ) === true,
             closed_at,
+            // For good, not between two launches of a restart: the web leaves its page then
+            closed: is_closed( launches ),
             summary: meta.summary || null,
             // Thread group (multi-agent launch); meta changes bump meta.rev, so the doc follows
             group: typeof meta.group === `string` && IDENTIFIER.test( meta.group ) ? meta.group : null,
