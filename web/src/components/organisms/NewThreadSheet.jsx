@@ -56,7 +56,7 @@ const Combo = styled.div`
         padding: 0 0.75rem;
     }
     > label:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
-    > label svg { color: var(--muted); height: 1rem; width: 1rem; }
+    > label svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1rem; }
     > label input { background: transparent; border: 0; color: var(--text); flex: 1; font: inherit; min-height: 2.5rem; min-width: 0; outline: none; }
     > label input:focus-visible { box-shadow: none; }
 
@@ -505,7 +505,7 @@ const new_project = ( root, name ) => ( { key: `new:${ root }/${ name }`, kind: 
  * @param {Object[]} props.picked - Picked repos, one unless `toggle` is given
  * @param {Function} props.pick - Receives the only repo, or null to clear
  * @param {Function} [props.toggle] - Receives a repo to tick or untick; missing = one repo only
- * @param {Function} props.done - Several are ticked and the keyboard moves on
+ * @param {Function} props.done - Ticking is over: Enter, Tab or Done
  * @param {string[]} props.roots - Launch roots, for the no-match line and new projects
  * @param {boolean} [props.can_create=false] - Offer "Create new project" (the host can make one)
  */
@@ -675,7 +675,8 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
         ticked_ref.current = false
         set_query( `` )
         set_open( false )
-        set_editing( false )
+        // Nothing ticked is still picking
+        set_editing( !picked.length )
         done()
     }
 
@@ -730,6 +731,7 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
         // Shift+Tab just leaves
         if( event.key === `Tab` ) {
             if( event.shiftKey ) {
+                ticked_ref.current = false
                 set_naming( false )
                 return set_open( false )
             }
@@ -1504,12 +1506,12 @@ export function NewThreadSheet( { prefill } ) {
     const [ name, set_name ] = useState( () => editing?.launch.name || `` )
     const [ preset_id, set_preset_id ] = useState( () => editing?.launch.preset_id || null )
     // What it waits for (modules/launch_when.js); null launches now
-    // The last queue request per repo, until the host answers it
-    const attempts_ref = useRef( {} )
     const name_of = use_name_of()
     // (one that was to start right away waits for nothing but room)
     const [ when, set_when ] = useState( () => editing && editing.when.at !== RIGHT_AWAY.at ? draft_of( editing.when ) : null )
     const [ first_when ] = useState( when )
+    // The last queue request per repo, until the host answers it
+    const attempts_ref = useRef( {} )
     const [ busy, set_busy ] = useState( false )
     const [ away, set_away ] = useState( false )
 
@@ -1606,7 +1608,11 @@ export function NewThreadSheet( { prefill } ) {
         set_repo_keys( keys )
         if( keys.length < 2 ) return
         // Waiting for every repo would have them wait for each other, one after the other
-        if( when?.kind === `threads` ) return set_when( { ...when, everywhere: false } )
+        // (left alone otherwise: a retry knows its request by the same `when`)
+        if( when?.kind === `threads` && when.everywhere ) {
+            set_when( { ...when, everywhere: false } )
+            toast( `Each repo waits for its own threads` )
+        }
         if( when?.kind !== `pulls` ) return
         set_when( draft_when( `threads` ) )
         toast( `Pull requests are for one repo: it waits for open threads instead` )
@@ -1693,9 +1699,9 @@ export function NewThreadSheet( { prefill } ) {
     const now = Date.now()
     const stored_when = when && when_of( when, now )
     // Edited to start now: due at once, through the same queue. A repo whose request was never answered
-    // stays there too: a direct launch beside it could start it twice
-    const unanswered = picked_repos.some( repo => attempts_ref.current[ repo.key ] )
-    const queues = Boolean( when || editing || many_repos || unanswered )
+    // stays there too (a direct launch beside it could start it twice), and so do the last of several
+    const [ stays_queued, set_stays_queued ] = useState( false )
+    const queues = Boolean( when || editing || many_repos || stays_queued )
     // The largest request stands in for all of them
     const largest = ( queues ? places.map( place => queue_fields( stored_when || RIGHT_AWAY, place ) ) : requests )
         .reduce( ( most, fields ) => Math.max( most, encode( JSON.stringify( host_op( queues ? `queue_launch` : `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) ), 0 )
@@ -1825,6 +1831,8 @@ export function NewThreadSheet( { prefill } ) {
                     const settled = () => delete attempts_ref.current[ key ]
                     return queue_launch( { ...body, request_id: attempts_ref.current[ key ].request_id } ).then( answer => {
                         settled()
+                        // Ticked again, it is a new launch with a stack of its own
+                        delete group_ids_ref.current[ key ]
                         return answer
                     }, error => {
                         if( error.refused ) settled()
@@ -1834,8 +1842,12 @@ export function NewThreadSheet( { prefill } ) {
                 const failed = places.flatMap( ( { repo }, index ) => answers[ index ].status === `rejected` ? [ { repo, message: answers[ index ].reason.message } ] : [] )
                 if( failed.length ) {
                     // Only the repos that are not queued, or that nobody answered for, stay for another try
-                    if( many_repos ) set_repo_keys( failed.map( ( { repo } ) => repo.key ) )
-                    throw new Error( [ ...new Set( failed.map( ( { message: reason } ) => reason ) ) ].join( ` · ` ) )
+                    set_stays_queued( many_repos || Object.keys( attempts_ref.current ).length > 0 )
+                    if( !many_repos ) throw new Error( failed[ 0 ].message )
+                    set_repo_keys( failed.map( ( { repo } ) => repo.key ) )
+                    // Each reason once, with the repos it is about
+                    const reasons = [ ...new Set( failed.map( entry => entry.message ) ) ]
+                    throw new Error( reasons.map( reason => `${ failed.filter( entry => entry.message === reason ).map( ( { repo } ) => repo.name ).join( `, ` ) }: ${ reason }` ).join( ` · ` ) )
                 }
                 const threads = places.length * agents.length
                 toast( many_repos ? when ? `Queued in ${ places.length } repos` : `Starting ${ threads } threads in ${ places.length } repos…` : when ? answers[ 0 ].value : `Starting…` )
@@ -1895,7 +1907,8 @@ export function NewThreadSheet( { prefill } ) {
         <Notice>No folders are shared with you yet. Ask the admin to grant you one.</Notice>
     </Sheet>
 
-    const repo_field = <Field>
+    // While it is sent its repos are fixed, as the agents are
+    const repo_field = <Field inert={ busy || undefined }>
         <span id="repo-label">{ many_repos ? `Repos` : `Repo` }</span>
         <RepoPicker pick={ repo => {
             pick_repo( repo )
@@ -1954,7 +1967,7 @@ export function NewThreadSheet( { prefill } ) {
                     busy={ busy } change={ set_when } count={ Math.max( 1, picked_repos.length ) * agents.length } disabled={ !known_repo || invalid } draft={ when } editing={ Boolean( editing ) }
                     no_pulls={ !known_repo ? `Pick a repo first` : many_repos ? `One repo at a time` : fresh ? `Not for a new project` : workspace ? `Not for a folder of repos` : owner_grants && !owner_grants.env ? `Needs the env grant` : null }
                     offered={ can_queue } queued={ queued.filter( entry => entry.id !== editing?.id && entry.state !== `launching` && theirs( entry ) ) }
-                    repo={ known_repo && { key: fresh ? null : known_repo.key, name: many_repos ? `the same repo` : known_repo.name, keys: picked_repos.map( ( { key } ) => key ) } } threads={ open_threads }
+                    repo={ known_repo && { key: fresh ? null : known_repo.key, name: many_repos ? `each repo` : known_repo.name, keys: picked_repos.map( ( { key } ) => key ) } } threads={ open_threads }
                 />
             </Footer>
 

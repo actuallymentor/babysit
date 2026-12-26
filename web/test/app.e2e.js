@@ -1642,9 +1642,17 @@ try {
         const has_clone = () => page.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.some( button => /Clone/.test( button.textContent ) ) )
         const ticked = () => page.$$eval( `dialog #repo-list [role="checkbox"][aria-checked="true"]`, nodes => nodes.map( node => node.getAttribute( `aria-label` ).replace( `Include `, `` ) ).sort() )
 
-        // The likely repo is ticked already; an icon adds one, and the list and the search stay open
+        // The likely repo is ticked already. Unticked, it stays that way, and ticking goes on later
         await page.waitForSelector( `dialog [role="checkbox"]` )
         assert.deepEqual( await ticked(), [ `babysit` ] )
+        await tick( `babysit` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        assert.equal( await page.$eval( `dialog button[type="submit"]`, button => button.disabled ), true )
+        await page.focus( `dialog input[aria-label="Search repos"]` )
+        await tick( `babysit` )
+
+        // An icon adds one, and the list and the search stay open
         await tick( `couchcaster` )
         await tick( `dolist` )
         assert.deepEqual( await ticked(), [ `babysit`, `couchcaster`, `dolist` ] )

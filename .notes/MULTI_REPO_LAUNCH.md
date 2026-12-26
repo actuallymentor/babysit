@@ -6,10 +6,10 @@
 - One repo only: editing a queued launch, Add an agent, presets, waiting for pull requests, the up-to-date line
 - "When all threads are closed" with several repos: each waits for its own repo
 - Added beyond the ask, needed to finish ticking: **Done** in the search field (on desktop the list covers the message box)
-- A repo whose queue request got no answer stays on the queue path with the same request id: a direct retry could start it twice
+- After a partial failure the rest stays on the queue path; one without an answer keeps its request id, or it could start twice. Changing the message in between makes it a new request (known, as before)
 - "Include other repos" is off with several repos: `all_closed` everywhere runs one entry at a time, so the repos would wait for each other
 - Clone is decided per repo: a folder of repos among them never turns it off for the rest
-- Known, older than this: editing a half-started queued group to another repo keeps its group id
+- Known, older than this: editing a half-started queued group, or Add an agent, to another repo keeps the group id
 - Known: a voice message's typed text counts once per repo towards the 8.5 KB cap; over it the recording stays in the sheet
 - Known: one recording for several repos is shared; deleting it in one thread removes it from the others (as in a group)
-- Council: R1 avg 6.0, R2 7.2; the always-queue rewrite came from R2
+- Council: R1 avg 6.0, R2 7.2, R3 7.3; the always-queue rewrite came from R2

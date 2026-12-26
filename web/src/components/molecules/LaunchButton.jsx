@@ -132,7 +132,7 @@ function ThreadsPanel( { draft, change, repo, threads, queued } ) {
                 </Tick></li> ) }
             { gone.map( ( [ key, id, label ] ) => <li key={ id }><Tick change={ () => pick( key, id ) } checked><span>{ label }</span></Tick></li> ) }
         </List> }
-        <p>{ draft.all ? `Starts once they are all closed; idle still counts as open. Loops don't count.` : `Starts once ${ draft.thread_ids.length + draft.entry_ids.length === 1 ? `it is` : `they are all` } closed; idle still counts as open.` }</p>
+        <p>{ draft.all ? `${ several ? `Each repo starts once its own are` : `Starts once they are all` } closed; idle still counts as open. Loops don't count.` : `Starts once ${ draft.thread_ids.length + draft.entry_ids.length === 1 ? `it is` : `they are all` } closed; idle still counts as open.` }</p>
         <Switch change={ everywhere => change( { ...draft, everywhere } ) } checked={ draft.everywhere } disabled={ !repo?.key || several } label="Include other repos" />
     </>
 
