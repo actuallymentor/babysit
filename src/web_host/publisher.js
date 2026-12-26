@@ -484,6 +484,7 @@ export const create_publisher = ( {
     let counting = null
     let counting_fresh = false
     let recounted_at = -Infinity
+    let count_error = null
     let counted_at = -Infinity
     let last_usage = null
     const stopping = new AbortController()
@@ -598,6 +599,7 @@ export const create_publisher = ( {
         if( !fresh && now() - counted_at < USAGE_REFRESH_MS ) return
         counted_at = now()
         counting_fresh = fresh
+        count_error = null
         counting = Promise.resolve()
             .then( () => collect_usage( {
                 archive: archive_root(),
@@ -618,6 +620,7 @@ export const create_publisher = ( {
             } )
             .catch( error => {
                 if( stopping.signal.aborted ) return
+                count_error = error
                 log.warn( `Usage statistics unavailable: ${ error.message }` )
                 // The page keeps the last numbers and says they stopped
                 last_usage ||= published_usage( bridge_dir )
@@ -777,13 +780,14 @@ export const create_publisher = ( {
          * Count usage now, at newly fetched prices, and publish it. A scheduled pass under
          * way may have older prices, so it ends first; one that somebody asked for is shared,
          * also for a minute after it.
-         * @returns {Promise<void>} Once published; a failed count is published as such, see refresh_usage
+         * @returns {Promise<void>} Once published; throws why a count failed (the page's document says so too)
          */
         async recount_usage() {
             while( counting && !counting_fresh ) await counting
             if( now() - recounted_at < RECOUNT_MS ) return
             refresh_usage( sessions(), users(), { fresh: true } )
             await counting
+            if( count_error ) throw count_error
         },
 
         /** Stop the usage reader: the service's children outlive it otherwise */

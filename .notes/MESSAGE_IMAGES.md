@@ -16,3 +16,4 @@ Asked by voice: an attached image (or several) must show in the web app; run in 
 ## Checking
 - WebKit: `sudo env PLAYWRIGHT_BROWSERS_PATH=~/.cache/ms-playwright playwright install --with-deps webkit`, then the global playwright module against `web/dev/fixture-server.js`.
 - Steps in `web/test/app.e2e.js` share one page and lean on each other's open panels: a step that reloads needs its own `open_page()`, and `ONLY=` on a part of the suite can fail for that reason alone.
+- From the release council (2026-12-26), left as known: `sync_images` reads the whole store every 3 s; on a bridge directory on another disk the first pass copies all images while the dispatcher waits; an evicted image keeps its disk space until the next pass; search no longer finds a message by its image's file name; a preview linked to a damaged file is not replaced by sending the image again.

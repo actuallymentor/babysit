@@ -109,7 +109,7 @@ it( `counts at once at fresh prices when asked, after the pass under way; people
     const files = {}
     const passes = []
     let clock = Date.now()
-    const publisher = publisher_with( files, { sessions: () => [], now: () => clock, collect_usage: options => new Promise( resolve => passes.push( { options, resolve } ) ) } )
+    const publisher = publisher_with( files, { sessions: () => [], now: () => clock, collect_usage: options => new Promise( ( resolve, reject ) => passes.push( { options, resolve, reject } ) ) } )
     const later = () => new Promise( resolve => setTimeout( resolve, 1 ) )
 
     await publisher.publish_all()
@@ -138,5 +138,17 @@ it( `counts at once at fresh prices when asked, after the pass under way; people
     expect( passes ).toHaveLength( 3 )
     passes[2].resolve( { document: { status: `ok`, rows: [ 3 ] }, errors: [] } )
     await later_on
+
+    // A count that fails tells whoever asked, and the next try counts again
+    clock += 61_000
+    const failing = publisher.recount_usage()
+    await later()
+    passes[3].reject( new Error( `no python3` ) )
+    await expect( failing ).rejects.toThrow( `no python3` )
+    expect( files.usage_stats ).toEqual( { status: `error`, rows: [ 3 ] } )
+    const again = publisher.recount_usage()
+    await later()
+    passes[4].resolve( { document: { status: `ok`, rows: [ 4 ] }, errors: [] } )
+    await again
 
 } )

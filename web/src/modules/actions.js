@@ -76,8 +76,8 @@ export const update_host = async () => {
     if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
 }
 
-// Seconds, usually. Longer means a first count of a big archive, or no host: the page follows by itself then
-const COUNT_MS = 2 * 60_000
+// Seconds, usually; a big archive takes up to 2 minutes, behind a pass under way twice that. Longer means a first count of a big archive, or no host: the page follows by itself then
+const COUNT_MS = 4 * 60_000
 
 /** Whether this person can have the host count usage now; older hosts only count every 10 minutes. */
 export const can_recount = state => state.role === `write` && Boolean( select_model( state ).fleet?.host_kinds?.includes( `count_usage` ) )

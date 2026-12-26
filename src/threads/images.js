@@ -18,6 +18,7 @@ import { every_stored_file } from './files.js'
  * the path the agent reads, so a message's own text names its images. Each is a link
  * to the stored file: no extra disk, and it goes when the store drops the file.
  */
+const IMAGE_NAME = /^[a-f0-9]{12}$/
 const image_path = ( sha256, owner, bridge_dir ) => join( web_bridge_paths( bridge_dir ).images, owner, sha256.slice( 0, 12 ) )
 
 /**
@@ -70,10 +71,11 @@ const attempt = ( { sha256 }, action ) => {
  */
 export const sync_images = ( { root = FILES_DIR, bridge_dir = WEB_BRIDGE_DIR } = {} ) => {
 
+    // Only finished ones: a copy under way has a longer name, and is its writer's.
     // Listed before the store is read: an image a monitor adds meanwhile is never taken for a leftover
     const { images } = web_bridge_paths( bridge_dir )
     const offered = existsSync( images )
-        ? readdirSync( images, { withFileTypes: true } ).filter( entry => entry.isDirectory() ).flatMap( ( { name: owner } ) => readdirSync( join( images, owner ) ).map( name => join( images, owner, name ) ) )
+        ? readdirSync( images, { withFileTypes: true } ).filter( entry => entry.isDirectory() ).flatMap( ( { name: owner } ) => readdirSync( join( images, owner ) ).filter( name => IMAGE_NAME.test( name ) ).map( name => join( images, owner, name ) ) )
         : []
 
     // Bytes that went missing are the store's to sort out
