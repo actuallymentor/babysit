@@ -163,7 +163,7 @@ const SideRow = ( { side, done, children } ) => {
 
 const Item = ( { item, done } ) => {
     if( item.items ) return <Submenu done={ done } item={ item } />
-    if( item.side ) return <SideRow done={ done } side={ item.side }><Item done={ done } item={ { ...item, side: null, description: `Right arrow: ${ item.side.label }` } } /></SideRow>
+    if( item.side ) return <SideRow done={ done } side={ item.side }><Item done={ done } item={ { ...item, side: null, description: item.side.disabled ? undefined : `Right arrow: ${ item.side.label }` } } /></SideRow>
     const Icon = item.icon
     return <MenuItem $danger={ item.danger } $tone={ item.tone } aria-description={ item.description } data-item={ item.id } data-tone={ item.tone_name } disabled={ item.disabled } onClick={ () => {
         done()
@@ -293,6 +293,8 @@ export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref,
                 close_ref.current()
                 return trigger_ref.current?.focus()
             }
+            // Enter held down: the key that sent something must not go on to press what opens next
+            if( event.key === `Enter` && event.repeat ) return event.preventDefault()
             // Tab leaves the menu: close it and carry on from the trigger
             if( event.key === `Tab` ) {
                 close_ref.current()

@@ -10,6 +10,20 @@ Send a saved prompt straight from the list. Web 0.105.0.
 ### Changed
 - Web: a saved prompt sent to an archived or closed thread says it is on its way, then confirms
 
+## 2.79.0 — 2026-12-26
+
+See the images you send, and refresh the Usage page at current prices. Web 0.104.0.
+
+### Added
+- Web: images sent with a message show in the conversation, one or several, instead of their file paths. They show from the tap on Send. A tap on one shows it whole
+- Web: images sent earlier show too, for as long as the host keeps the file (Settings › Files). After that, only the name is left
+- Web: a recent image picked from the paperclip menu shows its picture in the message box
+- Web API: `GET /api/images/:id`, for browser logins; colleagues get only what they sent themselves
+
+### Changed
+- Web: the Usage page's refresh button has the host count right away, at newly fetched prices. It used to reload the last count, up to 10 minutes old, at prices up to a day old. At most one such count a minute. Needs the host on 2.79 too
+- Web: thousands on the Usage page keep a decimal: `$13.5K`, not `$14K`
+
 ## 2.78.1 — 2026-12-25
 
 Calmer board cards. Web 0.103.1.

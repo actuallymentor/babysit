@@ -6,6 +6,7 @@
  */
 
 import { thread_message_text } from './format.js'
+import { read_images } from './images.js'
 
 // Enough context either side to tell hits apart, short enough for one row
 const CONTEXT = 48
@@ -80,8 +81,8 @@ const texts_of = ( node, key_of ) => {
 
     const key = key_of( node )
     const at = node.at ?? null
-    // A thread message reads without the host's provenance header, as the timeline shows it
-    const text_at = ( kind, item, target = key ) => ( { node: key, key: target, kind, at: item.at ?? at, text: thread_message_text( item.text, item.source ) } )
+    // A thread message reads without the host's provenance header, and its images without their paths, as the timeline shows it
+    const text_at = ( kind, item, target = key ) => ( { node: key, key: target, kind, at: item.at ?? at, text: read_images( thread_message_text( item.text, item.source ) ).text } )
 
     if( node.kind === `turn` ) return [
         { node: key, key, kind: `reply`, at, text: node.entry_kind === `tldr` ? `${ node.text }\n\n${ node.reply?.text || `` }` : node.reply?.text || `` },

@@ -107,6 +107,7 @@ const make_world = ( { records = [], users = null } = {} ) => {
             if( world.update_problem ) throw new Error( world.update_problem )
             return `Updating…`
         },
+        recount_usage: async () => world.recounts = ( world.recounts || 0 ) + 1,
         publish_fleet: async () => world.fleet_published = ( world.fleet_published || 0 ) + 1,
     } )
 
@@ -555,6 +556,15 @@ describe( `user kinds`, () => {
         world.send( { kind: `update` }, 3 )
         await world.settle()
         expect( world.receipt( 3 ) ).toMatchObject( { state: `failed`, message: `The update did not start` } )
+    } )
+
+    it( `count_usage: anyone may have usage counted again`, async () => {
+        const world = make_world()
+        world.send( { kind: `count_usage` }, 1 )
+        world.send( { kind: `count_usage`, user: ADA }, 2 )
+        await world.settle()
+        for( const n of [ 1, 2 ] ) expect( world.receipt( n ) ).toMatchObject( { state: `done`, message: `Counted` } )
+        expect( world.recounts ).toBe( 2 )
     } )
 
     it( `setting: only the admin saves or clears a Babysit setting, never echoing the value`, async () => {

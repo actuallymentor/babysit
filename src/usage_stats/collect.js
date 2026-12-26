@@ -253,19 +253,20 @@ const built_in_prices = async () => ( { prices: PRICES, prices_at: PRICES_AT } )
  * @param {string} options.index - Index file
  * @param {Object[]} options.sessions - Stored session records
  * @param {Object[]} options.people - `{ id, name }`, the admin first
- * @param {Function} [options.load_prices] - `{ signal }` → `{ prices, prices_at }`, see current_prices; the built-in list without it
+ * @param {Function} [options.load_prices] - `{ signal, fresh }` → `{ prices, prices_at }`, see current_prices; the built-in list without it
+ * @param {boolean} [options.fresh=false] - Someone asked for this count: look up the prices again too
  * @param {AbortSignal} [options.signal] - Stops the reader
  * @param {Function} [options.now=Date.now] - Clock seam
  * @param {Function} [options.read=run_reader] - Reader seam
  * @returns {Promise<{ document: Object, errors: string[] }>}
  */
-export const collect_usage_stats = async ( { archive, index, sessions, people, load_prices = built_in_prices, signal, now = Date.now, read = run_reader } ) => {
+export const collect_usage_stats = async ( { archive, index, sessions, people, load_prices = built_in_prices, fresh = false, signal, now = Date.now, read = run_reader } ) => {
 
     const since = Math.floor( ( now() - KEEP_DAYS * 24 * HOUR_MS ) / HOUR_MS )
     const base = { generated_at: new Date( now() ).toISOString(), since, prices_at: PRICES_AT }
     if( !archive || !existsSync( archive ) ) return { document: { ...base, status: `archive_off`, models: [], repos: [], people: [], rows: [] }, errors: [] }
 
-    const { prices, prices_at } = await load_prices( { signal } )
+    const { prices, prices_at } = await load_prices( { signal, fresh } )
     const launches = await known_launches( archive, sessions )
     const { rows, complete, errors } = await read( { archive, index, since, seconds: PASS_SECONDS, prices, ...reader_job( launches ) }, { signal } )
     return { document: { ...base, prices_at, status: complete ? `ok` : `building`, ...pack_usage( { rows, launches, people } ) }, errors }

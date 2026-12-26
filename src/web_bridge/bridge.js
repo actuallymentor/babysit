@@ -41,6 +41,7 @@ import { find_user, is_admin, owner_of, users_path } from '../users/store.js'
 import { session_workspace_kind } from '../utils/workspace_kind.js'
 import { cached_usage, host_cpu_percent } from '../docker/stats.js'
 import { claim_attachment, copy_attachments, discard_uploads, sweep_expired, with_attachments } from '../threads/attachments.js'
+import { publish_image } from '../threads/images.js'
 import { FileError } from '../threads/files.js'
 import { read_prefs } from '../web_host/prefs.js'
 import { FILES_DIR } from '../utils/paths.js'
@@ -836,6 +837,15 @@ export const create_web_bridge = ( {
 
     const sending_files = () => Boolean( staging || delivering || staged_sends.length || held_sends.length )
 
+    // Before the message is typed, so its picture is there when the web shows it. Never worth failing a send for
+    const show_image = ( file, user ) => {
+        try {
+            publish_image( file, user, { bridge_dir: paths.root } )
+        } catch ( error ) {
+            log.debug( `Image preview not published for ${ session_id }: ${ error.message }` )
+        }
+    }
+
     // Claim uploads into the host store and copy them into the container, both in
     // the background: a big file must not hold up the monitor's own tick
     const begin_attachment_send = ( request_id, request, claimed_path ) => {
@@ -848,6 +858,7 @@ export const create_web_bridge = ( {
             for( const index of order ) {
                 if( current.cancelled ) return []
                 files[ index ] = await claim_attachment( paths.uploads, request.attachments[ index ], { root: files_dir, limits, user: request.user } )
+                if( files[ index ].image ) show_image( files[ index ], request.user )
             }
             if( current.cancelled ) return []
             const container_paths = await stage_fn( files )

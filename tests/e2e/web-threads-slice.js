@@ -27,6 +27,7 @@ import { spawn } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -299,6 +300,15 @@ try {
     assert.ok( !agent_inputs().includes( `timed later` ), `the timed item was not typed early` )
     assert.equal( agent_inputs().filter( text => text === `queued idle message` ).length, 1, `idle item typed exactly once` )
     step( `PASS 4: queue add → idle delivery; future timed item does not block` )
+
+    // 4b. An image: upload → the agent's message → a picture the web can serve, under the name the message gives it
+    const png = Buffer.from( `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==`, `base64` )
+    const upload = await store.receive_upload( Object.assign( Readable.from( [ png ] ), { headers: { 'content-length': String( png.length ) } } ) )
+    store.send( { session: await live_state(), text: `look at this`, attachments: [ { id: upload.id, name: `shot.png` } ], request_id: crypto.randomUUID() } )
+    const typed = await until( `the image reaches the agent`, () => agent_inputs().join( `\n` ).match( /\[Attached image: (\/tmp\/babysit-attachments\/([0-9a-f]{12})\/shot\.png)\]/ ), { timeout_ms: 60_000, diagnose: () => diagnostics( { session } ) } )
+    assert.deepEqual( readFileSync( join( paths.bridge, `state/images/admin`, typed[ 2 ] ) ), png, `the web has the picture the message names` )
+    await docker( [ `exec`, session.container_id, `test`, `-s`, typed[ 1 ] ] )
+    step( `PASS 4b: an image reaches the agent, and the web can show it` )
 
     // 5. Ask round-trip: in-container `babysit ask` → asks.json → respond → pane
     session = sessions_on_disk().find( entry => entry.babysit_id === babysit_id )
