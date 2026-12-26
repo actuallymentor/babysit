@@ -112,6 +112,8 @@ const SlimHeader = styled( Header )`
     h1 button { font: 600 0.9375rem 'Nunito Variable', system-ui, sans-serif; height: ${ LINE }; width: 100%; }
     h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > a { height: ${ LINE }; margin: 0; width: 2.25rem; }
+    /* The full header's gap before ⋯: Close stays put when it opens, and the tap areas stay apart */
+    > [aria-label='Close'] { margin-right: 0.25rem; }
 `
 
 // A phone header's name opens and closes the rest; the chevron says so
@@ -158,7 +160,7 @@ const TitleRow = styled.div`
         h1 button { margin: -0.375rem 0; padding: 0.375rem 0; }
         h1 span { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; }
         /* Back left, every icon in one group on the right, wrapping inside it with large text.
-           Back and ⋯ sit exactly where the small header has them */
+           Back, Close and ⋯ sit exactly where the small header has them */
         > a:first-child { align-self: flex-start; height: ${ LINE }; }
         > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
         /* The muted mark takes an icon's place in it */
@@ -177,7 +179,7 @@ const TitleRow = styled.div`
     }
 `
 
-// Terminal, Side chat, Mark read, Archive, Close and ⋯ at the row's end
+// Note, Search, Terminal, Side chat, Artifacts, Mark read, Close and ⋯ at the row's end
 const Actions = styled.div`
     align-items: center;
     display: flex;
@@ -1023,9 +1025,8 @@ export function ThreadView( { thread_id } ) {
                         { can_ready && <Pill $bare aria-label="Ready to merge" aria-pressed={ session.ready_to_merge } onClick={ () => set_ready( session, !session.ready_to_merge ) } $tone={ session.ready_to_merge ? `var(--success)` : undefined } title={ session.ready_to_merge ? `Ready to merge: tap to take it back` : `Mark ready to merge` } type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_merge && session.ready_to_merge && <Pill $bare aria-label="Merge branch" onClick={ () => merge_branch( session, row?.owner_name || undefined ) } $tone="var(--success)" title="Merge branch" type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        { close_button }
-                        { /* One ⋯ at a time: the small header has its own while it shows */ }
-                        { !slim_header && menu }
+                        { /* One Close and ⋯ at a time: the small header has its own while it shows */ }
+                        { !slim_header && <>{ close_button }{ menu }</> }
                     </Actions>
                 </TitleRow>
                 <Meta>
