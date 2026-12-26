@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.80.0 — 2026-12-26
+
+Send a saved prompt straight from the list, and New thread starts empty after a voice launch. Web 0.105.0.
+
+### Added
+- Web: every prompt in a thread's ⚡ list has a send button. One tap sends it and leaves your draft alone; tapping the prompt itself still loads it first, and the ⚡ pill keeps its own prompt. On an archived thread the button wakes and sends, on a closed one it queues. With a keyboard, → reaches it
+
+### Changed
+- Web: a saved prompt sent to an archived or closed thread says it is on its way, then confirms
+
+### Fixed
+- Web: New thread no longer shows the recording, or its text, of the thread you just launched by voice; that launch has its Starting… row. New thread still lists a recording that failed, waits for a connection or the speech model, or has no such row (queued for later, page reloaded)
+- Web: a voice launch keeps its Starting… row while a long recording is transcribed; it went after 5 minutes
+
 ## 2.79.0 — 2026-12-26
 
 See the images you send, and refresh the Usage page at current prices. Web 0.104.0.

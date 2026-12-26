@@ -244,7 +244,8 @@ const QueueMenu = styled.fieldset`
  * Typing / first lists the thread's skills; a pick fills in the call, never sends.
  * On phones it rests as one row, opens when tapped and can fill the screen; there
  * ⚡ is an icon, so a saved prompt lands in the box instead of on the pill.
- * The ⚡ pill quicksends the saved prompt it shows; its ▾ puts another on the pill (never sends) or edits them.
+ * The ⚡ pill quicksends the saved prompt it shows; its ▾ puts another on the pill or edits them.
+ * Every prompt in that list also has its own send button: one tap, and the draft stays as it is.
  * @param {Object} props
  * @param {Object|null} props.session - Live session, null for a closed thread
  * @param {string} props.thread_id - Thread (draft key, dormant queue target)
@@ -714,16 +715,16 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const current_prompt = [ picked, last_prompt ].map( id => prompts.find( prompt => prompt.id === id ) ).find( Boolean ) || prompts[0]
     // Older dispatchers reject the prompts prefs keys: hide the feature there
     const can_quick = !answer && has_prompts_feature && ( live || wakes || can_queue )
-    // One prompt in flight at a time: a double tap must not send it twice
-    const [ quick_busy, set_quick_busy ] = useState( false )
+    // One prompt in flight at a time (its id): a double tap must not send it twice
+    const [ quick_busy, set_quick_busy ] = useState( null )
     const quick_ref = useRef( false )
 
     const quick_send = async prompt => {
         if( quick_ref.current ) return
         quick_ref.current = true
-        set_quick_busy( true )
-        // Always written: another device may have moved the default since this one last heard
-        patch_prefs( { last_prompt: prompt.id } )
+        set_quick_busy( prompt.id )
+        // Only a live thread shows the message from the tap on: elsewhere say it is on its way
+        if( !live ) toast( `Sending “${ prompt.name }”…` )
         const sent_at = Date.now()
         const body = prompt.body.trim()
         const operation = live ? message_op( session, body, [] )
@@ -731,18 +732,28 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
                 : host_op( `queue`, { thread_id, op: `add`, item: { id: new_request_id(), text: body, trigger: `idle` } } )
         if( live ) remember_send( operation.body.request_id, body, session.session_id )
         try {
-            await submit( operation, { label: prompt.name } )
+            // Not live: the host's answer says it arrived
+            await submit( operation, { label: prompt.name, follow: !live } )
             remember_own( body, sent_at )
-            set_picked( null )
             unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
+            // The full-screen box covers the conversation
+            if( live && mode === `full` ) toast( `Sent “${ prompt.name }”` )
+            return true
         } catch ( error ) {
             if( live ) forget_send( operation.body.request_id )
             toast( `${ prompt.name }: ${ error.message }`, { error: true } )
         } finally {
             quick_ref.current = false
-            set_quick_busy( false )
+            set_quick_busy( null )
         }
+    }
+
+    // The pill: what it sends becomes the default everywhere, and a held pick is let go
+    const send_pill = async prompt => {
+        // Always written: another device may have moved the default since this one last heard
+        patch_prefs( { last_prompt: prompt.id } )
+        if( await quick_send( prompt ) ) set_picked( current => current === prompt.id ? null : current )
     }
 
     // A pick only loads the pill, here and as the default elsewhere; pressing the pill sends
@@ -773,9 +784,26 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         write_draft( thread_id, history_draft( browse_ref.current, next ) )
     }
 
-    // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it
+    // What sending means here: for the one round button of a resting row, and beside each saved prompt
+    const [ send_label, SendIcon ] = live ? [ `Send`, Send ] : wakes ? [ `Wake and send`, Sun ] : can_queue ? [ `Queue`, ListPlus ] : []
+
+    // From the list: the pill keeps its prompt. Mid-draft on a phone the keyboard stays up too
+    const send_from_list = prompt => {
+        if( phone && keyboard_ref.current ) editor.current?.focus()
+        quick_send( prompt )
+    }
+
+    // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it.
+    // A row loads its prompt to look at first; the button at its end sends it right away
     const prompt_options = [
-        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: !phone && prompt === current_prompt ? Check : Zap, run: () => phone ? fill_prompt( prompt ) : pick_prompt( prompt ) } ) ),
+        ...prompts.map( prompt => ( {
+            id: `prompt-${ prompt.id }`,
+            label: prompt.name,
+            hint: prompt_hint( prompt ),
+            icon: !phone && prompt === current_prompt ? Check : Zap,
+            run: () => phone ? fill_prompt( prompt ) : pick_prompt( prompt ),
+            side: { label: `${ send_label } “${ prompt.name }”`, icon: SendIcon, disabled: Boolean( quick_busy ), run: () => send_from_list( prompt ) },
+        } ) ),
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
     ]
 
@@ -796,9 +824,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             : live ? `Message ${ title || session.name }…`
                 : wakes ? phone ? `Message to wake it…` : `Message wakes the thread and sends when it's ready…`
                     : phone ? `Queue a message…` : `Queue a message for when it resumes…`
-
-    // The one round button of a resting row does what the full Send would
-    const [ send_label, SendIcon ] = live ? [ `Send`, Send ] : wakes ? [ `Wake and send`, Sun ] : can_queue ? [ `Queue`, ListPlus ] : []
 
     return <Form aria-label="Composer" data-mode={ mode } onBlur={ phone ? settle : undefined } onFocus={ event => {
         if( !phone || event.target !== editor.current ) return
@@ -889,11 +914,12 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             </small>
             <div>
                 { mode === `open` && <Button $bare $icon aria-label="Write on the full screen" onClick={ () => resize_box( true ) } onMouseDown={ event => event.preventDefault() } type="button"><Maximize2 aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-                { can_quick && phone && <Popover button={ { onPointerDown: () => keyboard_ref.current = document.activeElement === editor.current } } items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover> }
+                { can_quick && phone && <Popover button={ { onPointerDown: () => keyboard_ref.current = document.activeElement === editor.current, onKeyDown: () => keyboard_ref.current = false } } items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover> }
                 { can_quick && !phone && ( current_prompt
                     ? <Quick>
-                        <Button $quiet disabled={ quick_busy } onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy ? `Sending…` : current_prompt.name }</span></Button>
-                        <Popover button={ { $bare: false, $quiet: true, disabled: quick_busy } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                        <Button $quiet disabled={ Boolean( quick_busy ) } onClick={ () => send_pill( current_prompt ) } title={ `${ send_label } “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy === current_prompt.id ? `Sending…` : current_prompt.name }</span></Button>
+                        { /* Stays enabled mid-send: it holds the focus, and the list's send buttons are off meanwhile */ }
+                        <Popover button={ { $bare: false, $quiet: true } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
                     </Quick>
                     : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> ) }
                 { /* The input stays while the picker is open: iOS rests the box meanwhile, and a pick needs it */ }

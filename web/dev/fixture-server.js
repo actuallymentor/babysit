@@ -1939,8 +1939,11 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
     }
     const touch_sessions = () => changed( { sessions: true } )
 
+    // Test hook: a recording edited in place, announced as the host would
+    const touch_voice = () => changed( { host: [ `voice` ] } )
+
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system, set_me, set_users, touch_sessions,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system, set_me, set_users, touch_sessions, touch_voice,
         get state() {
             return fixture.state
         },
