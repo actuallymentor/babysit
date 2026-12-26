@@ -127,7 +127,7 @@ const Aside = styled.span`
 const Row = styled.div`
     display: flex;
 
-    > button:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    > button:first-child { border-radius: 0.5rem 0 0 0.5rem; flex: 1; min-width: 0; overflow-wrap: anywhere; padding-block: 0.25rem; }
     > [data-side] {
         border-left: 1px solid var(--line);
         border-radius: 0 0.5rem 0.5rem 0;
@@ -142,8 +142,11 @@ const SideRow = ( { side, done, children } ) => {
     const side_ref = useRef( null )
     const { icon: Icon } = side
     const step = event => {
-        if( event.key === `ArrowRight` ) side_ref.current?.focus()
-        if( event.key === `ArrowLeft` ) side_ref.current?.previousElementSibling.focus()
+        const target = { ArrowRight: side_ref.current, ArrowLeft: side_ref.current?.previousElementSibling }[ event.key ]
+        if( !target || event.altKey || event.ctrlKey || event.metaKey ) return
+        event.preventDefault()
+        event.stopPropagation()
+        target.focus()
     }
 
     return <Row onKeyDown={ step } role="none">
@@ -160,9 +163,9 @@ const SideRow = ( { side, done, children } ) => {
 
 const Item = ( { item, done } ) => {
     if( item.items ) return <Submenu done={ done } item={ item } />
-    if( item.side ) return <SideRow done={ done } side={ item.side }><Item done={ done } item={ { ...item, side: null } } /></SideRow>
+    if( item.side ) return <SideRow done={ done } side={ item.side }><Item done={ done } item={ { ...item, side: null, keys: `ArrowRight` } } /></SideRow>
     const Icon = item.icon
-    return <MenuItem $danger={ item.danger } $tone={ item.tone } data-item={ item.id } data-tone={ item.tone_name } disabled={ item.disabled } onClick={ () => {
+    return <MenuItem $danger={ item.danger } $tone={ item.tone } aria-keyshortcuts={ item.keys } data-item={ item.id } data-tone={ item.tone_name } disabled={ item.disabled } onClick={ () => {
         done()
         item.run()
     } } role="menuitem" type="button"

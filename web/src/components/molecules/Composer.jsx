@@ -731,9 +731,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
                 : host_op( `queue`, { thread_id, op: `add`, item: { id: new_request_id(), text: body, trigger: `idle` } } )
         if( live ) remember_send( operation.body.request_id, body, session.session_id )
         try {
-            await submit( operation, { label: prompt.name } )
+            // A live thread shows the message itself; elsewhere the host's answer says it arrived
+            await submit( operation, { label: prompt.name, follow: !live } )
             remember_own( body, sent_at )
-            set_picked( null )
+            // Sent from the list, another prompt leaves the one on the pill
+            set_picked( current => current === prompt.id ? null : current )
             unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
         } catch ( error ) {
@@ -776,6 +778,12 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     // What sending means here: for the one round button of a resting row, and beside each saved prompt
     const [ send_label, SendIcon ] = live ? [ `Send`, Send ] : wakes ? [ `Wake and send`, Sun ] : can_queue ? [ `Queue`, ListPlus ] : []
 
+    // Mid-draft on a phone the keyboard stays up: writing goes on where it was
+    const send_from_list = prompt => {
+        if( keyboard_ref.current ) editor.current?.focus()
+        quick_send( prompt )
+    }
+
     // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it.
     // A row loads its prompt to look at first; the button at its end sends it right away
     const prompt_options = [
@@ -785,7 +793,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             hint: prompt_hint( prompt ),
             icon: !phone && prompt === current_prompt ? Check : Zap,
             run: () => phone ? fill_prompt( prompt ) : pick_prompt( prompt ),
-            side: { label: `${ send_label } “${ prompt.name }”`, icon: SendIcon, disabled: quick_busy, run: () => quick_send( prompt ) },
+            side: { label: `${ send_label } “${ prompt.name }”`, icon: SendIcon, disabled: quick_busy, run: () => send_from_list( prompt ) },
         } ) ),
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
     ]
@@ -900,8 +908,9 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
                 { can_quick && phone && <Popover button={ { onPointerDown: () => keyboard_ref.current = document.activeElement === editor.current } } items={ prompt_options } label="Saved prompts"><Zap aria-hidden="true" strokeWidth={ 1.5 } /></Popover> }
                 { can_quick && !phone && ( current_prompt
                     ? <Quick>
-                        <Button $quiet disabled={ quick_busy } onClick={ () => quick_send( current_prompt ) } title={ `Send “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy ? `Sending…` : current_prompt.name }</span></Button>
-                        <Popover button={ { $bare: false, $quiet: true, disabled: quick_busy } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
+                        <Button $quiet disabled={ quick_busy } onClick={ () => quick_send( current_prompt ) } title={ `${ send_label } “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ quick_busy ? `Sending…` : current_prompt.name }</span></Button>
+                        { /* Stays enabled mid-send: it holds the focus, and the list's send buttons are off meanwhile */ }
+                        <Popover button={ { $bare: false, $quiet: true } } items={ prompt_options } label="Saved prompts"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Popover>
                     </Quick>
                     : <Button $quiet onClick={ () => set_ui( { prompts: true } ) } title="Saved prompts" type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } />Prompts</Button> ) }
                 { /* The input stays while the picker is open: iOS rests the box meanwhile, and a pick needs it */ }

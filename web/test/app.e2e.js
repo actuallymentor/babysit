@@ -664,9 +664,23 @@ try {
         await page.keyboard.press( `ArrowRight` )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
+        // Focus stays on the ▾, not lost to the page and its shortcuts
+        assert.equal( await focused(), `Saved prompts` )
         for( let tries = 0; continues() === sent_before && tries < 50; tries++ ) await wait( 100 )
         await wait( 300 )
         assert.equal( continues(), sent_before + 1 )
+        assert.equal( await focused(), `Saved prompts` )
+
+        // Another prompt sent from the list leaves the one loaded on the pill
+        await page.click( `button[aria-label="Saved prompts"]` )
+        await click_menu( page, `[role="menu"] [data-item="prompt-${ second.id }"]` )
+        await page.waitForSelector( `[aria-label="Composer"] button[title="Send “Review it”"]` )
+        await page.click( `button[aria-label="Saved prompts"]` )
+        await click_menu( page, `[role="menu"] [aria-label="Send “Continue”"]` )
+        for( let tries = 0; continues() === sent_before + 1 && tries < 50; tries++ ) await wait( 100 )
+        await wait( 300 )
+        assert.equal( continues(), sent_before + 2 )
+        assert.ok( await page.$( `[aria-label="Composer"] button[title="Send “Review it”"]` ) )
         // The composer's own text is untouched
         assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `My draft` )
         await page.click( `textarea[aria-label="Message"]`, { count: 3 } )
@@ -4544,7 +4558,21 @@ try {
         await posted( request => request.path.endsWith( `/messages` ) && request.body?.text === `One tap: check.` )
         assert.equal( await phone.$eval( MESSAGE, field => field.value ), `First this.` )
         assert.equal( sent( `First this.` ), 0 )
+        // …and the keyboard stays up for the rest of it
+        await phone.keyboard.type( ` Then that.` )
+        assert.equal( await phone.$eval( MESSAGE, field => field.value ), `First this. Then that.` )
         await phone.close()
+
+        // Archived: the same tap wakes the thread with it, and the host's answer says so
+        const archived = await open_page( { width: 390, height: 844, mobile: true } )
+        await go( archived, `/t/th-arch-4` )
+        await archived.waitForSelector( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
+        await archived.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
+        await archived.waitForSelector( `[role="menu"] [aria-label="Wake and send “Ship it”"]`, { visible: true } )
+        await archived.tap( `[role="menu"] [aria-label="Wake and send “Ship it”"]` )
+        await posted( request => request.body?.kind === `wake` && request.body.thread_id === `th-arch-4` && request.body.text === `One tap: ship.` )
+        await archived.waitForFunction( () => /Woke old-auth-refactor/.test( document.body.textContent ) )
+        await archived.close()
     } )
 
     await step( `phone: a prompt picked at rest opens the box; a photo survives the box resting; the header stays small at the top`, async () => {
