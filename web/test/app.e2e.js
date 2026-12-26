@@ -3410,6 +3410,31 @@ try {
         fixture.reset()
     } )
 
+    await step( `status icons carry the agent's logo on the board and in the thread list; no colored edges`, async () => {
+        await go( page, `/` )
+        const all = `[data-thread="th-run"], [data-thread="th-stuck"], [data-thread="th-dry"], [data-thread="th-grp-agy"]`
+        await page.waitForFunction( query => document.querySelectorAll( query ).length === 8, {}, all )
+
+        // Each of the four agents, once in the list and once on the board
+        const marks = await page.$$eval( all, nodes => nodes.map( node => [ node.dataset.thread, node.querySelector( `a svg[data-agent]` )?.dataset.agent ].join( ` ` ) ).sort() )
+        assert.deepEqual( marks, [ `th-dry opencode`, `th-grp-agy antigravity`, `th-run claude`, `th-stuck codex` ].flatMap( mark => [ mark, mark ] ) )
+
+        // A card says the agent in words too, for screen readers and as the icon's tooltip
+        const card = `[data-columns] [data-thread="th-stuck"] a [data-state]`
+        assert.deepEqual( await page.$eval( card, icon => [ icon.title, icon.textContent ] ), [ `Stuck · Codex`, `Stuck · Codex` ] )
+
+        // The logo sits on the icon's corner, whole and inside the card
+        const placed = await page.$eval( card, icon => {
+            const [ glyph, mark, frame ] = [ icon, icon.parentNode.querySelector( `svg[data-agent]` ), icon.closest( `[data-thread]` ) ].map( node => node.getBoundingClientRect() )
+            return mark.width === 13 && mark.left > glyph.left && mark.left < glyph.right && mark.right > glyph.right && mark.bottom > glyph.bottom && mark.bottom < frame.bottom
+        } )
+        assert.ok( placed, `logo on the lower right corner of the status icon` )
+
+        // The edge said the status a second time
+        const edges = await page.$$eval( `[data-thread="th-stuck"]`, nodes => nodes.flatMap( node => [ node, node.firstElementChild ] ).filter( node => getComputedStyle( node ).borderLeftWidth === `3px` || getComputedStyle( node ).boxShadow.includes( `inset` ) ).length )
+        assert.equal( edges, 0 )
+    } )
+
     await step( `board: titles show in full, on as many lines as they need; the repo and time always start right under them`, async () => {
 
         fixture.reset()

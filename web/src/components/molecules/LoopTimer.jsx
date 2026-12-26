@@ -28,11 +28,12 @@ export const loop_countdown = ( session, now ) => {
  * @param {Object} props.session - Normalized session
  * @param {string} props.state - Glyph state
  * @param {boolean} [props.hollow] - Inactive thread
+ * @param {string} [props.agent] - Whose logo goes on the corner
  */
-export function LoopGlyph( { session, state, hollow } ) {
+export function LoopGlyph( { session, state, hollow, agent } ) {
     // 1/120 steps: smooth enough at 24px, and most seconds skip the render
     const left = use_clock( now => Math.round( ( loop_countdown( session, now )?.left ?? 0 ) * 120 ) / 120 )
-    return <StatusGlyph hollow={ hollow } ring={ left } state={ state } />
+    return <StatusGlyph agent={ agent } hollow={ hollow } ring={ left } state={ state } />
 }
 
 // Dropped on narrow rows (the rail, a squeezed sidebar): the ring stays

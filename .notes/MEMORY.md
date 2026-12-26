@@ -62,3 +62,4 @@
 | [ATTACH_FILES.md](ATTACH_FILES.md) | Several files in New thread and messages: options page id, picks, how it was built (2.81.0), accepted limits | Before changing attachments, uploads or the paperclip |
 | [MESSAGE_IMAGES.md](MESSAGE_IMAGES.md) | Images shown in messages (2.79.0): design, accepted limits, how to check in Safari's engine | Before changing attachments, `/api/images/` or how message text is shown |
 | [REPO_PICTURES.md](REPO_PICTURES.md) | A generated picture per repository (board, thread theme): options page id, recs, what image generation costs and how to call it | Before building repo pictures, or generating images through Codex |
+| [AGENT_COLORS.md](AGENT_COLORS.md) | Card edge shows the agent, not the status: options page id, recs, trial colors, build notes | Before changing card or thread list edges, or agent colors |

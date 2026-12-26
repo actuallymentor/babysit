@@ -33,13 +33,13 @@ const Wrap = styled.div`
 const Member = styled.div`
     align-items: center;
     border-top: 1px solid var(--line);
-    box-shadow: inset 3px 0 0 ${ ( { $stripe } ) => $stripe };
     display: flex;
     min-height: 2.75rem;
     padding-right: 0.25rem;
+    transition: background 160ms ease;
 
     &:last-child { border-radius: 0 0 0.5625rem 0.5625rem; }
-    &:hover { background: var(--hover); }
+    &:hover { --behind: var(--hover); background: var(--behind); }
     && > a:focus-visible { box-shadow: none; }
     &:has(> a:focus-visible) { box-shadow: inset 0 0 0 3px var(--halo); }
 
@@ -61,14 +61,14 @@ const LINES = { open: 12, asks: 3, rest: 1 }
 function MemberRow( { row, open } ) {
 
     const navigate = useNavigate()
-    const { state, stripe, ask, summary, context_menu } = use_card( row )
+    const { state, ask, summary, context_menu } = use_card( row )
     const said_id = useId()
     const agent = AGENT_NAMES[ row.session?.agent ] || row.session?.agent
     const asks = Boolean( ask ) && !row.snoozed
 
-    return <Member $asks={ asks } $lines={ open ? LINES.open : asks ? LINES.asks : LINES.rest } $stripe={ stripe } data-leaving={ row.session?.leaving || undefined } data-member="" data-thread={ row.thread_id } onContextMenu={ context_menu }>
+    return <Member $asks={ asks } $lines={ open ? LINES.open : asks ? LINES.asks : LINES.rest } data-leaving={ row.session?.leaving || undefined } data-member="" data-thread={ row.thread_id } onContextMenu={ context_menu }>
         <Link aria-describedby={ said_id } aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
-            <StatusGlyph hollow={ Boolean( row.snoozed ) } state={ state } />
+            <StatusGlyph agent={ row.session?.agent } hollow={ Boolean( row.snoozed ) } state={ state } />
             <div id={ said_id }>
                 <p><strong title={ row.session?.model || undefined }>{ agent }</strong>{ ` ` }{ ask || summary }</p>
                 { open && ask && summary && summary !== ask && <p data-summary="">{ summary }</p> }
