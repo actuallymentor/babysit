@@ -3518,17 +3518,17 @@ try {
 
         // The logo sits on the icon's right corner. A card with a picture has it on the line under the title:
         // the picture fills the card's left side, with only the state on it
-        const boxes = selector => page.$eval( selector, frame => Object.fromEntries( Object.entries( { frame: null, mark: `svg[data-agent]`, state: `a [data-state]`, picture: `[data-avatar]` } ).map( ( [ name, query ] ) => {
+        const boxes = selector => page.$eval( selector, frame => Object.fromEntries( Object.entries( { frame: null, mark: `svg[data-agent]`, state: `a [data-state]`, picture: `[data-avatar]`, repo: `[data-repo-pill]` } ).map( ( [ name, query ] ) => {
             const node = query ? frame.querySelector( query ) : frame
-            const { left, right, bottom, width } = node?.getBoundingClientRect() || {}
-            return [ name, node && { left, right, bottom, width } ]
+            const { left, right, top, bottom, width } = node?.getBoundingClientRect() || {}
+            return [ name, node && { left, right, top, bottom, width } ]
         } ) ) )
         const in_list = await boxes( `li[data-thread="th-stuck"], nav [data-thread="th-stuck"], aside [data-thread="th-stuck"]` )
         assert.equal( in_list.picture, null )
         assert.ok( in_list.mark.width === 13 && in_list.mark.left > in_list.state.left && in_list.mark.right > in_list.state.right && in_list.mark.bottom > in_list.state.bottom, `logo on the lower right corner of the status icon` )
         const on_card = await boxes( `[data-columns] [data-thread="th-stuck"]` )
-        assert.ok( on_card.mark.width === 13 && on_card.mark.left > on_card.picture.right && on_card.mark.bottom < on_card.frame.bottom, `logo beside the picture, inside the card` )
-        assert.ok( on_card.picture.width === 64 && on_card.picture.left - on_card.frame.left === 1 && on_card.frame.bottom - on_card.picture.bottom === 1, `picture up to the card's border` )
+        assert.ok( on_card.mark.width === 13 && on_card.mark.left > on_card.picture.right && Math.abs( on_card.mark.bottom - on_card.repo.bottom ) < 6, `logo on the repo's line, beside the picture` )
+        assert.ok( on_card.picture.width === 64 && on_card.picture.left - on_card.frame.left === 1 && on_card.frame.bottom - on_card.picture.bottom === 1 && on_card.picture.top - on_card.frame.top === 1, `picture up to the card's border` )
         assert.ok( on_card.state.left > on_card.picture.left && on_card.state.right < on_card.picture.right && on_card.state.bottom < on_card.picture.bottom, `state on the picture` )
 
         // All of the card's head opens the thread, up to its edges: the picture, the gap beside it and above the title
@@ -3600,6 +3600,13 @@ try {
                     const pill = node.querySelector( `[data-repo-pill]` )
                     return { inside: menu.top >= card.top && menu.bottom <= card.bottom && chip.bottom < card.bottom, apart, clear, whole: pill.scrollWidth <= pill.clientWidth }
                 } )
+                // Beside the wake time the card still opens the thread
+                assert.ok( await tab.$eval( `main section > [data-thread="th-done"]`, node => {
+                    const [ chip, fold ] = [ `[data-snooze] button`, `[aria-expanded]:not([aria-haspopup])` ].map( part => node.querySelector( part ).getBoundingClientRect() )
+                    // Wide cards have it beside the title, against the arrow
+                    if( fold.left - chip.right < 20 ) return true
+                    return Boolean( document.elementFromPoint( chip.right + 10, chip.top + chip.height / 2 )?.closest( `a[href="/t/th-done"]` ) )
+                } ), `dead spot beside the wake time, ${ at }` )
                 assert.deepEqual( snoozed, { inside: true, apart: true, clear: true, whole: true }, at )
             }
             await tab.close()

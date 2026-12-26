@@ -11,23 +11,25 @@ const LOGOS = {
 
 // On the lower right corner of what it marks. The gap around it is painted in the color of the row behind it:
 // a row that is not plain surface, or tints on hover, sets `--behind` and uses it as its own background
-const Mark = styled.svg`
+const CORNER = css`
     background: var(--behind, var(--surface-sidebar, var(--surface)));
     border-radius: 0.25rem;
     bottom: -0.3125rem;
     box-shadow: 0 0 0 1.5px var(--behind, var(--surface-sidebar, var(--surface)));
-    color: ${ ( { $accent } ) => $accent };
-    height: 0.8125rem;
     /* The tooltip is the icon's */
     pointer-events: none;
     position: absolute;
     right: -0.3125rem;
     /* In step with the rows' hover tint */
     transition: background 160ms ease, box-shadow 160ms ease;
-    width: 0.8125rem;
+`
 
-    /* In a line of text, on whatever is behind it */
-    ${ ( { $inline } ) => $inline && css`background: none; box-shadow: none; flex-shrink: 0; position: static;` }
+const Mark = styled.svg`
+    color: ${ ( { $accent } ) => $accent };
+    flex-shrink: 0;
+    height: 0.8125rem;
+    width: 0.8125rem;
+    ${ ( { $inline } ) => !$inline && CORNER }
 `
 
 /** Whether this agent has a logo; a newer host may name one this page doesn't know. */

@@ -39,7 +39,7 @@ export function RepoPicture( { picture, moving = false, ...props } ) {
     </Frame>
 }
 
-// Where a card's text starts, beside its picture
+// Where a card's text starts: the picture's 4rem and a gap
 export const TEXT_LEFT = `4.75rem`
 
 /**

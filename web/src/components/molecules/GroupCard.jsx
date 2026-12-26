@@ -25,7 +25,7 @@ const Wrap = styled.div`
 
     > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem 0.75rem; }
     ${ ( { $pictured } ) => $pictured && css`> header { ${ beside_picture } ${ square_foot } }` }
-    /* As wide as the glyphs below it, so titles and names line up */
+    /* Without a picture: as wide as the glyphs below it, so titles and names line up */
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
     /* As on a thread's card: the whole title, the repo right under it */
     > header > [data-title] { flex: 1; min-width: 0; }

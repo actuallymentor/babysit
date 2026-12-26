@@ -56,9 +56,11 @@ const WAKE_BELOW = css`
     @container thread-card (max-width: 26rem) {
         &:has(> [data-snooze]) > a { padding-bottom: 1.8125rem; }
         &:has(> [data-snooze]) > [data-thread-menu] > div { bottom: 1.3125rem; }
-        > [data-snooze] { bottom: 0.3125rem; left: ${ TEXT_LEFT }; margin-left: 0; position: absolute; right: 2.5rem; }
+        /* No wider than its chip: the card under the rest of the line opens the thread */
+        > [data-snooze] { bottom: 0.3125rem; left: ${ TEXT_LEFT }; margin-left: 0; max-width: calc(100% - ${ TEXT_LEFT } - 2.5rem); position: absolute; width: fit-content; }
         > [data-snooze] button { max-width: 100%; }
-        > [data-snooze] button::before { top: 0; }
+        /* Its reach stays off the repo's line, and off the details below */
+        > [data-snooze] button::before { bottom: -0.3125rem; top: 0; }
     }
 `
 
