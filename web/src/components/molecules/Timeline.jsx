@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, Check, CheckCheck, ChevronDown, CircleAlert, Clock3, Dot, EyeOff, FileText, ListOrdered, MessageCircleQuestion, Repeat, RotateCw, ServerCog, SquareTerminal, Trash2 } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
@@ -7,6 +7,7 @@ import { ArtifactCard } from './ArtifactCard.jsx'
 import { edge_to_edge } from '../atoms/Layout.jsx'
 import { MarkdownMessage } from './MarkdownMessage.jsx'
 import { OutgoingVoice, SentRecording } from './VoiceMessage.jsx'
+import { MessageImages } from './MessageImages.jsx'
 import { ThreadSearch } from './ThreadSearch.jsx'
 import { PlanRail } from './WhereSteps.jsx'
 import { muted_for } from '../../modules/muted.js'
@@ -14,6 +15,7 @@ import { is_loop_event, normalise, timeline_items, turn_cards } from '../../modu
 import { card_weight, line_count, lines_label, plan_view, shows_length, window_size } from '../../modules/cards.js'
 import { duration, thread_message_text, thread_sender } from '../../modules/format.js'
 import { set_ui } from '../../modules/store.js'
+import { read_images } from '../../modules/images.js'
 import { read_spoken, spoken_words } from '../../modules/voice.js'
 import { scroll_within, use_unseen } from '../../hooks/use_unseen.js'
 import { match_ranges, squash } from '../../modules/search.js'
@@ -309,8 +311,12 @@ const Mine = styled.li`
     > div > button { background: none; border: 0; color: var(--primary); cursor: pointer; font: inherit; font-size: 0.8125rem; margin-top: 0.25rem; padding: 0; text-decoration: underline; }
 `
 
-/** Bubble text: long messages clamp to 8 lines with Show more / Show less. */
-function BubbleText( { text: written, found = false } ) {
+/**
+ * Bubble text: long messages clamp to 8 lines with Show more / Show less. The images sent
+ * with it go below; `images` are this browser's own copies, while the message is on its way.
+ */
+function BubbleText( { text: raw, images: own_images = [], found = false } ) {
+    const { text: written, images } = read_images( raw )
     const spoken = read_spoken( written )
     const text = spoken ? [ spoken.typed, spoken.transcript ].filter( Boolean ).join( `\n\n` ) : written
     const [ clamped, set_clamped ] = useState( true )
@@ -339,6 +345,7 @@ function BubbleText( { text: written, found = false } ) {
         { text && <p data-clamped={ maybe_long && clamped } ref={ ref }>{ text }</p> }
         { spoken?.silent && !text && <p>No speech heard</p> }
         { long && <button aria-expanded={ !clamped } onClick={ () => set_clamped( !clamped ) } type="button">{ clamped ? `Show more` : `Show less` }</button> }
+        <MessageImages images={ images.length ? images : own_images } />
     </div>
 }
 
@@ -549,9 +556,13 @@ function Delivery( { at, send, resend, drop, latest } ) {
 // `landing`: each prompt is a search target of its own (the running card's prompts are no flow node)
 const Prompts = ( { prompts, landing = false, found = null } ) => prompts.map( prompt => {
     // A thread message shows its sender in the label, not the host's prefix
-    const text = spoken_words( thread_message_text( prompt.text, prompt.source ) )
+    const { text: written, images } = read_images( thread_message_text( prompt.text, prompt.source ) )
+    const text = spoken_words( written )
     const node = landing ? key_of( prompt ) : undefined
-    return <Quote data-found={ node && node === found || undefined } data-node={ node } key={ prompt.id || prompt.at } title={ text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { text }</Quote>
+    return <Fragment key={ prompt.id || prompt.at }>
+        <Quote data-found={ node && node === found || undefined } data-node={ node } title={ text }><b>{ prompt.source === `thread` ? `From ${ thread_sender( prompt.meta ) }:` : SOURCE_LABELS[ prompt.source ] }</b> { text }</Quote>
+        <MessageImages images={ images } small />
+    </Fragment>
 } )
 
 // A muted message's sender in the folded list: `You:` style labels, colon dropped
@@ -834,7 +845,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
                 <Divider data-found={ found_on( key ) } data-node={ key } key={ key }>
                     <button aria-expanded={ expanded } onClick={ () => flip( key ) } title="Hidden by Settings → Muted" type="button"><EyeOff aria-hidden="true" strokeWidth={ 1.5 } /><span>{ muted_words( item ) }</span></button>
                 </Divider>,
-                expanded && <Events data-node={ key } key={ `${ key }-list` }><ul>{ hidden.map( said => <li key={ key_of( said ) }><time>{ hm( said.at ) }</time>{ said.kind === `turn` ? `${ said.run ? `Run ${ said.run }: ` : `` }${ said.reply?.text || said.text }` : `${ sender_of( said ) }: ${ said.text }` }</li> ) }</ul></Events>,
+                expanded && <Events data-node={ key } key={ `${ key }-list` }><ul>{ hidden.map( said => <li key={ key_of( said ) }><time>{ hm( said.at ) }</time>{ said.kind === `turn` ? `${ said.run ? `Run ${ said.run }: ` : `` }${ said.reply?.text || said.text }` : `${ sender_of( said ) }: ${ read_images( said.text ).text }` }</li> ) }</ul></Events>,
             ]
         }
 
@@ -923,7 +934,7 @@ export const Timeline = memo( function Timeline( { thread_id, entries, truncated
             <OutgoingVoice place={ thread_id } thread_id={ thread_id } />
 
             { pending.map( send => <Mine key={ send.request_id }>
-                <BubbleText text={ send.text || send.preview } />
+                <BubbleText images={ send.images } text={ send.text || send.preview } />
                 <Delivery at={ send.at } drop={ drop } latest={ send.request_id === latest_send } resend={ resend } send={ send } />
             </Mine> ) }
 

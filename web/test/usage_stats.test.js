@@ -95,7 +95,7 @@ test( `axis, shade and number labels`, () => {
     assert.deepEqual( axis_ticks( 16.2e6 ), [ 0, 5e6, 10e6, 15e6, 20e6 ] )
     assert.ok( axis_ticks( 7 ).at( -1 ) >= 7 )
     assert.deepEqual( [ 0, 1, 25, 100 ].map( value => heat_level( value, 100 ) ), [ 0, 1, 3, 5 ] )
-    assert.deepEqual( [ 0, 850, 5e6, 12_300, 999_600, 111_519_785, 1.2e9 ].map( token_count ), [ `0`, `850`, `5M`, `12K`, `1M`, `112M`, `1.2B` ] )
+    assert.deepEqual( [ 0, 850, 5e6, 12_340, 13_000, 999_600, 999_960, 111_519_785, 1.2e9 ].map( token_count ), [ `0`, `850`, `5M`, `12.3K`, `13.0K`, `999.6K`, `1M`, `112M`, `1.2B` ] )
     assert.deepEqual( [ 0.004, 0.45, 1 ].map( share_label ), [ `<1%`, `45%`, `100%` ] )
 } )
 
@@ -177,5 +177,5 @@ test( `cost adds up dollars, names models without a price and never counts them 
     assert.deepEqual( [ unknown.tokens, unknown.cost, unknown.total ], [ 900, null, 0 ] )
     // An older host sends no prices
     assert.equal( normalize_usage_stats( { rows: [] } ).prices_at, null )
-    assert.deepEqual( [ 0, 0.004, 4.2, 5, 310.4, 1234.5, 12_400 ].map( dollar_count ), [ `$0`, `<$0.01`, `$4.20`, `$5`, `$310`, `$1,235`, `$12K` ] )
+    assert.deepEqual( [ 0, 0.004, 4.2, 5, 310.4, 1234.5, 9_999.6, 13_000, 13_500 ].map( dollar_count ), [ `$0`, `<$0.01`, `$4.20`, `$5`, `$310`, `$1,235`, `$10.0K`, `$13.0K`, `$13.5K` ] )
 } )

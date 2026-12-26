@@ -4,7 +4,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { confirm } from '../../modules/actions.js'
 import { disk_size } from '../../modules/format.js'
-import { LAUNCH_PENDING_MS, forget_voice_launch, host, toast, use_store } from '../../modules/store.js'
+import { forget_voice_launch, host, toast, use_store } from '../../modules/store.js'
 import { MAX_SECONDS, can_record, clip_url, clock_of, read_spoken, remove_clip, retry_clip, start_recording, stop_recording, use_voice } from '../../modules/voice.js'
 
 const breathe = keyframes`
@@ -247,11 +247,8 @@ export function MicButton( { place, disabled = false, primary = false } ) {
 
 }
 
-// A failed one is offered in New thread, not in a thread that may never come
+// Without a Starting… row it shows in New thread, not in a thread that may never come
 const starts_thread = kind => [ `launch`, `queue_launch` ].includes( kind )
-
-// On its way it is no part of the next New thread. Held up (offline, no speech model yet) it shows there after all
-const is_starting = ( { state, sent_at, created_at } ) => state !== `failed` && Date.now() - new Date( sent_at || created_at ) < LAUNCH_PENDING_MS
 
 /** Say so when a voice message that should start a thread failed: there is no thread to show it in. */
 export const use_voice_failures = () => {
@@ -271,7 +268,7 @@ export const use_voice_failures = () => {
 
 /**
  * Voice messages on their way: still in this browser, or being transcribed on the host.
- * New thread lists only those that did not start their thread: failed, or held up.
+ * New thread lists only what shows nowhere else: a launch on its way is no part of the next one.
  * @param {Object} props
  * @param {string} props.place - Thread id, or NEW_THREAD
  * @param {string} [props.thread_id] - Left out for messages that start a thread
@@ -280,6 +277,7 @@ export function OutgoingVoice( { place, thread_id } ) {
 
     const voice = use_store( state => state.snapshot?.voice )
     const me = use_store( state => state.me )
+    const launches = use_store( state => state.launches )
     const { outgoing } = use_voice( place )
     const on_host = ( voice?.clips || [] ).filter( clip => starts_thread( clip.kind ) ? !thread_id && clip.owner === me?.id : clip.thread_ids.includes( thread_id ) )
     // The host has it a moment before this browser hears so
@@ -299,6 +297,8 @@ export function OutgoingVoice( { place, thread_id } ) {
         return host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
     }
 
+    // Its Starting… row stands for it. Once the host sends it out (no `sends` here) that row can go a moment early
+    const is_starting = clip => launches.some( entry => entry.clip === clip.id ) || clip.state === `sending` && !clip.sends
     const shown = [ ...local, ...on_host ].filter( clip => thread_id || !is_starting( clip ) )
 
     return shown.map( clip => {

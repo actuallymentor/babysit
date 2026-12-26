@@ -43,3 +43,13 @@
 - A model gone from the catalog keeps its last price for good; a known tier list is lost if the catalog drops it. Accepted as rare
 - Council: 6.5 → 6.7 → 7.3 (3 rounds). Stopped there: what was left was rare malformed data
 - Existing flakes in `web/test/app.e2e.js`, seen on untouched main 2.72.0 in a container: "phone: / menu fits" (~1 in 10; the box loses focus right after typing) and "responsive: long names" (failed 3 of 3 alone)
+
+## Refresh counts now (2.79.0, 2026-12-26)
+- Asked (voice): refresh also recalculates the price; thousands show a decimal. Before, the button only reloaded the published document
+- `$13K` looked frozen because live prices equal the built-in list (41 of 41 shared models) and the rounding hid the rest. The date on the page tells which list is in use
+- New host kind `count_usage`, open to colleagues (they still see only their own numbers). The catalog is fetched at most once a minute
+- A failed recount shows in the page's own notice: a toast covers the refresh button
+- Known limits: when models.dev is down a refresh counts at the last prices, and only the date on the page tells; the page waits 2 min for the host. Axis ticks are exact, so they show `$10K`
+- Council: 8.0 in one round (9/8/8/8/8/7)
+- `web/test/app.e2e.js`: steps before the snooze one share a page and only pass in order; the snooze right-click step still flakes (1 in 4 here), rerun it
+- Asked-for counts run at most once a minute, host-wide (`RECOUNT_MS`); within it the last fresh count is the answer. Any colleague may ask, so without it one could keep the host reading the archive.  A failed one throws to whoever asked, and does not start the minute.

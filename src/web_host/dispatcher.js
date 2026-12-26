@@ -187,6 +187,8 @@ export const create_dispatcher = ( {
     sync_repo = async () => refuse( `Not available` ),
     // Runs `babysit update` on its own; resolves once it is under way
     start_update = async () => refuse( `Not available` ),
+    // Counts usage again at new prices; resolves once the web can read it
+    recount_usage = async () => refuse( `Not available` ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -1274,6 +1276,9 @@ export const create_dispatcher = ( {
 
         case `update`:
             return { message: `Starting the update…`, job: start_update().then( message => ( { message } ) ) }
+
+        case `count_usage`:
+            return { message: `Counting…`, job: recount_usage().then( () => ( { message: `Counted` } ) ) }
 
         default:
             return refuse( `Unsupported request kind` )

@@ -103,3 +103,52 @@ it( `counts in the background, one pass at a time, and stops with the dispatcher
     expect( passes[0].options.signal.aborted ).toBe( true )
 
 } )
+
+it( `counts at once at fresh prices when asked, after the pass under way; people asking together share one`, async () => {
+
+    const files = {}
+    const passes = []
+    let clock = Date.now()
+    const publisher = publisher_with( files, { sessions: () => [], now: () => clock, collect_usage: options => new Promise( ( resolve, reject ) => passes.push( { options, resolve, reject } ) ) } )
+    const later = () => new Promise( resolve => setTimeout( resolve, 1 ) )
+
+    await publisher.publish_all()
+    const asked = Promise.all( [ publisher.recount_usage(), publisher.recount_usage() ] )
+    await later()
+    expect( passes.map( ( { options } ) => options.fresh ) ).toEqual( [ false ] )
+
+    // Well within the ten minutes
+    passes[0].resolve( { document: { status: `ok`, rows: [ 1 ] }, errors: [] } )
+    await later()
+    expect( passes.map( ( { options } ) => options.fresh ) ).toEqual( [ false, true ] )
+    // Somebody else, while that fresh pass runs: no third one
+    const joined = publisher.recount_usage()
+    passes[1].resolve( { document: { status: `ok`, rows: [ 2 ] }, errors: [] } )
+    await asked
+    await joined
+    expect( files.usage_stats ).toEqual( { status: `ok`, rows: [ 2 ] } )
+    expect( passes ).toHaveLength( 2 )
+
+    // Again within the minute: that count is the answer. After it, a new one
+    await publisher.recount_usage()
+    expect( passes ).toHaveLength( 2 )
+    clock += 61_000
+    const later_on = publisher.recount_usage()
+    await later()
+    expect( passes ).toHaveLength( 3 )
+    passes[2].resolve( { document: { status: `ok`, rows: [ 3 ] }, errors: [] } )
+    await later_on
+
+    // A count that fails tells whoever asked, and the next try counts again
+    clock += 61_000
+    const failing = publisher.recount_usage()
+    await later()
+    passes[3].reject( new Error( `no python3` ) )
+    await expect( failing ).rejects.toThrow( `no python3` )
+    expect( files.usage_stats ).toEqual( { status: `error`, rows: [ 3 ] } )
+    const again = publisher.recount_usage()
+    await later()
+    passes[4].resolve( { document: { status: `ok`, rows: [ 4 ] }, errors: [] } )
+    await again
+
+} )

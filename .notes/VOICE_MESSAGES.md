@@ -21,9 +21,10 @@
 ## Known limits, accepted
 - x86-64 Linux host; NVIDIA counts as no GPU. `--host` sessions and answers delivered in another thread: text only. One recording at a time. A crash between claiming and running a send shows as failed, Retry sends it.
 
-## New thread lists only launches that need you (2.78.2)
-- Reported by the user: the last launch's recording and transcript sat in the next New thread. It was built that way on purpose; now a launch on its way shows only as its Starting… row
-- New thread shows it once failed, or after 5 minutes (offline, model still downloading). Accepted: no Cancel in those first minutes
+## New thread and launches on their way (2.79.1)
+- Reported by the user: the last launch's recording and transcript sat in the next New thread. It was built that way on purpose
+- Now: hidden while its Starting… row stands in for it, and once the host sends it out. Without a row (queued, retried, after a reload, on another device) New thread is the only place that shows it, so it stays there
+- Tried first and dropped: hiding by age (5 minutes). All six reviewers found recordings that were then visible nowhere
 
 ## Council
 - Plan, 4 rounds: 5.5, 6.3, 6.3, 6.3.

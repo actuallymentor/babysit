@@ -10,6 +10,7 @@ import { forget_send, patch_prefs, refresh_detail, refuse_send, remember_send, s
 import { read_draft, write_draft } from '../../modules/drafts.js'
 import { AGENT_NAMES, disk_size, local_input_time, prompt_hint, shortcut_hint } from '../../modules/format.js'
 import { fresh_history, history_draft, history_step, message_history, with_older } from '../../modules/history.js'
+import { image_url, is_image_name } from '../../modules/images.js'
 import { match_skills } from '../../modules/skills.js'
 import { leave_place, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import { use_draft } from '../../hooks/use_draft.js'
@@ -272,8 +273,9 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const [ text, set_text ] = useState( () => read_draft( thread_id ) )
     // Attached files and an open Queue-at menu are kept across an update reload (use_draft)
     const [ attachments, set_attachments ] = use_draft( `attachments:${ thread_id }`, [] )
-    // An upload cut off by a forced reload never finishes: drop its chip
-    useEffect( () => set_attachments( current => current.every( is_ready ) ? current : current.filter( is_ready ) ), [] )
+    // After a forced reload: an upload it cut off never finishes, so its chip goes, and a `blob:` preview died with the page
+    const revive = attachment => attachment.preview?.startsWith( `blob:` ) ? { ...attachment, preview: null } : attachment
+    useEffect( () => set_attachments( current => current.length ? current.filter( is_ready ).map( revive ) : current ), [] )
     const [ queueing, set_queueing ] = use_draft( `queue-at:${ thread_id }`, false )
     const [ at, set_at ] = use_draft( `queue-at-time:${ thread_id }`, local_input_time( Date.now() + 30 * 60_000 ) )
     const [ interrupt, set_interrupt ] = use_draft( `queue-at-interrupt:${ thread_id }`, false )
@@ -432,7 +434,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             // Now, not in the effect a render later: an update reload in between would bring the sent text back
             write_draft( thread_id, draft )
         }
-        sent_attachments.forEach( ( { preview } ) => preview && URL.revokeObjectURL( preview ) )
         set_attachments( current => current.filter( attachment => !sent_attachments.includes( attachment ) ) )
         set_queueing( false )
         request_ref.current = null
@@ -540,7 +541,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         const files = attachments.map( ( { id, sha256, name } ) => !takes_files ? id : sha256 ? { sha256, name: wire_name( name ) } : { id, name: wire_name( name ) } )
         const operation = message_op( session, text, files )
         operation.body.request_id = request_id()
-        remember_send( operation.body.request_id, text, session.session_id, files.length )
+        remember_send( operation.body.request_id, text, session.session_id, files.length, attachments.filter( ( { preview } ) => preview ).map( ( { name, preview } ) => ( { name, src: preview } ) ) )
         // Pull the server's delivery status for the bubble right away
         const { request_id: sent_id } = operation.body
         const send = files.length ? attempt( operation, `Send` ).then( sent => sent || forget_send( sent_id ) ) : send_at_once( operation )
@@ -700,7 +701,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             label: name,
             hint: disk_size( size ),
             icon: FileIcon,
-            run: () => attach( [ { key: new_request_id(), name, preview: null, sha256 } ] ),
+            run: () => attach( [ { key: new_request_id(), name, preview: is_image_name( name ) ? image_url( sha256 ) : null, sha256 } ] ),
             group: `Recent`,
         } ) ),
     ]

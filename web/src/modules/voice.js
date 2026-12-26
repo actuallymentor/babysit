@@ -333,7 +333,7 @@ export const send_clip = async ( clip, sends ) => {
     if( new Blob( [ JSON.stringify( sends ) ] ).size > MAX_SENDS_BYTES ) throw new Error( `too much text to go with a voice message. Shorten it, or send it separately` )
     const [ send ] = sends
     const text = send.item?.text ?? send.launch?.message ?? send.message ?? send.text
-    if( !await change_clip( clip.id, `held`, { state: `sending`, sends, text, sent_at: Date.now() } ) ) throw new Error( `this recording was already sent or removed in another tab` )
+    if( !await change_clip( clip.id, `held`, { state: `sending`, sends, text } ) ) throw new Error( `this recording was already sent or removed in another tab` )
     flush_clips()
 }
 

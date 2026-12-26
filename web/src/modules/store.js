@@ -59,7 +59,7 @@ if( stored && stored.app !== APP_VERSION ) delete stored.markers
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 // Overlays closed: the boot state, and what signing out returns to
-const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, sheets_away: [], restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, publicize: null, protect: null, group_message: null } )
+const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, sheets_away: [], restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, image: null, publicize: null, protect: null, group_message: null } )
 
 let state = {
     snapshot: cached,
@@ -162,6 +162,7 @@ export const forget_identity_data = () => {
         } catch { /* Private mode: nothing was stored */ }
     }
     forget_documents()
+    sent_previews.forEach( release_images )
     sent_previews.clear()
     whole_threads.clear()
     thread_lru.length = 0
@@ -582,17 +583,26 @@ export const watch_thread = thread_id => {
 // In memory only: sent text never enters storage; the server tracks status
 
 const sent_previews = new Map()
+// Lets go of this browser's own copies
+const release_images = ( { images } ) => images.forEach( ( { src } ) => URL.revokeObjectURL( src ) )
 
-/** Remember a short preview of a text send, keyed by its request id. */
-export const remember_send = ( request_id, text, session_id, files = 0 ) => {
-    sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), text, session_id, files, at: Date.now() } )
-    if( sent_previews.size > 40 ) sent_previews.delete( sent_previews.keys().next().value )
+/**
+ * Remember a short preview of a text send, keyed by its request id. `images` are its
+ * pictures, `{ name, src }`: this browser's own copies show until the message is in the journal.
+ */
+export const remember_send = ( request_id, text, session_id, files = 0, images = [] ) => {
+    sent_previews.set( request_id, { preview: text.replace( /\s+/g, ` ` ).trim().slice( 0, 100 ), text, session_id, files, images, at: Date.now() } )
+    if( sent_previews.size > 40 ) {
+        const [ [ oldest, sent ] ] = sent_previews
+        release_images( sent )
+        sent_previews.delete( oldest )
+    }
     set_state( { sent_tick: state.sent_tick + 1 } )
 }
 
 export const sent_preview = request_id => sent_previews.get( request_id )?.preview
 
-/** A remembered send: `{ preview, text, session_id, files, at }`, for resending a failed one. */
+/** A remembered send: `{ preview, text, session_id, files, images, at }`, for resending a failed one. */
 export const sent_send = request_id => sent_previews.get( request_id )
 
 /**
@@ -609,6 +619,13 @@ export const close_sheet = sheet => set_ui( { sheet: state.ui.sheet === sheet ? 
 /** Drop a remembered send, so its message leaves the stream. */
 export const forget_send = request_id => {
     if( sent_previews.delete( request_id ) ) set_state( { sent_tick: state.sent_tick + 1 } )
+}
+
+/** Dropped by the person: its pictures go too. After a refused send they are back in the message box. */
+export const drop_send = request_id => {
+    const sent = sent_previews.get( request_id )
+    if( sent ) release_images( sent )
+    forget_send( request_id )
 }
 
 // A message in the outbox may be from an earlier page: this one shows it too
@@ -840,7 +857,7 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
 export const host = ( kind, fields, label, { queue = true, follow = true } = {} ) => submit( host_op( kind, fields ), { label, follow, queue } )
 
 // A launch nobody hears back about stops looking like it is starting
-export const LAUNCH_PENDING_MS = 5 * 60_000
+const LAUNCH_PENDING_MS = 5 * 60_000
 
 /**
  * Launch a thread without leaving the page: the new thread shows at once in
