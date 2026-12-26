@@ -354,7 +354,7 @@ const upload_clip = async clip => {
         if( !await change_clip( clip.id, `sending`, { attempt } ) ) return
     }
     const { request_id, upload } = attempt
-    if( !await wait_for_result( request_id, 0 ) ) await send_op( host_op( `voice`, { request_id, signed_in_as: clip.user, clip: { id: clip.id, upload, seconds: clip.seconds }, sends: clip.sends, ...clip.files?.length && { files: clip.files } } ) )
+    if( !await wait_for_result( request_id, { timeout_ms: 0 } ) ) await send_op( host_op( `voice`, { request_id, signed_in_as: clip.user, clip: { id: clip.id, upload, seconds: clip.seconds }, sends: clip.sends, ...clip.files?.length && { files: clip.files } } ) )
 
     const result = await wait_for_result( request_id )
     if( result?.state === `done` ) return delete_clip( clip.id )

@@ -9,7 +9,7 @@ import { every_stored_file, reuse_file, safe_file_name } from './files.js'
  * files back from those lines and puts them in the container first.
  */
 
-const FILE_LINES = /(?:\n+\[Attached (?:image|file): [^\n]+\])+\s*$/
+const FILE_LINES = /(?:\n+\[Attached (?:image|file): \/tmp\/babysit-attachments\/[0-9a-f]{12}\/[^\]\n/]+\])+\s*$/
 const FILE_LINE = /^\[Attached (?:image|file): \/tmp\/babysit-attachments\/([0-9a-f]{12})\/([^\s\]/]+)/gm
 
 /** A message's words alone, for titles and "did they say anything". */

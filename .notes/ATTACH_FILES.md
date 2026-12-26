@@ -18,8 +18,15 @@
 - A retried request finds its uploads again for 1 h (memory of the dispatcher)
 - Web: one hook (`use_attachments`) and one component file (`Attachments.jsx`) for Composer, New thread and Fork
 
+- `launch()` in the web store waits until the host accepted a launch with files (its claimed receipt names the thread), not until it has booted
+
 ## Accepted limits
 - A voice message kept offline for over an hour loses its uploads: it says so, attach again
+- A failed voice message can't be given new files: Retry or Delete. One recording for threads of two different owners (the web never sends that) hands files to the first only
+- 20 files at the size limit leave no spool room for a recording beside them
+- An answer picked up by another thread of the repo that runs on the host names files it can't open
+- A refused queued message has used its uploads up: queue it again works, a plain Send then needs them attached again
+- A launch or recording that failed for good keeps its files stored until it is deleted
 - Big files hold the dispatcher or monitor for seconds while they are copied
 - A file gone from the store at delivery is left out, with a log warning
 

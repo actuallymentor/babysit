@@ -789,7 +789,7 @@ const validate_queue_launch = request => {
     validate_launch_when( when )
     if( replaces !== undefined && !is_identifier( replaces ) ) fail( `Invalid queued launch` )
     if( replaces === undefined ? rev !== undefined : !Number.isSafeInteger( rev ) ) fail( `An edit names the version it was made from` )
-    if( !is_object( launch ) || [ `agent`, `model`, `effort`, `user`, `request_id`, `protocol`, `kind`, `created_at` ].some( key => key in launch ) ) fail( `Invalid launch` )
+    if( !is_object( launch ) || [ `agent`, `model`, `effort`, `user`, `request_id`, `protocol`, `kind`, `created_at`, `files` ].some( key => key in launch ) ) fail( `Invalid launch` )
     if( !Array.isArray( agents ) || !agents.length || agents.length > MAX_QUEUED_AGENTS ) fail( `A queued launch starts one to ${ MAX_QUEUED_AGENTS } agents` )
     for( const agent of agents ) exact_keys( agent, [ `agent` ], [ `model`, `effort` ], `agent` )
     // Each agent must be a launch this host would take right now

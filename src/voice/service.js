@@ -93,9 +93,9 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
      * browser may forget its copy.
      * @param {Object} request - Validated `voice` request
      * @param {string[]} thread_ids - Threads it belongs to so far (a launch adds its own)
-     * @param {Function} [with_files] - async ( request ) => request; stores its files and names them in the text
+     * @param {Function} [with_files] - async ( request ) => `{ request, hand_over }`; stores its files and names them in the text (intake.js)
      */
-    const take = async ( { clip, user = ADMIN_ID, ...request }, thread_ids = [], with_files = async given => given ) => {
+    const take = async ( { clip, user = ADMIN_ID, ...request }, thread_ids = [], with_files = async given => ( { request: given } ) ) => {
 
         // The browser asked again after a lost answer (or another device cancelled it meanwhile)
         if( read_voice( store ).clips[ clip.id ] ) return discard_uploads( web_bridge_paths( bridge_dir ).uploads, [ clip.upload ] )
@@ -104,7 +104,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
         const unsent = clips().filter( ( [ , { owner, state } ] ) => owner === user && state !== `sent` )
         if( unsent.length >= MAX_UNSENT ) throw new VoiceError( `${ MAX_UNSENT } voice messages are still waiting or failed. Send or delete some first` )
 
-        const { sends } = await with_files( { ...request, user } )
+        const { request: { sends }, hand_over } = await with_files( { ...request, user } )
 
         const path = recording_path( clip.id, store )
         mkdirSync( join( path, `..` ), { recursive: true, mode: 0o700 } )
@@ -130,6 +130,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
                 sends: sends.map( send => ( { ...send, ...user !== ADMIN_ID && { user } } ) ),
             }
         }, store )
+        hand_over?.()
 
     }
 

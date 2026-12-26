@@ -21,7 +21,7 @@ const VOICE_ROOM = 64
  * @param {string} [options.files_root] - File store
  * @param {Function} options.limits - () => web prefs `files`
  * @param {Function} [options.now=Date.now] - Clock seam
- * @returns {Function} async ( request, { user, owner } ) => the request (a voice message: its sends), files named in the text
+ * @returns {Function} async ( request, { user, owner } ) => `{ request, hand_over }`: files named in the text (a voice message: of its sends), and what to call once the host accepted it
  */
 export const create_intake = ( { bridge_dir, files_root, limits, now = Date.now } ) => {
 
@@ -71,12 +71,14 @@ export const create_intake = ( { bridge_dir, files_root, limits, now = Date.now 
         }
         const complete = request.kind === `voice` ? { ...request, sends: request.sends.map( add ) } : add( request )
 
-        // Only once the message is whole. The admin writing in a colleague's thread hands the files over with it
-        for( const file of stored.values() ) {
-            if( owner !== user ) give_file( file.sha256, file.name, owner, { root: files_root } )
-            for( const person of new Set( [ user, owner ] ) ) offer( file, person )
+        // The admin writing in a colleague's thread hands the files over with the message, never with a refused one
+        const hand_over = () => {
+            for( const file of stored.values() ) {
+                if( owner !== user ) give_file( file.sha256, file.name, owner, { root: files_root } )
+                for( const person of new Set( [ user, owner ] ) ) offer( file, person )
+            }
         }
-        return complete
+        return { request: complete, hand_over }
 
     }
 

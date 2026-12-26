@@ -1,7 +1,7 @@
 /** Images in messages: the host puts a line per file under the text, for the agent. */
 
 // The block of file lines that ends a message (src/threads/attachments.js with_attachments)
-const FILE_LINES = /(?:\n+\[Attached (?:image|file): [^\n]+\])+\s*$/
+const FILE_LINES = /(?:\n+\[Attached (?:image|file): \/tmp\/babysit-attachments\/[0-9a-f]{12}\/[^\]\n/]+\])+\s*$/
 const IMAGE_LINE = /\n+\[Attached image: \/tmp\/babysit-attachments\/([0-9a-f]{12})\/([^\]\n/]+)\]/g
 
 const FILE_LINE = /\[Attached (image|file): \/tmp\/babysit-attachments\/([0-9a-f]{12})\/([^\]\n/]+?)(?: \([\d.]+ [KM]B\))?\]/

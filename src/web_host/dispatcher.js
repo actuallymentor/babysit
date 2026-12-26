@@ -951,7 +951,12 @@ export const create_dispatcher = ( {
         const target = { babysit_id: request.babysit_id, epoch: request.epoch }
         if( FENCED.includes( request.kind ) ) assert_live_launch( target, fence )
         // Once its files are stored and named in its text, it is a request like any other
-        if( request.files && request.kind !== `voice` ) return handle( await with_files( request ), { babysit_id: claimed_id, queued_id } )
+        if( request.files && request.kind !== `voice` ) {
+            const { request: complete, hand_over } = await with_files( request )
+            const outcome = await handle( complete, { babysit_id: claimed_id, queued_id } )
+            hand_over()
+            return outcome
+        }
 
         switch ( request.kind ) {
 

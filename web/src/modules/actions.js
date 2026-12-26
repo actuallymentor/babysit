@@ -46,7 +46,8 @@ export const queue_launch = async fields => {
  * @returns {Promise<Object|undefined>} Its receipt, nothing when it takes too long; throws what it refused (`refused`)
  */
 export const taken = async request_id => {
-    const result = await wait_for_result( request_id )
+    // A thread that comes up for it can take minutes: that the host took it is enough
+    const result = await wait_for_result( request_id, { accepted: true } )
     if( result?.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
     return result
 }
@@ -71,7 +72,7 @@ const REPO_SYNC_MS = 4 * 60_000
  */
 export const sync_repo = async ( repo_key, pull = false ) => {
     const { request_id } = await host( `repo_sync`, { repo_key, ...pull && { pull } }, `Repo status`, { queue: false, follow: false } )
-    const result = await wait_for_result( request_id, REPO_SYNC_MS )
+    const result = await wait_for_result( request_id, { timeout_ms: REPO_SYNC_MS } )
     if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
     return result.ref
 }
@@ -95,7 +96,7 @@ export const can_recount = state => state.role === `write` && Boolean( select_mo
 /** Have the host count usage again at newly fetched prices. Resolves once the numbers are there, throws why not. */
 export const recount_usage = async () => {
     const { request_id } = await host( `count_usage`, {}, `Usage`, { queue: false, follow: false } )
-    const result = await wait_for_result( request_id, COUNT_MS )
+    const result = await wait_for_result( request_id, { timeout_ms: COUNT_MS } )
     if( result?.state !== `done` ) throw new Error( result?.message || `the host is still counting, or not running` )
 }
 

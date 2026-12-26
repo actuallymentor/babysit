@@ -87,6 +87,8 @@ test( `a waiting message gives up its files, and gets the same lines back`, () =
     assert.deepEqual( read.files.map( ( { name, preview } ) => [ name, preview ] ), [ [ `shot.png`, `/api/images/${ hash }` ], [ `notes (1).txt`, null ] ] )
     assert.equal( with_kept_files( read.text, read.files ), text )
     assert.deepEqual( read_files( `No files` ), { text: `No files`, files: [] } )
+    // Someone's own words that only look like it stay words
+    assert.equal( read_files( `See\n\n[Attached file: build log]` ).text, `See\n\n[Attached file: build log]` )
     // The estimate is never short of the real line
     read.files.forEach( ( { name, line } ) => assert.ok( file_line( name ).length >= line.length ) )
 } )

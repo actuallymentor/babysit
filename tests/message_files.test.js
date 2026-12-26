@@ -231,6 +231,7 @@ describe( `intake`, () => {
         const kept = { id: world.upload( `y` ), name: `y.txt` }
         const hers_now = () => every_stored_file( { root: world.files_root } ).filter( ( { owner } ) => owner === ADA ).map( ( { name } ) => name ).sort()
         expect( ( await edit( [ kept, { id: randomUUID(), name: `gone.txt` } ] ) ).state ).toBe( `failed` )
+        expect( ( await world.ask( later( { replaces: hers.ref.queued_id, rev: 9, files: [ kept ] } ) ) ).state ).toBe( `failed` )
         expect( hers_now() ).toEqual( [ `x.txt` ] )
         expect( ( await edit( [ kept ] ) ).state ).toBe( `done` )
         expect( hers_now() ).toEqual( [ `x.txt`, `y.txt` ] )

@@ -351,7 +351,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     // (a Run now or a later === step publishes the 5s settle instead: no placeholder then)
     const fallback_wait = item => !item.idle_s && !item.run_now && !item.next_at && !item.segment ? session?.queue?.loop_idle_s : null
 
-    const can_send_now = item => session?.live && !stays( item ) && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
+    const can_send_now = item => session?.live && !stays( item ) && !read_files( item.text ).files.length && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
         // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
         && !/^={3,}$/m.test( item.text )
 

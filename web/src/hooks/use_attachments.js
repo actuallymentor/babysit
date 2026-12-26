@@ -72,7 +72,7 @@ export const use_attachments = ( { state: [ items, set_items ], sending, max = M
         set_items( current => current.filter( ( { key } ) => key !== item.key ) )
     }
 
-    const upload = async ( file, key ) => {
+    const upload = async ( { file, key, preview } ) => {
         const { signal } = uploads_ref.current.get( key )
         if( signal.aborted ) return
         try {
@@ -84,6 +84,7 @@ export const use_attachments = ( { state: [ items, set_items ], sending, max = M
             set_items( current => current.map( item => item.key === key ? { ...item, ...source } : item ) )
         } catch ( error ) {
             if( signal.aborted ) return
+            if( preview ) URL.revokeObjectURL( preview )
             set_items( current => current.filter( item => item.key !== key ) )
             toast( `${ file.name }: ${ error.message }`, { error: true } )
         }
@@ -100,16 +101,16 @@ export const use_attachments = ( { state: [ items, set_items ], sending, max = M
         const fitting = wanted.filter( file => file.size <= max_bytes )
         const room = Math.max( 0, max - items.length )
         if( fitting.length > room ) toast( `Up to ${ max } files per message: ${ fitting.length - room } not added`, { error: true } )
-        const jobs = fitting.slice( 0, room ).map( file => ( { file, key: new_request_id() } ) )
+        const jobs = fitting.slice( 0, room ).map( file => ( { file, key: new_request_id(), preview: IMAGE_TYPES.includes( file.type ) ? URL.createObjectURL( file ) : null } ) )
         jobs.forEach( ( { key } ) => uploads_ref.current.set( key, new AbortController() ) )
-        const tiles = jobs.map( ( { file, key } ) => ( { key, name: file.name, preview: IMAGE_TYPES.includes( file.type ) ? URL.createObjectURL( file ) : null, id: null } ) )
+        const tiles = jobs.map( ( { file, key, preview } ) => ( { key, name: file.name, preview, id: null } ) )
         set_items( current => [ ...current, ...tiles ].slice( 0, max ) )
 
         // Held like any write: an update reload can't carry a half-done upload
         const release = hold_updates()
-        for( const { file, key } of jobs ) {
-            await upload( file, key )
-            uploads_ref.current.delete( key )
+        for( const job of jobs ) {
+            await upload( job )
+            uploads_ref.current.delete( job.key )
         }
         release()
     }

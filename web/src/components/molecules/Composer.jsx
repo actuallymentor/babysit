@@ -14,7 +14,7 @@ import { fresh_history, history_draft, history_step, message_history, with_older
 import { match_skills } from '../../modules/skills.js'
 import { leave_place, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import { use_draft } from '../../hooks/use_draft.js'
-import { MAX_FILES, use_attachments, use_drop, wire_files } from '../../hooks/use_attachments.js'
+import { MAX_FILES, files_bytes, use_attachments, use_drop, wire_files } from '../../hooks/use_attachments.js'
 import { use_coarse, use_desktop } from '../../hooks/use_media.js'
 import { taken, unsnooze } from '../../modules/actions.js'
 
@@ -307,7 +307,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         editor.current?.focus()
     }
 
-    const bytes = byte_length( text )
+    // The host names the files under the text: they share its room
+    const bytes = byte_length( text ) + files_bytes( kept_files[ 0 ] )
     const unsafe = UNSAFE_TEXT.test( text )
     // A recording running here, or one stopped and waiting in the box
     const { recording, held } = use_voice( thread_id )
@@ -479,6 +480,11 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     }
     const along = () => attachments.length ? { files: wire_files( attachments ) } : {}
 
+    // The same request may go twice after no answer, and counts once: other files make it another one
+    const files_key = attachments.map( ( { key } ) => key ).join()
+    useEffect( () => {
+        request_ref.current = null
+    }, [ files_key ] )
     const request_id = () => request_ref.current ||= new_request_id()
 
     /**

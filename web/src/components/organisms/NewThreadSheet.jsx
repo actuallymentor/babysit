@@ -19,7 +19,7 @@ import { files_bytes, use_attachments, use_drop, wire_files } from '../../hooks/
 import { read_files, with_kept_files } from '../../modules/images.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
-import { queue_launch, taken } from '../../modules/actions.js'
+import { queue_launch } from '../../modules/actions.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
 import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, when_label, when_of } from '../../modules/launch_when.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
@@ -1395,7 +1395,7 @@ export function NewThreadSheet( { prefill } ) {
     // An edited one names its files in its message: they show as files, not as text
     const [ before ] = useState( () => read_files( editing?.launch.message || prefill?.message || `` ) )
     const [ message, set_message ] = useState( before.text )
-    const kept_files = useState( () => before.files.map( file => ( { ...file, key: file.line } ) ) )
+    const kept_files = useState( () => before.files.map( ( file, index ) => ( { ...file, key: `${ index }-${ file.line }` } ) ) )
     const [ options, set_options ] = useState( () => editing ? options_of_fields( editing.launch ) : launch_defaults() )
     const [ name, set_name ] = useState( () => editing?.launch.name || `` )
     const [ preset_id, set_preset_id ] = useState( () => editing?.launch.preset_id || null )
@@ -1718,7 +1718,6 @@ export function NewThreadSheet( { prefill } ) {
                 const answer = await launch( { ...request, ...along }, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
                 // The rest is not for the next person to launch
                 if( answer.signed_out ) return
-                if( along.files && !answer.queued ) await taken( answer.request_id )
                 set_agents( current => current.length > 1 ? current.filter( entry => entry.id !== agents[ index ].id ) : current )
                 set_launched( current => [ ...current, request.agent ] )
             }
@@ -1979,7 +1978,6 @@ export function ForkSheet( { sheet } ) {
             set_away( true )
             const answer = await launch( { ...fields, ...along }, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
             if( answer.signed_out ) return
-            if( along.files && !answer.queued ) await taken( answer.request_id )
             files.sent( files.items )
             toast( `Forking ${ parent.name }…` )
             close()
