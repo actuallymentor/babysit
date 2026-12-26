@@ -557,3 +557,4 @@
 - 2026-12-26: 2.80.0 / web 0.105.0 (#125, was numbered 2.79.1): New thread no longer shows the recording of the thread launched before it (voice request). See VOICE_MESSAGES.md.
 - 2026-12-26: monstermerge, second release: #123 (send button on saved prompts) + #125 (voice launch recordings), both opened mid-run, as 2.80.0 (#124). Council on #123's part: 8.2 (7/8/8/8/9/9). #125 had its own council.
 - 2026-12-26: options page for a generated picture per repository (voice request, nothing built). See REPO_PICTURES.md.
+- 2026-12-26: 2.82.0 / web 0.107.0 (numbered past open #127): an open thread that closes goes to the board (user ask, optimistic on Close/Archive). `use_leave_closed` hook; fleet history got `closed` because restarting and crashed threads are in history too. Closed threads opened on purpose stay. A half-written message holds the page on closes from elsewhere.

@@ -2908,6 +2908,61 @@ try {
         assert.equal( host_posts( `close` ).filter( request => request.body.babysit_id === `bs-run` ).length, 0 )
     } )
 
+    await step( `a closed thread hands over to the board: your own Close at once, one from elsewhere when it is final`, async () => {
+        const at_board = () => page.waitForFunction( () => location.pathname === `/` && document.querySelector( `main section[aria-label="Working"]` ), { timeout: 5_000 } )
+        const open = async thread => {
+            await go( page, `/t/${ thread }` )
+            await page.waitForSelector( `[aria-label="Timeline"]` )
+        }
+        const confirm_close = async () => {
+            await page.click( `main header button[aria-label="Close"]` )
+            await page.waitForSelector( `dialog[open] [data-confirm]` )
+            await animations_done( page )
+            await page.click( `dialog[open] [data-confirm]` )
+        }
+
+        // At once: the host has not even started, the card is still there and dimmed
+        fixture.set_host_delay( 3_000 )
+        await open( `th-dry` )
+        await confirm_close()
+        await at_board()
+        assert.ok( fixture.state.sessions.some( session => session.thread_id === `th-dry` ), `forwarded only after the host closed it` )
+        await page.waitForSelector( `main [data-thread="th-dry"][data-leaving]` )
+        await page.waitForFunction( () => !document.querySelector( `main [data-thread="th-dry"]` ), { timeout: 10_000 } )
+        fixture.set_host_delay( 300 )
+
+        // Opened on purpose afterwards: it stays, to read or resume
+        await open( `th-dry` )
+        await wait( 500 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-dry` )
+
+        // A restart passes through history: the page waits for the next launch
+        await open( `th-run` )
+        const session = fixture.end_session( `th-run`, { closed: false } )
+        await page.waitForFunction( () => !document.querySelector( `main header button[aria-label="Close"]` ) )
+        await wait( 500 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-run` )
+        fixture.state.fleet.history.shift()
+        fixture.state.sessions.push( session )
+        fixture.set_fleet( {} )
+        fixture.touch_sessions()
+        await page.waitForSelector( `main header button[aria-label="Close"]` )
+
+        // Closed from elsewhere mid-message: what is being written stays in front of you
+        await page.type( `main textarea`, `Half a thought` )
+        fixture.end_session( `th-run` )
+        await page.waitForFunction( () => !document.querySelector( `main header button[aria-label="Close"]` ) )
+        await wait( 500 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-run` )
+        await page.click( `main textarea`, { count: 3 } )
+        await page.keyboard.press( `Backspace` )
+
+        // Closed from elsewhere, nothing being written: the board
+        await open( `th-triage` )
+        fixture.end_session( `th-triage` )
+        await at_board()
+    } )
+
     await step( `safe to close: the header Close and its ⋯ item wear the verdict, the dialog leads with it; older monitors keep red`, async () => {
         const css = name => page.evaluate( variable => {
             const probe = document.createElement( `span` )
@@ -3667,6 +3722,11 @@ try {
         const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-wait` ] )
         assert.equal( prefs.body.patch.notes[ `th-wait` ].text, `flip DNS, then delete the old worker` )
         await posted( request => request.body?.kind === `archive` && request.body.babysit_id )
+
+        // Archiving closes it, so the board takes over; opened again, the post-it is there
+        await page.waitForFunction( () => location.pathname === `/` )
+        await page.waitForFunction( () => document.querySelector( `aside [data-thread]` ) && !document.querySelector( `aside [data-thread="th-wait"]` ) )
+        await go( page, `/t/th-wait` )
         await page.waitForSelector( `[aria-label="Note to self"]` )
         assert.match( await text_of( page, `section[aria-label="Note to self"]` ), /flip DNS, then delete the old worker/ )
 
