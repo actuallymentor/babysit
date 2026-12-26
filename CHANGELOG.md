@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.80.0 — 2026-12-26
+
+Send a saved prompt straight from the list. Web 0.105.0.
+
+### Added
+- Web: every prompt in a thread's ⚡ list has a send button. One tap sends it and leaves your draft alone; tapping the prompt itself still loads it first. On an archived thread the button wakes and sends, on a closed one it queues. With a keyboard, → reaches it
+
 ## 2.78.1 — 2026-12-25
 
 Calmer board cards. Web 0.103.1.

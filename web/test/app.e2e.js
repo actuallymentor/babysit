@@ -646,6 +646,27 @@ try {
         await page.click( `[aria-label="Composer"] button[title="Send “Review it”"]` )
         await posted( request => request.path === `/api/sessions/bs-run/messages` && request.body.text === `Review the diff` )
         assert.equal( reviews(), 1 )
+        // Each prompt in the list has its own send button: by keyboard → reaches it, ↑/↓ walk the prompts
+        const continues = () => fixture.requests.filter( request => request.path === `/api/sessions/bs-run/messages` && request.body?.text === `Keep going` ).length
+        const sent_before = continues()
+        const focused = () => page.evaluate( () => document.activeElement.getAttribute( `aria-label` ) || document.activeElement.dataset.item )
+        await page.waitForSelector( `button[aria-label="Saved prompts"]:not(:disabled)` )
+        await page.click( `button[aria-label="Saved prompts"]` )
+        await page.waitForFunction( id => document.activeElement?.dataset.item === id, {}, `prompt-${ first.id }` )
+        await page.keyboard.press( `ArrowRight` )
+        assert.equal( await focused(), `Send “Continue”` )
+        await page.keyboard.press( `ArrowDown` )
+        assert.equal( await focused(), `prompt-${ second.id }` )
+        await page.keyboard.press( `ArrowRight` )
+        await page.keyboard.press( `ArrowLeft` )
+        assert.equal( await focused(), `prompt-${ second.id }` )
+        await page.keyboard.press( `ArrowUp` )
+        await page.keyboard.press( `ArrowRight` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
+        for( let tries = 0; continues() === sent_before && tries < 50; tries++ ) await wait( 100 )
+        await wait( 300 )
+        assert.equal( continues(), sent_before + 1 )
         // The composer's own text is untouched
         assert.equal( await page.$eval( `textarea[aria-label="Message"]`, element => element.value ), `My draft` )
         await page.click( `textarea[aria-label="Message"]`, { count: 3 } )
@@ -4483,6 +4504,46 @@ try {
         await click_menu( phone, `[role="menu"] [data-item="prompt-p1"]` )
         await phone.waitForFunction( css => document.querySelector( css ).value === `First this.\n\nRun the tests, then ship.`, {}, MESSAGE )
         assert.equal( fixture.requests.filter( request => request.path.endsWith( `/messages` ) ).length, 0 )
+        await phone.close()
+    } )
+
+    await step( `phone: the button beside a saved prompt sends it in one tap, whatever is in the box`, async () => {
+        const long_name = `Check every open pull request and tell me which ones can go`
+        fixture.state.prefs.prompts = [ { id: `p1`, name: `Ship it`, body: `One tap: ship.` }, { id: `p2`, name: long_name, body: `One tap: check.` } ]
+        const phone = await phone_thread( `th-run` )
+        const sent = text => fixture.requests.filter( request => request.path.endsWith( `/messages` ) && request.body?.text === text ).length
+        const open_prompts = async name => {
+            await phone.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
+            await phone.waitForSelector( `[role="menu"] [aria-label="Send “${ name }”"]`, { visible: true } )
+        }
+
+        // Thumb-sized, on screen and beside its prompt, also when a long name wraps
+        await open_prompts( `Ship it` )
+        const targets = await phone.$$eval( `[role="menu"] [data-side]`, buttons => buttons.map( button => {
+            const { width, height, right, left } = button.getBoundingClientRect()
+            return { width, height, right, gap: left - button.previousElementSibling.getBoundingClientRect().right }
+        } ) )
+        assert.equal( targets.length, 2 )
+        targets.forEach( ( { width, height, right, gap } ) => assert.ok( width >= 44 && height >= 44 && right <= 390 && gap >= 0, JSON.stringify( targets ) ) )
+        if( process.env.SHOTS ) await phone.screenshot( { path: `${ process.env.SHOTS }/prompts-phone.png` } )
+
+        // At rest: it goes out, nothing lands in the box and the box stays one row
+        await phone.tap( `[role="menu"] [aria-label="Send “Ship it”"]` )
+        await posted( request => request.path.endsWith( `/messages` ) && request.body?.text === `One tap: ship.` )
+        await phone.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
+        await wait( 500 )
+        assert.equal( sent( `One tap: ship.` ), 1 )
+        assert.equal( await phone.$eval( MESSAGE, field => field.value ), `` )
+        assert.equal( await box_mode( phone ), `rest` )
+
+        // Mid-draft: the prompt goes alone, the draft stays
+        await phone.tap( MESSAGE )
+        await phone.type( MESSAGE, `First this.` )
+        await open_prompts( long_name )
+        await phone.tap( `[role="menu"] [aria-label="Send “${ long_name }”"]` )
+        await posted( request => request.path.endsWith( `/messages` ) && request.body?.text === `One tap: check.` )
+        assert.equal( await phone.$eval( MESSAGE, field => field.value ), `First this.` )
+        assert.equal( sent( `First this.` ), 0 )
         await phone.close()
     } )
 

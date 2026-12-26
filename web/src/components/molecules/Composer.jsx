@@ -243,7 +243,8 @@ const QueueMenu = styled.fieldset`
  * Typing / first lists the thread's skills; a pick fills in the call, never sends.
  * On phones it rests as one row, opens when tapped and can fill the screen; there
  * ⚡ is an icon, so a saved prompt lands in the box instead of on the pill.
- * The ⚡ pill quicksends the saved prompt it shows; its ▾ puts another on the pill (never sends) or edits them.
+ * The ⚡ pill quicksends the saved prompt it shows; its ▾ puts another on the pill or edits them.
+ * Every prompt in that list also has its own send button: one tap, and the draft stays as it is.
  * @param {Object} props
  * @param {Object|null} props.session - Live session, null for a closed thread
  * @param {string} props.thread_id - Thread (draft key, dormant queue target)
@@ -772,9 +773,20 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         write_draft( thread_id, history_draft( browse_ref.current, next ) )
     }
 
-    // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it
+    // What sending means here: for the one round button of a resting row, and beside each saved prompt
+    const [ send_label, SendIcon ] = live ? [ `Send`, Send ] : wakes ? [ `Wake and send`, Sun ] : can_queue ? [ `Queue`, ListPlus ] : []
+
+    // The pill's prompt carries a ✓; the body's first line shows only when the name doesn't say it.
+    // A row loads its prompt to look at first; the button at its end sends it right away
     const prompt_options = [
-        ...prompts.map( prompt => ( { id: `prompt-${ prompt.id }`, label: prompt.name, hint: prompt_hint( prompt ), icon: !phone && prompt === current_prompt ? Check : Zap, run: () => phone ? fill_prompt( prompt ) : pick_prompt( prompt ) } ) ),
+        ...prompts.map( prompt => ( {
+            id: `prompt-${ prompt.id }`,
+            label: prompt.name,
+            hint: prompt_hint( prompt ),
+            icon: !phone && prompt === current_prompt ? Check : Zap,
+            run: () => phone ? fill_prompt( prompt ) : pick_prompt( prompt ),
+            side: { label: `${ send_label } “${ prompt.name }”`, icon: SendIcon, disabled: quick_busy, run: () => quick_send( prompt ) },
+        } ) ),
         { id: `prompts-edit`, label: `Edit prompts…`, icon: Pencil, run: () => set_ui( { prompts: true } ), group: `end` },
     ]
 
@@ -795,9 +807,6 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             : live ? `Message ${ title || session.name }…`
                 : wakes ? phone ? `Message to wake it…` : `Message wakes the thread and sends when it's ready…`
                     : phone ? `Queue a message…` : `Queue a message for when it resumes…`
-
-    // The one round button of a resting row does what the full Send would
-    const [ send_label, SendIcon ] = live ? [ `Send`, Send ] : wakes ? [ `Wake and send`, Sun ] : can_queue ? [ `Queue`, ListPlus ] : []
 
     return <Form aria-label="Composer" data-mode={ mode } onBlur={ phone ? settle : undefined } onFocus={ event => {
         if( !phone || event.target !== editor.current ) return
