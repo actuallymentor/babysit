@@ -723,8 +723,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         if( quick_ref.current ) return
         quick_ref.current = true
         set_quick_busy( prompt.id )
-        // Where the message doesn't show up in sight from the tap on, say it is on its way
-        if( !live || mode === `full` ) toast( `Sending “${ prompt.name }”…` )
+        // Only a live thread shows the message from the tap on: elsewhere say it is on its way
+        if( !live ) toast( `Sending “${ prompt.name }”…` )
         const sent_at = Date.now()
         const body = prompt.body.trim()
         const operation = live ? message_op( session, body, [] )
@@ -737,6 +737,8 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
             remember_own( body, sent_at )
             unsnooze( thread_id )
             if( live ) refresh_detail( session.session_id )
+            // The full-screen box covers the conversation
+            if( live && mode === `full` ) toast( `Sent “${ prompt.name }”` )
             return true
         } catch ( error ) {
             if( live ) forget_send( operation.body.request_id )
@@ -787,7 +789,7 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
 
     // From the list: the pill keeps its prompt. Mid-draft on a phone the keyboard stays up too
     const send_from_list = prompt => {
-        if( keyboard_ref.current ) editor.current?.focus()
+        if( phone && keyboard_ref.current ) editor.current?.focus()
         quick_send( prompt )
     }
 
