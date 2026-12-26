@@ -23,8 +23,11 @@
 
 ## New thread and launches on their way (2.79.1)
 - Reported by the user: the last launch's recording and transcript sat in the next New thread. It was built that way on purpose
-- Now: hidden while its Starting… row stands in for it, and once the host sends it out. Held up (offline, no speech model yet) it shows with its status and Cancel. Accepted: no Cancel while it is just being transcribed. Without a row (queued, retried, after a reload, on another device) New thread is the only place that shows it, so it stays there
+- Now: hidden while its Starting… row stands in for it, and once the host sends it out. Held up (offline, server unreachable, no speech model yet) it shows with its status and Cancel. Accepted: no Cancel while it is just being transcribed. Without a row (queued, retried, after a reload, on another device) New thread is the only place that shows it, so it stays there
 - Tried first and dropped: hiding by age (5 minutes). All six reviewers found recordings that were then visible nowhere
+
+- Known limits, accepted: an upload the server keeps refusing with 5xx while the live stream is up stays hidden up to 5 minutes; without a GPU a long recording has no Cancel for as long as it is transcribed
+- Council, 4 rounds: avg 5.8 → 6.8 → 7.0 → 7.3 (cap reached; no blocking finds in the last one)
 
 ## Council
 - Plan, 4 rounds: 5.5, 6.3, 6.3, 6.3.

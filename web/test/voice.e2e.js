@@ -260,6 +260,15 @@ const scenarios = {
         assert.ok( await starting_row(), `its row stands for it` )
         assert.equal( await page.$( `dialog [data-voice], dialog [data-voice-held]` ), null, `no recording of the thread before` )
 
+        // Held up by a missing speech model: its status and Cancel are here, until it moves along
+        fixture.state.voice.ready = false
+        fixture.touch_voice()
+        await page.waitForSelector( `dialog [data-voice="waiting"]` )
+        assert.ok( await starting_row() )
+        fixture.state.voice.ready = true
+        fixture.touch_voice()
+        await page.waitForSelector( `dialog [data-voice]`, { hidden: true } )
+
         // A long one takes minutes: still the same
         await page.evaluate( () => {
             const real_now = Date.now
