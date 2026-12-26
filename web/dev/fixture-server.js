@@ -1099,6 +1099,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         }
 
         if( body.files ) {
+            // Tests set `state.files_error`: the host could not take them
+            if( state.files_error ) throw failure( 400, state.files_error )
             const { files, ...rest } = body
             const with_files = send => with_message_text( send, name_files( message_text( send ) || ``, files ) )
             return apply_host( body.kind === `voice` ? { ...rest, sends: rest.sends.map( with_files ) } : with_files( rest ) )

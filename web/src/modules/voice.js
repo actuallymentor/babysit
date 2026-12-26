@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api.js'
-import { MAX_REQUEST_BYTES, host_op, new_request_id, send_op, upload_file } from './data.js'
+import { MAX_TEXT_BYTES, host_op, new_request_id, send_op, upload_file } from './data.js'
 import { forget_voice_launch, get_state, retryable, toast, wait_for_result } from './store.js'
 import { normalize_me } from './users.js'
 
@@ -22,8 +22,8 @@ export const NEW_THREAD = `new-thread`
 export const MAX_SECONDS = 10 * 60
 const SLICE_MS = 1_000
 const RETRY_MS = 15_000
-// Half a request: the other half of a message is for what was said
-const MAX_SENDS_BYTES = MAX_REQUEST_BYTES / 2
+// Half a message: the other half is for what was said
+const MAX_SENDS_BYTES = MAX_TEXT_BYTES / 2
 const ATTEMPT_MS = 10 * 60_000
 const UPLOAD_MS = 3 * 60_000
 // Speech needs no more, and ten minutes stay under 3 MB

@@ -35,10 +35,20 @@ export const remove_queued = async entry => {
  */
 export const queue_launch = async fields => {
     const { request_id } = await host( `queue_launch`, fields, `Queue`, { queue: false, follow: false } )
-    const result = await wait_for_result( request_id )
+    const result = await taken( request_id )
     if( !result ) throw new Error( `the host has not answered yet. Pressing again is safe; to change it, edit it once it shows under Queued` )
-    if( result.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
     return result.message
+}
+
+/**
+ * The host's word on a request, so what a refusal needs again (files) is still there.
+ * @param {string} request_id - Request the server filed
+ * @returns {Promise<Object|undefined>} Its receipt, nothing when it takes too long; throws what it refused (`refused`)
+ */
+export const taken = async request_id => {
+    const result = await wait_for_result( request_id )
+    if( result?.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
+    return result
 }
 
 /** A repo's open pull requests, asked of GitHub by the host; throws what went wrong. `total` can be more than it lists. */

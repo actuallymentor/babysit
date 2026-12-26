@@ -42,7 +42,6 @@ import { SETTINGS, apply_settings, settings_path, write_setting } from '../setti
 import { log } from '../utils/log.js'
 import { create_voice } from '../voice/service.js'
 import { without_mark } from '../voice/store.js'
-import { without_files } from '../threads/named_files.js'
 import { create_intake } from './intake.js'
 import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
 
@@ -485,9 +484,9 @@ export const create_dispatcher = ( {
     const with_files = async request => {
         const sends = request.sends || [ request ]
         sends.forEach( refuse_files )
-        // The thread's owner, or whoever starts one. A queued launch stays with the one it is for
-        const target = sends[ 0 ].replaces ? queued_entry( sends[ 0 ].replaces ) : target_of( sends[ 0 ] )
         const user = request.user || ADMIN_ID
+        // Only the admin writes for someone else: in their thread, or in a queued launch of theirs
+        const target = user === ADMIN_ID && ( sends[ 0 ].replaces ? queued_entry( sends[ 0 ].replaces ) : target_of( sends[ 0 ] ) )
         return intake( request, { user, owner: target ? owner_of( target ) : user } )
     }
 
@@ -972,10 +971,10 @@ export const create_dispatcher = ( {
             // An unnamed thread is titled from exactly this text, never from the transcript
             // (which can surface Babysit's own launch prompt as the "first" user turn).
             // A multi-agent submit: every thread of it carries the same group id, and the
-            // prompt even when named (the group's "Add an agent" reuses it; the titler
+            // prompt even when named (the group's "Add an agent" reuses it, files included; the titler
             // never titles a named thread)
             const meta = {
-                ...request.message && ( !request.name || request.group ) ? { first_message: without_mark( without_files( request.message ) ) } : {},
+                ...request.message && ( !request.name || request.group ) ? { first_message: without_mark( request.message ) } : {},
                 ...request.group ? { group: request.group } : {},
                 // Who owns the thread until its first launch record says so
                 ...user ? { owner: user.id } : {},

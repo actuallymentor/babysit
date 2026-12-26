@@ -203,15 +203,18 @@ export const stored_files = ( options = {} ) => every_stored_file( options )
 const expired_files = ( entries, { keep_days, store_gb }, now, held ) => {
     const age = ( [ , { used_at } ] ) => now - ( Date.parse( used_at ) || 0 )
     const newest_first = [ ...entries ].sort( ( first, second ) => age( first ) - age( second ) )
-    let total = 0
-    const expired = newest_first.filter( entry => {
-        if( age( entry ) > keep_days * DAY_MS ) return true
-        total += entry[ 1 ].size
-        return total > store_gb * GIB && age( entry ) > IN_USE_MS
-    } ).map( ( [ sha256 ] ) => sha256 )
-    if( !expired.length ) return expired
-    const needed = held()
-    return expired.filter( sha256 => !needed.has( sha256.slice( 0, 12 ) ) )
+    const expired = needed => {
+        const is_needed = ( [ sha256 ] ) => needed.has( sha256.slice( 0, 12 ) )
+        // What must stay takes its room first
+        let total = newest_first.filter( is_needed ).reduce( ( sum, [ , { size } ] ) => sum + size, 0 )
+        return newest_first.filter( entry => {
+            if( is_needed( entry ) ) return false
+            if( age( entry ) > keep_days * DAY_MS ) return true
+            total += entry[ 1 ].size
+            return total > store_gb * GIB && age( entry ) > IN_USE_MS
+        } ).map( ( [ sha256 ] ) => sha256 )
+    }
+    return expired( new Set() ).length ? expired( held() ) : []
 }
 
 /**

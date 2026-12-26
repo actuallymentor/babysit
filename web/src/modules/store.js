@@ -874,7 +874,8 @@ export const launch = async ( fields, placeholder, label, kind = `launch` ) => {
     const { request_id } = operation.body
     set_state( { launches: [ ...state.launches, { request_id, at: Date.now(), thread_id: null, fields, ...placeholder } ] } )
     try {
-        return await submit( operation, { label, follow: true, keep: true } )
+        // With files the sheet itself waits for the host's word, to have them back
+        return await submit( operation, { label, follow: !fields.files, keep: true } )
     } catch ( error ) {
         forget_launch( request_id )
         throw error

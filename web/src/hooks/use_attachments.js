@@ -98,7 +98,7 @@ export const use_attachments = ( { state: [ items, set_items ], sending, max = M
 
         // Every tile takes its place before the first upload starts, so nothing can be added past the cap
         const fitting = wanted.filter( file => file.size <= max_bytes )
-        const room = max - items.length
+        const room = Math.max( 0, max - items.length )
         if( fitting.length > room ) toast( `Up to ${ max } files per message: ${ fitting.length - room } not added`, { error: true } )
         const jobs = fitting.slice( 0, room ).map( file => ( { file, key: new_request_id() } ) )
         jobs.forEach( ( { key } ) => uploads_ref.current.set( key, new AbortController() ) )

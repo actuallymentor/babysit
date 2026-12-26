@@ -16,7 +16,7 @@ import { leave_place, send_clip, stop_recording, use_voice, with_mark } from '..
 import { use_draft } from '../../hooks/use_draft.js'
 import { MAX_FILES, use_attachments, use_drop, wire_files } from '../../hooks/use_attachments.js'
 import { use_coarse, use_desktop } from '../../hooks/use_media.js'
-import { unsnooze } from '../../modules/actions.js'
+import { taken, unsnooze } from '../../modules/actions.js'
 
 const UTF8 = new TextEncoder()
 const NO_SKILLS = []
@@ -428,12 +428,17 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
         set_sending( true )
         set_slash_open( false )
         try {
-            await submit( operation, { label } )
+            // The host stores the files; until it has, they stay here
+            const { files: carried, request_id: sent_id } = operation.body
+            const { signed_out } = await submit( operation, { label, queue: !carried } )
+            if( carried && !signed_out && !await taken( sent_id ) ) throw new Error( `the host has not answered yet. Sending it again is safe` )
             reset( ...sent, previews )
             if( engage ) unsnooze( thread_id )
             clear_answer?.()
             return true
         } catch ( error ) {
+            // A definite no: what is sent next is another request
+            if( error.refused ) request_ref.current = null
             toast( `${ label }: ${ error.message }`, { error: true } )
             return false
         } finally {

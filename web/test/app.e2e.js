@@ -445,9 +445,19 @@ try {
         await page.waitForFunction( () => document.querySelectorAll( `form[aria-label="Composer"] [data-file][aria-busy="false"]` ).length === 3 && !document.querySelector( `[data-drop]` ) )
 
         await page.type( `form[aria-label="Composer"] textarea`, `Queued with files` )
+        // Refused by the host, a moment after the server took it: words and files are still there, and go again
+        fixture.state.files_error = `a.txt is no longer on the server`
+        await page.click( `[aria-label="Queue options"]` )
+        await page.click( `[data-item="queue-idle"]` )
+        await page.waitForFunction( () => document.body.textContent.includes( `a.txt is no longer on the server` ) )
+        assert.equal( await page.$$eval( `form[aria-label="Composer"] [data-file]`, tiles => tiles.length ), 3 )
+        assert.equal( await page.$eval( `form[aria-label="Composer"] textarea`, box => box.value ), `Queued with files` )
+        fixture.state.files_error = null
+        const refused = fixture.requests.splice( 0 ).find( request => request.body?.kind === `queue` )
         await page.click( `[aria-label="Queue options"]` )
         await page.click( `[data-item="queue-idle"]` )
         const added = await posted( request => request.path === `/api/host` && request.body.kind === `queue` )
+        assert.notEqual( added.body.request_id, refused.body.request_id )
         assert.deepEqual( added.body.files.map( ( { name } ) => name ).sort(), [ `a.txt`, `b.txt`, `c.txt` ] )
         await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [data-file]` ) )
 
@@ -491,8 +501,17 @@ try {
         await page.type( `#first-message`, `Read both` )
         await click_text( page, `dialog[open] button`, `Agent` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        // The host refuses: the sheet comes back with both files
+        fixture.state.files_error = `one.txt is no longer on the server`
         await page.click( `dialog[open] button[type="submit"]` )
-        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `one.txt is no longer on the server` ) )
+        await page.waitForFunction( () => document.querySelectorAll( `dialog[open] [data-file]` ).length === 2 )
+        fixture.state.files_error = null
+        fixture.requests.splice( 0 )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        await page.click( `dialog[open] button[type="submit"]` )
+        while( fixture.requests.filter( request => request.body?.kind === `launch` ).length < 2 ) await wait( 50 )
+        await page.waitForFunction( () => !document.querySelector( `dialog` ) )
         const launches = fixture.requests.filter( request => request.body?.kind === `launch` )
         assert.equal( launches.length, 2 )
         launches.forEach( request => assert.deepEqual( names( request ), [ `one.txt`, `two.txt` ] ) )

@@ -104,7 +104,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
         const unsent = clips().filter( ( [ , { owner, state } ] ) => owner === user && state !== `sent` )
         if( unsent.length >= MAX_UNSENT ) throw new VoiceError( `${ MAX_UNSENT } voice messages are still waiting or failed. Send or delete some first` )
 
-        const { sends } = await with_files( request )
+        const { sends } = await with_files( { ...request, user } )
 
         const path = recording_path( clip.id, store )
         mkdirSync( join( path, `..` ), { recursive: true, mode: 0o700 } )

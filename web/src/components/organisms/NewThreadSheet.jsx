@@ -19,7 +19,7 @@ import { files_bytes, use_attachments, use_drop, wire_files } from '../../hooks/
 import { read_files, with_kept_files } from '../../modules/images.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
-import { queue_launch } from '../../modules/actions.js'
+import { queue_launch, taken } from '../../modules/actions.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
 import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, when_label, when_of } from '../../modules/launch_when.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
@@ -1574,7 +1574,7 @@ export function NewThreadSheet( { prefill } ) {
     const stored_when = when && when_of( when, now )
     // Edited to start now: due at once, through the same queue
     const sized = when || editing ? queue_fields( stored_when || RIGHT_AWAY ) : fields
-    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( when || editing ? `queue_launch` : `launch`, { ...sized, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( when || editing ? `queue_launch` : `launch`, { ...sized, ...along, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     // Launch is off for the message, a bad model id, or a bad port (Advanced may be folded): the footer says which
@@ -1718,6 +1718,7 @@ export function NewThreadSheet( { prefill } ) {
                 const answer = await launch( { ...request, ...along }, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
                 // The rest is not for the next person to launch
                 if( answer.signed_out ) return
+                if( along.files && !answer.queued ) await taken( answer.request_id )
                 set_agents( current => current.length > 1 ? current.filter( entry => entry.id !== agents[ index ].id ) : current )
                 set_launched( current => [ ...current, request.agent ] )
             }
@@ -1952,7 +1953,8 @@ export function ForkSheet( { sheet } ) {
     // The host refuses an oversized or control-character message: say so before Fork does
     const bytes = encode( message ) + files_bytes( files.items )
     const files_problem = files_refusal( files, message )
-    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `fork`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
+    const along = files.items.length ? { files: wire_files( files.items ) } : {}
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `fork`, { ...fields, ...along, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     // Same words as the dispatcher's refusal, which stays the real check (the kind may be stale)
@@ -1975,9 +1977,9 @@ export function ForkSheet( { sheet } ) {
             // As in New thread: gone at once, back when refused
             put_sheet_away( sheet )
             set_away( true )
-            const along = files.items.length ? { files: wire_files( files.items ) } : {}
             const answer = await launch( { ...fields, ...along }, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
             if( answer.signed_out ) return
+            if( along.files && !answer.queued ) await taken( answer.request_id )
             files.sent( files.items )
             toast( `Forking ${ parent.name }…` )
             close()

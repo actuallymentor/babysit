@@ -16,6 +16,7 @@ import { read_voice } from '../src/voice/store.js'
 import { create_dispatcher } from '../src/web_host/dispatcher.js'
 import { read_launch_queue } from '../src/web_host/launch_queue.js'
 import { read_receipt } from '../src/web_host/receipts.js'
+import { write_users } from '../src/users/store.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 import { web_bridge_paths } from '../src/web_bridge/paths.js'
 import { MAX_ATTACHMENTS, MAX_REQUEST_BYTES, MAX_TEXT_BYTES, validate_host_request } from '../src/web_bridge/protocol.js'
@@ -30,6 +31,7 @@ afterEach( () => {
 } )
 
 const PNG = Buffer.from( [ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13 ] )
+const ADA = `u_00000000000a`
 const THREAD = `20261224-110000-aaaaaaaaaaaa`
 const hash_of = bytes => createHash( `sha256` ).update( bytes ).digest( `hex` )
 const line_of = ( name, bytes ) => `[Attached file: /tmp/babysit-attachments/${ hash_of( bytes ).slice( 0, 12 ) }/${ name } (1 KB)]`
@@ -58,6 +60,8 @@ const make_world = ( { session = {}, capabilities = [ `many_files` ], live = tru
         writeFileSync( playable, `m4a` )
         return { text: world.said }
     } }
+    // A colleague who may work in this folder
+    write_users( () => [ { id: ADA, name: `Ada`, grants: { folders: [ repo ] } } ], { path: join( base, `users.json` ), lock_dir: join( base, `locks` ) } )
     let launches = 0
     world.said = `look at these`
     world.dispatcher = create_dispatcher( {
@@ -80,9 +84,9 @@ const make_world = ( { session = {}, capabilities = [ `many_files` ], live = tru
         writeFileSync( join( paths.uploads, `${ id }.bin` ), bytes, { mode: 0o600 } )
         return id
     }
-    world.ask = async body => {
+    world.ask = async ( body, user ) => {
         const request_id = randomUUID()
-        store.host_request( body, { request_id } )
+        store.host_request( body, { request_id, user } )
         for( let index = 0; index < 3; index++ ) {
             await world.dispatcher.tick()
             await world.dispatcher.voice.working()
@@ -141,7 +145,7 @@ describe( `intake`, () => {
         expect( readdirSync( world.paths.uploads ) ).toEqual( [] )
     } )
 
-    it( `every agent of one submit gets the same uploads, and the thread is titled from the words`, async () => {
+    it( `every agent of one submit gets the same uploads, and the group's prompt keeps naming them`, async () => {
         const world = make_world()
         const files = [ { id: world.upload( `spec` ), name: `spec.md` } ]
         const launch = agent => ( { kind: `launch`, repo_key: world.repo_key, agent, group: `g1`, message: `build it`, files } )
@@ -149,7 +153,7 @@ describe( `intake`, () => {
         expect( ( await world.ask( launch( `codex` ) ) ).state ).toBe( `done` )
         for( const { babysit_id } of world.ops ) {
             expect( world.queued( babysit_id ) ).toEqual( [ `build it\n\n${ line_of( `spec.md`, `spec` ) }` ] )
-            expect( read_thread_meta( babysit_id, { root: world.threads_root } ).first_message ).toBe( `build it` )
+            expect( read_thread_meta( babysit_id, { root: world.threads_root } ).first_message ).toBe( `build it\n\n${ line_of( `spec.md`, `spec` ) }` )
         }
         expect( world.ops ).toHaveLength( 2 )
     } )
@@ -197,6 +201,41 @@ describe( `intake`, () => {
         expect( ( await world.ask( add( [ kept ] ) ) ).state ).toBe( `done` )
     } )
 
+    it( `a colleague's voice message brings their own files, never the admin's`, async () => {
+        const world = make_world( { session: { user: ADA } } )
+        world.dispatcher.voice.setup()
+        await new Promise( done => setTimeout( done, 5 ) )
+        const speak = ( id, files ) => world.ask( {
+            kind: `voice`, clip: { id, upload: world.upload( `sound` ), seconds: 7 }, files,
+            sends: [ { protocol: 1, request_id: randomUUID(), kind: `launch`, repo_key: world.repo_key, agent: `claude`, message: `[Voice message ${ id } 0:07]` } ],
+        }, ADA )
+        const secret = await store_file( Readable.from( [ `secret` ] ), `secret.txt`, { limits, root: world.files_root } )
+        expect( await speak( `v0123456789abcdef`, [ { sha256: secret.sha256, name: `secret.txt` } ] ) ).toMatchObject( { state: `failed`, message: `secret.txt is no longer on the server. Attach it again` } )
+        expect( ( await speak( `v0123456789abcde0`, [ { id: world.upload( `spec` ), name: `spec.md` } ] ) ).state ).toBe( `done` )
+        expect( every_stored_file( { root: world.files_root } ).map( ( { name, owner } ) => [ name, owner ] ).sort() ).toEqual( [ [ `secret.txt`, `admin` ], [ `spec.md`, ADA ] ] )
+    } )
+
+    it( `nobody gets files from a message that was refused, or from a stranger's edit`, async () => {
+        const world = make_world()
+        const later = fields => ( { kind: `queue_launch`, when: { kind: `at`, at: new Date( Date.now() + 3_600_000 ).toISOString() }, launch: { repo_key: world.repo_key, message: `go on` }, agents: [ { agent: `claude` } ], ...fields } )
+        const owners = () => [ ...new Set( every_stored_file( { root: world.files_root } ).map( ( { owner } ) => owner ) ) ].sort()
+
+        // Ada can't put a file into the admin's store through a launch that is not hers
+        const { ref } = await world.ask( later() )
+        expect( ( await world.ask( later( { replaces: ref.queued_id, rev: 1, files: [ { id: world.upload( `x` ), name: `x.txt` } ] } ), ADA ) ).state ).toBe( `failed` )
+        expect( owners() ).toEqual( [ ADA ] )
+
+        // The admin's edit of hers hands files over once all of them are there
+        const hers = await world.ask( later(), ADA )
+        const edit = files => world.ask( later( { replaces: hers.ref.queued_id, rev: 1, files } ) )
+        const kept = { id: world.upload( `y` ), name: `y.txt` }
+        const hers_now = () => every_stored_file( { root: world.files_root } ).filter( ( { owner } ) => owner === ADA ).map( ( { name } ) => name ).sort()
+        expect( ( await edit( [ kept, { id: randomUUID(), name: `gone.txt` } ] ) ).state ).toBe( `failed` )
+        expect( hers_now() ).toEqual( [ `x.txt` ] )
+        expect( ( await edit( [ kept ] ) ).state ).toBe( `done` )
+        expect( hers_now() ).toEqual( [ `x.txt`, `y.txt` ] )
+    } )
+
     it( `refuses threads that could not open them`, async () => {
         const host = make_world( { session: { container_id: null, runtime: `host`, modifiers: [ `host` ] } } )
         const old = make_world( { capabilities: [ `files` ] } )
@@ -231,6 +270,8 @@ describe( `named files`, () => {
         const text = `look\n\n${ line_of( `renamed.txt`, `mine` ) }\n${ line_of( `theirs.txt`, `theirs` ) }\n${ line_of( `never.txt`, `never` ) }`
         expect( named_files( text, { owner: `admin`, root } ) ).toEqual( [ { sha256: mine.sha256, name: `renamed.txt`, size: 4, path: mine.path, image: false } ] )
         expect( without_files( text ) ).toBe( `look` )
+        // An agent's question comes before the answer: a line in there brings nothing
+        expect( named_files( `${ text }\n\nyes, go on`, { owner: `admin`, root } ) ).toEqual( [] )
 
         // Handed over with a message, it is theirs as well
         give_file( mine.sha256, `mine.txt`, `u_0123456789ab`, { root } )
@@ -249,6 +290,15 @@ describe( `named files`, () => {
         const staged = stage_files( [ file, file ], join( root, `staged` ) )
         expect( readFileSync( join( staged, file.sha256.slice( 0, 12 ), `mine.txt` ), `utf8` ) ).toBe( `mine` )
         expect( statSync( staged ).mode & 0o777 ).toBe( 0o777 )
+    } )
+
+    it( `what must stay takes its room first, and the rest makes way for something new`, async () => {
+        const root = make_store()
+        const ago = days => Date.now() - days * 86_400_000
+        const waiting = await store_file( Readable.from( [ `w`.repeat( 600 ) ] ), `waiting.txt`, { limits, root, now: ago( 9 ) } )
+        await store_file( Readable.from( [ `o`.repeat( 400 ) ] ), `other.txt`, { limits, root, now: ago( 3 ) } )
+        prune_files( { ...limits, store_gb: 900 / 1_024 ** 3 }, { root, held: () => new Set( [ waiting.sha256.slice( 0, 12 ) ] ) } )
+        expect( every_stored_file( { root } ).map( ( { name } ) => name ) ).toEqual( [ `waiting.txt` ] )
     } )
 
     it( `the store's limits spare what a waiting message needs`, async () => {

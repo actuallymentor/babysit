@@ -60,11 +60,7 @@ export const create_intake = ( { bridge_dir, files_root, limits, now = Date.now 
         // Stored ones first: taking them marks them in use, so a new upload can't push them out
         const stored = new Map()
         for( const file of [ ...files ].sort( ( first, second ) => Boolean( second.sha256 ) - Boolean( first.sha256 ) ) ) {
-            const taken_file = await take( file, user )
-            // The admin writing in a colleague's thread hands the file over with the message
-            if( owner !== user ) give_file( taken_file.sha256, taken_file.name, owner, { root: files_root } )
-            for( const person of new Set( [ user, owner ] ) ) offer( taken_file, person )
-            stored.set( file, taken_file )
+            stored.set( file, await take( file, user ) )
         }
 
         const named = files.map( file => stored.get( file ) ).map( file => ( { ...file, path: `${ CONTAINER_DIR }/${ file.sha256.slice( 0, 12 ) }/${ file.name }` } ) )
@@ -73,7 +69,14 @@ export const create_intake = ( { bridge_dir, files_root, limits, now = Date.now 
             if( Buffer.byteLength( text ) > MAX_TEXT_BYTES - ( request.kind === `voice` ? VOICE_ROOM : 0 ) ) throw new FileError( `The message is too long to go with its files. Shorten it` )
             return with_message_text( send, text )
         }
-        return request.kind === `voice` ? { ...request, sends: request.sends.map( add ) } : add( request )
+        const complete = request.kind === `voice` ? { ...request, sends: request.sends.map( add ) } : add( request )
+
+        // Only once the message is whole. The admin writing in a colleague's thread hands the files over with it
+        for( const file of stored.values() ) {
+            if( owner !== user ) give_file( file.sha256, file.name, owner, { root: files_root } )
+            for( const person of new Set( [ user, owner ] ) ) offer( file, person )
+        }
+        return complete
 
     }
 

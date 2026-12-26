@@ -16,8 +16,8 @@ const FILE_LINE = /^\[Attached (?:image|file): \/tmp\/babysit-attachments\/([0-9
 export const without_files = text => text.replace( FILE_LINES, `` )
 
 /**
- * The stored files a message names, ready for copy_attachments. Only this person's:
- * anyone can type a path. One the store no longer has is left out.
+ * The stored files a message names, ready for copy_attachments. Only from the lines at its
+ * end: an answer starts with the agent's own question. And only this person's: anyone can type a path. One the store no longer has is left out.
  * @param {string} text - Message
  * @param {Object} options
  * @param {string} options.owner - Whose thread it is
@@ -25,7 +25,7 @@ export const without_files = text => text.replace( FILE_LINES, `` )
  * @returns {{ sha256: string, name: string, size: number, path: string, image: boolean }[]}
  */
 export const named_files = ( text, { owner, root } ) => {
-    const named = [ ...text.matchAll( FILE_LINE ) ].filter( ( [ , , name ] ) => safe_file_name( name ) === name )
+    const named = [ ...( text.match( FILE_LINES )?.[ 0 ] || `` ).matchAll( FILE_LINE ) ].filter( ( [ , , name ] ) => safe_file_name( name ) === name )
     if( !named.length ) return []
     const stored = every_stored_file( { root } ).filter( file => file.owner === owner )
     return named.flatMap( ( [ , hash, name ] ) => {
