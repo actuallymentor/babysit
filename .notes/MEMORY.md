@@ -58,3 +58,4 @@
 | [SLOW_CONNECTIONS.md](SLOW_CONNECTIONS.md) | Web app on slow connections: how to measure, what costs time, decisions | Before adding requests, bigger documents or dependencies to the web app |
 | [LAUNCH_QUEUE_PLAN.md](LAUNCH_QUEUE_PLAN.md) | Launch queue (launch when threads close / PRs close / at a time): rules, architecture, decision page; built in 2.70.0 | Before changing queued launches |
 | [VOICE_MESSAGES.md](VOICE_MESSAGES.md) | Voice messages: what the user picked, measured speech quality, agent audio support, iPhone behaviour, known limits | Before changing voice messages, speech to text or audio for agents |
+| [ATTACH_FILES.md](ATTACH_FILES.md) | Several files in New thread and messages: options page id, recs, promises, what to watch when building | Before changing attachments, uploads or the paperclip |
