@@ -618,7 +618,7 @@ const seed_archived = ( now, threads ) => ARCHIVED.map( entry => {
     }
     return {
         thread_id: entry.thread_id, name: entry.name, agent: entry.agent, repo_key: entry.repo_key, directory: compact_directory( repo.path ),
-        closed_at: archived_at, summary: entry.summary, launches: [ `bs-${ entry.name }` ],
+        closed_at: archived_at, closed: true, summary: entry.summary, launches: [ `bs-${ entry.name }` ],
         queue: { count: ( entry.queue || [] ).length, paused: true, uncertain: 0, rev: 1 },
         archived: { at: archived_at, wake_at: entry.wake_days ? iso( now, -entry.wake_days * DAY_MINUTES ) : null },
         disk_bytes: entry.mb * 1024 ** 2,
@@ -656,7 +656,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         }
         return {
             thread_id: closed.thread_id, name: closed.name, agent: closed.agent, repo_key: closed.repo_key, directory: compact_directory( repo.path ),
-            closed_at: iso( now, closed.closed ), summary: closed.summary, launches: [ `bs-${ closed.name }` ],
+            closed_at: iso( now, closed.closed ), closed: true, summary: closed.summary, launches: [ `bs-${ closed.name }` ],
             queue: { count: ( closed.queue || [] ).length, paused: false, uncertain: 0, rev: 1 },
         }
     } )
@@ -947,7 +947,7 @@ const apply_queue_op = ( queue, body ) => {
  * @param {string|null} [options.static_dir=null] - Built app to serve for non-API GETs
  * @param {boolean} [options.sse=true] - Whether /api/stream answers
  * @param {boolean} [options.no_roots=false] - Publish no launch roots
- * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet }`
+ * @returns {Promise<Object>} `{ server, origin, state, requests, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, end_session }`
  */
 export async function start_fixture_server( { port = 0, static_dir = null, sse = true, no_roots = false } = {} ) {
 
@@ -1019,7 +1019,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
         fixture.state.sessions = fixture.state.sessions.filter( other => other !== session )
         fixture.state.fleet.history.unshift( {
             thread_id: session.thread_id, name: session.name, agent: session.agent, repo_key: session.repo_key, directory: session.directory,
-            closed_at: new Date().toISOString(), summary: session.summary, launches: fixture.state.threads[ session.thread_id ]?.launches || [ session.babysit_id ],
+            closed_at: new Date().toISOString(), closed: true, summary: session.summary, launches: fixture.state.threads[ session.thread_id ]?.launches || [ session.babysit_id ],
         } )
         add_entry( session.thread_id, `event`, reason, { type: `close` } )
     }
@@ -1939,11 +1939,21 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
     }
     const touch_sessions = () => changed( { sessions: true } )
 
+    // Test hook: a session ended elsewhere (terminal, the agent itself). `closed: false` is the
+    // moment between a restart's close and its next launch
+    const end_session = ( thread_id, { closed = true } = {} ) => {
+        const session = fixture.state.sessions.find( item => item.thread_id === thread_id )
+        retire( session, closed ? `Closed` : `Restarting` )
+        fixture.state.fleet.history[ 0 ].closed = closed
+        changed( { sessions: true, host: [ `fleet` ], threads: [ thread_id ] } )
+        return session
+    }
+
     // Test hook: a recording edited in place, announced as the host would
     const touch_voice = () => changed( { host: [ `voice` ] } )
 
     return {
-        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system, set_me, set_users, touch_sessions, touch_voice,
+        server, origin, reset, set_sse, close, show_question, touch_thread, remote_prefs, set_host_delay, set_fleet, set_system, set_me, set_users, touch_sessions, touch_voice, end_session,
         get state() {
             return fixture.state
         },
