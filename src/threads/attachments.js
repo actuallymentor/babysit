@@ -1,4 +1,4 @@
-import { closeSync, constants, lstatSync, openSync, readSync, readdirSync, rmSync, unlinkSync } from 'fs'
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync, unlinkSync } from 'fs'
 import { open } from 'fs/promises'
 import { dirname, join } from 'path'
 import { Readable } from 'stream'
@@ -202,6 +202,36 @@ export const copy_attachments = async ( container_id, files, { run_command = run
     await run_command( command, [ ...prefix, `exec`, `--user`, `node`, container_id, `mkdir`, `-p`, ...targets.map( target => dirname( target ) ) ], {}, 15_000 )
     for( const [ index, file ] of files.entries() ) await run_command( command, [ ...prefix, `cp`, file.path, `${ container_id }:${ targets[ index ] }` ], {}, COPY_TIMEOUT_MS )
     return targets
+}
+
+/**
+ * Lay stored files out as they go into a container that is still to start: one folder
+ * for one `docker cp`. Linked, so nothing is written twice.
+ * @param {Object[]} files - claim_attachment results
+ * @param {string} directory - Private folder; whoever calls removes it
+ * @returns {string} The folder to copy to CONTAINER_DIR
+ */
+export const stage_files = ( files, directory ) => {
+    const staged = join( directory, `attachments` )
+    // The agent's own user adds the files of later messages, whatever our umask
+    const open_folder = path => {
+        mkdirSync( path, { recursive: true } )
+        chmodSync( path, 0o777 )
+    }
+    mkdirSync( directory, { recursive: true, mode: 0o700 } )
+    open_folder( staged )
+    for( const { sha256, name, path } of files ) {
+        const folder = join( staged, sha256.slice( 0, 12 ) )
+        const target = join( folder, name )
+        open_folder( folder )
+        if( existsSync( target ) ) continue
+        try {
+            linkSync( path, target )
+        } catch {
+            copyFileSync( path, target )
+        }
+    }
+    return staged
 }
 
 const readable_size = bytes => bytes >= 1_024 ** 2 ? `${ ( bytes / 1_024 ** 2 ).toFixed( 1 ) } MB` : `${ Math.max( 1, Math.round( bytes / 1_024 ) ) } KB`

@@ -453,6 +453,26 @@ describe( `starting a queued launch`, () => {
         expect( world.launched() ).toHaveLength( 3 )
     } )
 
+    it( `starts more threads than fit at once as there is room, and refuses none (New thread in several repos)`, async () => {
+        const world = make_world()
+        const agents = [ { agent: `claude` }, { agent: `codex` } ]
+        // The first ones never finish starting: six are up, the last pair has to wait
+        world.child = `hang`
+        for( const index of [ 1, 2, 3, 4 ] ) {
+            const asked = await world.queue( { kind: `at`, at: new Date( 0 ).toISOString() }, { repo: index % 2 ? `app` : `site`, agents, group: ID( 900 + index ) } )
+            expect( asked.state ).toBe( `done` )
+        }
+        await world.settle( 5 )
+        expect( world.launched() ).toHaveLength( 6 )
+        expect( world.entries().map( entry => entry.state ) ).toEqual( [ `launching`, `launching`, `launching`, `waiting` ] )
+
+        // Room again
+        world.child = `up`
+        world.dispatcher.running.clear()
+        await world.settle()
+        expect( world.launched() ).toHaveLength( 8 )
+    } )
+
     it( `keeps a failed launch with its reason; Launch now retries it`, async () => {
         const world = make_world()
         world.child = `fail`

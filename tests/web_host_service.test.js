@@ -130,6 +130,19 @@ describe( `publisher`, () => {
         return { base, threads_root, asks_root, prefs_path, files, threads, publisher, ingested }
     }
 
+    it( `history says which threads are closed for good, not mid-restart or crashed`, async () => {
+        const ended = { agent: `claude`, original_pwd: `/code/app`, started_at: `2026-11-30T08:00:00.000Z`, closed_at: `2026-11-30T11:59:59.000Z` }
+        const world = make_publisher( { sessions: () => [
+            { ...ended, babysit_id: `user`, tmux_session: `t-user`, expected_open: false, close_reason: `user` },
+            { ...ended, babysit_id: `exited`, tmux_session: `t-exited`, expected_open: false, close_reason: `agent_exit` },
+            { ...ended, babysit_id: `restart`, tmux_session: `t-restart`, expected_open: false, close_reason: `restart` },
+            { ...ended, babysit_id: `crash`, tmux_session: `t-crash`, expected_open: true },
+        ] } )
+        await world.publisher.publish_all()
+        await world.publisher.settled()
+        expect( Object.fromEntries( world.files.fleet.history.map( ( { thread_id, closed } ) => [ thread_id, closed ] ) ) ).toEqual( { user: true, exited: true, restart: false, crash: false } )
+    } )
+
     it( `fleet carries model suggestions; a failing source publishes none`, async () => {
         const world = make_publisher( { models: () => ( { codex: [ `gpt-6.3-astra` ] } ) } )
         await world.publisher.publish_all()
@@ -225,7 +238,7 @@ describe( `publisher`, () => {
         expect( fleet.history ).toEqual( [ {
             thread_id: `done-1`, owner: `admin`, ready_to_merge: false, name: `Finished`, agent: `codex`, repo_key: repo_key_for( `/code/lib` ), directory: `code/lib`, workspace_kind: `folder`,
             isolated: false, sandbox: false,
-            closed_at: `2026-11-29T12:00:00.000Z`, summary: `Shipped the parser`, group: null, launches: [ `done-1` ],
+            closed_at: `2026-11-29T12:00:00.000Z`, closed: true, summary: `Shipped the parser`, group: null, launches: [ `done-1` ],
             queue: { count: 0, paused: false, uncertain: 0, rev: 0 },
             archived: null, disk_bytes: null,
         } ] )

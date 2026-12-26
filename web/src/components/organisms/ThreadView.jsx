@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
@@ -39,12 +39,21 @@ import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
+import { is_working } from '../../modules/pictures.js'
+import { RepoPicture, use_picture } from '../atoms/RepoPicture.jsx'
 import { read_images } from '../../modules/images.js'
 import { spoken_words } from '../../modules/voice.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
 import { kept, use_draft } from '../../hooks/use_draft.js'
+import { use_leave_closed } from '../../hooks/use_leave_closed.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { READING_WIDTH, use_reading_width } from '../../hooks/use_reading_width.js'
+
+// oklch at the picture's hue (--hue): strong enough to read as a color, never as a warning
+const TINT = {
+    light: `--accent: oklch(72% 0.1 var(--hue)); --primary: oklch(43% 0.1 var(--hue)); --halo: oklch(72% 0.1 var(--hue) / 30%); --soft: oklch(94% 0.024 var(--hue)); --head: oklch(95.5% 0.024 var(--hue));`,
+    dark: `--accent: oklch(78% 0.1 var(--hue)); --primary: oklch(82% 0.1 var(--hue)); --halo: oklch(78% 0.1 var(--hue) / 30%); --soft: oklch(38% 0.06 var(--hue)); --head: oklch(31% 0.065 var(--hue));`,
+}
 
 // The conversation column; where we're at (⋯ menu) and the side chat (header icon) open as modals
 const Page = styled.div`
@@ -52,6 +61,14 @@ const Page = styled.div`
     grid-template-columns: minmax(0, 1fr);
     height: 100%;
     min-height: 0;
+
+    /* A repo with a picture gives its thread the picture's color: header, buttons, links, running marks.
+       Warnings, errors and Finished keep theirs */
+    @supports (color: oklch(50% 0.1 200)) {
+        &[data-tinted] { ${ TINT.light } }
+        html[data-theme='dark'] &[data-tinted] { ${ TINT.dark } }
+        @media (prefers-color-scheme: dark) { html:not([data-theme='light']) &[data-tinted] { ${ TINT.dark } } }
+    }
 `
 
 // A phone header's first line: with its borders (4px) a whole touch target
@@ -85,6 +102,22 @@ const Header = styled.header`
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
 
+    /* Its picture runs into it from the left */
+    &[data-pictured] { background: var(--head, var(--background)); position: relative; }
+    @media (min-width: 48rem) {
+        &[data-pictured] { padding-left: 10rem; }
+        > [data-picture] { background: none; border-radius: 0; inset: 0 auto 0 0; mask-image: linear-gradient(90deg, #000 45%, transparent); position: absolute; width: 10rem; }
+        /* A drawing keeps its key part here, so a wide strip still shows it */
+        > [data-picture] img { object-position: 50% 42%; }
+    }
+    /* Beside a tablet's sidebar the title needs the room */
+    @media (min-width: 48rem) and (max-width: 64rem) {
+        &[data-pictured] { padding-left: 6.5rem; }
+        > [data-picture] { width: 6.5rem; }
+    }
+    /* Phones: a small square after the back arrow, in the line that is always there */
+    @media (max-width: 47.99rem) { [data-picture] { border-radius: 0.4375rem; height: 1.75rem; margin-right: 0.25rem; width: 1.75rem; } }
+
     /* Focused by code only, as a place to go on from */
     &:focus { box-shadow: none; outline: none; }
 
@@ -95,13 +128,13 @@ const Header = styled.header`
         background: var(--background);
         inset: 0 0 auto;
         padding: env(safe-area-inset-top) 1rem 0.625rem;
-        position: absolute;
+        &, &[data-pictured] { position: absolute; }
 
         &[data-away] { display: none; }
     }
 `
 
-// The phone header until its name is tapped: back, name, state, ⋯
+// The phone header until its name is tapped: back, name, state, Close, ⋯
 const SlimHeader = styled( Header )`
     align-items: center;
     display: flex;
@@ -112,6 +145,10 @@ const SlimHeader = styled( Header )`
     h1 button { font: 600 0.9375rem 'Nunito Variable', system-ui, sans-serif; height: ${ LINE }; width: 100%; }
     h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > a { height: ${ LINE }; margin: 0; width: 2.25rem; }
+    /* The full header's gap before ⋯: Close stays put when it opens, and the tap areas stay apart */
+    > [data-close] { margin-right: 0.25rem; }
+    /* Large text on a phone: the name needs the room more than its chevron, state and picture (all in the full header) */
+    @container thread-header (max-width: 16rem) { > [data-state], > [data-picture], h1 svg { display: none; } }
 `
 
 // A phone header's name opens and closes the rest; the chevron says so
@@ -158,8 +195,9 @@ const TitleRow = styled.div`
         h1 button { margin: -0.375rem 0; padding: 0.375rem 0; }
         h1 span { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; }
         /* Back left, every icon in one group on the right, wrapping inside it with large text.
-           Back and ⋯ sit exactly where the small header has them */
+           Back, Close and ⋯ sit exactly where the small header has them */
         > a:first-child { align-self: flex-start; height: ${ LINE }; }
+        > a:first-child + [data-picture] { align-self: flex-start; margin: calc((${ LINE } - 1.75rem) / 2) 0.25rem 0 -0.25rem; }
         > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
         /* The muted mark takes an icon's place in it */
         > div:last-child > svg { color: var(--muted); height: 1rem; margin: 0 0.5rem; width: 1rem; }
@@ -177,7 +215,7 @@ const TitleRow = styled.div`
     }
 `
 
-// Terminal, Side chat, Mark read, Archive, Close and ⋯ at the row's end
+// Note, Search, Terminal, Side chat, Artifacts, Mark read, Close and ⋯ at the row's end
 const Actions = styled.div`
     align-items: center;
     display: flex;
@@ -185,7 +223,7 @@ const Actions = styled.div`
     gap: 0.5rem;
     margin-left: auto;
 
-    /* Beside a tablet's sidebar the title needs the room: these live in ⋯ too */
+    /* Beside a tablet's sidebar the title needs the room: Search and Artifacts live in ⋯ too */
     @container thread-header (max-width: 40rem) { > [data-roomy] { display: none; } }
 `
 
@@ -571,30 +609,12 @@ const merge_session = ( summary, detail ) => {
     return { ...merged, queue: detail.queue.detailed ? detail.queue : summary.queue }
 }
 
-/** The pencil: beside the name, or first of the icons on phones. */
-const RenameButton = ( { thread_id } ) => {
-
-    // Pressing the pencil while editing ends the edit (blur saves): that same tap must not start it again
-    const ends_edit = useRef( false )
-    const press = () => {
-        ends_edit.current = get_state().ui.rename === thread_id
-    }
-    const start = event => {
-        // detail 0: Enter or Space, no press came before it
-        if( event.detail && ends_edit.current ) return
-        set_ui( { rename: thread_id } )
-    }
-
-    return <Button $bare $icon aria-label="Rename thread" onClick={ start } onPointerDown={ press } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-
-}
-
 /**
- * Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves.
+ * Header name: ⋯ → Rename edits it, Enter saves.
  * @param {Object} props
  * @param {string} props.thread_id - Thread it names
  * @param {string} props.heading - Name shown
- * @param {Function} [props.fold] - Phones: a tap on the name closes the header, and the pencil sits with the icons
+ * @param {Function} [props.fold] - Phones: a tap on the name closes the header
  */
 function Name( { thread_id, heading, fold } ) {
     const editing = use_store( state => state.ui.rename === thread_id )
@@ -632,12 +652,9 @@ function Name( { thread_id, heading, fold } ) {
         <input aria-label="Thread name" autoFocus maxLength={ 80 } onBlur={ save } onChange={ event => set_value( event.target.value ) } onKeyDown={ cancel } value={ value } />
     </form>
 
-    return <>
-        <h1 title={ heading }>{ fold
-            ? <Toggle aria-expanded aria-label={ `${ heading }: hide the full header` } onClick={ fold } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
-            : heading }</h1>
-        { !fold && <RenameButton thread_id={ thread_id } /> }
-    </>
+    return <h1 title={ heading }>{ fold
+        ? <Toggle aria-expanded aria-label={ `${ heading }: hide the full header` } onClick={ fold } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
+        : heading }</h1>
 }
 
 
@@ -681,6 +698,7 @@ export function ThreadView( { thread_id } ) {
     const closed = !row && model.history.find( thread => thread.thread_id === thread_id )
     const summary_session = row?.session || null
     const session_id = summary_session?.session_id
+    use_leave_closed( thread_id, summary_session, closed )
     const detail = use_store( state => session_id ? state.details[ session_id ] : null )
     const thread = use_store( state => state.threads[ thread_id ] )
     const answer_id = use_store( state => state.ui.answer?.thread_id === thread_id ? state.ui.answer.ask_id : null )
@@ -942,6 +960,7 @@ export function ThreadView( { thread_id } ) {
 
     const agent = session?.agent || closed?.agent
     const repo_key = session?.repo_key || closed?.repo_key
+    const picture = use_picture( repo_key )
     const isolated = session ? session.modifiers.includes( `ignore-host-agents-md` ) : closed?.isolated === true
     const sandbox = session ? session.modifiers.includes( `sandbox` ) : closed?.sandbox === true
     // The composer is memoized: same list object until the host or the thread changes
@@ -985,7 +1004,7 @@ export function ThreadView( { thread_id } ) {
     const cost = model.cost[ thread_id ]
     // Safe to close?: the list row's verdict (a merged detail could hold an older one)
     const close_tone = close_look( summary_session )
-    const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
+    const stand_in = row || { thread_id, name, repo_key, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
     const muted_mark = muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } />
@@ -1011,22 +1030,27 @@ export function ThreadView( { thread_id } ) {
     const back = !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back>
     const state = row ? glyph_state( row ) : closed?.archived ? `archived` : `closed`
     const menu = <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
-    const accent = AGENT_ACCENTS[ agent ] || `var(--line)`
+    // Pinned beside ⋯ in every header, at every width: it asks before it closes anything
+    const close_button = session?.live && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill>
+    const accent = picture ? `var(--accent)` : AGENT_ACCENTS[ agent ] || `var(--line)`
+    const portrait = picture && <RepoPicture moving={ is_working( row ) } picture={ picture } />
 
     // A report being written is polled by this page: updates wait for it to land
-    return <Page data-unsaved={ report.status === `pending` || undefined }>
+    return <Page data-tinted={ picture ? `` : undefined } data-unsaved={ report.status === `pending` || undefined } style={ picture ? { '--hue': picture.hue } : undefined }>
         { /* A custom width is a desktop thing: phones and narrow windows keep the default.
             Desktop keeps a gutter each side for the resize grips, clear of the scrollbar */ }
         <Column ref={ column } style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
-            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing || slim_header } ref={ header } tabIndex={ -1 }>
+            <Header $accent={ accent } data-away={ slim_header || undefined } data-pictured={ picture ? `` : undefined } inert={ writing || slim_header } ref={ header } tabIndex={ -1 }>
+                { desktop && portrait }
                 <TitleRow>
                     { back }
+                    { !desktop && portrait }
                     <Name fold={ desktop ? undefined : fold_header } heading={ heading } thread_id={ thread_id } />
                     { desktop && muted_mark }
                     <Actions>
-                        { !desktop && <>{ muted_mark }<RenameButton thread_id={ thread_id } /></> }
+                        { !desktop && muted_mark }
                         { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
                         { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
                         { /* Phones and narrow headers (data-roomy) keep the title readable: Search stays in ⋯ there */ }
@@ -1042,10 +1066,8 @@ export function ThreadView( { thread_id } ) {
                         { can_ready && <Pill $bare aria-label="Ready to merge" aria-pressed={ session.ready_to_merge } onClick={ () => set_ready( session, !session.ready_to_merge ) } $tone={ session.ready_to_merge ? `var(--success)` : undefined } title={ session.ready_to_merge ? `Ready to merge: tap to take it back` : `Mark ready to merge` } type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_merge && session.ready_to_merge && <Pill $bare aria-label="Merge branch" onClick={ () => merge_branch( session, row?.owner_name || undefined ) } $tone="var(--success)" title="Merge branch" type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        { /* The same: Close stays in ⋯ there (Archive always does) */ }
-                        { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } data-roomy aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        { /* One ⋯ at a time: the small header has its own while it shows */ }
-                        { !slim_header && menu }
+                        { /* One Close and ⋯ at a time: the small header has its own while it shows */ }
+                        { !slim_header && <>{ close_button }{ menu }</> }
                     </Actions>
                 </TitleRow>
                 <Meta>
@@ -1060,10 +1082,12 @@ export function ThreadView( { thread_id } ) {
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />
             </Header>
-            { slim_header && <SlimHeader $accent={ accent } data-slim inert={ writing }>
+            { slim_header && <SlimHeader $accent={ accent } data-pictured={ picture ? `` : undefined } data-slim inert={ writing }>
                 { back }
+                { portrait }
                 <h1><Toggle aria-expanded={ false } aria-label={ `${ heading }: show the full header` } onClick={ open_header } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle></h1>
                 <StatusGlyph state={ state } />
+                { close_button }
                 { menu }
             </SlimHeader> }
             { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="30rem">

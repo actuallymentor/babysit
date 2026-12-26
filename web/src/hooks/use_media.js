@@ -35,5 +35,8 @@ export const use_media = query => {
 
 export const use_desktop = () => use_media( DESKTOP_QUERY )
 
+/** The device asks for less movement: loops stand still. */
+export const use_reduced_motion = () => use_media( `(prefers-reduced-motion: reduce)` )
+
 /** Touch-first device: Enter inserts a newline instead of sending. */
 export const use_coarse = () => use_media( `(pointer: coarse)` )

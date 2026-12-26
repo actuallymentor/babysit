@@ -14,20 +14,6 @@ import { AGENT_NAMES, ago, countdown, day_time } from '../../modules/format.js'
 import { select_prefs, set_ui, use_store } from '../../modules/store.js'
 import { swallow_release_click, use_long_press } from '../../hooks/use_long_press.js'
 
-// State edge: 3px in the row's state color, dashed while waiting. The glyph
-// and the state word carry the meaning; the edge only makes it scannable
-export const EDGES = {
-    ask: `var(--warning)`, auth: `var(--warning)`, dry: `var(--warning)`, waiting: `var(--warning)`,
-    stuck: `var(--danger)`,
-    done: `var(--success)`, turn: `var(--success)`,
-    running: `var(--accent)`, woke: `var(--accent)`,
-    loop: `var(--loop)`,
-    archived: `var(--cold)`,
-}
-
-/** Left-edge border for a glyph state. */
-export const state_edge = state => `3px ${ state === `waiting` ? `dashed` : `solid` } ${ EDGES[ state ] || `var(--line)` }`
-
 const Wrap = styled.li`
     list-style: none;
     overflow: hidden;
@@ -37,12 +23,12 @@ const Wrap = styled.li`
     &:nth-of-type(even) { --row-base: color-mix(in srgb, var(--text) 2.5%, var(--surface-sidebar, var(--surface))); }
 `
 
-// Selected: the hover tint, stronger; the state edge stays on every row
+// Selected: the hover tint, stronger. `--behind` is also what the logo on the glyph is cut out with
 const Line = styled.div`
     align-items: center;
-    background: ${ ( { $active, $cursor } ) => $active ? `var(--soft)` : $cursor ? `var(--hover)` : `var(--row-base, var(--surface-sidebar, var(--surface)))` };
-    border-left: ${ ( { $state } ) => state_edge( $state ) };
-    border-radius: 0 0.5rem 0.5rem 0;
+    --behind: ${ ( { $active, $cursor } ) => $active ? `var(--soft)` : $cursor ? `var(--hover)` : `var(--row-base, var(--surface-sidebar, var(--surface)))` };
+    background: var(--behind);
+    border-radius: 0.5rem;
     box-shadow: ${ ( { $cursor } ) => $cursor ? `inset 0 0 0 1px var(--accent)` : `none` };
     display: flex;
     gap: 0.25rem;
@@ -50,7 +36,7 @@ const Line = styled.div`
     position: relative;
     transition: background 160ms ease;
 
-    &:hover { background: ${ ( { $active } ) => $active ? `var(--soft)` : `var(--hover)` }; }
+    &:hover { --behind: ${ ( { $active } ) => $active ? `var(--soft)` : `var(--hover)` }; }
 
     /* Inactive (parked): muted title, restored on hover and while open; && outranks Top's weight */
     ${ ( { $inactive, $active } ) => $inactive && !$active && `
@@ -83,7 +69,7 @@ const Row = styled( Link )`
         @media (pointer: coarse) { user-select: none; -webkit-user-select: none; }
     }
 
-    &:focus-visible { border-radius: 0 0.5rem 0.5rem 0; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
+    &:focus-visible { border-radius: 0.5rem; box-shadow: inset 0 0 0 3px var(--halo); outline: none; }
 `
 
 // Closed rows keep two lines: the glyph sits with the title
@@ -214,13 +200,12 @@ const row_facts = ( row, { title, word } ) => {
 }
 
 /**
- * One thread in a list, always one line: state glyph, title, and the repo
+ * One thread in a list, always one line: state glyph with the agent's logo, title, and the repo
  * muted at the end (grouped lists drop it, the group heading says it).
  * State word, slug, agent, labels, pin, note and loop timer live in the
  * tooltip and the accessible name. A note to self adds a post-it mark; hover
  * or keyboard focus shows the note itself (in place of the tooltip). Parked threads render inactive: muted
- * title, hollow glyph. A 3px left edge repeats the state in color. On touch a
- * long-press opens the menu.
+ * title, hollow glyph. On touch a long-press opens the menu.
  * Desktop rows show a ⋯ menu on hover, focus and when open; right-click too.
  * @param {Object} props
  * @param {Object} props.row - Thread row from triage
@@ -252,8 +237,6 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     // Only a counting loop mounts the ticking glyph and chip (Settings › Lists can turn them off)
     const countdown_on = use_store( current => select_prefs( current ).view.loop_countdown )
     const counting = countdown_on && Boolean( session?.queue?.loop_at )
-    // The colored edge says "look here": a snoozed row shouldn't, its glyph keeps the real state
-    const edge = row.snoozed ? `idle` : state
     const title = row.title || row.name
     // A group member goes by its agent: the group header above carries the shared title
     const member = context === `member`
@@ -292,13 +275,13 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         else set_ui( { menu: row.thread_id } )
     }
 
-    return <Wrap data-leaving={ session?.leaving || undefined } data-inactive={ row.inactive || undefined } data-state={ edge } data-thread={ row.thread_id } { ...peek_bind }>
-        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } $state={ edge } { ...bind } onContextMenu={ context_menu }>
+    return <Wrap data-leaving={ session?.leaving || undefined } data-inactive={ row.inactive || undefined } data-state={ state } data-thread={ row.thread_id } { ...peek_bind }>
+        <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
             <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ row.note && !active ? undefined : facts.join( ` · ` ) } data-row-link to={ `/t/${ row.thread_id }` }>
                 { counting
-                    ? <LoopGlyph hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } session={ session } state={ state } />
-                    : <StatusGlyph hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } state={ state } /> }
+                    ? <LoopGlyph agent={ session?.agent } hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } session={ session } state={ state } />
+                    : <StatusGlyph agent={ session?.agent } hollow={ Boolean( row.snoozed ) || row.inactive && !row.needs } state={ state } /> }
                 <Top $unread={ session?.unread }>
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <strong>{ label }</strong>
@@ -319,11 +302,12 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
 } )
 
 /**
- * A closed thread in the same row shape (archive drawer): state edge, glyph,
+ * A closed thread in the same row shape (archive drawer): glyph,
  * title, age, and one muted detail line with an optional colored lead word.
  * @param {Object} props
  * @param {string} props.thread_id - Opens /t/:thread_id
  * @param {string} props.state - Glyph state
+ * @param {string} [props.agent] - Whose thread it was
  * @param {string} props.title - Line 1
  * @param {number} [props.at] - Age shown on line 1 (epoch ms)
  * @param {string} [props.word] - Colored lead of line 2
@@ -331,11 +315,11 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
  * @param {boolean} [props.active] - This thread is open
  * @param {string} [props.note] - Note to self; replaces the details when set
  */
-export function ClosedRow( { thread_id, state, title, at, word, details = [], active = false, note = `` } ) {
+export function ClosedRow( { thread_id, state, agent, title, at, word, details = [], active = false, note = `` } ) {
     return <Wrap data-state={ state } data-thread={ thread_id }>
-        <Line $active={ active } $state={ state }>
+        <Line $active={ active }>
             <TwoLineRow aria-current={ active ? `page` : undefined } to={ `/t/${ thread_id }` }>
-                <StatusGlyph state={ state } />
+                <StatusGlyph agent={ agent } state={ state } />
                 <Body>
                     <Top><strong>{ title }</strong><time>{ ago( at ) }</time></Top>
                     { note

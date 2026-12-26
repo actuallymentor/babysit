@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Clock, FastForward, GripVertical, Hourglass, ListOrdered, Mic, Pause, Pencil, Play, Repeat, RotateCw, Send, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Clock, FastForward, GripVertical, Hourglass, ListOrdered, Mic, Paperclip, Pause, Pencil, Play, Repeat, RotateCw, Send, Trash2, TriangleAlert, X, Zap } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
@@ -13,6 +13,7 @@ import { remember_send, retryable, submit, toast } from '../../modules/store.js'
 import { confirm, unsnooze } from '../../modules/actions.js'
 import { has_due_items, hold_reason } from '../../modules/queue_hold.js'
 import { use_draft } from '../../hooks/use_draft.js'
+import { read_files, with_kept_files } from '../../modules/images.js'
 import { read_spoken, spoken_words } from '../../modules/voice.js'
 import { clock, countdown, thread_message_text, thread_sender } from '../../modules/format.js'
 import { loop_run_prompts } from '../../modules/loop_run.js'
@@ -199,6 +200,13 @@ const BUSY_LABELS = { interrupt: <><Zap aria-hidden="true" strokeWidth={ 1.5 } /
 
 const STATE_LABELS = { sending: `sending…`, delivered: `delivered`, uncertain: `delivery uncertain` }
 
+// What goes along with a message, by name
+const MAX_NAMED = 3
+const FileBadges = ( { files } ) => <>
+    { files.slice( 0, MAX_NAMED ).map( ( { name, line }, index ) => <Badge data-file={ name } key={ `${ index }-${ line }` }><Paperclip aria-label="File" strokeWidth={ 1.5 } />{ name }</Badge> ) }
+    { files.length > MAX_NAMED && <Badge>+{ files.length - MAX_NAMED } files</Badge> }
+</>
+
 /** Items still waiting to go (delivered ones linger briefly on the host). */
 export const waiting_items = queue => queue.items.filter( item => item.state !== `delivered` )
 
@@ -319,10 +327,10 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     }
     // An answer can't leave the queue (that drops the ask): it turns due now
     // with busy=now instead, so its ask is still marked delivered on typing.
-    // A voice message stays too: only the queue hands an agent the sound
-    const is_spoken = item => item.trigger !== `repeat` && Boolean( read_spoken( item.text ) )
+    // So does a voice message or one with files: only the queue hands an agent the sound and the files
+    const stays = item => item.trigger !== `repeat` && Boolean( read_spoken( item.text ) || read_files( item.text ).files.length )
     const send_answer_now = item => run( { op: `update`, item: { id: item.id, trigger: `at`, at: new Date().toISOString(), busy: `now` } }, `Send now`, () => unsnooze( thread_id ) )
-    const can_send_answer_now = item => session?.live && can( session, `queue_now` ) && ( item.source === `ask` || is_spoken( item ) ) && item.state === `pending` && item.busy !== `now`
+    const can_send_answer_now = item => session?.live && can( session, `queue_now` ) && ( item.source === `ask` || stays( item ) ) && item.state === `pending` && item.busy !== `now`
     // Run now: the loop itself goes at the next settled idle (its === steps
     // and schedule intact). Shows exactly what will be typed first
     const can_run_loop = item => session?.live && can( session, `loop_timer` ) && !queue.paused && item.trigger === `repeat` && item.state === `pending` && !item.run_now
@@ -343,13 +351,13 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
     // (a Run now or a later === step publishes the 5s settle instead: no placeholder then)
     const fallback_wait = item => !item.idle_s && !item.run_now && !item.next_at && !item.segment ? session?.queue?.loop_idle_s : null
 
-    const can_send_now = item => session?.live && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
+    const can_send_now = item => session?.live && !stays( item ) && !read_files( item.text ).files.length && session.status !== `frozen` && [ null, `background`, `unknown` ].includes( session.blocked ) && item.source !== `ask` && item.state === `pending`
         // A multi-step item (=== between steps) goes one step per idle; raw, it would resend done steps
         && !/^={3,}$/m.test( item.text )
 
     const save = item => {
         if( !editing.text.trim() ) return
-        run( { op: `update`, item: { id: item.id, text: editing.text } }, `Edit queue item` )
+        run( { op: `update`, item: { id: item.id, text: with_kept_files( editing.text, read_files( item.text ).files ) } }, `Edit queue item` )
         set_editing( null )
     }
 
@@ -399,7 +407,7 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                             if( event.key === `Enter` && ( event.metaKey || event.ctrlKey ) ) save( item )
                         } } value={ editing.text }
                         />
-                        : <p>{ read_spoken( item.text ) && <><Mic aria-label="Voice message" strokeWidth={ 1.5 } style={ { height: `0.875rem`, verticalAlign: `-0.125rem`, width: `0.875rem` } } /> </> }{ spoken_words( thread_message_text( item.text, item.source ) ) }</p> }
+                        : <p>{ read_spoken( item.text ) && <><Mic aria-label="Voice message" strokeWidth={ 1.5 } style={ { height: `0.875rem`, verticalAlign: `-0.125rem`, width: `0.875rem` } } /> </> }{ spoken_words( read_files( thread_message_text( item.text, item.source ) ).text ) }</p> }
                     <Tools>
                         { editing?.id === item.id
                             ? <Button onClick={ () => save( item ) } type="button">Save</Button>
@@ -409,11 +417,12 @@ export function QueuePanel( { session, thread_id, queue, close } ) {
                                 { can_send_now( item ) && !can_send_answer_now( item ) && !( item.trigger === `repeat` && can( session, `loop_timer` ) ) && <Button $bare $icon aria-label="Send now" disabled={ Boolean( skipping ) } onClick={ () => send_now( item ) } title={ item.trigger === `repeat` ? `Send a copy now; the loop keeps its schedule` : `Send now` } type="button"><Send aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
                                 <Button $bare $icon aria-label="Move up" disabled={ index === 0 } onClick={ () => move( item, index - 1 ) } type="button"><ArrowUp aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Move down" disabled={ index === items.length - 1 } onClick={ () => move( item, index + 1 ) } type="button"><ArrowDown aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-                                <Button $bare $icon aria-label="Edit" disabled={ item.state === `sending` } onClick={ () => set_editing( { id: item.id, text: item.text } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                                <Button $bare $icon aria-label="Edit" disabled={ item.state === `sending` } onClick={ () => set_editing( { id: item.id, text: read_files( item.text ).text } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                                 <Button $bare $icon aria-label="Remove" onClick={ () => run( { op: `remove`, item_id: item.id }, `Remove queue item` ) } type="button"><Trash2 aria-hidden="true" strokeWidth={ 1.5 } /></Button>
                             </> }
                     </Tools>
                     <Meta>
+                        <FileBadges files={ read_files( item.text ).files } />
                         <Badge><TriggerIcon aria-hidden="true" strokeWidth={ 1.5 } />{ trigger.label( item ) }</Badge>
                         { item.trigger === `at` && <Badge>{ BUSY_LABELS[ item.busy ] || BUSY_LABELS.wait }</Badge> }
                         { STATE_LABELS[ item.state ] && <Badge $color={ uncertain ? `var(--warning)` : undefined }>{ STATE_LABELS[ item.state ] }</Badge> }

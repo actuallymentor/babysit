@@ -182,19 +182,28 @@ fi
 exec timeout -k 5 110 "$@" < /dev/null`
 
 /**
- * A headless CLI inside the session container (judge-style, /tmp workdir).
+ * Run a headless CLI inside a session's container, on its logins, from /tmp
+ * (which keeps the workspace's agent instructions out of the answer).
+ * @param {string} container_id - Session container
+ * @param {string[]} argv - Command and arguments
+ * @param {Object} [options] - `{ run_command, signal }`
+ * @returns {Promise<string>} What it printed
+ */
+export const run_in_container = ( container_id, argv, { run_command = run, signal } = {} ) => {
+    const [ command, ...prefix ] = docker_command_prefix()
+    return run_command( command, [ ...prefix, `exec`, `--user`, `node`, `--workdir`, `/tmp`, container_id, `bash`, `-c`, AGENT_ENV, `summary`, ...argv ], signal ? { signal } : {}, EXEC_TIMEOUT_MS )
+}
+
+/**
+ * A headless CLI inside the session container, as a model.
  * @param {string} container_id - Session container
  * @param {'claude'|'codex'} cli - Which CLI answers
  * @param {Object} [options] - `{ run_command, codex_model }`
  * @returns {Function} async ( prompt ) => text
  */
-export const container_model = ( container_id, cli, { run_command = run, codex_model = CODEX_SUMMARY_MODEL } = {} ) => async prompt => {
-    const [ command, ...prefix ] = docker_command_prefix()
-    const argv = cli === `claude`
-        ? [ `claude`, `-p`, prompt, `--model`, `opus`, `--no-session-persistence`, `--safe-mode`, `--strict-mcp-config`, `--tools`, `` ]
-        : [ `codex`, `exec`, `--ephemeral`, `--skip-git-repo-check`, `--sandbox`, `read-only`, `--color`, `never`, `-m`, codex_model, `-c`, `mcp_servers={}`, `-c`, `model_reasoning_effort=low`, prompt ]
-    return run_command( command, [ ...prefix, `exec`, `--user`, `node`, `--workdir`, `/tmp`, container_id, `bash`, `-c`, AGENT_ENV, `summary`, ...argv ], {}, EXEC_TIMEOUT_MS )
-}
+export const container_model = ( container_id, cli, { run_command = run, codex_model = CODEX_SUMMARY_MODEL } = {} ) => async prompt => run_in_container( container_id, cli === `claude`
+    ? [ `claude`, `-p`, prompt, `--model`, `opus`, `--no-session-persistence`, `--safe-mode`, `--strict-mcp-config`, `--tools`, `` ]
+    : [ `codex`, `exec`, `--ephemeral`, `--skip-git-repo-check`, `--sandbox`, `read-only`, `--color`, `never`, `-m`, codex_model, `-c`, `mcp_servers={}`, `-c`, `model_reasoning_effort=low`, prompt ], { run_command } )
 
 /**
  * The model for a session: its family's workhorse, on its own login. The

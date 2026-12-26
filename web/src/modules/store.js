@@ -867,14 +867,23 @@ const LAUNCH_PENDING_MS = 5 * 60_000
  * @param {Object} placeholder - What the row shows: `{ directory, title, repo_key?, forked_from? }`
  * @param {string} label - Human name for toasts
  * @param {string} [kind=launch] - Host request kind: `launch` or `fork`
- * @returns {Promise<Object>} Server reply
+ * @returns {Promise<Object>} Server reply; with files, once the host stored them: a refusal still finds them in the sheet
  */
 export const launch = async ( fields, placeholder, label, kind = `launch` ) => {
     const operation = host_op( kind, fields )
     const { request_id } = operation.body
     set_state( { launches: [ ...state.launches, { request_id, at: Date.now(), thread_id: null, fields, ...placeholder } ] } )
     try {
-        return await submit( operation, { label, follow: true, keep: true } )
+        if( !fields.files ) return await submit( operation, { label, follow: true, keep: true } )
+        // Uploads live an hour: never parked until the connection is back
+        const answer = await submit( operation, { label, queue: false } )
+        if( answer.signed_out ) return answer
+        const result = await wait_for_result( request_id, { accepted: true } )
+        if( !result ) throw new Error( `the host has not answered yet. Check that it did not start before you try again` )
+        if( result.state === `failed` ) throw new Error( result.message )
+        // The start itself can take minutes
+        follow( request_id, label )
+        return answer
     } catch ( error ) {
         forget_launch( request_id )
         throw error
@@ -954,10 +963,12 @@ const settle_follows = results => {
  * Wait for the host's receipt on one request (no toast): for callers that
  * show the outcome themselves, like a merged branch's name.
  * @param {string} request_id - Request to watch
- * @param {number} [timeout_ms=FOLLOW_MS]
- * @returns {Promise<Object|null>} The finished receipt, null on timeout
+ * @param {Object} [options]
+ * @param {number} [options.timeout_ms=FOLLOW_MS]
+ * @param {boolean} [options.accepted=false] - A launch the host took (its receipt names the thread) is enough
+ * @returns {Promise<Object|null>} The receipt, null on timeout
  */
-export const wait_for_result = ( request_id, timeout_ms = FOLLOW_MS ) => new Promise( resolve => {
+export const wait_for_result = ( request_id, { timeout_ms = FOLLOW_MS, accepted = false } = {} ) => new Promise( resolve => {
     let timer = null
     const listener = () => check()
     const finish = result => {
@@ -966,7 +977,7 @@ export const wait_for_result = ( request_id, timeout_ms = FOLLOW_MS ) => new Pro
         resolve( result )
     }
     const check = () => {
-        const result = ( state.snapshot?.results || [] ).find( entry => entry.request_id === request_id && [ `done`, `failed` ].includes( entry.state ) )
+        const result = ( state.snapshot?.results || [] ).find( entry => entry.request_id === request_id && ( [ `done`, `failed` ].includes( entry.state ) || accepted && entry.ref?.thread_id ) )
         if( result ) finish( result )
         return Boolean( result )
     }

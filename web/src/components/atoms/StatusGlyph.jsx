@@ -1,5 +1,7 @@
 import { Activity, AlarmClockCheck, Archive, Rocket, CircleAlert, CircleCheck, CircleCheckBig, CircleDot, CircleHelp, Gauge, Hourglass, ListChecks, ListEnd, ListX, MessageCircleQuestion, Moon, Repeat, Snowflake } from 'lucide-react'
 import styled, { css, keyframes } from 'styled-components'
+import { AgentMark, has_logo } from './AgentMark.jsx'
+import { AGENT_NAMES } from '../../modules/format.js'
 
 // Icon + color + words: the icon carries meaning, color only reinforces it
 export const GLYPHS = {
@@ -83,6 +85,13 @@ const Glyph = styled.span`
     ` }
 `
 
+// Holds a glyph and the agent's logo on its corner
+const Marked = styled.span`
+    display: inline-flex;
+    flex-shrink: 0;
+    position: relative;
+`
+
 /**
  * Thread state as a tinted round glyph; `labelled` adds the words beside it, `quiet` drops their tint.
  * Without the label the words stay available to screen readers and as a tooltip.
@@ -90,18 +99,24 @@ const Glyph = styled.span`
  * @param {string} props.state - Key of GLYPHS
  * @param {boolean} [props.labelled] - Show the words
  * @param {boolean} [props.hollow] - Inactive thread: outline ring instead of the tint
- * @param {boolean} [props.quiet] - With `labelled`: plain words, colored icon, no pill (the board card draws the color as a stripe)
+ * @param {boolean} [props.quiet] - With `labelled`: plain words, colored icon, no pill
  * @param {number} [props.ring] - 0–1 of a countdown left, drawn as a ring (round glyph only)
+ * @param {string} [props.agent] - Whose thread it is: its logo on the corner, its name in the words (round glyph only)
+ * @param {boolean} [props.bare] - With `agent`: just the words, the logo sits elsewhere (RepoAvatar)
  */
-export function StatusGlyph( { state, labelled = false, hollow = false, quiet = false, ring } ) {
+export function StatusGlyph( { state, labelled = false, hollow = false, quiet = false, ring, agent, bare = false } ) {
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
     const ringed = Number.isFinite( ring ) && !labelled
+    const known = has_logo( agent ) && !labelled
+    const words = known ? `${ label } · ${ AGENT_NAMES[ agent ] }` : label
 
-    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $quiet={ quiet && labelled } $ring={ ringed } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
+    const glyph = <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $quiet={ quiet && labelled } $ring={ ringed } $text={ text } data-hollow={ hollow || undefined } data-state={ state } title={ labelled ? undefined : words }>
         <Icon aria-hidden="true" strokeWidth={ 1.75 } />
-        { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ label }</span> }
+        { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ words }</span> }
         { ringed && <Ring left={ ring } /> }
     </Glyph>
+
+    return known && !bare ? <Marked>{ glyph }<AgentMark agent={ agent } /></Marked> : glyph
 }
 
 // r=13 in a 30 box: the glyph is 24, so the ring sits 3px outside it

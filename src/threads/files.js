@@ -8,6 +8,7 @@ import { ADMIN_ID, ANY_USER_ID } from '../users/store.js'
 import { FILES_DIR } from '../utils/paths.js'
 import { mutate_json_store, read_json_store, with_store_lock } from '../web_host/json_store.js'
 import { FILE_SHA256 } from '../web_bridge/protocol.js'
+import { held_files } from './held_files.js'
 
 /**
  * Uploaded files, stored once per content for every thread:
@@ -24,7 +25,7 @@ import { FILE_SHA256 } from '../web_bridge/protocol.js'
 /** A file problem whose message is safe to show the person. */
 export class FileError extends Error {}
 
-// A file used this recently is never evicted for space: a message's four copies may take 20 minutes
+// A file used this recently is never evicted for space: its message may still be copying
 const IN_USE_MS = 30 * 60_000
 // Leftovers of a crash are older than any write still running
 const ORPHAN_MS = 60 * 60_000
@@ -66,9 +67,10 @@ export const safe_file_name = name => {
  * @param {string} [options.user] - Who sent it (missing = admin)
  * @param {string} [options.root=FILES_DIR] - Store directory
  * @param {number} [options.now=Date.now()] - Epoch ms
+ * @param {Function} [options.held=held_files] - () => short hashes waiting messages need
  * @returns {Promise<{ sha256: string, name: string, size: number, path: string }>}
  */
-export const store_file = async ( source, name, { limits, user = ADMIN_ID, root = FILES_DIR, now = Date.now() } ) => {
+export const store_file = async ( source, name, { limits, user = ADMIN_ID, root = FILES_DIR, now = Date.now(), held = held_files } ) => {
 
     mkdirSync( root, { recursive: true, mode: 0o700 } )
     const temporary = join( root, `.tmp-${ randomUUID() }` )
@@ -97,7 +99,7 @@ export const store_file = async ( source, name, { limits, user = ADMIN_ID, root 
             const files = { ...Object.fromEntries( stored ), [ sha256 ]: { people: { ...known?.people, [ user ]: { name: stored_name, used_at } }, size, used_at } }
 
             // Make room first; what is left can only be in use, so a full store refuses
-            const dropped = expired_files( Object.entries( files ), limits, now )
+            const dropped = expired_files( Object.entries( files ), limits, now, held )
             dropped.forEach( other => delete files[ other ] )
             const total = Object.values( files ).reduce( ( sum, file ) => sum + file.size, 0 )
             // Counted as new unless this person sent it before: a free pass would tell them someone else has it
@@ -157,6 +159,20 @@ export const reuse_file = ( sha256, name, { limits, user = ADMIN_ID, root = FILE
     return { sha256, name: stored_name, size, path }
 }
 
+/**
+ * Hand a stored file to someone else: it is theirs too from now on.
+ * @param {string} sha256 - Content hash
+ * @param {string} name - Its name for them
+ * @param {string} user - Who gets it
+ * @param {Object} [options] - `{ root, now }`
+ */
+export const give_file = ( sha256, name, user, { root = FILES_DIR, now = Date.now() } = {} ) => {
+    mutate_index( root, index => {
+        const entry = index.files?.[ sha256 ]
+        if( entry ) entry.people = { ...entry.people, [ user ]: { name: safe_file_name( name ), used_at: new Date( now ).toISOString() } }
+    } )
+}
+
 // Fresh per call: lets each owner's first MAX_PUBLISHED rows through
 const keep_newest = ( counts = new Map() ) => ( { owner } ) => {
     counts.set( owner, ( counts.get( owner ) || 0 ) + 1 )
@@ -182,30 +198,37 @@ export const stored_files = ( options = {} ) => every_stored_file( options )
     .sort( ( first, second ) => Date.parse( second.used_at ) - Date.parse( first.used_at ) )
     .filter( keep_newest() )
 
-// What the limits no longer allow: unused too long, then least recently used until the rest fits
-const expired_files = ( entries, { keep_days, store_gb }, now ) => {
+// What the limits no longer allow: unused too long, then least recently used until the rest fits.
+// Never what a waiting message needs; that is only looked up once something would go
+const expired_files = ( entries, { keep_days, store_gb }, now, held ) => {
     const age = ( [ , { used_at } ] ) => now - ( Date.parse( used_at ) || 0 )
     const newest_first = [ ...entries ].sort( ( first, second ) => age( first ) - age( second ) )
-    let total = 0
-    return newest_first.filter( entry => {
-        if( age( entry ) > keep_days * DAY_MS ) return true
-        total += entry[ 1 ].size
-        return total > store_gb * GIB && age( entry ) > IN_USE_MS
-    } ).map( ( [ sha256 ] ) => sha256 )
+    const expired = needed => {
+        const is_needed = ( [ sha256 ] ) => needed.has( sha256.slice( 0, 12 ) )
+        // What must stay takes its room first
+        let total = newest_first.filter( is_needed ).reduce( ( sum, [ , { size } ] ) => sum + size, 0 )
+        return newest_first.filter( entry => {
+            if( is_needed( entry ) ) return false
+            if( age( entry ) > keep_days * DAY_MS ) return true
+            total += entry[ 1 ].size
+            return total > store_gb * GIB && age( entry ) > IN_USE_MS
+        } ).map( ( [ sha256 ] ) => sha256 )
+    }
+    return expired( new Set() ).length ? expired( held() ) : []
 }
 
 /**
  * Delete files past the limits. Lock-free while there is nothing to do, so it
  * can run on every publish pass.
  * @param {{ keep_days: number, store_gb: number }} limits - Web prefs `files`
- * @param {Object} [options] - `{ root, now }`
+ * @param {Object} [options] - `{ root, now, held }`, see store_file
  * @returns {number} Files removed
  */
-export const prune_files = ( limits, { root = FILES_DIR, now = Date.now() } = {} ) => {
-    if( !expired_files( read_index( root ), limits, now ).length ) return 0
+export const prune_files = ( limits, { root = FILES_DIR, now = Date.now(), held = held_files } = {} ) => {
+    if( !expired_files( read_index( root ), limits, now, held ).length ) return 0
     let removed = 0
     mutate_index( root, index => {
-        for( const sha256 of expired_files( entries_of( index ), limits, now ) ) {
+        for( const sha256 of expired_files( entries_of( index ), limits, now, held ) ) {
             rmSync( join( root, sha256 ), { force: true } )
             delete index.files[ sha256 ]
             removed += 1

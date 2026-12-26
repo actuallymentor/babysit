@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent colors on cards: 2 choices</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+    <header class="intro">
+        <h1>See which agent runs each thread</h1>
+        <p>On the board, the colored edge on the left of a card shows the thread's status, and so does the icon beside it. You asked for the edge to show the agent instead. Here is that idea, with four other ways to do it.</p>
+        <ul id="legend"></ul>
+        <p class="mut">The previews are frozen copies of the real app with sample threads. You can scroll them, but their buttons do nothing. ★ marks what I recommend. Nothing is built yet.</p>
+        <div class="tools"><button class="btn quiet" id="theme" type="button"></button></div>
+    </header>
+
+    <div id="decisions"></div>
+
+    <section class="decision">
+        <h2>How it would work</h2>
+        <ul>
+            <li><b>Black turns white in the dark theme.</b> A black OpenCode edge would disappear there. The other three colors get a little lighter.</li>
+            <li><b>I would match two other places.</b> The line on top of an open thread and the agent circles in a group message already have agent colors, but OpenCode is green there and Codex a grayish blue. I would give them your colors too, so blue is always Codex.</li>
+        </ul>
+    </section>
+
+    <section class="decision" id="finish">
+        <h2>Your choices</h2>
+        <ul id="summary"></ul>
+        <label class="field">Anything else?<textarea id="general" rows="3"></textarea></label>
+        <div class="tools">
+            <button class="btn" id="stars" type="button">Use ★ for the rest</button>
+            <button class="btn quiet" id="copy" type="button">Copy all decisions</button>
+        </div>
+        <p class="mut" id="status" role="status">Press Submit in Babysit before you close this page, or your choices are lost.</p>
+    </section>
+</main>
+<script src="snapshots.js"></script>
+<script src="look.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

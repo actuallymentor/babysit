@@ -6,11 +6,12 @@ import { pipeline } from 'stream/promises'
 
 import { discard_uploads, take_upload } from '../threads/attachments.js'
 import { FileError } from '../threads/files.js'
+import { without_files } from '../threads/named_files.js'
 import { thread_dir } from '../threads/journal.js'
 import { ADMIN_ID } from '../users/store.js'
 import { log } from '../utils/log.js'
 import { THREADS_DIR, VOICE_DIR } from '../utils/paths.js'
-import { VOICE_MARK, voice_text, with_voice_text } from '../web_bridge/protocol.js'
+import { VOICE_MARK, message_text, with_message_text } from '../web_bridge/protocol.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { VoiceError, create_engine } from './engine.js'
 import { mutate_voice, publish_recording, published_path, read_voice, recording_path, remove_clip, with_transcript, without_mark } from './store.js'
@@ -92,8 +93,9 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
      * browser may forget its copy.
      * @param {Object} request - Validated `voice` request
      * @param {string[]} thread_ids - Threads it belongs to so far (a launch adds its own)
+     * @param {Function} [with_files] - async ( request ) => `{ request, hand_over }`; stores its files and names them in the text (intake.js)
      */
-    const take = async ( { clip, sends, user = ADMIN_ID }, thread_ids = [] ) => {
+    const take = async ( { clip, user = ADMIN_ID, ...request }, thread_ids = [], with_files = async given => ( { request: given } ) ) => {
 
         // The browser asked again after a lost answer (or another device cancelled it meanwhile)
         if( read_voice( store ).clips[ clip.id ] ) return discard_uploads( web_bridge_paths( bridge_dir ).uploads, [ clip.upload ] )
@@ -101,6 +103,8 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
 
         const unsent = clips().filter( ( [ , { owner, state } ] ) => owner === user && state !== `sent` )
         if( unsent.length >= MAX_UNSENT ) throw new VoiceError( `${ MAX_UNSENT } voice messages are still waiting or failed. Send or delete some first` )
+
+        const { request: { sends }, hand_over } = await with_files( { ...request, user } )
 
         const path = recording_path( clip.id, store )
         mkdirSync( join( path, `..` ), { recursive: true, mode: 0o700 } )
@@ -126,6 +130,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
                 sends: sends.map( send => ( { ...send, ...user !== ADMIN_ID && { user } } ) ),
             }
         }, store )
+        hand_over?.()
 
     }
 
@@ -155,14 +160,14 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
 
         const { sends } = clip_of( id )
         // Silence alone is no message: nobody wants an agent started on it
-        if( !transcript && !without_mark( voice_text( sends[ 0 ] ) ) ) throw new VoiceError( `No speech heard` )
+        if( !transcript && !without_mark( without_files( message_text( sends[ 0 ] ) ) ) ) throw new VoiceError( `No speech heard` )
 
         // From here on it can't be cancelled any more
         update_clip( id, { state: `sending`, transcript } )
         const outcomes = []
         // One after the other: the first launch of a group makes the project the others join
         for( const send of sends ) {
-            const request = with_voice_text( send, with_transcript( voice_text( send ), transcript ) )
+            const request = with_message_text( send, with_transcript( message_text( send ), transcript ) )
             // Send now means as soon as it is transcribed, whatever the browser's clock says
             if( request.item?.busy === `now` ) request.item.at = new Date( now() ).toISOString()
             outcomes.push( await submit( request ) )
@@ -276,7 +281,7 @@ export const create_voice = ( { submit, engine = create_engine(), root = VOICE_D
             clips: clips()
                 .filter( ( [ , { state } ] ) => state !== `sent` )
                 .map( ( [ id, { owner, thread_ids, seconds, state, error, created_at, sends, transcript } ] ) => {
-                    const text = voice_text( sends[ 0 ] )
+                    const text = message_text( sends[ 0 ] )
                     return {
                         id, owner, thread_ids, seconds, state, error: error || null, created_at, kind: sends[ 0 ].kind,
                         text: transcript ? with_transcript( text, transcript ) : text,

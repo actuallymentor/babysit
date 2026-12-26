@@ -33,6 +33,8 @@ export const ARTIFACTS_DIR = join( BABYSIT_DIR, `artifacts` )
 export const FILES_DIR = join( BABYSIT_DIR, `files` )
 // Voice messages: which recordings exist and whether the speech model is installed
 export const VOICE_DIR = join( BABYSIT_DIR, `voice` )
+/** Every repository's picture for the web, drawn once (src/web_host/pictures.js) */
+export const PICTURES_PATH = join( BABYSIT_DIR, `pictures.json` )
 export const WEB_HOST_DIR = join( BABYSIT_DIR, `web-host` )
 // Usage statistics: one row per agent reply, rebuilt from the transcript archive when missing
 export const USAGE_INDEX_PATH = join( BABYSIT_DIR, `usage-stats`, `index.db` )

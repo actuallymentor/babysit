@@ -35,10 +35,21 @@ export const remove_queued = async entry => {
  */
 export const queue_launch = async fields => {
     const { request_id } = await host( `queue_launch`, fields, `Queue`, { queue: false, follow: false } )
-    const result = await wait_for_result( request_id )
+    const result = await taken( request_id )
     if( !result ) throw new Error( `the host has not answered yet. Pressing again is safe; to change it, edit it once it shows under Queued` )
-    if( result.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
     return result.message
+}
+
+/**
+ * The host's word on a request, so what a refusal needs again (files) is still there.
+ * @param {string} request_id - Request the server filed
+ * @returns {Promise<Object|undefined>} Its receipt, nothing when it takes too long; throws what it refused (`refused`)
+ */
+export const taken = async request_id => {
+    // A thread that comes up for it can take minutes: that the host took it is enough
+    const result = await wait_for_result( request_id, { accepted: true } )
+    if( result?.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
+    return result
 }
 
 /** A repo's open pull requests, asked of GitHub by the host; throws what went wrong. `total` can be more than it lists. */
@@ -61,7 +72,7 @@ const REPO_SYNC_MS = 4 * 60_000
  */
 export const sync_repo = async ( repo_key, pull = false ) => {
     const { request_id } = await host( `repo_sync`, { repo_key, ...pull && { pull } }, `Repo status`, { queue: false, follow: false } )
-    const result = await wait_for_result( request_id, REPO_SYNC_MS )
+    const result = await wait_for_result( request_id, { timeout_ms: REPO_SYNC_MS } )
     if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
     return result.ref
 }
@@ -85,8 +96,24 @@ export const can_recount = state => state.role === `write` && Boolean( select_mo
 /** Have the host count usage again at newly fetched prices. Resolves once the numbers are there, throws why not. */
 export const recount_usage = async () => {
     const { request_id } = await host( `count_usage`, {}, `Usage`, { queue: false, follow: false } )
-    const result = await wait_for_result( request_id, COUNT_MS )
+    const result = await wait_for_result( request_id, { timeout_ms: COUNT_MS } )
     if( result?.state !== `done` ) throw new Error( result?.message || `the host is still counting, or not running` )
+}
+
+// Every login on the host may get its turn at drawing
+const PICTURE_MS = 9 * 60_000
+
+/** Have the host draw a repository another picture; the old one stays until it is there. */
+export const new_picture = async repo_key => {
+    try {
+        const { request_id } = await host( `repo_picture`, { repo_key }, `Picture`, { queue: false, follow: false } )
+        toast( `Drawing a new picture, about half a minute` )
+        const result = await wait_for_result( request_id, { timeout_ms: PICTURE_MS } )
+        if( !result ) return toast( `Still drawing; the new picture shows up when it is done` )
+        if( result.state === `failed` ) throw new Error( result.message )
+    } catch ( error ) {
+        toast( `No new picture: ${ error.message }`, { error: true } )
+    }
 }
 
 // ── Confirm dialog ──────────────────────────────────────────────────

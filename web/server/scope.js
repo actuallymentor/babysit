@@ -115,6 +115,7 @@ export const scope_host_document = ( name, document, identity ) => {
             ...document,
             repos,
             presets: ( document.presets || [] ).filter( preset => keys.has( preset.repo_key ) ),
+            pictures: Object.fromEntries( Object.entries( document.pictures || {} ).filter( ( [ key ] ) => keys.has( key ) ) ),
             history: ( document.history || [] ).filter( mine ),
             recover: ( document.recover || [] ).filter( mine ),
             mounts: ( document.mounts || [] ).filter( mount => mounts.has( typeof mount === `string` ? mount : mount?.name ) ),

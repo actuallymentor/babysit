@@ -1,6 +1,7 @@
 import { ListEnd, Pencil, Rocket, Trash2 } from 'lucide-react'
 import styled from 'styled-components'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
+import { RepoAvatar, use_picture } from '../atoms/RepoPicture.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -111,6 +112,9 @@ export function QueuedThread( { entry, card = false } ) {
     const starting = entry.state === `launching`
     const glyph = failed ? `queue_failed` : starting ? `starting` : `queued`
     const repo = entry.repo?.name || entry.launch.project || ``
+    // The sidebar's list has no pictures
+    const pictured = use_picture( entry.repo?.key )
+    const picture = card ? pictured : null
 
     const when_text = when_label( entry.when, { name_of } )
     const hold_text = waiting_line( entry, { name_of, now } )
@@ -120,10 +124,10 @@ export function QueuedThread( { entry, card = false } ) {
     return <Wrap $card={ card } $failed={ failed } data-queued={ entry.id } data-state={ entry.state }>
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
             <span data-title="">
-                <StatusGlyph state={ glyph } />
+                <RepoAvatar picture={ picture }><StatusGlyph state={ glyph } /></RepoAvatar>
                 <span data-line="">
                     <strong>{ entry.title }</strong>
-                    { card && <RepoPill quiet row={ { repo } } /> }
+                    { card && <RepoPill plain={ Boolean( picture ) } quiet row={ { repo } } /> }
                     <OwnerPill name={ entry.owner_name } />
                 </span>
             </span>

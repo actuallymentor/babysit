@@ -108,6 +108,10 @@ const make_world = ( { records = [], users = null } = {} ) => {
             return `Updating…`
         },
         recount_usage: async () => world.recounts = ( world.recounts || 0 ) + 1,
+        redraw_picture: async repo_key => {
+            if( repo_key === `gone` ) throw new Error( `Unknown repository` )
+            world.redrawn = [ ...world.redrawn || [], repo_key ]
+        },
         publish_fleet: async () => world.fleet_published = ( world.fleet_published || 0 ) + 1,
     } )
 
@@ -565,6 +569,18 @@ describe( `user kinds`, () => {
         await world.settle()
         for( const n of [ 1, 2 ] ) expect( world.receipt( n ) ).toMatchObject( { state: `done`, message: `Counted` } )
         expect( world.recounts ).toBe( 2 )
+    } )
+
+    it( `repo_picture: only the admin has a repository drawn again, and hears why it failed`, async () => {
+        const world = make_world()
+        world.send( { kind: `repo_picture`, repo_key: `abc` }, 1 )
+        world.send( { kind: `repo_picture`, repo_key: `abc`, user: ADA }, 2 )
+        world.send( { kind: `repo_picture`, repo_key: `gone` }, 3 )
+        await world.settle()
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `done`, message: `New picture` } )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `failed`, message: `Only the admin can do that` } )
+        expect( world.receipt( 3 ) ).toMatchObject( { state: `failed`, message: `Unknown repository` } )
+        expect( world.redrawn ).toEqual( [ `abc` ] )
     } )
 
     it( `setting: only the admin saves or clears a Babysit setting, never echoing the value`, async () => {

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><style>@media (prefers-reduced-motion: reduce){*{animation:none!important}}</style>
+<style>
+.dolist-sway,.dolist-sway2{transform-box:fill-box;transform-origin:0% 50%;animation:dolist-sway 5s ease-in-out infinite}
+.dolist-sway2{animation-duration:7s;animation-delay:-3s}
+.dolist-pencil{transform-box:fill-box;transform-origin:50% 100%;animation:dolist-write 4s ease-in-out infinite}
+.dolist-check{stroke-dasharray:1 2;animation:dolist-draw 6s ease-in-out infinite}
+.dolist-fall{animation:dolist-float 9s ease-in-out infinite}
+@keyframes dolist-sway{0%,100%{transform:rotate(-11deg)}50%{transform:rotate(11deg)}}
+@keyframes dolist-write{0%,100%{transform:translate(0,0) rotate(0)}30%{transform:translate(-18px,7px) rotate(-8deg)}65%{transform:translate(5px,-18px) rotate(7deg)}}
+@keyframes dolist-draw{0%,12%{stroke-dashoffset:1.05;opacity:1}35%,85%{stroke-dashoffset:0;opacity:1}96%{stroke-dashoffset:0;opacity:0}100%{stroke-dashoffset:1.05;opacity:0}}
+@keyframes dolist-float{0%,100%{transform:translate(0,0)}50%{transform:translate(-16px,24px)}}
+</style>
+<defs>
+<path id="dolist-leaf" d="M0 0C28-52 94-54 134 0C94 54 28 52 0 0Z"/>
+<path id="dolist-vein" d="M6 0Q60-7 112 0" fill="none" stroke="#d9efa0" stroke-width="5" stroke-linecap="round"/>
+</defs>
+<path fill="#5fa857" d="M0 0H400V400H0Z"/>
+<circle cx="200" cy="200" r="175" fill="#72b963"/>
+<path d="M0 320Q90 275 190 345T400 325V400H0Z" fill="#4b9149"/>
+<g transform="translate(100 135) rotate(205)"><g class="dolist-sway"><use href="#dolist-leaf" fill="#2f7340"/><use href="#dolist-vein"/></g></g>
+<g transform="translate(95 285) rotate(150)"><g class="dolist-sway2"><use href="#dolist-leaf" fill="#a5d35a"/><use href="#dolist-vein"/></g></g>
+<g transform="translate(300 115) rotate(-35)"><g class="dolist-sway2"><use href="#dolist-leaf" fill="#a5d35a"/><use href="#dolist-vein"/></g></g>
+<g transform="translate(305 235) rotate(10)"><g class="dolist-sway"><use href="#dolist-leaf" fill="#2f7340"/><use href="#dolist-vein"/></g></g>
+<rect x="80" y="64" width="256" height="302" rx="26" fill="#2f6238" opacity=".45"/>
+<rect x="72" y="52" width="256" height="302" rx="26" fill="#d9c58f"/>
+<rect x="72" y="52" width="256" height="292" rx="26" fill="#fff6dc"/>
+<path d="M72 105V78Q72 52 98 52H302Q328 52 328 78V105Z" fill="#f2784b"/>
+<path d="M118 37V76M172 37V76M228 37V76M282 37V76" stroke="#2f5738" stroke-width="15" stroke-linecap="round"/>
+<g fill="#fff" stroke="#4b9149" stroke-width="8">
+<rect x="100" y="131" width="46" height="46" rx="11"/>
+<rect x="100" y="204" width="46" height="46" rx="11"/>
+<rect x="100" y="277" width="46" height="46" rx="11"/>
+</g>
+<path d="M172 155H294M172 228H278M172 301H256" stroke="#d9c58f" stroke-width="16" stroke-linecap="round"/>
+<g fill="none" stroke="#e85d35" stroke-width="17" stroke-linecap="round" stroke-linejoin="round">
+<path d="M109 151L123 167L157 124"/>
+<path d="M109 224L123 240L157 197"/>
+<path class="dolist-check" pathLength="1" d="M109 297L123 313L157 270"/>
+</g>
+<g class="dolist-pencil">
+<g transform="translate(276 342) rotate(38)">
+<path d="M0 0L-19-36H19Z" fill="#f5d3a1"/>
+<path d="M0 0L-7-13H7Z" fill="#2f5738"/>
+<path d="M-19-36H19V-134H-19Z" fill="#ffc83d"/>
+<path d="M5-36H19V-134H5Z" fill="#eda52b"/>
+<path d="M-19-134H19V-150Q19-164 0-164T-19-150Z" fill="#f2784b"/>
+<path d="M-19-126H19V-139H-19Z" fill="#fff6dc"/>
+</g>
+</g>
+<g class="dolist-fall"><path d="M338 48Q354 17 388 24Q383 58 338 48Z" fill="#d9ef80"/><path d="M341 47L372 33" stroke="#4b9149" stroke-width="4" stroke-linecap="round"/></g>
+</svg>

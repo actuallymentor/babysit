@@ -12,7 +12,7 @@ import { normalize_recent, normalize_usage_stats } from './usage_stats.js'
 // Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
 export const MAX_TEXT_BYTES = 16_384
 // Web server cap on one /api request body (server/app.js)
-export const MAX_REQUEST_BYTES = 17 * 1_024
+export const MAX_REQUEST_BYTES = 30_000
 // Control and text-direction characters the host refuses in a message
 export const UNSAFE_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 
@@ -272,6 +272,8 @@ export const normalize_fleet = raw => raw ? {
     host_kinds: list( raw.host_kinds ).filter( kind => typeof kind === `string` ),
     // Prefs features (2.34+: `prompts`); older dispatchers reject unknown prefs keys
     host_features: list( raw.host_features ).filter( feature => typeof feature === `string` ),
+    // Repo key → its picture (modules/pictures.js); absent before 2.81
+    pictures: Object.fromEntries( Object.entries( raw.pictures || {} ).filter( ( [ , picture ] ) => /^[a-f0-9]{12}$/.test( picture?.id ) && Number.isFinite( picture.hue ) ) ),
     // ~/.babysitrc groups (names only) for the env chips; 2.38+ with `launch_options`
     env_groups: list( raw.env_groups ).filter( group => Array.isArray( group?.keys ) ).map( group => ( {
         title: text( group.title ) || null,
@@ -318,6 +320,8 @@ export const normalize_fleet = raw => raw ? {
     history: list( raw.history ).map( thread => ( {
         ...thread,
         closed_at: time( thread.closed_at ),
+        // Ended for good (hosts before 2.81 don't say): a restart passes through history too
+        closed: thread.closed === true,
         ...normalize_archived( thread ),
         queue: {
             count: Number.isFinite( thread.queue?.count ) ? thread.queue.count : 0,

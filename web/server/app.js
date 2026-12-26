@@ -13,6 +13,7 @@ import { REQUEST_ID } from './protocol.js'
 import { scope } from './scope.js'
 import { newest } from './newest.js'
 import { StreamHub } from './stream.js'
+import { serve_picture } from './pictures.js'
 import { serve_image } from './images.js'
 import { serve_recording } from './voice.js'
 import { security_headers } from './headers.js'
@@ -110,6 +111,8 @@ const text = ( response, status_code, body ) => {
 
 const BODY_TIMEOUT_MS = 60_000
 
+// A full-length message plus the names of its files, under the host's MAX_REQUEST_BYTES
+const MAX_MESSAGE_BODY = 30_000
 const request_body = ( request, maximum_bytes=17_408 ) => new Promise( ( resolve_body, reject_body ) => {
     const chunks = []
     let bytes = 0
@@ -407,7 +410,7 @@ const write_route = async ( request, response, pathname, view, identity ) => {
     if( discarded ) return json( response, 200, view.discard_upload( discarded[ 1 ] ) )
 
     if( pathname === `/api/host` ) {
-        const full_body = without_user( await request_body( request ) )
+        const full_body = without_user( await request_body( request, MAX_MESSAGE_BODY ) )
         const request_id = client_request_id( full_body )
         const { request_id: _, signed_in_as, ...body } = full_body
         // Another tab changed the login: a recording made before that is not this person's
@@ -422,8 +425,7 @@ const write_route = async ( request, response, pathname, view, identity ) => {
     const state = view.session( match[ 1 ] )
     if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
 
-    // A full-length message plus its file names needs more room than the default
-    const body = without_user( await request_body( request, match[ 2 ] === `messages` ? 22_528 : undefined ) )
+    const body = without_user( await request_body( request, [ `messages`, `queue` ].includes( match[ 2 ] ) ? MAX_MESSAGE_BODY : undefined ) )
     const request_id = client_request_id( body )
 
     if( match[ 2 ] === `messages` ) return json( response, 202, view.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )
@@ -476,6 +478,15 @@ const accept_invite = async ( { invite, token } = {}, { access, bridge, timeout_
 // `Authorization: Bearer <key>` — null when the header carries no bearer token
 const bearer_token = request => request.headers.authorization?.match( /^Bearer\s+(\S+)$/i )?.[ 1 ] || null
 
+// A repository's picture, for whoever sees that repository; nothing for any other path
+const picture_route = async ( request, response, pathname, { view, state_dir } ) => {
+    const [ , name ] = [ `GET`, `HEAD` ].includes( request.method ) && pathname.match( /^\/api\/pictures\/([^/]+)$/ ) || []
+    if( !name ) return false
+    const found = await serve_picture( request, response, { name, state_dir, pictures: view.host_file( `fleet` )?.pictures } )
+    if( !found ) json( response, 404, { error: `This picture was replaced` } )
+    return true
+}
+
 const api_route = async ( request, response, { pathname, searchParams: query }, stores, config ) => {
     const { access, api_keys, bridge, hub, limiter, sessions } = stores
 
@@ -485,12 +496,14 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
         const key_identity = api_keys.authenticate( bearer )
         if( !key_identity ) return json( response, 401, { error: `Invalid API key` } )
         if( request.method !== `GET` ) return json( response, 403, { error: `API keys are read-only` } )
+        const key_view = scope( bridge, key_identity )
+        if( await picture_route( request, response, pathname, { view: key_view, state_dir: bridge.state_dir } ) ) return
         // Streams re-read the key every tick: a removed key ends them
         const revalidate = () => {
             const current = api_keys.authenticate( bearer )
             return current ? scope( bridge, current ) : null
         }
-        return read_route( request, response, pathname, key_identity, { access, query, view: scope( bridge, key_identity ), hub, revalidate } )
+        return read_route( request, response, pathname, key_identity, { access, query, view: key_view, hub, revalidate } )
     }
 
     if( request.method === `POST` && !valid_unsafe_origin( request, config ) ) return json( response, 403, { error: `Origin is not allowed` } )
@@ -548,6 +561,8 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
         const found = await serve_image( request, response, { id: image[ 1 ], state_dir: bridge.state_dir, sees: view.sees } )
         return found || json( response, 404, { error: `This image is no longer stored` } )
     }
+
+    if( await picture_route( request, response, pathname, { view, state_dir: bridge.state_dir } ) ) return
 
     if( request.method === `GET` ) {
         // Streams rebuild this person's view from the current access files every

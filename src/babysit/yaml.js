@@ -246,14 +246,17 @@ export const merge_layers = ( base, over ) => {
  * The parsed global layer. Missing means empty; a broken one warns and is
  * skipped, so one typo cannot stop every launch on the machine.
  * @param {string} [path=GLOBAL_CONFIG_PATH] - Global yaml
+ * @param {Object} [options]
+ * @param {boolean} [options.strict=false] - Throw on a broken file, for a reader that must not miss an opt-out
  * @returns {Object} Parsed mapping, {} when absent or unreadable
  */
-export const read_global_config = ( path = GLOBAL_CONFIG_PATH ) => {
+export const read_global_config = ( path = GLOBAL_CONFIG_PATH, { strict = false } = {} ) => {
     if( !path || !existsSync( path ) ) return {}
     try {
         const parsed = parse( readFileSync( path, `utf-8` ) )
         return is_mapping( parsed ) ? parsed : {}
     } catch ( error ) {
+        if( strict ) throw error
         log.warn( `Ignoring ${ path }: ${ error.message }` )
         return {}
     }

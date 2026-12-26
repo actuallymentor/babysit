@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import styled from 'styled-components'
+import { use_picture } from './RepoPicture.jsx'
 import { repo_hue, repo_hues } from '../../modules/repos.js'
 import { use_model } from '../../modules/triage.js'
 
@@ -48,6 +49,8 @@ const Dotted = styled.small`
         width: 0.4375rem;
     }
     @supports (color: oklch(50% 0.1 200)) { &::before { background: oklch(var(--repo-dot) var(--hue)); } }
+    /* Beside its picture the dot has nothing left to say */
+    &[data-plain]::before { content: none; }
 `
 
 /**
@@ -62,18 +65,20 @@ const use_repo_hues = () => {
 }
 
 /**
- * The repo as a tinted pill, or `quiet` as a dot and gray text: the same repo name has the same color on every card,
+ * The repo as a tinted pill, or `quiet` as a dot and gray text: the same repo has the same color on every card (its picture's, once it has one),
  * and no two repos on screen share one while the palette lasts.
  * @param {Object} props
- * @param {Object} props.row - Thread row (`repo`)
+ * @param {Object} props.row - Thread row (`repo`, `repo_key`)
  * @param {boolean} [props.quiet=false] - A dot and gray text (board cards)
+ * @param {boolean} [props.plain=false] - Quiet, without the dot: the card shows the repo's picture
  */
-export function RepoPill( { row, quiet = false, ...props } ) {
+export function RepoPill( { row, quiet = false, plain = false, ...props } ) {
 
     const hues = use_repo_hues()
+    const picture = use_picture( row?.repo_key )
     if( !row?.repo ) return null
 
-    const hue = hues.get( row.repo ) ?? repo_hue( row.repo )
+    const hue = picture?.hue ?? hues.get( row.repo ) ?? repo_hue( row.repo )
     const Look = quiet ? Dotted : Pill
-    return <Look data-repo-pill="" style={ { '--hue': hue } } { ...props }>{ row.repo }</Look>
+    return <Look data-plain={ plain || undefined } data-repo-pill="" style={ { '--hue': hue } } { ...props }>{ row.repo }</Look>
 }

@@ -27,6 +27,7 @@ const DOCKER_CREATE_TIMEOUT_MS = 5 * 60 * 1_000
 const DOCKER_COPY_TIMEOUT_MS = 60_000
 const DOCKER_CLEANUP_TIMEOUT_MS = 30_000
 const DOCKER_INSPECT_TIMEOUT_MS = 15_000
+const DOCKER_TREE_COPY_TIMEOUT_MS = 5 * 60_000
 const DOCKER_START_TIMEOUT_MS = 60_000
 const DOCKER_START_POLL_MS = 100
 const DOCKER_RELEASE_TIMEOUT_MS = 30_000
@@ -42,6 +43,9 @@ const copy_mounts_from = ( extra_mounts = [], credential_mounts = [] ) => [
     ...extra_mounts.filter( mount => mount.type === `copy` || mount.type === `seed_file` ),
     ...credential_mounts.filter( mount => mount.type === `copy` || mount.type === `synced_file` ),
 ]
+
+// Folders copied as they are, however large: never through the in-memory archive
+const tree_mounts_from = ( credential_mounts = [] ) => credential_mounts.filter( mount => mount.type === `copy_tree` )
 
 const container_name_from = ( args = [] ) => {
 
@@ -468,6 +472,10 @@ export const prepare_docker_launch = async ( options, {
                     DOCKER_COPY_TIMEOUT_MS,
                     { input: build_tar_archive( copy_mounts ) }
                 ), { slow_ms: Infinity } )
+            }
+
+            for( const { source, target } of tree_mounts_from( planned_options.creds_mounts ) ) {
+                await run_docker( [ ...docker_prefix_args, `cp`, source, `${ container_id }:${ target }` ], DOCKER_TREE_COPY_TIMEOUT_MS )
             }
 
             if( !cleanup_credentials( copy_mounts ) ) {

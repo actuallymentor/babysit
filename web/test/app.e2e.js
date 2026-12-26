@@ -29,6 +29,9 @@ browser.on( `disconnected`, () => {
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
+// Phones: the opened thread header's name (the one-line header has it unexpanded)
+const FULL_HEADER = `header h1 button[aria-expanded="true"]`
+
 const wait = ms => new Promise( done => setTimeout( done, ms ) )
 
 // The app's command key: ⌘ on Apple, Ctrl elsewhere (OTHER is the one it ignores)
@@ -146,6 +149,9 @@ const context_menu = async ( page, selector ) => {
     }
 }
 
+// Toasts from earlier steps lie over the middle of a thread's header, its note included
+const clear_toasts = page => page.$$eval( `[aria-label="Dismiss"]`, buttons => buttons.forEach( button => button.click() ) )
+
 // Where we're at lives in the thread page's ⋯ menu, ungrouped at the top
 const open_where = async page => {
     await click_menu( page, `[aria-label="Thread actions"]` )
@@ -205,8 +211,10 @@ try {
         assert.ok( !pills.some( pill => pill.label === `Where we're at` ), `Where we're at belongs in ⋯` )
         const terminal = pills.find( pill => pill.label === `Terminal` )
         assert.ok( terminal, `Terminal pill missing` )
-        // Rename is an inline pencil; an outdated report pill keeps its "Outdated" badge
-        for( const pill of pills.filter( pill => ![ `Rename thread`, `Side chat (outdated)` ].includes( pill.label ) ) ) {
+        // Rename lives in ⋯ only, Close is always out
+        assert.ok( !pills.some( pill => pill.label === `Rename thread` ) && pills.some( pill => pill.label === `Close` ), JSON.stringify( pills ) )
+        // An outdated report pill keeps its "Outdated" badge
+        for( const pill of pills.filter( pill => pill.label !== `Side chat (outdated)` ) ) {
             assert.ok( pill.title, `${ pill.label } has no tooltip` )
             assert.equal( pill.text, ``, `${ pill.label } shows a label` )
         }
@@ -369,11 +377,11 @@ try {
 
     await step( `attach file: image preview under the real CSP, any type, duplicates and recents skip the upload`, async () => {
         await go( page, `/t/th-run` )
-        await page.waitForSelector( `[aria-label="Attach file"]` )
+        await page.waitForSelector( `form[aria-label="Composer"] [aria-label="Attach files"]` )
         const uploads = () => fixture.requests.filter( request => request.path === `/api/uploads` ).length
         const input = await page.$( `form[aria-label="Composer"] input[type="file"]` )
         const chip = name => page.waitForSelector( `[aria-label="Remove ${ name }"]` )
-        const ready = name => page.waitForFunction( text => [ ...document.querySelectorAll( `form[aria-label="Composer"] span[title]` ) ].some( span => span.textContent === text ), {}, name )
+        const ready = name => page.waitForFunction( text => [ ...document.querySelectorAll( `form[aria-label="Composer"] [data-file]` ) ].some( tile => tile.dataset.file === text && tile.getAttribute( `aria-busy` ) === `false` ), {}, name )
         // 1×1 red PNG; the chip's preview is a blob: URL the CSP must allow
         const png = Buffer.from( `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==`, `base64` )
         await input.uploadFile( write_temp( `preview.png`, png ) )
@@ -396,32 +404,184 @@ try {
         await ready( `copy.txt` )
         assert.equal( uploads(), 2 )
 
-        // Recents: one tap, no upload; what is already attached is not offered twice
-        await page.click( `[aria-label="Attach file"]` )
-        await page.waitForSelector( `[role="menu"] [data-item="attach-upload"]` )
-        assert.deepEqual( await page.$$eval( `[role="menu"] [data-item^="attach-"]`, items => items.map( item => item.textContent ) ), [ `Upload a file…`, `quarterly-report.pdf2.3 MB` ] )
-        await click_text( page, `[role="menuitem"]`, `quarterly-report.pdf` )
+        // Recents: a tick each, no upload, open until Done; the one attached already is ticked
+        const ticks = () => page.$$eval( `[role="menuitemcheckbox"]`, rows => rows.map( row => [ row.dataset.recent, row.getAttribute( `aria-checked` ) ] ) )
+        await page.click( `form[aria-label="Composer"] [aria-label="Recent files"]` )
+        await page.waitForSelector( `[role="menuitemcheckbox"]` )
+        assert.deepEqual( await ticks(), [ [ `quarterly-report.pdf`, `false` ], [ `notes.txt`, `true` ] ] )
+        await page.click( `[data-recent="quarterly-report.pdf"]` )
         await chip( `quarterly-report.pdf` )
-
-        // Queueing carries text only: refused, and nothing is lost
-        await page.type( `form[aria-label="Composer"] textarea`, `Read these` )
-        await page.click( `[aria-label="Queue options"]` )
-        await page.click( `[data-item="queue-idle"]` )
-        await page.waitForFunction( () => document.body.textContent.includes( `Files only go with Send` ) )
-        assert.equal( fixture.requests.some( request => request.body?.op === `add` ), false )
-        assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 3 )
+        await page.click( `[data-recent="notes.txt"]` )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Remove copy.txt"]` ) )
+        await page.click( `[data-recent="notes.txt"]` )
+        await chip( `notes.txt` )
+        await click_text( page, `[role="menuitem"]`, `Done` )
+        await page.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
 
         // The cap holds when more is picked at once than fits
-        await input.uploadFile( write_temp( `four.txt`, `4` ), write_temp( `five.txt`, `5` ) )
-        await page.waitForFunction( () => document.body.textContent.includes( `Up to 4 files per message: 1 not added` ) )
-        await ready( `four.txt` )
-        assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 4 )
-        await page.click( `[aria-label="Remove four.txt"]` )
+        await page.type( `form[aria-label="Composer"] textarea`, `Read these` )
+        const count = () => page.$$eval( `form[aria-label="Composer"] [data-file]`, tiles => tiles.length )
+        await input.uploadFile( ...Array.from( { length: 18 }, ( _, at ) => write_temp( `more-${ at }.txt`, `more ${ at }` ) ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `Up to 20 files per message: 1 not added` ) )
+        await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [data-unsaved]` ) )
+        assert.equal( await count(), 20 )
+        for( let at = 0; at < 17; at++ ) await page.$eval( `[aria-label="Remove more-${ at }.txt"]`, button => button.click() )
+        await page.waitForFunction( () => document.querySelectorAll( `form[aria-label="Composer"] [data-file]` ).length === 3 )
         await click_text( page, `button`, `Send` )
         const sent = await posted( request => request.body?.text === `Read these` )
-        assert.deepEqual( sent.body.attachments.map( ( { name, id, sha256 } ) => [ name, Boolean( id ), Boolean( sha256 ) ] ), [ [ `data.csv`, true, false ], [ `copy.txt`, false, true ], [ `quarterly-report.pdf`, false, true ] ] )
-        assert.equal( uploads(), 3 )
+        assert.deepEqual( sent.body.attachments.map( ( { name, id, sha256 } ) => [ name, Boolean( id ), Boolean( sha256 ) ] ), [ [ `data.csv`, true, false ], [ `quarterly-report.pdf`, false, true ], [ `notes.txt`, false, true ] ] )
+        assert.equal( uploads(), 19 )
         await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [aria-label^="Remove "]` ) )
+    } )
+
+    await step( `files: dropped and pasted ones attach, go with a queued message, and an edit keeps them`, async () => {
+        fixture.reset()
+        const page = await open_page()
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `form[aria-label="Composer"] [aria-label="Attach files"]` )
+        const fire = ( type, names ) => page.evaluate( ( type, names ) => {
+            const data = new DataTransfer()
+            names.forEach( name => data.items.add( new File( [ name ], name, { type: `text/plain` } ) ) )
+            const options = { bubbles: true, cancelable: true }
+            const target = document.querySelector( `form[aria-label="Composer"] textarea` )
+            target.dispatchEvent( type === `paste` ? new ClipboardEvent( type, { ...options, clipboardData: data } ) : new DragEvent( type, { ...options, dataTransfer: data } ) )
+        }, type, names )
+        await fire( `dragover`, [ `a.txt`, `b.txt` ] )
+        await page.waitForFunction( () => document.querySelector( `[data-drop]` )?.textContent === `Drop 2 files to attach` )
+        await fire( `drop`, [ `a.txt`, `b.txt` ] )
+        await fire( `paste`, [ `c.txt` ] )
+        await page.waitForFunction( () => document.querySelectorAll( `form[aria-label="Composer"] [data-file][aria-busy="false"]` ).length === 3 && !document.querySelector( `[data-drop]` ) )
+
+        await page.type( `form[aria-label="Composer"] textarea`, `Queued with files` )
+        // Refused by the host, a moment after the server took it: words and files are still there, and go again
+        fixture.state.files_error = `a.txt is no longer on the server`
+        await page.click( `[aria-label="Queue options"]` )
+        await page.click( `[data-item="queue-idle"]` )
+        await page.waitForFunction( () => document.body.textContent.includes( `a.txt is no longer on the server` ) )
+        assert.equal( await page.$$eval( `form[aria-label="Composer"] [data-file]`, tiles => tiles.length ), 3 )
+        assert.equal( await page.$eval( `form[aria-label="Composer"] textarea`, box => box.value ), `Queued with files` )
+        fixture.state.files_error = null
+        const refused = fixture.requests.splice( 0 ).find( request => request.body?.kind === `queue` )
+        await page.click( `[aria-label="Queue options"]` )
+        await page.click( `[data-item="queue-idle"]` )
+        const added = await posted( request => request.path === `/api/host` && request.body.kind === `queue` )
+        assert.notEqual( added.body.request_id, refused.body.request_id )
+        assert.deepEqual( added.body.files.map( ( { name } ) => name ).sort(), [ `a.txt`, `b.txt`, `c.txt` ] )
+        await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [data-file]` ) )
+
+        // In the queue: the words, the files by name, and an edit of the words alone
+        const queued = () => fixture.state.sessions.find( ( { thread_id } ) => thread_id === `th-run` ).queue.items.find( ( { text } ) => text.includes( `with files` ) )
+        while( !queued() ) await wait( 50 )
+        if( !await page.$( `#queue-panel` ) ) await page.click( `[aria-controls="queue-panel"]` )
+        await page.waitForFunction( () => document.querySelectorAll( `#queue-panel [data-file]` ).length === 3 )
+        assert.equal( ( await text_of( page, `#queue-panel` ) ).includes( `babysit-attachments` ), false )
+        const before = queued().text
+        await page.evaluate( () => document.querySelector( `#queue-panel [data-file]` ).closest( `li` ).querySelector( `[aria-label^="Edit"]` ).click() )
+        await page.waitForSelector( `#queue-panel textarea` )
+        assert.equal( await page.$eval( `#queue-panel textarea`, box => box.value ), `Queued with files` )
+        await page.focus( `#queue-panel textarea` )
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `End` )
+        await page.keyboard.up( `Control` )
+        await page.keyboard.type( ` now` )
+        await click_text( page, `#queue-panel button`, `Save` )
+        const edited = await posted( request => request.body?.op === `update` )
+        assert.equal( edited.body.item.text.trim(), before.replace( `with files`, `with files now` ).trim() )
+        await page.close()
+    } )
+
+    await step( `files: New thread sends them to every agent, a scheduled one keeps them, host runtime refuses them, a fork takes them`, async () => {
+        fixture.reset()
+        const page = await open_page()
+        const attach = async ( ...names ) => {
+            const input = await page.waitForSelector( `dialog[open] input[type="file"]` )
+            await input.uploadFile( ...names.map( name => write_temp( name, name ) ) )
+            await page.waitForFunction( count => document.querySelectorAll( `dialog[open] [data-file][aria-busy="false"]` ).length === count, {}, names.length )
+        }
+        const names = request => request.body.files?.map( ( { name } ) => name )
+        const launch_off = () => page.$eval( `dialog[open] button[type="submit"]`, button => button.disabled )
+
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `#first-message` )
+        await attach( `one.txt`, `two.txt` )
+        assert.equal( await launch_off(), true )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` ).textContent.includes( `Say what to do with the files` ) )
+        await page.type( `#first-message`, `Read both` )
+        await click_text( page, `dialog[open] button`, `Agent` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        // The host refuses: the sheet comes back with both files
+        fixture.state.files_error = `one.txt is no longer on the server`
+        await page.click( `dialog[open] button[type="submit"]` )
+        await page.waitForFunction( () => document.body.textContent.includes( `one.txt is no longer on the server` ) )
+        await page.waitForFunction( () => document.querySelectorAll( `dialog[open] [data-file]` ).length === 2 )
+        fixture.state.files_error = null
+        fixture.requests.splice( 0 )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        await page.click( `dialog[open] button[type="submit"]` )
+        while( fixture.requests.filter( request => request.body?.kind === `launch` ).length < 2 ) await wait( 50 )
+        await page.waitForFunction( () => !document.querySelector( `dialog` ) )
+        const launches = fixture.requests.filter( request => request.body?.kind === `launch` )
+        assert.equal( launches.length, 2 )
+        launches.forEach( request => assert.deepEqual( names( request ), [ `one.txt`, `two.txt` ] ) )
+        // Sent: the uploads are the host's, never thrown away
+        assert.equal( fixture.requests.some( request => request.path.endsWith( `/discard` ) ), false )
+        await page.close()
+
+        // Scheduled: the entry names them until it starts. Opened again they are files, not text
+        const later = await open_page()
+        later.setDefaultTimeout( 10_000 )
+        const attach_later = async name => {
+            const count = await later.$$eval( `dialog[open] [data-file]`, tiles => tiles.length )
+            const input = await later.waitForSelector( `dialog[open] input[type="file"]` )
+            await input.uploadFile( write_temp( name, name ) )
+            await later.waitForFunction( wanted => document.querySelectorAll( `dialog[open] [data-file][aria-busy="false"]` ).length === wanted, {}, count + 1 )
+        }
+        await go( later, `/` )
+        await later.click( `[aria-label="New thread in babysit"]` )
+        await later.waitForSelector( `#first-message` )
+        await attach_later( `kept.txt` )
+        await later.type( `#first-message`, `Read it later` )
+
+        // Host runtime has no container to put them in: it says so and holds Launch
+        const host_chip = () => later.$$eval( `dialog [role="group"] button`, buttons => buttons.find( button => button.textContent.trim() === `Host runtime` ).click() )
+        await later.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await host_chip()
+        await later.waitForFunction( () => document.querySelector( `dialog[open]` ).textContent.includes( `Files can't go with Host runtime` ) && document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        assert.equal( await later.$( `dialog[open] [data-attach]` ), null )
+        await host_chip()
+
+        await later.click( `[aria-label="Launch options"]` )
+        await click_menu( later, `[role="menu"] [data-item="all"]` )
+        await later.click( `dialog[open] button[type="submit"]` )
+        assert.deepEqual( names( await posted( request => request.body?.kind === `queue_launch` ) ), [ `kept.txt` ] )
+        while( !fixture.state.launch_queue.length ) await wait( 50 )
+        const stored = fixture.state.launch_queue[ 0 ].launch.message
+        assert.match( stored, /^Read it later\s+\[Attached file: \/tmp\/babysit-attachments\/[0-9a-f]{12}\/kept\.txt/ )
+        await later.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await later.waitForSelector( `[data-sidebar] [data-queued]` )
+        await later.$eval( `[data-sidebar] [data-queued] button`, button => button.click() )
+        await later.waitForSelector( `dialog[open] [data-file="kept.txt"]` )
+        assert.equal( await later.$eval( `#first-message`, box => box.value ), `Read it later` )
+        await attach_later( `added.txt` )
+        await later.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        await later.click( `dialog[open] button[type="submit"]` )
+        const changed_entry = await posted( request => request.body?.kind === `queue_launch` && request.body.replaces )
+        assert.equal( changed_entry.body.launch.message.trim(), stored.trim() )
+        assert.deepEqual( names( changed_entry ), [ `added.txt` ] )
+        await later.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Fork
+        await go( later, `/t/th-run` )
+        await later.waitForSelector( `[aria-label="Timeline"]` )
+        await click_menu( later, `[aria-label="Thread actions"]` )
+        await click_text( later, `[role="menuitem"]`, `Session` )
+        await click_text( later, `[role="menuitem"]`, `Fork…` )
+        await later.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `Fork of` ) )
+        await attach_later( `fork.txt` )
+        await later.type( `#first-message`, `Try this file` )
+        await click_text( later, `dialog button[type="submit"]`, `Fork` )
+        assert.deepEqual( names( await posted( request => request.body?.kind === `fork` ) ), [ `fork.txt` ] )
+        await later.close()
     } )
 
     await step( `images: a message shows the pictures sent with it, on its way, in the conversation and whole on a tap`, async () => {
@@ -526,7 +686,7 @@ try {
         await go( page, `/t/th-run` )
         const input = await page.waitForSelector( `form[aria-label="Composer"] input[type="file"]` )
         await input.uploadFile( write_temp( `left.txt`, `left behind` ) )
-        await page.waitForFunction( () => [ ...document.querySelectorAll( `form[aria-label="Composer"] span[title]` ) ].some( span => span.textContent === `left.txt` ) )
+        await page.waitForSelector( `form[aria-label="Composer"] [data-file="left.txt"][aria-busy="false"]` )
         await page.evaluate( () => document.querySelector( `a[href="/t/th-ask"]` ).click() )
         await posted( request => request.path.endsWith( `/discard` ) )
     } )
@@ -1632,6 +1792,126 @@ try {
         await page.keyboard.press( `Escape` )
     } )
 
+    await step( `new thread sheet: a repo's icon ticks several, each repo gets its own thread, unrelated to the others`, async () => {
+        fixture.reset()
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        const tick = name => page.click( `dialog [role="checkbox"][aria-label="Include ${ name }"]` )
+        const has_clone = () => page.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.some( button => /Clone/.test( button.textContent ) ) )
+        const ticked = () => page.$$eval( `dialog #repo-list [role="checkbox"][aria-checked="true"]`, nodes => nodes.map( node => node.getAttribute( `aria-label` ).replace( `Include `, `` ) ).sort() )
+
+        // The likely repo is ticked already. Unticked, it stays that way, and ticking goes on later
+        await page.waitForSelector( `dialog [role="checkbox"]` )
+        assert.deepEqual( await ticked(), [ `babysit` ] )
+        await tick( `babysit` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        assert.equal( await page.$eval( `dialog button[type="submit"]`, button => button.disabled ), true )
+        await page.focus( `dialog input[aria-label="Search repos"]` )
+        await tick( `babysit` )
+
+        // An icon adds one, and the list and the search stay open
+        await tick( `couchcaster` )
+        await tick( `dolist` )
+        assert.deepEqual( await ticked(), [ `babysit`, `couchcaster`, `dolist` ] )
+        assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Search repos` )
+        assert.match( await text_of( page, `dialog button[type="submit"]` ), /Launch 3/ )
+
+        // A folder of repos can't be cloned; the others still are
+        await tick( `dev` )
+        assert.ok( await has_clone() )
+        await tick( `dev` )
+
+        // A tap on the line itself picks just that one
+        await page.evaluate( () => [ ...document.querySelectorAll( `dialog [role="option"]` ) ].find( node => node.textContent.startsWith( `dolist` ) ).click() )
+        await page.waitForSelector( `dialog [aria-label="Repo: dolist, change"]` )
+        assert.match( await text_of( page, `dialog button[type="submit"]` ), /^Launch$/ )
+
+        // Keyboard: ⇧Enter ticks a search match, Enter keeps what is ticked and moves on
+        await page.click( `dialog [aria-label="Repo: dolist, change"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.type( `couch` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `couchcaster` )
+        await page.keyboard.down( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Shift` )
+        await page.waitForSelector( `dialog [aria-label="Include couchcaster"][aria-checked="true"]` )
+        // Unticked down to one, Enter keeps that one, not the highlighted row that was just let go
+        await page.keyboard.down( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repo: dolist, change"]` )
+        await page.click( `dialog [aria-label="Repo: dolist, change"]` )
+        await tick( `couchcaster` )
+        // A search that was only looked at adds nothing, and one without a match drops nothing
+        await page.keyboard.type( `ment` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `mentie` )
+        await page.keyboard.type( `zz` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"]` )?.textContent.startsWith( `Create new project` ) )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repos: dolist, couchcaster, change"]` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+
+        // One agent: a thread per repo, and nothing that ties them together
+        await page.keyboard.type( `Bump the dependencies` )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
+        for( const key of [ `dolist`, `couchcaster` ] ) {
+            const { body } = await posted( request => request.body?.kind === `queue_launch` && request.body.launch.repo_key === key && request.body.launch.message === `Bump the dependencies` )
+            assert.deepEqual( [ body.agents, body.launch.group ], [ [ { agent: `claude` } ], undefined ] )
+        }
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        // Landed, or the next reset strands their Starting… rows
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
+    } )
+
+    await step( `new thread sheet: several repos and agents make one group per repo; a lost answer is asked again, never launched twice`, async () => {
+        fixture.reset()
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog [role="checkbox"]` )
+        for( const name of [ `couchcaster`, `dolist`, `mentie`, `airier` ] ) await page.click( `dialog [aria-label="Include ${ name }"]` )
+        await click_text( page, `dialog button`, `Done` )
+        // A pill drops its repo, and the focus stays in the form
+        await page.click( `dialog [aria-label="Remove airier"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Repos: babysit, couchcaster, dolist, mentie, change` )
+        await page.type( `#first-message`, `Check the licenses` )
+        await page.click( `dialog button[aria-label="Add an agent"]` )
+        // A file goes along to every repo, the retried one included
+        const picker = await page.waitForSelector( `dialog[open] input[type="file"]` )
+        await picker.uploadFile( write_temp( `rules.txt`, `rules` ) )
+        const direct = host_posts( `launch` ).length
+
+        // One answer gets lost: only that repo stays, and the retry is the same request
+        const lost = []
+        await page.setRequestInterception( true )
+        const lose_one = request => {
+            if( request.method() !== `POST` || !request.postData()?.includes( `Check the licenses` ) || !request.postData().includes( `"repo_key":"mentie"` ) ) return request.continue()
+            lost.push( JSON.parse( request.postData() ).request_id )
+            request.abort()
+        }
+        page.on( `request`, lose_one )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 8` )
+        await page.waitForSelector( `dialog[open] [aria-label="Repo: mentie, change"]` )
+        page.off( `request`, lose_one )
+        await page.setRequestInterception( false )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        const entries = host_posts( `queue_launch` ).filter( ( { body } ) => body.launch.message === `Check the licenses` )
+        assert.deepEqual( entries.map( ( { body } ) => body.launch.repo_key ).sort(), [ `babysit`, `couchcaster`, `dolist`, `mentie` ] )
+        assert.equal( entries.find( ( { body } ) => body.launch.repo_key === `mentie` ).body.request_id, lost.at( -1 ) )
+        assert.ok( entries.every( ( { body } ) => body.agents.length === 2 && Date.parse( body.when.at ) === 0 ) )
+        assert.equal( new Set( entries.map( ( { body } ) => body.launch.group ) ).size, 4 )
+        assert.ok( entries.every( ( { body } ) => body.files.length === 1 && body.files[ 0 ].name === `rules.txt` && body.files[ 0 ].id === entries[ 0 ].body.files[ 0 ].id ) )
+        assert.equal( host_posts( `launch` ).length, direct )
+        fixture.reset()
+    } )
+
     await step( `new thread sheet: + Create new project names a folder, launches with project + root, no clone`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
@@ -2444,23 +2724,23 @@ try {
         await go( phone, `/t/th-ask` )
         // Collapsed until its name is tapped
         await phone.waitForSelector( `[data-slim]` )
-        const spots = () => phone.evaluate( () => [ `[aria-label="Back to threads"] svg`, `[aria-label="Thread actions"] svg` ].map( spot => [ ...document.querySelectorAll( `header ${ spot }` ) ].find( icon => icon.checkVisibility( { visibilityProperty: true } ) ).getBoundingClientRect() ).map( ( { x, y } ) => [ Math.round( x ), Math.round( y ) ] ) )
+        const spots = () => phone.evaluate( () => [ `[aria-label="Back to threads"] svg`, `[aria-label="Close"] svg`, `[aria-label="Thread actions"] svg` ].map( spot => [ ...document.querySelectorAll( `header ${ spot }` ) ].find( icon => icon.checkVisibility( { visibilityProperty: true } ) ).getBoundingClientRect() ).map( ( { x, y } ) => [ Math.round( x ), Math.round( y ) ] ) )
         const small = await spots()
         await phone.tap( `[data-slim] h1 button` )
-        await phone.waitForSelector( `header [aria-label="Rename thread"]`, { visible: true } )
-        // Back and ⋯ stay where they were
+        await phone.waitForSelector( FULL_HEADER, { visible: true } )
+        // Back, Close and ⋯ stay where they were
         assert.deepEqual( await spots(), small )
         const line = await phone.evaluate( () => {
             const box = selector => document.querySelector( selector ).getBoundingClientRect()
-            return { title: box( `header h1` ).toJSON(), back: box( `[aria-label="Back to threads"]` ).toJSON(), rename: box( `[aria-label="Rename thread"]` ).toJSON(), wide: document.documentElement.scrollWidth }
+            return { title: box( `header h1` ).toJSON(), back: box( `[aria-label="Back to threads"]` ).toJSON(), first: box( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button` ).toJSON(), wide: document.documentElement.scrollWidth }
         } )
         assert.ok( line.title.top >= line.back.bottom - 8 && line.title.width > 300, JSON.stringify( line ) )
         // Every action shares Back's line
-        const tops = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
+        const tops = await phone.$$eval( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
         assert.ok( Math.max( ...tops ) - Math.min( ...tops ) < 12, JSON.stringify( tops ) )
-        assert.ok( line.rename.left >= line.back.right && line.wide <= 360, JSON.stringify( line ) )
-        // and sit in one evenly spaced group, Rename included
-        const lefts = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().left ) ) )
+        assert.ok( line.first.left >= line.back.right && line.wide <= 360, JSON.stringify( line ) )
+        // and sit in one evenly spaced group
+        const lefts = await phone.$$eval( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().left ) ) )
         const steps = lefts.slice( 1 ).map( ( left, index ) => left - lefts[ index ] )
         assert.ok( steps.length >= 2 && Math.max( ...steps ) - Math.min( ...steps ) <= 1, JSON.stringify( lefts ) )
 
@@ -2623,7 +2903,7 @@ try {
         // The header lies over the stream: the divider lands below it, not under it
         const [ divider, header ] = await reader.evaluate( () => [
             document.evaluate( `//*[text()='New since you left']`, document ).iterateNext().getBoundingClientRect().top,
-            ( document.querySelector( `[data-slim]` ) || document.querySelector( `[aria-label="Rename thread"]` ).closest( `header` ) ).getBoundingClientRect().bottom,
+            document.querySelector( `main header:not( [data-away] )` ).getBoundingClientRect().bottom,
         ] )
         assert.ok( divider >= header, `divider at ${ divider }, header ends at ${ header }` )
 
@@ -2908,12 +3188,93 @@ try {
         assert.equal( host_posts( `close` ).filter( request => request.body.babysit_id === `bs-run` ).length, 0 )
     } )
 
+    await step( `a closed thread hands over to the board: your own Close at once, one from elsewhere when it is final`, async () => {
+        const at_board = () => page.waitForFunction( () => location.pathname === `/` && document.querySelector( `main section[aria-label="Working"]` ), { timeout: 5_000 } )
+        const open = async thread => {
+            await go( page, `/t/${ thread }` )
+            // The previous thread can still be up: wait for this one's name
+            const { title, name } = [ ...fixture.state.sessions, ...fixture.state.fleet.history ].find( entry => entry.thread_id === thread )
+            await page.waitForFunction( ( ...names ) => names.some( wanted => wanted && document.querySelector( `main header h1` )?.textContent.includes( wanted ) ), {}, title, name )
+            await page.waitForSelector( `[aria-label="Timeline"]` )
+        }
+        const confirm_close = async () => {
+            await page.click( `main header button[aria-label="Close"]` )
+            await page.waitForSelector( `dialog[open] [data-confirm]` )
+            await animations_done( page )
+            await page.click( `dialog[open] [data-confirm]` )
+        }
+
+        // At once: the host has not even started, the card is still there and dimmed
+        fixture.set_host_delay( 3_000 )
+        await open( `th-dry` )
+        await confirm_close()
+        await at_board()
+        assert.ok( fixture.state.sessions.some( session => session.thread_id === `th-dry` ), `forwarded only after the host closed it` )
+        await page.waitForSelector( `main [data-thread="th-dry"][data-leaving]` )
+        await page.waitForFunction( () => !document.querySelector( `main [data-thread="th-dry"]` ), { timeout: 10_000 } )
+        fixture.set_host_delay( 300 )
+
+        // Close, then straight on to another thread: the close landing later leaves you there
+        fixture.set_host_delay( 500 )
+        await open( `th-parked` )
+        await confirm_close()
+        await page.waitForFunction( () => location.pathname === `/` )
+        await go( page, `/t/th-run` )
+        const deadline = Date.now() + 10_000
+        while( fixture.state.sessions.some( session => session.thread_id === `th-parked` ) && Date.now() < deadline ) await wait( 50 )
+        assert.ok( fixture.state.fleet.history.some( thread => thread.thread_id === `th-parked` ), `the host never closed it` )
+        await wait( 800 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-run` )
+        fixture.set_host_delay( 300 )
+
+        // Opened on purpose afterwards: it stays, to read or resume
+        await open( `th-dry` )
+        await wait( 500 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-dry` )
+
+        // A restart passes through history: the page waits for the next launch
+        await open( `th-run` )
+        const session = fixture.end_session( `th-run`, { closed: false } )
+        await page.waitForFunction( () => !document.querySelector( `main header button[aria-label="Close"]` ) )
+        await wait( 500 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-run` )
+        fixture.state.fleet.history.shift()
+        fixture.state.sessions.push( session )
+        fixture.set_fleet( {} )
+        fixture.touch_sessions()
+        await page.waitForSelector( `main header button[aria-label="Close"]` )
+
+        // Closed from elsewhere mid-message: what is being written stays in front of you
+        await page.type( `main textarea`, `Half a thought` )
+        fixture.end_session( `th-run` )
+        await page.waitForFunction( () => !document.querySelector( `main header button[aria-label="Close"]` ) )
+        await wait( 500 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-run` )
+        await page.click( `main textarea`, { count: 3 } )
+        await page.keyboard.press( `Backspace` )
+
+        // The same with only a file attached: leaving would drop it
+        await open( `th-done` )
+        const input = await page.$( `main form[aria-label="Composer"] input[type="file"]` )
+        await input.uploadFile( write_temp( `kept.txt`, `keep me` ) )
+        await page.waitForFunction( () => document.querySelector( `main form[aria-label="Composer"]` ).textContent.includes( `kept.txt` ) )
+        fixture.end_session( `th-done` )
+        await page.waitForFunction( () => !document.querySelector( `main header button[aria-label="Close"]` ) )
+        await wait( 500 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-done` )
+
+        // Closed from elsewhere, nothing being written: the board
+        await open( `th-triage` )
+        fixture.end_session( `th-triage` )
+        await at_board()
+    } )
+
     await step( `safe to close: the header Close and its ⋯ item wear the verdict, the dialog leads with it; older monitors keep red`, async () => {
         const css = name => page.evaluate( variable => {
             const probe = document.createElement( `span` )
             probe.style.color = `var(${ variable })`
             document.body.append( probe )
-            const color = getComputedStyle( probe ).color
+            const { color } = getComputedStyle( probe )
             probe.remove()
             return color
         }, name )
@@ -3140,6 +3501,38 @@ try {
 
         }
         fixture.reset()
+    } )
+
+    await step( `status icons carry the agent's logo on the board and in the thread list; no colored edges`, async () => {
+        await go( page, `/` )
+        const all = `[data-thread="th-run"], [data-thread="th-stuck"], [data-thread="th-dry"], [data-thread="th-grp-agy"]`
+        await page.waitForFunction( query => document.querySelectorAll( query ).length === 8, {}, all )
+
+        // Each of the four agents, once in the list and once on the board
+        const marks = await page.$$eval( all, nodes => nodes.map( node => [ node.dataset.thread, node.querySelector( `a svg[data-agent]` )?.dataset.agent ].join( ` ` ) ).sort() )
+        assert.deepEqual( marks, [ `th-dry opencode`, `th-grp-agy antigravity`, `th-run claude`, `th-stuck codex` ].flatMap( mark => [ mark, mark ] ) )
+
+        // A card says the agent in words too, for screen readers and as the icon's tooltip
+        const card = `[data-columns] [data-thread="th-stuck"] a [data-state]`
+        assert.deepEqual( await page.$eval( card, icon => [ icon.title, icon.textContent ] ), [ `Stuck · Codex`, `Stuck · Codex` ] )
+
+        // The logo sits on the icon's right corner; on a picture the state has that one, and the logo the left.
+        // Whole, inside the card, and never over each other
+        const boxes = selector => page.$eval( selector, frame => Object.fromEntries( Object.entries( { frame: null, mark: `svg[data-agent]`, state: `a [data-state]`, picture: `[data-avatar]` } ).map( ( [ name, query ] ) => {
+            const node = query ? frame.querySelector( query ) : frame
+            const { left, right, bottom, width } = node?.getBoundingClientRect() || {}
+            return [ name, node && { left, right, bottom, width } ]
+        } ) ) )
+        const in_list = await boxes( `li[data-thread="th-stuck"], nav [data-thread="th-stuck"], aside [data-thread="th-stuck"]` )
+        assert.equal( in_list.picture, null )
+        assert.ok( in_list.mark.width === 13 && in_list.mark.left > in_list.state.left && in_list.mark.right > in_list.state.right && in_list.mark.bottom > in_list.state.bottom, `logo on the lower right corner of the status icon` )
+        const on_card = await boxes( `[data-columns] [data-thread="th-stuck"]` )
+        assert.ok( on_card.mark.width === 13 && on_card.mark.left < on_card.picture.left && on_card.mark.right > on_card.picture.left && on_card.mark.right < on_card.state.left, `logo on the picture's left corner, clear of the state` )
+        assert.ok( on_card.mark.left > on_card.frame.left && on_card.mark.bottom < on_card.frame.bottom, `whole, inside the card` )
+
+        // The edge said the status a second time
+        const edges = await page.$$eval( `[data-thread="th-stuck"]`, nodes => nodes.flatMap( node => [ node, node.firstElementChild ] ).filter( node => getComputedStyle( node ).borderLeftWidth === `3px` || getComputedStyle( node ).boxShadow.includes( `inset` ) ).length )
+        assert.equal( edges, 0 )
     } )
 
     await step( `board: titles show in full, on as many lines as they need; the repo and time always start right under them`, async () => {
@@ -3667,7 +4060,14 @@ try {
         const prefs = await posted( request => request.body?.kind === `prefs` && request.body.patch.notes?.[ `th-wait` ] )
         assert.equal( prefs.body.patch.notes[ `th-wait` ].text, `flip DNS, then delete the old worker` )
         await posted( request => request.body?.kind === `archive` && request.body.babysit_id )
-        await page.waitForSelector( `[aria-label="Note to self"]` )
+
+        // Archiving closes it, so the board takes over; opened again, the post-it is there
+        await page.waitForFunction( () => location.pathname === `/` )
+        await page.waitForSelector( `main section[aria-label="Working"]` )
+        // Counted out (2 loops before): opened any earlier it is still live, and closing sends you off again
+        await page.waitForFunction( () => /· 1 loop\b/.test( document.querySelector( `main` ).innerText ) )
+        await go( page, `/t/th-wait` )
+        await page.waitForSelector( `section[aria-label="Note to self"]` )
         assert.match( await text_of( page, `section[aria-label="Note to self"]` ), /flip DNS, then delete the old worker/ )
 
         // Clear deletes it
@@ -3692,8 +4092,8 @@ try {
         // Leaving the field goes back to reading; clicking the text types in it again
         await leave_note()
         await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
-        // Near its start: toasts from earlier steps can sit over the middle
-        await page.click( `section[aria-label="Note to self"] p`, { offset: { x: 8, y: 8 } } )
+        await clear_toasts( page )
+        await page.click( `section[aria-label="Note to self"] p` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
         await page.waitForFunction( () => document.activeElement?.matches( `textarea[data-note]` ) )
         await page.keyboard.press( `End` )
@@ -3719,6 +4119,7 @@ try {
         await page.waitForSelector( `header button[aria-label="Edit note (n)"]` )
         await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
         assert.ok( await page.$( `section[aria-label="Note to self"] a[href="https://example.com/swipe-spec"]` ) )
+        await clear_toasts( page )
         await click_text( page, `section[aria-label="Note to self"] button`, `Show all` )
         await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"] p[data-clamped]` ) )
         await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )
@@ -4077,7 +4478,8 @@ try {
             await tab.waitForSelector( `[aria-label="Thread actions"]` )
             await tab.waitForSelector( `[data-transcript] li button h3` )
             assert.deepEqual( await spills( tab ), [], `thread, ${ at }` )
-            const title_width = await tab.$$eval( `h1`, nodes => nodes.find( node => node.checkVisibility() ).getBoundingClientRect().width )
+            // (its words, not the chevron beside them)
+            const title_width = await tab.$$eval( `h1`, nodes => nodes.map( node => node.querySelector( `button > span` ) || node ).find( node => node.checkVisibility() ).getBoundingClientRect().width )
             assert.ok( title_width >= 72, `title is ${ title_width }px, ${ at }` )
 
             // Reply titles too: beside a sidebar the length and time drop under them
@@ -4099,9 +4501,12 @@ try {
 
             // Whatever the narrow header drops, ⋯ has
             const pills = await tab.$$eval( `main header [data-roomy]`, nodes => nodes.map( node => ( { name: node.ariaLabel, shown: node.checkVisibility() } ) ) )
-            if( wide ) assert.equal( pills.length, 3, `Search, Artifacts, Close, ${ at }` )
+            if( wide ) assert.equal( pills.length, 2, `Search, Artifacts, ${ at }` )
             if( width === 1280 && text_size === 100 ) assert.ok( pills.every( ( { shown } ) => shown ), `wide header, ${ at }` )
             if( width === 768 ) assert.ok( pills.every( ( { shown } ) => !shown ), `narrow header, ${ at }` )
+            // Close is pinned: out at every width and text size, the phone's one-line header included
+            const pinned = await tab.$$eval( `main header [aria-label="Close"]`, nodes => nodes.filter( node => node.checkVisibility() ).map( node => node.getBoundingClientRect() ).map( ( { left, right } ) => left >= 0 && right <= innerWidth ) )
+            assert.deepEqual( pinned, [ true ], `Close, ${ at }` )
             await tab.click( `[aria-label="Thread actions"]` )
             await tab.waitForSelector( `[role="menu"]`, { visible: true, timeout: 10_000 } ).catch( error => assert.fail( `⋯, ${ at }: ${ error.message }` ) )
             const menu = await tab.$eval( `[role="menu"]`, node => {
@@ -4434,10 +4839,10 @@ try {
     await step( `phone: the thread header is one line until its name is tapped, without moving the text`, async () => {
         const phone = await phone_thread( `th-done` )
         const top = () => phone.$eval( `[data-transcript]`, pane => pane.scrollTop )
-        const folded = () => phone.waitForSelector( `[aria-label="Rename thread"]`, { hidden: true } )
+        const folded = () => phone.waitForSelector( FULL_HEADER, { hidden: true } )
         const open = async () => {
             await phone.tap( `[data-slim] h1 button` )
-            await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
+            await phone.waitForSelector( FULL_HEADER, { visible: true } )
         }
 
         // Opens as one line
@@ -4473,6 +4878,13 @@ try {
         await swipe( phone, 60 )
         await folded()
 
+        // Close is one tap away in the small header, and asks first
+        await phone.tap( `[data-slim] [aria-label="Close"]` )
+        await phone.waitForSelector( `dialog[open]` )
+        await phone.keyboard.press( `Escape` )
+        await phone.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await folded()
+
         // Rename from the small header's own menu happens in the full one
         await phone.tap( `[data-slim] [aria-label="Thread actions"]` )
         await click_menu( phone, `[role="menu"] [data-group="Organise"]` )
@@ -4489,9 +4901,16 @@ try {
         // Large text: the icons wrap inside their group, ending at the right edge
         await phone.evaluate( () => document.documentElement.style.fontSize = `200%` )
         await open()
-        const rows = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => Object.values( Object.groupBy( buttons.map( button => button.getBoundingClientRect() ), ( { top } ) => Math.round( top ) ) ).map( row => Math.round( row.at( -1 ).right ) ) )
+        const rows = await phone.$$eval( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button`, buttons => Object.values( Object.groupBy( buttons.map( button => button.getBoundingClientRect() ), ( { top } ) => Math.round( top ) ) ).map( row => Math.round( row.at( -1 ).right ) ) )
         assert.ok( rows.length > 1 && rows.every( right => right === rows[ 0 ] && right <= 390 ), JSON.stringify( rows ) )
         await shot( phone, `phone-header-large` )
+        // Closed again, the smallest phone still has room for some of the name
+        await phone.tap( `header h1 button[aria-expanded="true"]` )
+        await folded()
+        await phone.setViewport( { width: 320, height: 640, isMobile: true, hasTouch: true, deviceScaleFactor: 1 } )
+        const name_width = await phone.$eval( `[data-slim] h1 span`, name => name.getBoundingClientRect().width )
+        assert.ok( name_width >= 48, `name is ${ name_width }px` )
+        await shot( phone, `phone-slim-large` )
         await phone.close()
     } )
 
@@ -4510,7 +4929,7 @@ try {
 
         // Typing: tools on one row, an open header folds, caret in the same field throughout
         await phone.tap( `[data-slim] h1 button` )
-        await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
+        await phone.waitForSelector( FULL_HEADER, { visible: true } )
         await phone.tap( MESSAGE )
         await in_mode( phone, `open` )
         await phone.$eval( MESSAGE, field => field.dataset.same = `yes` )
@@ -4794,8 +5213,10 @@ try {
             await in_mode( phone, `open` )
 
             // A recent file from the paperclip, then three uploads with long names
-            await phone.tap( `form[aria-label="Composer"] [aria-label="Attach file"]` )
-            await click_menu( phone, `[role="menu"] [data-item^="attach-"]:not([data-item="attach-upload"])` )
+            await phone.tap( `form[aria-label="Composer"] [aria-label="Recent files"]` )
+            await phone.waitForSelector( `[role="menuitemcheckbox"]` )
+            await phone.tap( `[role="menuitemcheckbox"]` )
+            await click_text( phone, `[role="menuitem"]`, `Done` )
             await phone.waitForSelector( `form[aria-label="Composer"] [aria-label^="Remove "]` )
             const picker = await phone.$( `form[aria-label="Composer"] input[type="file"]` )
             await picker.uploadFile( ...[ 1, 2, 3 ].map( number => write_temp( `a-really-long-quarterly-report-name-${ number }.csv`, Buffer.from( `row ${ number }` ) ) ) )
@@ -4855,29 +5276,8 @@ try {
         await phone.close()
     } )
 
-    await step( `phone: Fork's agent menu fits, the pencil ends a rename, a tap past Devices lands, Settings survives a turn`, async () => {
+    await step( `phone: Fork's agent menu fits, a tap past Devices lands, Settings survives a turn`, async () => {
         const phone = await phone_thread( `th-run`, { width: 360, height: 688 } )
-        // A finger rests ~100 ms: long enough for a list closed on the press to move the target
-        const press = async target => {
-            const box = await phone.evaluate( node => {
-                const { x, y, width, height } = node.getBoundingClientRect()
-                return { x: x + width / 2, y: y + height / 2 }
-            }, target )
-            await phone.touchscreen.touchStart( box.x, box.y )
-            await wait( 100 )
-            await phone.touchscreen.touchEnd()
-            await wait( 150 )
-        }
-
-        // The pencil pressed while editing ends the edit, and does not start it again
-        await phone.tap( `[data-slim] h1 button` )
-        await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
-        await press( await phone.$( `[aria-label="Rename thread"]` ) )
-        await phone.waitForSelector( `header h1 input, header input[aria-label*="ame"]`, { visible: true } )
-        await press( await phone.$( `[aria-label="Rename thread"]` ) )
-        await wait( 300 )
-        assert.equal( await phone.$( `header h1 input, header input[aria-label*="ame"]` ), null, `the pencil reopened the rename` )
-
         // Fork: every agent in the menu is on screen
         await click_menu( phone, `[aria-label="Thread actions"]` )
         await click_text( phone, `[role="menuitem"]`, `Session` )
@@ -5523,6 +5923,82 @@ try {
 
     } )
 
+    await step( `a repo's picture marks its cards and tints its threads, and moves only while an agent works`, async () => {
+
+        const page = await open_page()
+        page_ref.current = page
+        const loaded = selector => page.waitForFunction( css => {
+            const image = document.querySelector( css )
+            return image?.complete && image.naturalWidth > 0
+        }, { timeout: 5_000 }, `${ selector } [data-picture] img` )
+        const source = selector => page.$eval( `${ selector } [data-picture] img`, image => image.getAttribute( `src` ) )
+        const card = id => `[data-columns] [data-thread="${ id }"]`
+        const { pictures } = fixture.state.fleet
+
+        // Working moves, idle stands still; the status is a badge on it and the name stays
+        await loaded( card( `th-run` ) )
+        await loaded( card( `th-done` ) )
+        assert.equal( await source( card( `th-run` ) ), `/api/pictures/${ pictures.babysit.id }.svg` )
+        assert.equal( await source( card( `th-done` ) ), `/api/pictures/${ pictures.babysit.id }-still.svg` )
+        assert.equal( await page.$eval( `${ card( `th-done` ) } [data-avatar] [data-state]`, glyph => glyph.dataset.state ), `done` )
+        assert.equal( await text_of( page, `${ card( `th-done` ) } [data-repo-pill]` ), `babysit` )
+
+        // Stuck and still working: it moves. A group: one picture, moving while one member works
+        assert.doesNotMatch( await source( card( `th-stuck` ) ), /-still/ )
+        assert.equal( await page.$$eval( `[data-columns] [data-group] [data-picture]`, found => found.length ), 1 )
+        assert.doesNotMatch( await source( `[data-columns] [data-group]` ), /-still/ )
+
+        // Asked for less movement: nothing moves
+        await page.emulateMediaFeatures( [ { name: `prefers-reduced-motion`, value: `reduce` } ] )
+        await page.waitForFunction( () => document.querySelector( `[data-picture]` ) && !document.querySelector( `[data-moving]` ) )
+        assert.match( await source( card( `th-run` ) ), /-still/ )
+        await page.emulateMediaFeatures( [] )
+
+        // Its thread takes its color; the picture sits in the header, clear of the title
+        await go( page, `/t/th-done` )
+        await loaded( `[data-tinted] header` )
+        const { hue, gap } = await page.$eval( `[data-tinted]`, thread => ( {
+            hue: thread.style.getPropertyValue( `--hue` ),
+            gap: thread.querySelector( `header h1` ).getBoundingClientRect().left - thread.querySelector( `header [data-picture]` ).getBoundingClientRect().right,
+        } ) )
+        assert.equal( hue, String( pictures.babysit.hue ) )
+        assert.ok( gap >= 0, `title over the picture: ${ gap }` )
+
+        // A repo without one looks as it always did
+        await go( page, `/t/th-triage` )
+        await page.waitForFunction( () => document.querySelector( `header h1` ) && !document.querySelector( `[data-tinted]` ) )
+
+        // Not liked: another one, from the thread's menu
+        const before = pictures.babysit.id
+        await go( page, `/t/th-done` )
+        await loaded( `[data-tinted] header` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role=menu] button`, `Organise` ).catch( () => {} )
+        await click_text( page, `[role=menuitem]`, `New repo picture` )
+        await posted( ( { body } ) => body?.kind === `repo_picture` && body.repo_key === `babysit` )
+        await page.waitForFunction( id => !document.querySelector( `[data-tinted] header [data-picture] img` )?.src.includes( id ), { timeout: 5_000 }, before )
+        await loaded( `[data-tinted] header` )
+        await page.close()
+
+        // A phone keeps it in the line that is always there, opened or not
+        const phone = await open_page( { width: 390, height: 780, mobile: true } )
+        await go( phone, `/t/th-done` )
+        const square = async css => {
+            await phone.waitForSelector( css, { visible: true } )
+            return phone.$eval( css, element => {
+                const { left, top, width } = element.getBoundingClientRect()
+                return { left, top, width }
+            } )
+        }
+        const slim = await square( `[data-slim] [data-picture]` )
+        assert.equal( slim.width, 28 )
+        await phone.click( `[data-slim] h1 button` )
+        const opened = await square( `header:not([data-slim], [data-away]) [data-picture]` )
+        assert.ok( Math.abs( slim.left - opened.left ) < 1 && Math.abs( slim.top - opened.top ) < 1, JSON.stringify( { slim, opened } ) )
+        await phone.close()
+
+    } )
+
     await step( `a launch that waited for the connection and is refused gives its words back`, async () => {
 
         const page = await open_page()
@@ -5546,6 +6022,21 @@ try {
             await page.close()
         }
 
+    } )
+
+    // Late: a rename replaces the name earlier steps look for
+    await step( `desktop: ⋯ → Rename edits the name in the header, Enter saves it`, async () => {
+        const tab = await open_page()
+        await go( tab, `/t/th-run` )
+        await click_menu( tab, `main header [aria-label="Thread actions"]` )
+        await click_menu( tab, `[role="menu"] [data-group="Organise"]` )
+        await click_menu( tab, `[role="menu"] [data-item="rename"]` )
+        await tab.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Thread name` )
+        await tab.$eval( `[aria-label="Thread name"]`, field => field.select() )
+        await tab.keyboard.type( `A new name` )
+        await tab.keyboard.press( `Enter` )
+        await tab.waitForFunction( () => document.querySelector( `main header h1` )?.textContent === `A new name` )
+        await tab.close()
     } )
 
     await step( `a thread opened by its address shows, on a slow phone too`, async () => {

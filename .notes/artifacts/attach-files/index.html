@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attach several files: pick how it works</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main class="page" id="page">
+    <header class="head">
+        <h1>Attach several files, in New thread and in messages</h1>
+        <p><b>New thread cannot take files today. Messages already take up to four,</b> and you can select them together. That is easy to miss: the paperclip’s menu says “Upload a file…”, and recent files go one at a time. New thread and messages will work the same way. Four decisions below.</p>
+        <details><summary>What I will build, whatever you pick</summary><ul>
+            <li>A paperclip next to the microphone in New thread, and in Fork. If you launch several agents, each one gets all the files.</li>
+            <li>Your device’s file picker lets you select several files at once, in both places.</li>
+            <li>Files also go with voice messages, queued messages, answers to an agent’s question, and messages that wake an archived thread. Today you cannot attach files to those.</li>
+            <li>A thread you schedule for later keeps its files until it starts.</li>
+            <li>Each file can be as large as your limit in Settings › Files, 100 MB unless you changed it.</li>
+            <li>Threads started with “Host runtime” (under Advanced) cannot take files today. That stays as it is, and New thread will say so when you turn it on.</li>
+        </ul></details>
+    </header>
+</main>
+<footer class="bar"><span id="progress" role="status">0 of 4 picked</span><button id="copy">Copy all decisions</button></footer>
+<script src="page.js"></script>
+</body>
+</html>
