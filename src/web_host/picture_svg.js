@@ -7,6 +7,8 @@ import { createHash } from 'crypto'
  */
 
 export const MAX_SVG_CHARS = 24_000
+// Words around the drawing are fine; a flood is not even searched
+const MAX_ANSWER_CHARS = 100_000
 
 const ELEMENTS = new Set( [ `svg`, `g`, `defs`, `style`, `title`, `desc`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `linearGradient`, `radialGradient`, `stop`, `clipPath`, `mask`, `use`, `symbol` ] )
 
@@ -32,13 +34,16 @@ const framed = attributes => [ ...attributes.matchAll( ATTRIBUTE ) ]
  */
 export const read_drawing = answer => {
 
-    const found = String( answer ?? `` ).match( /<svg[\s>][\s\S]*?<\/svg>/ )?.[ 0 ]
+    const said = String( answer ?? `` )
+    if( said.length > MAX_ANSWER_CHARS ) throw new Error( `the answer is too big` )
+    const found = said.match( /<svg[\s>][\s\S]*?<\/svg>/ )?.[ 0 ]
     if( !found ) throw new Error( `no drawing in the answer` )
     if( found.length > MAX_SVG_CHARS ) throw new Error( `the drawing is too big` )
 
     // `xlink:href` needs its namespace declared; plain `href` does the same without
     // Our own `!important` has to win: a picture that stands still, and reduced motion
-    const source = found.replace( /<!--[\s\S]*?-->/g, `` ).replace( /!\s*important/gi, `` ).replace( /\sxlink:href(?=\s*=)/g, ` href` )
+    const source = found.replace( /<!--[\s\S]*?-->|\/\*[\s\S]*?\*\//g, `` ).replace( /!\s*important/gi, `` ).replace( /\sxlink:href(?=\s*=)/g, ` href` )
+    if( /important/i.test( source ) ) throw new Error( `the drawing insists on moving` )
     const open = []
     let subject = ``
 

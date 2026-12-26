@@ -124,7 +124,7 @@ export function QueuedThread( { entry, card = false } ) {
     return <Wrap $card={ card } $failed={ failed } data-queued={ entry.id } data-state={ entry.state }>
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
             <span data-title="">
-                <RepoAvatar moving={ starting } picture={ picture }><StatusGlyph state={ glyph } /></RepoAvatar>
+                <RepoAvatar picture={ picture }><StatusGlyph state={ glyph } /></RepoAvatar>
                 <span data-line="">
                     <strong>{ entry.title }</strong>
                     { card && <RepoPill plain={ Boolean( picture ) } quiet row={ { repo } } /> }

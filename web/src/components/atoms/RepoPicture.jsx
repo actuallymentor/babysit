@@ -57,9 +57,10 @@ const Badge = styled.span`
 
     && svg { height: 0.8125rem; width: 0.8125rem; }
     > svg { color: var(--muted); }
-    /* This small a pale tint is lost: the status color fills the badge */
-    && > [data-state] { background: currentColor; box-shadow: none; height: 100%; width: 100%; }
-    && > [data-state] svg { color: var(--surface); stroke-width: 2.25; }
+    && > [data-state] { height: 100%; width: 100%; }
+    && > [data-state] svg { stroke-width: 2.25; }
+    /* This small a pale tint is lost: the status color fills the badge. Snoozed stays an outline: it rests */
+    && > [data-state]:not([data-hollow]) { background: currentColor; svg { color: var(--surface); } }
 `
 
 /**

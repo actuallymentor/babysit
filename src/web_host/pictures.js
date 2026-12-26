@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
 
@@ -66,14 +66,18 @@ const HOST_TIMEOUT_MS = 120_000
  */
 export const repo_notes = path => {
 
-    // A link could lead out of the repository: only plain files are read
+    // A link could lead out of the repository: only plain files are read, checked on the
+    // open file, because an agent may be working in there
     const read = name => {
+        let file = null
         try {
-            const file = join( path, name )
-            const stat = lstatSync( file )
+            file = openSync( join( path, name ), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK )
+            const stat = fstatSync( file )
             return stat.isFile() && stat.size < 2_000_000 ? readFileSync( file, `utf8` ) : ``
         } catch {
             return ``
+        } finally {
+            if( file !== null ) closeSync( file )
         }
     }
 
@@ -87,8 +91,8 @@ export const repo_notes = path => {
         description = String( JSON.parse( read( `package.json` ) ).description || `` )
     } catch { /* no package, or not one with a description */ }
 
-    const readme = names.filter( name => /^readme(\.\w+)?$/i.test( name ) ).map( read ).find( Boolean ) || ``
-    return [ description.slice( 0, MAX_LINE_CHARS ), readme.slice( 0, MAX_README_CHARS ), names.length && `Files: ${ names.slice( 0, MAX_NAMES ).join( `, ` ).slice( 0, MAX_LINE_CHARS ) }` ].filter( Boolean ).join( `\n\n` )
+    const readme = names.find( name => /^readme(\.\w+)?$/i.test( name ) )
+    return [ description.slice( 0, MAX_LINE_CHARS ), readme && read( readme ).slice( 0, MAX_README_CHARS ), names.length && `Files: ${ names.slice( 0, MAX_NAMES ).join( `, ` ).slice( 0, MAX_LINE_CHARS ) }` ].filter( Boolean ).join( `\n\n` )
 
 }
 
@@ -199,7 +203,8 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
     const { repos = {} } = read_json_store( path, () => ( {} ) )
     // Repo key → { tries, at }. Not kept: a restart may as well try again
     const failed = new Map()
-    const redrawing = new Set()
+    // Repo keys being drawn, or waiting for it
+    const busy = new Set()
     const stopping = new AbortController()
     let drawing = null
 
@@ -252,6 +257,10 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
 
     }
 
+    // On the admin's login where there is one: everybody sees the picture
+    const admins_first = records => [ ...records ].sort( ( first, second ) => is_admin( second.owner ) - is_admin( first.owner ) )
+    const is_sandbox = session => Boolean( session.modifiers?.includes( `sandbox` ) )
+
     // One at a time; the caller never has to handle what `drawing` itself throws
     const start = ( key, ...where ) => {
         const attempt = draw( key, ...where ).then( picture => {
@@ -266,7 +275,7 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
     }
 
     // A sandbox thread was kept away from its repository on purpose: it sends nothing of it anywhere
-    const can_draw = ( session, live ) => live.has( session.tmux_session ) && !session.frozen_at && !session.modifiers?.includes( `sandbox` )
+    const can_draw = ( session, live ) => live.has( session.tmux_session ) && !session.frozen_at && !is_sandbox( session )
         && Boolean( is_host_session( session ) || session.container_id )
         && now() - Date.parse( session.started_at ) >= SETTLE_MS
 
@@ -297,8 +306,11 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
          */
         draw_missing( records, live ) {
             if( drawing || !enabled() ) return
-            const session = records.find( session => session.thread_id && can_draw( session, live ) && is_due( key_of( session ) ) && key_of( session ) )
-            if( session ) start( key_of( session ), session_original_workspace( session ), session ).catch( () => {} )
+            const session = admins_first( records ).find( session => session.thread_id && can_draw( session, live ) && is_due( key_of( session ) ) && key_of( session ) )
+            if( !session ) return
+            const key = key_of( session )
+            busy.add( key )
+            start( key, session_original_workspace( session ), session ).catch( () => {} ).finally( () => busy.delete( key ) )
         },
 
         /**
@@ -310,20 +322,20 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
          */
         async redraw( key, records, live ) {
             if( !enabled() ) throw new Error( `Pictures are turned off on the host` )
-            const workspace = session_original_workspace( records.find( session => key_of( session ) === key ) )
+            const workspace = session_original_workspace( records.find( session => key_of( session ) === key && !is_sandbox( session ) ) )
             if( !workspace ) throw new Error( `Unknown repository` )
             // Only the admin asks for one, so on the admin's login: a thread of this repository first, else any
             const usable = records.filter( session => can_draw( session, live ) && is_admin( session.owner ) )
             const session = usable.find( session => key_of( session ) === key ) || usable[ 0 ]
             if( !session ) throw new Error( `A picture is drawn with a running thread's login: start or resume one first` )
             // Every tap would be a drawing of its own
-            if( redrawing.has( key ) ) throw new Error( `Already drawing one` )
-            redrawing.add( key )
+            if( busy.has( key ) ) throw new Error( `Already drawing one` )
+            busy.add( key )
             try {
                 while( drawing ) await drawing
                 await start( key, workspace, session )
             } finally {
-                redrawing.delete( key )
+                busy.delete( key )
             }
         },
 

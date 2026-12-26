@@ -35,12 +35,12 @@ describe( `a drawing in a model's answer`, () => {
     } )
 
     it( `is refused when a browser could not show it, or it stands still`, () => {
-        for( const bad of [ ``, `I can't draw.`, drawing( `<g>` ), drawing( `</g>` ), drawing( `<g a="1" a="2"/>` ), drawing( `<g a=1/>` ), drawing( `<g></g/>` ), drawing( `<g sketch:name="a"/>` ), drawing( `<use href="#a" xlink:href="#a"/>` ), drawing( ``, `viewBox="0 0 24 24"` ), drawing().replace( /<style>.*<\/style>/, `` ), drawing( `<path d="${ `M0 0`.repeat( 9_000 ) }"/>` ) ] ) expect( () => read_drawing( bad ) ).toThrow()
+        for( const bad of [ ``, `I can't draw.`, drawing( `<g>` ), drawing( `</g>` ), drawing( `<g a="1" a="2"/>` ), drawing( `<g a=1/>` ), drawing( `<g></g/>` ), drawing( `<style>.a{animation:up 1s !im!importantportant}</style>` ), `x`.repeat( 100_001 ) + drawing(), drawing( `<g sketch:name="a"/>` ), drawing( `<use href="#a" xlink:href="#a"/>` ), drawing( ``, `viewBox="0 0 24 24"` ), drawing().replace( /<style>.*<\/style>/, `` ), drawing( `<path d="${ `M0 0`.repeat( 9_000 ) }"/>` ) ] ) expect( () => read_drawing( bad ) ).toThrow()
     } )
 
     it( `has a copy that stands still`, () => {
         // Whatever the model insists on, standing still wins
-        const { moving, still } = picture_files( read_drawing( drawing( `<style>.a{animation:up 1s infinite ! important}</style>` ) ).svg )
+        const { moving, still } = picture_files( read_drawing( drawing( `<style>.a{animation:up 1s infinite !/* */important}</style>` ) ).svg )
         expect( still.match( /important/g ) ).toHaveLength( 1 )
         expect( still ).toContain( `<style>*{animation:none!important}</style>` )
         expect( moving ).toContain( `prefers-reduced-motion` )
@@ -205,12 +205,21 @@ describe( `the pictures`, () => {
         expect( taps.map( ( { status } ) => status ) ).toEqual( [ `fulfilled`, `rejected`, `rejected` ] )
         expect( prompts.length - asked ).toBe( 1 )
 
+        // Nor two when it is being drawn already, unasked
+        const site = [ thread( `site` ) ]
+        pictures.draw_missing( site, live )
+        await expect( pictures.redraw( key( `site` ), site, live ) ).rejects.toThrow( `Already drawing` )
+        await pictures.settled()
+
+        // What a sandbox thread keeps to itself stays there, also with another thread's login
+        await expect( pictures.redraw( key( `cast` ), [ thread( `cast`, { modifiers: [ `sandbox` ] } ), ...records ], live ) ).rejects.toThrow( `Unknown repository` )
+
         // Never on a colleague's login
         await expect( pictures.redraw( key( `app` ), [ thread( `app`, { owner: `u_aaaaaaaaaaaa` } ) ], live ) ).rejects.toThrow( `start or resume one` )
 
         // A repository whose threads are closed borrows a running one's login
         await pictures.redraw( key( `closed` ), records, live )
-        expect( Object.keys( pictures.published() ) ).toHaveLength( 2 )
+        expect( Object.keys( pictures.published() ) ).toHaveLength( 3 )
         await expect( pictures.redraw( key( `app` ), records, new Set() ) ).rejects.toThrow( `start or resume one` )
         await expect( pictures.redraw( `nope`, records, live ) ).rejects.toThrow( `Unknown repository` )
     } )
