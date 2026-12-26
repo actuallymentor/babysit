@@ -4478,7 +4478,8 @@ try {
             await tab.waitForSelector( `[aria-label="Thread actions"]` )
             await tab.waitForSelector( `[data-transcript] li button h3` )
             assert.deepEqual( await spills( tab ), [], `thread, ${ at }` )
-            const title_width = await tab.$$eval( `h1`, nodes => nodes.find( node => node.checkVisibility() ).getBoundingClientRect().width )
+            // (its words, not the chevron beside them)
+            const title_width = await tab.$$eval( `h1`, nodes => nodes.map( node => node.querySelector( `button > span` ) || node ).find( node => node.checkVisibility() ).getBoundingClientRect().width )
             assert.ok( title_width >= 72, `title is ${ title_width }px, ${ at }` )
 
             // Reply titles too: beside a sidebar the length and time drop under them

@@ -1632,9 +1632,10 @@ export function NewThreadSheet( { prefill } ) {
         set_repo_keys( keys )
         if( keys.length < 2 ) return
         // Waiting for every repo would have them wait for each other, one after the other
-        if( when?.kind === `threads` && when.all && when.everywhere ) {
+        // (kept while single threads are picked, it would count again once those are unticked)
+        if( when?.kind === `threads` && when.everywhere ) {
             set_when( { ...when, everywhere: false } )
-            toast( `Each repo waits for its own threads` )
+            if( when.all ) toast( `Each repo waits for its own threads` )
         }
         if( when?.kind !== `pulls` ) return
         set_when( draft_when( `threads` ) )

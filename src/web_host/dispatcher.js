@@ -1458,11 +1458,11 @@ export const create_dispatcher = ( {
         },
     } )
 
-    const process_claim = async ( { request_id, path } ) => {
+    const process_claim = async ( { request_id, path }, claimed_at = now() ) => {
 
         let request
         try {
-            request = validate_host_request( read_claimed_request( path, now() ) )
+            request = validate_host_request( read_claimed_request( path, claimed_at ) )
             if( request.request_id !== request_id ) refuse( `Request id does not match its file` )
         } catch ( error ) {
             // Still answer, so the client sees why; never overwrite a real receipt
@@ -1590,9 +1590,11 @@ export const create_dispatcher = ( {
                 await reconcile_inflight()
             }
             const claimed = claimer.claim( MAX_REQUESTS_PER_TICK )
+            // Taken in time counts: storing the files of the first may take longer than a request lives
+            const claimed_at = now()
             for( const claim of claimed ) {
                 try {
-                    await process_claim( claim )
+                    await process_claim( claim, claimed_at )
                 } finally {
                     claimer.release( claim.path )
                 }

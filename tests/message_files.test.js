@@ -37,7 +37,7 @@ const hash_of = bytes => createHash( `sha256` ).update( bytes ).digest( `hex` )
 const line_of = ( name, bytes ) => `[Attached file: /tmp/babysit-attachments/${ hash_of( bytes ).slice( 0, 12 ) }/${ name } (1 KB)]`
 const limits = { max_mb: 100, keep_days: 30, store_gb: 10 }
 
-const make_world = ( { session = {}, capabilities = [ `many_files` ], live = true } = {} ) => {
+const make_world = ( { session = {}, capabilities = [ `many_files` ], live = true, now } = {} ) => {
 
     const base = mkdtempSync( join( tmpdir(), `babysit-message-files-` ) )
     directories.push( base )
@@ -75,6 +75,7 @@ const make_world = ( { session = {}, capabilities = [ `many_files` ], live = tru
             writeFileSync( op.result, JSON.stringify( { status: `done`, message: `ran` } ) )
             return 0
         },
+        ...now && { now: () => now( world ) },
         generate_id: () => `20261224-120000-${ String( ++launches ).padStart( 12, `0` ) }`,
         lock: () => () => {}, initialized: () => true, colleague_accounts: () => [], slug_of: async () => null, list_pulls: async () => [], launch_locked: () => false,
     } )
@@ -180,6 +181,17 @@ describe( `intake`, () => {
         const later = () => ( { kind: `queue_launch`, when: { kind: `at`, at: new Date( Date.now() + 3_600_000 ).toISOString() }, launch: { repo_key: world.repo_key, message: `go on` }, agents: [ { agent: `claude` } ], files } )
         await Promise.all( [ world.ask( later() ), world.ask( later() ), world.ask( later() ) ] )
         expect( read_launch_queue( { root: world.host_root } ).map( entry => entry.launch.message ) ).toEqual( Array( 3 ).fill( `go on\n\n${ line_of( `spec.md`, `spec` ) }` ) )
+    } )
+
+    it( `big files of the first request never let the ones that came with it expire`, async () => {
+        // Storing the upload takes half a minute: the clock jumps once it has left the spool
+        const started = { uploads: false }
+        const world = make_world( { now: ( { paths } ) => Date.now() + ( started.uploads && !readdirSync( paths.uploads ).length ? 30_000 : 0 ) } )
+        const files = [ { id: world.upload( `spec` ), name: `spec.md` } ]
+        started.uploads = true
+        const later = () => ( { kind: `queue_launch`, when: { kind: `at`, at: new Date( Date.now() + 3_600_000 ).toISOString() }, launch: { repo_key: world.repo_key, message: `go on` }, agents: [ { agent: `claude` } ], files } )
+        await Promise.all( [ world.ask( later() ), world.ask( later() ) ] )
+        expect( read_launch_queue( { root: world.host_root } ) ).toHaveLength( 2 )
     } )
 
     it( `a voice message takes its files with it, behind what was said`, async () => {

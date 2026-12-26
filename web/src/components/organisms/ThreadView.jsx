@@ -147,8 +147,8 @@ const SlimHeader = styled( Header )`
     > a { height: ${ LINE }; margin: 0; width: 2.25rem; }
     /* The full header's gap before ⋯: Close stays put when it opens, and the tap areas stay apart */
     > [data-close] { margin-right: 0.25rem; }
-    /* Large text on a small phone: the name needs the room more than its chevron, state and picture (all in the full header) */
-    @container thread-header (max-width: 14rem) { > [data-state], > [data-picture], h1 svg { display: none; } }
+    /* Large text on a phone: the name needs the room more than its chevron, state and picture (all in the full header) */
+    @container thread-header (max-width: 16rem) { > [data-state], > [data-picture], h1 svg { display: none; } }
 `
 
 // A phone header's name opens and closes the rest; the chevron says so

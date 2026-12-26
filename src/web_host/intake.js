@@ -37,7 +37,7 @@ export const create_intake = ( { bridge_dir, files_root, limits, now = Date.now 
         const stored = claim( file, user )
         taken.set( key, { stored, at: now() } )
         // Nothing came of it: the next request looks for itself
-        stored.catch( () => taken.delete( key ) )
+        stored.catch( () => taken.get( key )?.stored === stored && taken.delete( key ) )
         return stored
     }
 

@@ -108,7 +108,7 @@ export const new_picture = async repo_key => {
     try {
         const { request_id } = await host( `repo_picture`, { repo_key }, `Picture`, { queue: false, follow: false } )
         toast( `Drawing a new picture, about half a minute` )
-        const result = await wait_for_result( request_id, PICTURE_MS )
+        const result = await wait_for_result( request_id, { timeout_ms: PICTURE_MS } )
         if( !result ) return toast( `Still drawing; the new picture shows up when it is done` )
         if( result.state === `failed` ) throw new Error( result.message )
     } catch ( error ) {
