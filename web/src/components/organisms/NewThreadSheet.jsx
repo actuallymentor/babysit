@@ -168,6 +168,7 @@ const Picked = styled.ul`
     li { align-items: center; border: 1px solid var(--line); border-radius: 999px; display: flex; font-size: 0.8125rem; max-width: 100%; min-width: 0; padding-left: 0.75rem; }
     li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     li > button svg { height: 0.875rem; width: 0.875rem; }
+    li[data-more] { border: 0; padding: 0; }
 `
 
 // ▾ menus: inline lists (portals would land behind the modal <dialog>)
@@ -498,7 +499,7 @@ const new_project = ( root, name ) => ( { key: `new:${ root }/${ name }`, kind: 
  * so Enter or Tab keeps it and moves on to the message. Typing searches everything.
  * A pick becomes a chip; tap it to change, × to clear.
  * With `toggle`, a row's icon ticks it along with the others and the list stays open:
- * ⇧Enter does the same by keyboard, and Enter or Tab then keeps the ticked ones.
+ * ⇧Enter does the same by keyboard. Enter, Tab and Done then keep exactly the ticked ones.
  * @param {Object} props
  * @param {Object[]} props.repos - Fleet repos
  * @param {Object[]} props.picked - Picked repos, one unless `toggle` is given
@@ -526,8 +527,9 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
     const [ naming, set_naming ] = useState( false )
     const ref = useRef( null )
     const input_ref = useRef( null )
-    // Something was typed since the last tick: Enter then means that match too
-    const typed_ref = useRef( false )
+    const chip_ref = useRef( null )
+    // The last thing done was a tick: Enter and Tab then keep the ticked ones, not the highlighted row
+    const ticked_ref = useRef( false )
 
     // Every repo, recent ones first; typing narrows it
     const found = useMemo( () => {
@@ -656,19 +658,24 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
         const [ next ] = is_picked( repo ) ? picked.filter( ( { key } ) => key !== repo.key ) : [ ...picked, repo ]
         // Not a pick from outside: the highlight must not jump to the first ticked one
         seen_ref.current = next?.key
-        typed_ref.current = false
+        ticked_ref.current = true
         toggle( repo )
         set_active( index )
     }
 
-    // Several ticked, moving on: they stay, plus the match of a search typed since
+    // Moving on with exactly what is ticked: a search only looked at adds nothing
     const keep_picked = () => {
-        const repo = shown[ active ]
-        if( open && typed_ref.current && query && repo && !is_picked( repo ) ) toggle( repo )
+        ticked_ref.current = false
         set_query( `` )
         set_open( false )
         set_editing( false )
         done()
+    }
+
+    // A pill's × goes with its pill: the focus stays in the form, where ⌘Enter launches
+    const drop = repo => {
+        toggle( repo )
+        requestAnimationFrame( () => chip_ref.current?.focus() )
     }
 
     const edit = () => {
@@ -699,12 +706,13 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
             // Back on the search: the layout effect re-highlights an empty one, a typed one starts at the top
             return set_active( 0 )
         }
+        // Several ticked, or just ticked or unticked down to one
+        const keeps = !naming && ( several || Boolean( value ) && ticked_ref.current )
         if( event.key === `Enter` ) {
             event.preventDefault()
             const repo = open ? shown[ active ] : value
             if( event.shiftKey && toggle && open && found.includes( repo ) && !naming ) return tick( repo, active )
-            // A search without a match stays put, as with Tab
-            if( several && !naming ) return open && query && none ? undefined : keep_picked()
+            if( keeps && repo?.kind !== `start` ) return keep_picked()
             if( repo ) choose( repo )
             return
         }
@@ -719,7 +727,7 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
             // A typed search with no match, or a name with no row to pick, stays put:
             // falling back to the earlier repo would launch in the wrong place
             if( open && ( naming || query ) && none ) return event.preventDefault()
-            if( several && !naming ) {
+            if( keeps ) {
                 event.preventDefault()
                 return keep_picked()
             }
@@ -732,13 +740,14 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
         if( ![ `ArrowDown`, `ArrowUp` ].includes( event.key ) ) return
         event.preventDefault()
         if( !open ) return set_open( true )
+        ticked_ref.current = false
         set_active( ( active + ( event.key === `ArrowDown` ? 1 : -1 ) + shown.length ) % Math.max( shown.length, 1 ) )
     }
 
     // Several: how many, and each as a pill to drop
     if( several && !editing ) return <div>
         <Chip>
-            <button aria-label={ `Repos: ${ picked.map( repo => repo.name ).join( `, ` ) }, change` } onClick={ edit } type="button">
+            <button aria-label={ `Repos: ${ picked.map( repo => repo.name ).join( `, ` ) }, change` } onClick={ edit } ref={ chip_ref } type="button">
                 <FolderGit2 aria-hidden="true" strokeWidth={ 1.5 } />
                 <span>{ picked.length } repos</span>
             </button>
@@ -751,14 +760,14 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
         <Picked aria-label="Picked repos">
             { ( all_shown ? picked : picked.slice( 0, MAX_PILLS ) ).map( repo => <li key={ repo.key } title={ repo.path }>
                 <span>{ repo.name }</span>
-                <Button $bare $icon aria-label={ `Remove ${ repo.name }` } onClick={ () => toggle( repo ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
+                <Button $bare $icon aria-label={ `Remove ${ repo.name }` } onClick={ () => drop( repo ) } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             </li> ) }
-            { picked.length > MAX_PILLS && <Button $bare onClick={ () => set_all_shown( !all_shown ) } type="button">{ all_shown ? `Show less` : `+${ picked.length - MAX_PILLS } more` }</Button> }
+            { picked.length > MAX_PILLS && <li data-more=""><Button $bare onClick={ () => set_all_shown( !all_shown ) } type="button">{ all_shown ? `Show less` : `+${ picked.length - MAX_PILLS } more` }</Button></li> }
         </Picked>
     </div>
 
     if( value && !editing ) return <Chip>
-        <button aria-label={ `${ is_new( value ) ? `New project` : `Repo` }: ${ value.name }, change` } onClick={ edit } title={ value.path } type="button">
+        <button aria-label={ `${ is_new( value ) ? `New project` : `Repo` }: ${ value.name }, change` } onClick={ edit } ref={ chip_ref } title={ value.path } type="button">
             <RepoIcon repo={ value } />
             <span>{ value.name }</span>
             <small>{ is_new( value ) ? `new git repo · ${ value.path }` : value.path }</small>
@@ -782,7 +791,7 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
                 // Sheet focuses it right after showModal: the frame below can lose to a busy main thread
                 data-autofocus={ start_on_chip ? undefined : true }
                 onChange={ event => {
-                    typed_ref.current = true
+                    ticked_ref.current = false
                     set_query( event.target.value )
                     set_active( 0 )
                     set_open( true )
@@ -812,7 +821,7 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
                 { repo.kind === `start` && none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
                 <li data-create={ repo.kind === `start` || undefined } data-repo={ toggle && found.includes( repo ) || undefined } role="presentation">
                     { /* Keeps the focus in the search: the next key still lands there, a phone's keyboard stays as it was */ }
-                    { toggle && found.includes( repo ) && <button aria-checked={ is_picked( repo ) } aria-label={ `Include ${ repo.name }` } onClick={ () => tick( repo, index ) } onMouseDown={ event => event.preventDefault() } role="checkbox" tabIndex={ -1 } title="Pick several repos" type="button">
+                    { toggle && found.includes( repo ) && <button aria-checked={ is_picked( repo ) } aria-label={ `Include ${ repo.name }` } onClick={ () => tick( repo, index ) } onMouseDown={ event => event.preventDefault() } role="checkbox" tabIndex={ -1 } title="Pick several repos (⇧Enter)" type="button">
                         <RepoIcon repo={ repo } />
                         <span data-box=""><Check aria-hidden="true" strokeWidth={ 3 } /></span>
                     </button> }
@@ -1538,10 +1547,9 @@ export function NewThreadSheet( { prefill } ) {
         .map( preset => ( { ...preset, repo_label: preset.repo_key === known_repo?.key ? null : repos.find( repo => repo.key === preset.repo_key )?.name } ) )
         .sort( ( first, second ) => Boolean( first.repo_label ) - Boolean( second.repo_label ) )
     // Workspaces can't be cloned (it would copy every repo), nor can an empty new project: no switch, never sent on
-    // (several repos: one folder of repos among them is enough, the switch covers all)
-    const workspace = picked_repos.some( is_workspace )
-    const no_clone = workspace || Boolean( fresh )
-    const picked_options = no_clone ? { ...options, clone: false } : options
+    const workspace = is_workspace( known_repo )
+    const uncloneable = repo => is_workspace( repo ) || is_new( repo )
+    const no_clone = picked_repos.length > 0 && picked_repos.every( uncloneable )
     // Only dispatchers that advertise it can mkdir + git init a new project
     const can_create = !grants && Boolean( fleet?.host_features?.includes( `new_project` ) )
     // The admin's own checkouts, one repo at a time
@@ -1585,7 +1593,10 @@ export function NewThreadSheet( { prefill } ) {
         if( !picked_repos.length || fresh ) return pick_repo( repo )
         const keys = toggled( picked_repos.map( ( { key } ) => key ), repo.key )
         set_repo_keys( keys )
-        if( keys.length < 2 || when?.kind !== `pulls` ) return
+        if( keys.length < 2 ) return
+        // Waiting for every repo would have them wait for each other, one after the other
+        if( when?.kind === `threads` ) return set_when( { ...when, everywhere: false } )
+        if( when?.kind !== `pulls` ) return
         set_when( draft_when( `threads` ) )
         toast( `Pull requests are for one repo: it waits for open threads instead` )
     }
@@ -1639,17 +1650,18 @@ export function NewThreadSheet( { prefill } ) {
     const group_of = repo => editing?.launch.group || group || ( group_ids_ref.current[ repo.key ] ||= new_request_id() )
     // Launched from this sheet already (a refusal halfway): never again, and the rest still join their group
     const [ launched, set_launched ] = useState( [] )
+    const options_for = repo => uncloneable( repo ) ? { ...options, clone: false } : options
     const base_of = repo => ( {
         // A new project goes by name and root: the host makes it (every agent of a group lands in it)
         ...fresh ? { project: fresh.name, root: fresh.root } : { repo_key: repo.key },
-        ...rich ? request_fields( picked_options, { offered: mounts_of( fleet ).map( mount => mount.name ) } ) : legacy_fields( picked_options ),
+        ...rich ? request_fields( options_for( repo ), { offered: mounts_of( fleet ).map( mount => mount.name ) } ) : legacy_fields( options_for( repo ) ),
         ...name.trim() && { name: name.trim() },
         ...message.trim() && { message },
         ...preset_id && { preset_id },
         ...can_group && ( several || group || editing?.launch.group || launched.some( entry => entry.repo_key === repo.key ) ) && { group: group_of( repo ) },
     } )
     // Host runtime always reads host preferences (request_fields drops the switch there)
-    const isolated = !picked_options.host && picked_options.ignore_host_agents_md
+    const isolated = !options.host && options.ignore_host_agents_md
     const agent_fields = entry => ( {
         agent: entry.agent,
         ...can_tune && entry.model.trim() && { model: entry.model.trim() },
@@ -1675,9 +1687,13 @@ export function NewThreadSheet( { prefill } ) {
     const stored_when = when && when_of( when, now )
     // More than the host starts at once: its queue starts them as there is room, a direct launch is refused
     const can_queue = Boolean( fleet?.host_features?.includes( `launch_queue` ) )
-    const overflow = many_repos && starts.length > MAX_AT_ONCE
-    // Edited to start now: due at once, through the same queue
-    const queues = Boolean( when || editing || overflow && can_queue )
+    // (a colleague's own limit can be lower)
+    const at_once = Math.min( MAX_AT_ONCE, grants?.session_cap || MAX_AT_ONCE )
+    const overflow = many_repos && starts.length > at_once
+    // Edited to start now: due at once, through the same queue. A launch that went to the queue
+    // stays there: with fewer left, a direct retry of one without an answer could start it twice
+    const [ overflowed, set_overflowed ] = useState( false )
+    const queues = Boolean( when || editing || can_queue && ( overflow || overflowed ) )
     // The largest request stands in for all of them
     const largest = ( queues ? places.map( place => queue_fields( stored_when || RIGHT_AWAY, place ) ) : starts.map( ( { request } ) => request ) )
         .reduce( ( most, fields ) => Math.max( most, encode( JSON.stringify( host_op( queues ? `queue_launch` : `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) ), 0 )
@@ -1701,7 +1717,7 @@ export function NewThreadSheet( { prefill } ) {
                 : ports_invalid ? `Fix the ports under Advanced`
                     : !models_ok ? `One model id per agent, no spaces`
                         : ports_shared ? `Ports bind once: ${ many_repos ? `several threads` : `a group's agents` } can't share them; clear the ports under Advanced`
-                            : too_many ? `At most ${ MAX_AT_ONCE } threads at once`
+                            : too_many ? `At most ${ at_once } threads at once`
                                 : crowded ? `A queued thread starts at most ${ MAX_QUEUED_AGENTS } agents`
                                     : when && !stored_when ? missing_from( when )
                                         : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
@@ -1801,6 +1817,7 @@ export function NewThreadSheet( { prefill } ) {
                 const stored = live_entry && when === first_when ? live_entry.when : when ? when_of( when, sent_at ) : RIGHT_AWAY
                 // It read as a time when the button was drawn, and passed since
                 if( !stored ) throw new Error( `that time has passed` )
+                set_overflowed( !when && !editing )
                 const answers = await Promise.allSettled( places.map( place => {
                     const { key } = place.repo
                     const body = queue_fields( stored, place )
@@ -1808,21 +1825,25 @@ export function NewThreadSheet( { prefill } ) {
                     const same = JSON.stringify( { ...body, when: null } )
                     const last = attempts_ref.current[ key ]
                     if( last?.same !== same || last.when !== when ) attempts_ref.current[ key ] = { same, when, request_id: new_request_id() }
-                    return queue_launch( { ...body, request_id: attempts_ref.current[ key ].request_id } ).catch( error => {
-                        if( error.refused ) delete attempts_ref.current[ key ]
+                    const settled = () => delete attempts_ref.current[ key ]
+                    return queue_launch( { ...body, request_id: attempts_ref.current[ key ].request_id } ).then( answer => {
+                        settled()
+                        return answer
+                    }, error => {
+                        if( error.refused ) settled()
                         throw error
                     } )
                 } ) )
-                const refused = answers.find( ( { status } ) => status === `rejected` )
-                if( refused ) {
-                    // Only the repos that are not queued stay, for another try
+                const failed = answers.find( ( { status } ) => status === `rejected` )
+                if( failed ) {
+                    // Only the repos that are not queued, or that nobody answered for, stay for another try
                     if( many_repos ) set_repo_keys( places.filter( ( _, index ) => answers[ index ].status === `rejected` ).map( ( { repo } ) => repo.key ) )
-                    throw refused.reason
+                    throw failed.reason
                 }
-                toast( !when ? many_repos ? `Starting ${ starts.length } threads, ${ MAX_AT_ONCE } at a time…` : `Starting…` : many_repos ? `Queued in ${ places.length } repos` : answers[ 0 ].value )
+                toast( !when ? many_repos ? `Starting ${ starts.length } threads, ${ at_once } at a time…` : `Starting…` : many_repos ? `Queued in ${ places.length } repos` : answers[ 0 ].value )
                 close()
             } catch ( error ) {
-                toast( `Queue: ${ error.message }${ many_repos ? ` · the repos still here are not queued` : `` }`, { error: true } )
+                toast( `Queue: ${ error.message }${ many_repos ? ` · launch again for the repos still here` : `` }`, { error: true } )
             } finally {
                 set_busy( false )
             }
@@ -1831,24 +1852,25 @@ export function NewThreadSheet( { prefill } ) {
         // The thread shows as Starting… at once, so the sheet has nothing left to say; a refusal brings it back
         put_sheet_away( prefill )
         set_away( true )
-        const done = [ ...launched ]
+        const started = []
         try {
             // Stays on this page: the threads show up in the sidebar and board as Starting…
             // One at a time, so a refusal stops the rest instead of half a group failing silently
-            for( const { repo, entry, request } of starts ) {
+            for( const start of starts ) {
+                const { repo, request } = start
                 const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ request.agent ] } thread`
                 const answer = await launch( request, { directory: repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ many_repos ? repo.name : name.trim() || repo.name }` )
                 // The rest is not for the next person to launch
                 if( answer.signed_out ) return
-                done.push( { repo_key: repo.key, id: entry.id, agent: entry.agent } )
+                started.push( start )
             }
             const where = fresh ? `new project ${ fresh.name }` : many_repos ? `${ picked_repos.length } repos` : known_repo.name
             toast( starts.length > 1 ? `Launching ${ starts.length } ${ many_repos ? `threads` : `agents` } in ${ where }…` : group ? `Adding ${ AGENT_NAMES[ starts[ 0 ].entry.agent ] } to the group…` : `Launching in ${ where }…` )
             close()
         } catch ( error ) {
             // What is left stays in the sheet: a retry sends only that, into the same groups
-            const left = starts.filter( ( { repo, entry } ) => !done.some( other => other.repo_key === repo.key && other.id === entry.id ) )
-            set_launched( done )
+            const left = starts.filter( start => !started.includes( start ) )
+            set_launched( [ ...launched, ...started.map( ( { repo, entry } ) => ( { repo_key: repo.key, id: entry.id, agent: entry.agent } ) ) ] )
             set_agents( agents.filter( entry => left.some( other => other.entry.id === entry.id ) ) )
             if( many_repos ) set_repo_keys( picked_repos.filter( repo => left.some( other => other.repo === repo ) ).map( ( { key } ) => key ) )
             set_away( false )
@@ -1933,7 +1955,7 @@ export function NewThreadSheet( { prefill } ) {
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }
                 <div>
                     <span id="first-message-problem" role="status">{ problem }</span>
-                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? many_repos ? `One group per repo · ` : `One group · ` : `` }{ stored_when && `${ when_label( stored_when, { name_of } ) } · ` }{ overflow && !when && `${ MAX_AT_ONCE } start at a time · ` }{ fresh ? `New git repo at ` : `In ` }{ many_repos ? places.map( ( { repo } ) => repo.name ).join( `, ` ) : known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? many_repos ? `One group per repo · ` : `One group · ` : `` }{ stored_when && `${ when_label( stored_when, { name_of } ) } · ` }{ overflow && !when && `${ at_once } start at a time · ` }{ fresh ? `New git repo at ` : `In ` }{ many_repos ? places.map( ( { repo } ) => repo.name ).join( `, ` ) : known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
                 </div>
                 <LaunchButton
                     busy={ busy } change={ set_when } count={ starts.length } disabled={ !known_repo || invalid } draft={ when } editing={ Boolean( editing ) }

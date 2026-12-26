@@ -1639,6 +1639,7 @@ try {
         await page.keyboard.press( `c` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
         const tick = name => page.click( `dialog [role="checkbox"][aria-label="Include ${ name }"]` )
+        const has_clone = () => page.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.some( button => /Clone/.test( button.textContent ) ) )
         const ticked = () => page.$$eval( `dialog #repo-list [role="checkbox"][aria-checked="true"]`, nodes => nodes.map( node => node.getAttribute( `aria-label` ).replace( `Include `, `` ) ).sort() )
 
         // The likely repo is ticked already; an icon adds one, and the list and the search stay open
@@ -1649,6 +1650,11 @@ try {
         assert.deepEqual( await ticked(), [ `babysit`, `couchcaster`, `dolist` ] )
         assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Search repos` )
         assert.match( await text_of( page, `dialog button[type="submit"]` ), /Launch 3/ )
+
+        // A folder of repos can't be cloned; the others still are
+        await tick( `dev` )
+        assert.ok( await has_clone() )
+        await tick( `dev` )
 
         // A tap on the line itself picks just that one
         await page.evaluate( () => [ ...document.querySelectorAll( `dialog [role="option"]` ) ].find( node => node.textContent.startsWith( `dolist` ) ).click() )
@@ -1664,6 +1670,17 @@ try {
         await page.keyboard.press( `Enter` )
         await page.keyboard.up( `Shift` )
         await page.waitForSelector( `dialog [aria-label="Include couchcaster"][aria-checked="true"]` )
+        // Unticked down to one, Enter keeps that one, not the highlighted row that was just let go
+        await page.keyboard.down( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repo: dolist, change"]` )
+        await page.click( `dialog [aria-label="Repo: dolist, change"]` )
+        await tick( `couchcaster` )
+        // A search that was only looked at adds nothing
+        await page.keyboard.type( `ment` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `mentie` )
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog [aria-label="Repos: dolist, couchcaster, change"]` )
         await page.waitForFunction( () => document.activeElement?.id === `first-message` )
@@ -1675,6 +1692,8 @@ try {
         assert.ok( launches.every( ( { body } ) => body.agent === `claude` && body.group === undefined ) )
         for( const { body } of launches ) await wait_until( () => fixture.state.results.find( result => result.request_id === body.request_id )?.state === `done`, `launch answered` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        // Landed, or the next reset strands their Starting… rows
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
     } )
 
     await step( `new thread sheet: several repos and agents make one group per repo; a refusal keeps only what is left`, async () => {
@@ -1716,6 +1735,8 @@ try {
         }
         assert.notEqual( groups.babysit[ 0 ].body.group, groups.couchcaster[ 0 ].body.group )
         for( const { body } of mine() ) await wait_until( () => fixture.state.results.find( result => result.request_id === body.request_id )?.state === `done`, `launch answered` )
+        // Landed, or the next reset strands their Starting… rows
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
     } )
 
     await step( `new thread sheet: more threads than the host starts at once go through its queue, one entry per repo`, async () => {
@@ -1730,8 +1751,23 @@ try {
         await page.click( `dialog button[aria-label="Add an agent"]` )
         assert.match( await text_of( page, `dialog form` ), /6 start at a time/ )
         const direct = host_posts( `launch` ).length
+
+        // One answer gets lost on the way back: the retry is the same request, never a direct launch beside it
+        const lost = []
+        await page.setRequestInterception( true )
+        const lose_one = request => {
+            if( request.method() !== `POST` || !request.postData()?.includes( `Check the licenses` ) || !request.postData().includes( `"repo_key":"mentie"` ) ) return request.continue()
+            lost.push( JSON.parse( request.postData() ).request_id )
+            request.abort()
+        }
+        page.on( `request`, lose_one )
         await click_text( page, `dialog button[type="submit"]`, `Launch 8` )
+        await page.waitForSelector( `dialog[open] [aria-label="Repo: mentie, change"]` )
+        page.off( `request`, lose_one )
+        await page.setRequestInterception( false )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        assert.equal( host_posts( `queue_launch` ).find( ( { body } ) => body.launch.repo_key === `mentie` ).body.request_id, lost.at( -1 ) )
         const entries = host_posts( `queue_launch` ).filter( ( { body } ) => body.launch.message === `Check the licenses` )
         assert.deepEqual( entries.map( ( { body } ) => body.launch.repo_key ).sort(), [ `babysit`, `couchcaster`, `dolist`, `mentie` ] )
         assert.ok( entries.every( ( { body } ) => body.agents.length === 2 && Date.parse( body.when.at ) === 0 ) )

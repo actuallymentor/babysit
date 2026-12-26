@@ -6,3 +6,8 @@
 - One repo only: editing a queued launch, Add an agent, presets, waiting for pull requests, the up-to-date line
 - "When all threads are closed" with several repos: each waits for its own repo
 - Added beyond the ask, needed to finish ticking: **Done** in the search field (on desktop the list covers the message box)
+- Once a launch went to the queue, its retries stay there (`overflowed`): a direct retry of one without an answer could start it twice
+- "Include other repos" is off with several repos: `all_closed` everywhere runs one entry at a time, so the repos would wait for each other
+- Clone is decided per repo: a folder of repos among them never turns it off for the rest
+- Known, older than this: editing a half-started queued group to another repo keeps its group id
+- Known: a voice message's typed text counts once per repo towards the 8.5 KB cap; over it the recording stays in the sheet
