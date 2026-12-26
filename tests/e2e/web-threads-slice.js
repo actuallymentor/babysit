@@ -315,14 +315,15 @@ try {
     const some_files = await Promise.all( [ 1, 2, 3, 4, 5, 6 ].map( async number => ( { id: await upload_text( `content ${ number }` ), name: `file ${ number }.txt` } ) ) )
     const with_files_id = crypto.randomUUID()
     store.host_request( { kind: `queue`, thread_id: babysit_id, op: `add`, item: { id: crypto.randomUUID(), text: `read all six`, trigger: `idle` }, files: some_files }, { request_id: with_files_id } )
-    const read_attached = async ( container_id, pattern ) => {
+    const read_attached = async ( container_id, pattern, count ) => {
         const paths_in = await until( `${ pattern } reaches the agent`, () => {
             const found = [ ...agent_inputs().join( `\n` ).matchAll( new RegExp( `\\[Attached file: (/tmp/babysit-attachments/[0-9a-f]{12}/${ pattern }\\.txt)`, `g` ) ) ].map( ( [ , path ] ) => path )
-            return found.length && found
+            // The agent logs a message line by line: wait for the last one
+            return found.length >= count && found
         }, { timeout_ms: 60_000, diagnose: () => diagnostics( { request_id: with_files_id } ) } )
         return Promise.all( paths_in.map( path => docker( [ `exec`, `-u`, `node`, container_id, `cat`, path ] ) ) )
     }
-    assert.deepEqual( await read_attached( session.container_id, `file_\\d` ), [ 1, 2, 3, 4, 5, 6 ].map( number => `content ${ number }` ) )
+    assert.deepEqual( await read_attached( session.container_id, `file_\\d`, 6 ), [ 1, 2, 3, 4, 5, 6 ].map( number => `content ${ number }` ) )
     step( `PASS 4c: a queued message brings six files, readable in the container` )
 
     // 5. Ask round-trip: in-container `babysit ask` → asks.json → respond → pane
@@ -446,7 +447,7 @@ try {
     assert.equal( queue_entry( first_queued ), null, `a started launch leaves the queue` )
     assert.equal( queue_entry( next_queued )?.waiting_on?.[ 0 ]?.thread_id, one.thread_id || one.babysit_id, `the next one waits for the thread it became` )
     assert.equal( sessions_named( `queued-two` ).length, 0 )
-    assert.deepEqual( await read_attached( one.container_id, `scheduled` ), [ `kept until it starts` ] )
+    assert.deepEqual( await read_attached( one.container_id, `scheduled`, 1 ), [ `kept until it starts` ] )
     step( `PASS 10c: a scheduled thread finds its file when it starts` )
     await close_queued( one )
     await close_queued( await queued_session( `queued-two` ) )
