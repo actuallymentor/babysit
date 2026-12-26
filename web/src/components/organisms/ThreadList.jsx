@@ -199,7 +199,7 @@ const HistoryRow = styled.li`
     list-style: none;
     padding: 0.5rem;
 
-    &:hover { background: var(--hover); }
+    &:hover { --behind: var(--hover); background: var(--behind); }
     a { color: inherit; font-weight: 600; min-width: 0; overflow: hidden; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
     small { color: var(--muted); font-size: 0.75rem; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     small[data-note] { align-items: center; color: var(--note-text, var(--warning-text)); display: flex; gap: 0.3rem; }
@@ -436,6 +436,7 @@ export function ArchiveRows( { threads, open_id, prefs, grouped = false } ) {
     return <ul>
         { threads.map( thread => <ClosedRow
             active={ thread.thread_id === open_id }
+            agent={ thread.agent }
             at={ thread.archived.at || thread.closed_at }
             details={ archive_details( thread, !grouped ) }
             key={ thread.thread_id }
@@ -454,7 +455,7 @@ export function HistoryRows( { threads, prefs } ) {
         { threads.slice( 0, 60 ).map( thread => {
             const note = note_for( prefs, thread.thread_id )
             return <HistoryRow key={ thread.thread_id }>
-                <StatusGlyph state="closed" />
+                <StatusGlyph agent={ thread.agent } state="closed" />
                 <a href={ `/t/${ thread.thread_id }` } onClick={ open_closed( thread.thread_id ) }>{ thread.name || thread.thread_id }</a>
                 { note
                     ? <small data-note title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.5 } /><span>{ note }</span></small>
