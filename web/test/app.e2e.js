@@ -29,6 +29,9 @@ browser.on( `disconnected`, () => {
 
 // ── Helpers ─────────────────────────────────────────────────────────
 
+// Phones: the opened thread header's name (the one-line header has it unexpanded)
+const FULL_HEADER = `header h1 button[aria-expanded="true"]`
+
 const wait = ms => new Promise( done => setTimeout( done, ms ) )
 
 // The app's command key: ⌘ on Apple, Ctrl elsewhere (OTHER is the one it ignores)
@@ -208,8 +211,10 @@ try {
         assert.ok( !pills.some( pill => pill.label === `Where we're at` ), `Where we're at belongs in ⋯` )
         const terminal = pills.find( pill => pill.label === `Terminal` )
         assert.ok( terminal, `Terminal pill missing` )
-        // Rename is an inline pencil; an outdated report pill keeps its "Outdated" badge
-        for( const pill of pills.filter( pill => ![ `Rename thread`, `Side chat (outdated)` ].includes( pill.label ) ) ) {
+        // Rename lives in ⋯ only, Close is always out
+        assert.ok( !pills.some( pill => pill.label === `Rename thread` ) && pills.some( pill => pill.label === `Close` ), JSON.stringify( pills ) )
+        // An outdated report pill keeps its "Outdated" badge
+        for( const pill of pills.filter( pill => pill.label !== `Side chat (outdated)` ) ) {
             assert.ok( pill.title, `${ pill.label } has no tooltip` )
             assert.equal( pill.text, ``, `${ pill.label } shows a label` )
         }
@@ -2715,23 +2720,23 @@ try {
         await go( phone, `/t/th-ask` )
         // Collapsed until its name is tapped
         await phone.waitForSelector( `[data-slim]` )
-        const spots = () => phone.evaluate( () => [ `[aria-label="Back to threads"] svg`, `[aria-label="Thread actions"] svg` ].map( spot => [ ...document.querySelectorAll( `header ${ spot }` ) ].find( icon => icon.checkVisibility( { visibilityProperty: true } ) ).getBoundingClientRect() ).map( ( { x, y } ) => [ Math.round( x ), Math.round( y ) ] ) )
+        const spots = () => phone.evaluate( () => [ `[aria-label="Back to threads"] svg`, `[aria-label="Close"] svg`, `[aria-label="Thread actions"] svg` ].map( spot => [ ...document.querySelectorAll( `header ${ spot }` ) ].find( icon => icon.checkVisibility( { visibilityProperty: true } ) ).getBoundingClientRect() ).map( ( { x, y } ) => [ Math.round( x ), Math.round( y ) ] ) )
         const small = await spots()
         await phone.tap( `[data-slim] h1 button` )
-        await phone.waitForSelector( `header [aria-label="Rename thread"]`, { visible: true } )
-        // Back and ⋯ stay where they were
+        await phone.waitForSelector( FULL_HEADER, { visible: true } )
+        // Back, Close and ⋯ stay where they were
         assert.deepEqual( await spots(), small )
         const line = await phone.evaluate( () => {
             const box = selector => document.querySelector( selector ).getBoundingClientRect()
-            return { title: box( `header h1` ).toJSON(), back: box( `[aria-label="Back to threads"]` ).toJSON(), rename: box( `[aria-label="Rename thread"]` ).toJSON(), wide: document.documentElement.scrollWidth }
+            return { title: box( `header h1` ).toJSON(), back: box( `[aria-label="Back to threads"]` ).toJSON(), first: box( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button` ).toJSON(), wide: document.documentElement.scrollWidth }
         } )
         assert.ok( line.title.top >= line.back.bottom - 8 && line.title.width > 300, JSON.stringify( line ) )
         // Every action shares Back's line
-        const tops = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
+        const tops = await phone.$$eval( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().top ) ) )
         assert.ok( Math.max( ...tops ) - Math.min( ...tops ) < 12, JSON.stringify( tops ) )
-        assert.ok( line.rename.left >= line.back.right && line.wide <= 360, JSON.stringify( line ) )
-        // and sit in one evenly spaced group, Rename included
-        const lefts = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().left ) ) )
+        assert.ok( line.first.left >= line.back.right && line.wide <= 360, JSON.stringify( line ) )
+        // and sit in one evenly spaced group
+        const lefts = await phone.$$eval( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button`, buttons => buttons.map( button => Math.round( button.getBoundingClientRect().left ) ) )
         const steps = lefts.slice( 1 ).map( ( left, index ) => left - lefts[ index ] )
         assert.ok( steps.length >= 2 && Math.max( ...steps ) - Math.min( ...steps ) <= 1, JSON.stringify( lefts ) )
 
@@ -2894,7 +2899,7 @@ try {
         // The header lies over the stream: the divider lands below it, not under it
         const [ divider, header ] = await reader.evaluate( () => [
             document.evaluate( `//*[text()='New since you left']`, document ).iterateNext().getBoundingClientRect().top,
-            ( document.querySelector( `[data-slim]` ) || document.querySelector( `[aria-label="Rename thread"]` ).closest( `header` ) ).getBoundingClientRect().bottom,
+            document.querySelector( `main header:not( [data-away] )` ).getBoundingClientRect().bottom,
         ] )
         assert.ok( divider >= header, `divider at ${ divider }, header ends at ${ header }` )
 
@@ -4484,9 +4489,12 @@ try {
 
             // Whatever the narrow header drops, ⋯ has
             const pills = await tab.$$eval( `main header [data-roomy]`, nodes => nodes.map( node => ( { name: node.ariaLabel, shown: node.checkVisibility() } ) ) )
-            if( wide ) assert.equal( pills.length, 3, `Search, Artifacts, Close, ${ at }` )
+            if( wide ) assert.equal( pills.length, 2, `Search, Artifacts, ${ at }` )
             if( width === 1280 && text_size === 100 ) assert.ok( pills.every( ( { shown } ) => shown ), `wide header, ${ at }` )
             if( width === 768 ) assert.ok( pills.every( ( { shown } ) => !shown ), `narrow header, ${ at }` )
+            // Close is pinned: out at every width and text size, the phone's one-line header included
+            const pinned = await tab.$$eval( `main header [aria-label="Close"]`, nodes => nodes.filter( node => node.checkVisibility() ).map( node => node.getBoundingClientRect() ).map( ( { left, right } ) => left >= 0 && right <= innerWidth ) )
+            assert.deepEqual( pinned, [ true ], `Close, ${ at }` )
             await tab.click( `[aria-label="Thread actions"]` )
             await tab.waitForSelector( `[role="menu"]`, { visible: true, timeout: 10_000 } ).catch( error => assert.fail( `⋯, ${ at }: ${ error.message }` ) )
             const menu = await tab.$eval( `[role="menu"]`, node => {
@@ -4819,10 +4827,10 @@ try {
     await step( `phone: the thread header is one line until its name is tapped, without moving the text`, async () => {
         const phone = await phone_thread( `th-done` )
         const top = () => phone.$eval( `[data-transcript]`, pane => pane.scrollTop )
-        const folded = () => phone.waitForSelector( `[aria-label="Rename thread"]`, { hidden: true } )
+        const folded = () => phone.waitForSelector( FULL_HEADER, { hidden: true } )
         const open = async () => {
             await phone.tap( `[data-slim] h1 button` )
-            await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
+            await phone.waitForSelector( FULL_HEADER, { visible: true } )
         }
 
         // Opens as one line
@@ -4858,6 +4866,13 @@ try {
         await swipe( phone, 60 )
         await folded()
 
+        // Close is one tap away in the small header, and asks first
+        await phone.tap( `[data-slim] [aria-label="Close"]` )
+        await phone.waitForSelector( `dialog[open]` )
+        await phone.keyboard.press( `Escape` )
+        await phone.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await folded()
+
         // Rename from the small header's own menu happens in the full one
         await phone.tap( `[data-slim] [aria-label="Thread actions"]` )
         await click_menu( phone, `[role="menu"] [data-group="Organise"]` )
@@ -4874,9 +4889,16 @@ try {
         // Large text: the icons wrap inside their group, ending at the right edge
         await phone.evaluate( () => document.documentElement.style.fontSize = `200%` )
         await open()
-        const rows = await phone.$$eval( `header div:has( > [aria-label="Rename thread"] ) button`, buttons => Object.values( Object.groupBy( buttons.map( button => button.getBoundingClientRect() ), ( { top } ) => Math.round( top ) ) ).map( row => Math.round( row.at( -1 ).right ) ) )
+        const rows = await phone.$$eval( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button`, buttons => Object.values( Object.groupBy( buttons.map( button => button.getBoundingClientRect() ), ( { top } ) => Math.round( top ) ) ).map( row => Math.round( row.at( -1 ).right ) ) )
         assert.ok( rows.length > 1 && rows.every( right => right === rows[ 0 ] && right <= 390 ), JSON.stringify( rows ) )
         await shot( phone, `phone-header-large` )
+        // Closed again, the smallest phone still has room for some of the name
+        await phone.tap( `header h1 button[aria-expanded="true"]` )
+        await folded()
+        await phone.setViewport( { width: 320, height: 640, isMobile: true, hasTouch: true, deviceScaleFactor: 1 } )
+        const name_width = await phone.$eval( `[data-slim] h1 span`, name => name.getBoundingClientRect().width )
+        assert.ok( name_width >= 48, `name is ${ name_width }px` )
+        await shot( phone, `phone-slim-large` )
         await phone.close()
     } )
 
@@ -4895,7 +4917,7 @@ try {
 
         // Typing: tools on one row, an open header folds, caret in the same field throughout
         await phone.tap( `[data-slim] h1 button` )
-        await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
+        await phone.waitForSelector( FULL_HEADER, { visible: true } )
         await phone.tap( MESSAGE )
         await in_mode( phone, `open` )
         await phone.$eval( MESSAGE, field => field.dataset.same = `yes` )
@@ -5242,29 +5264,8 @@ try {
         await phone.close()
     } )
 
-    await step( `phone: Fork's agent menu fits, the pencil ends a rename, a tap past Devices lands, Settings survives a turn`, async () => {
+    await step( `phone: Fork's agent menu fits, a tap past Devices lands, Settings survives a turn`, async () => {
         const phone = await phone_thread( `th-run`, { width: 360, height: 688 } )
-        // A finger rests ~100 ms: long enough for a list closed on the press to move the target
-        const press = async target => {
-            const box = await phone.evaluate( node => {
-                const { x, y, width, height } = node.getBoundingClientRect()
-                return { x: x + width / 2, y: y + height / 2 }
-            }, target )
-            await phone.touchscreen.touchStart( box.x, box.y )
-            await wait( 100 )
-            await phone.touchscreen.touchEnd()
-            await wait( 150 )
-        }
-
-        // The pencil pressed while editing ends the edit, and does not start it again
-        await phone.tap( `[data-slim] h1 button` )
-        await phone.waitForSelector( `[aria-label="Rename thread"]`, { visible: true } )
-        await press( await phone.$( `[aria-label="Rename thread"]` ) )
-        await phone.waitForSelector( `header h1 input, header input[aria-label*="ame"]`, { visible: true } )
-        await press( await phone.$( `[aria-label="Rename thread"]` ) )
-        await wait( 300 )
-        assert.equal( await phone.$( `header h1 input, header input[aria-label*="ame"]` ), null, `the pencil reopened the rename` )
-
         // Fork: every agent in the menu is on screen
         await click_menu( phone, `[aria-label="Thread actions"]` )
         await click_text( phone, `[role="menuitem"]`, `Session` )
@@ -6009,6 +6010,21 @@ try {
             await page.close()
         }
 
+    } )
+
+    // Late: a rename replaces the name earlier steps look for
+    await step( `desktop: ⋯ → Rename edits the name in the header, Enter saves it`, async () => {
+        const tab = await open_page()
+        await go( tab, `/t/th-run` )
+        await click_menu( tab, `main header [aria-label="Thread actions"]` )
+        await click_menu( tab, `[role="menu"] [data-group="Organise"]` )
+        await click_menu( tab, `[role="menu"] [data-item="rename"]` )
+        await tab.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Thread name` )
+        await tab.$eval( `[aria-label="Thread name"]`, field => field.select() )
+        await tab.keyboard.type( `A new name` )
+        await tab.keyboard.press( `Enter` )
+        await tab.waitForFunction( () => document.querySelector( `main header h1` )?.textContent === `A new name` )
+        await tab.close()
     } )
 
     await step( `a thread opened by its address shows, on a slow phone too`, async () => {

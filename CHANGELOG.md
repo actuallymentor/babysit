@@ -2,59 +2,38 @@
 
 ## 2.81.0 — 2026-12-26
 
-Attach files when you start a thread, and up to 20 per message. Web 0.106.0.
+Every repository gets a picture, New thread takes files and several repos at once, and cards show which agent runs. Web 0.106.0.
 
 ### Added
-- Web: New thread and Fork have a paperclip next to the message. Start several agents and each gets all the files
+- Web: when a repository has its first running thread, an AI reads its README and draws it a small animated picture, once. On the board it is every card's profile picture, with the state as a badge on one corner and the agent's logo on the other; a group has one in its heading. It moves only while an agent works, and never with reduced motion
+- Web: a thread's header shows its repository's picture, and the thread takes its colour. Warnings, errors and Finished keep theirs. On phones it is a small square beside the back arrow
+- Any login can draw: the thread's own agent goes first, then Claude, Codex, Antigravity or OpenCode, whichever works on the host. Until one has, the board shows the state icon alone
+- Web: ⋯ → Organise → New repo picture draws another one (admin)
+- `web: { pictures: false }` in `~/.babysitrc.yaml` turns pictures off. The start of the README goes to the AI that draws, which has no tools: a hostile README can't make it read or change anything. A `--sandbox` thread never starts a drawing
+- Web: New thread and Fork have a paperclip next to the message. Start several agents, in one repo or several, and each gets all the files
 - Web: drop files on the message box, or paste them
 - Web: files also go with queued messages, voice messages, answers to an agent's question, and messages that wake an archived thread. They used to go with Send only
 - Web: a thread queued for later keeps its files until it starts, also past the "keep files" setting
-- Web API: `files` on `POST /api/host` for `launch`, `fork`, `queue_launch`, `queue`, `wake`, `ask` and `voice`
-
-### Changed
-- Web: up to 20 files per message, was 4
-- Web: attached files show as small tiles with a preview, on one line that swipes
-- Web: the paperclip opens your device's files right away. The ▾ beside it lists files you sent before: tick several, then Done
-- Threads already running need a restart for more than 4 files per message, or files with a queued or spoken message. Host runtime threads take no files in New thread, which says so
-Start one prompt in several repos at once. Web 0.106.0.
-
-### Added
 - Web: New thread takes several repos. Tap a repo's icon in the list to tick it along with the others (⇧Enter by keyboard); a tap on the line still picks just that one. Each repo gets its own threads: several agents make one group per repo, and threads in different repos are not grouped
 - Web: launches in several repos go through the launch queue, so any number starts as the host has room. Launching later and voice messages take several repos too. Needs a host with the launch queue (2.70+)
+- Web: the status icon carries the agent's logo on its corner, on board cards and in the thread list, archived and closed threads included. Orange Claude, blue Codex, purple Antigravity, black OpenCode (near-white in the dark theme)
+- Web API: `files` on `POST /api/host` for `launch`, `fork`, `queue_launch`, `queue`, `wake`, `ask` and `voice`; `GET /api/pictures/:id.svg`, `pictures` in `GET /api/fleet`, and the `repo_picture` request
+
+### Changed
+- Web: up to 20 files per message, was 4. They show as small tiles with a preview, on one line that swipes
+- Web: the paperclip opens your device's files right away. The ▾ beside it lists files you sent before: tick several, then Done
+- Threads already running need a restart for more than 4 files per message, or files with a queued or spoken message. Host runtime threads take no files in New thread, which says so
+- Web: Close and Archive go from the thread's page to the board at once, without waiting for the host. If the host refuses, a message says why and the card is back to normal
+- Web: a thread that closes some other way while you have it open (from a terminal, another device, by itself) goes to the board too, unless you are in the middle of a message (text, files or a recording). A restart or crash keeps you on the page. Needs the host on 2.81 too. Closed and archived threads you open yourself still show, to read, resume or wake
+- Web: the thread header always shows Close, beside ⋯: on phones (the one-line header too) and in narrow windows, where it was only in ⋯. It still asks first
+- Web: the pencil beside a thread's name is gone; rename from ⋯ › Organise › Rename
+- Web: cards and thread rows have no colored edge on the left any more; it repeated the status icon
+- Web: the line on top of an open thread and the agent circles in a group message use the agent colors above. OpenCode was green there, Codex a grayish blue. With a repository picture the line takes the picture's colour
+- Web: a repository with a picture has that picture's colour everywhere its name is tinted
 
 ### Fixed
 - Web: a queued launch that starts right away can be edited without picking a time first
-See which agent runs each thread. Web 0.106.0.
-
-### Added
-- Web: the status icon carries the agent's logo on its corner, on board cards and in the thread list, archived and closed threads included. Orange Claude, blue Codex, purple Antigravity, black OpenCode (near-white in the dark theme)
-
-### Changed
-- Web: cards and thread rows have no colored edge on the left any more; it repeated the status icon
-- Web: the line on top of an open thread and the agent circles in a group message use the same agent colors. OpenCode was green there, Codex a grayish blue
-
-### Fixed
 - Web: a group's dot in the thread list is yellow, not gray, for an agent waiting on your answer to its question
-Every repository gets a picture of its own. Web 0.106.0.
-
-### Added
-- Web: when a repository has its first running thread, an AI reads its README and draws it a small animated picture, once. On the board it is every card's profile picture, with the state as a badge on its corner; a group has one in its heading. It moves only while an agent works, and never with reduced motion
-- Web: a thread's header shows its repository's picture, and the thread takes its colour. Warnings, errors and Finished keep theirs. On phones it is a small square beside the back arrow
-- Any login can draw: the thread's own agent goes first, then Claude, Codex, Antigravity or OpenCode, whichever works on the host. Until one has, the board looks as before
-- Web: ⋯ → Organise → New repo picture draws another one (admin)
-- `web: { pictures: false }` in `~/.babysitrc.yaml` turns it off. The start of the README goes to the AI that draws, which has no tools: a hostile README can't make it read or change anything. A `--sandbox` thread never starts a drawing
-- Web API: `GET /api/pictures/:id.svg`, `pictures` in `GET /api/fleet`, and the `repo_picture` request
-
-### Changed
-- Web: a repository with a picture has that picture's colour everywhere its name is tinted
-## 2.82.0 — 2026-12-26
-
-A closed thread takes you to the board. Web 0.107.0.
-
-### Changed
-- Web: Close and Archive go from the thread's page to the board at once, without waiting for the host. If the host refuses, a message says why and the card is back to normal
-- Web: a thread that closes some other way while you have it open (from a terminal, another device, by itself) goes to the board too, unless you are in the middle of a message (text, files or a recording). A restart or crash keeps you on the page. Needs the host on 2.82 too
-- Closed and archived threads you open yourself still show, to read, resume or wake
 
 ## 2.80.0 — 2026-12-26
 

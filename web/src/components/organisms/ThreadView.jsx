@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Pencil, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
@@ -134,7 +134,7 @@ const Header = styled.header`
     }
 `
 
-// The phone header until its name is tapped: back, name, state, ⋯
+// The phone header until its name is tapped: back, name, state, Close, ⋯
 const SlimHeader = styled( Header )`
     align-items: center;
     display: flex;
@@ -145,6 +145,10 @@ const SlimHeader = styled( Header )`
     h1 button { font: 600 0.9375rem 'Nunito Variable', system-ui, sans-serif; height: ${ LINE }; width: 100%; }
     h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > a { height: ${ LINE }; margin: 0; width: 2.25rem; }
+    /* The full header's gap before ⋯: Close stays put when it opens, and the tap areas stay apart */
+    > [data-close] { margin-right: 0.25rem; }
+    /* Text twice as large on a phone: the name needs the room more than its chevron and state (both in the full header) */
+    @container thread-header (max-width: 14rem) { > [data-state], h1 svg { display: none; } }
 `
 
 // A phone header's name opens and closes the rest; the chevron says so
@@ -191,7 +195,7 @@ const TitleRow = styled.div`
         h1 button { margin: -0.375rem 0; padding: 0.375rem 0; }
         h1 span { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; }
         /* Back left, every icon in one group on the right, wrapping inside it with large text.
-           Back and ⋯ sit exactly where the small header has them */
+           Back, Close and ⋯ sit exactly where the small header has them */
         > a:first-child { align-self: flex-start; height: ${ LINE }; }
         > a:first-child + [data-picture] { align-self: flex-start; margin: calc((${ LINE } - 1.75rem) / 2) 0.25rem 0 -0.25rem; }
         > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
@@ -211,7 +215,7 @@ const TitleRow = styled.div`
     }
 `
 
-// Terminal, Side chat, Mark read, Archive, Close and ⋯ at the row's end
+// Note, Search, Terminal, Side chat, Artifacts, Mark read, Close and ⋯ at the row's end
 const Actions = styled.div`
     align-items: center;
     display: flex;
@@ -219,7 +223,7 @@ const Actions = styled.div`
     gap: 0.5rem;
     margin-left: auto;
 
-    /* Beside a tablet's sidebar the title needs the room: these live in ⋯ too */
+    /* Beside a tablet's sidebar the title needs the room: Search and Artifacts live in ⋯ too */
     @container thread-header (max-width: 40rem) { > [data-roomy] { display: none; } }
 `
 
@@ -605,30 +609,12 @@ const merge_session = ( summary, detail ) => {
     return { ...merged, queue: detail.queue.detailed ? detail.queue : summary.queue }
 }
 
-/** The pencil: beside the name, or first of the icons on phones. */
-const RenameButton = ( { thread_id } ) => {
-
-    // Pressing the pencil while editing ends the edit (blur saves): that same tap must not start it again
-    const ends_edit = useRef( false )
-    const press = () => {
-        ends_edit.current = get_state().ui.rename === thread_id
-    }
-    const start = event => {
-        // detail 0: Enter or Space, no press came before it
-        if( event.detail && ends_edit.current ) return
-        set_ui( { rename: thread_id } )
-    }
-
-    return <Button $bare $icon aria-label="Rename thread" onClick={ start } onPointerDown={ press } title="Rename thread" type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } /></Button>
-
-}
-
 /**
- * Header name: click the pencil (or ⋯ → Rename) to edit, Enter saves.
+ * Header name: ⋯ → Rename edits it, Enter saves.
  * @param {Object} props
  * @param {string} props.thread_id - Thread it names
  * @param {string} props.heading - Name shown
- * @param {Function} [props.fold] - Phones: a tap on the name closes the header, and the pencil sits with the icons
+ * @param {Function} [props.fold] - Phones: a tap on the name closes the header
  */
 function Name( { thread_id, heading, fold } ) {
     const editing = use_store( state => state.ui.rename === thread_id )
@@ -666,12 +652,9 @@ function Name( { thread_id, heading, fold } ) {
         <input aria-label="Thread name" autoFocus maxLength={ 80 } onBlur={ save } onChange={ event => set_value( event.target.value ) } onKeyDown={ cancel } value={ value } />
     </form>
 
-    return <>
-        <h1 title={ heading }>{ fold
-            ? <Toggle aria-expanded aria-label={ `${ heading }: hide the full header` } onClick={ fold } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
-            : heading }</h1>
-        { !fold && <RenameButton thread_id={ thread_id } /> }
-    </>
+    return <h1 title={ heading }>{ fold
+        ? <Toggle aria-expanded aria-label={ `${ heading }: hide the full header` } onClick={ fold } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle>
+        : heading }</h1>
 }
 
 
@@ -1047,6 +1030,8 @@ export function ThreadView( { thread_id } ) {
     const back = !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back>
     const state = row ? glyph_state( row ) : closed?.archived ? `archived` : `closed`
     const menu = <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
+    // Pinned beside ⋯ in every header, at every width: it asks before it closes anything
+    const close_button = session?.live && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill>
     const accent = picture ? `var(--accent)` : AGENT_ACCENTS[ agent ] || `var(--line)`
     const portrait = picture && <RepoPicture moving={ is_working( row ) } picture={ picture } />
 
@@ -1065,7 +1050,7 @@ export function ThreadView( { thread_id } ) {
                     <Name fold={ desktop ? undefined : fold_header } heading={ heading } thread_id={ thread_id } />
                     { desktop && muted_mark }
                     <Actions>
-                        { !desktop && <>{ muted_mark }<RenameButton thread_id={ thread_id } /></> }
+                        { !desktop && muted_mark }
                         { /* Phones: once a note exists its post-it's Edit does this, the title keeps the room */ }
                         { ( desktop || !has_note ) && <NoteButton has_note={ has_note } open={ () => get_state().ui.note_edit === thread_id ? document.querySelector( `textarea[data-note]` )?.focus() : set_ui( { note_edit: thread_id } ) } /> }
                         { /* Phones and narrow headers (data-roomy) keep the title readable: Search stays in ⋯ there */ }
@@ -1081,10 +1066,8 @@ export function ThreadView( { thread_id } ) {
                         { can_ready && <Pill $bare aria-label="Ready to merge" aria-pressed={ session.ready_to_merge } onClick={ () => set_ready( session, !session.ready_to_merge ) } $tone={ session.ready_to_merge ? `var(--success)` : undefined } title={ session.ready_to_merge ? `Ready to merge: tap to take it back` : `Mark ready to merge` } type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { can_merge && session.ready_to_merge && <Pill $bare aria-label="Merge branch" onClick={ () => merge_branch( session, row?.owner_name || undefined ) } $tone="var(--success)" title="Merge branch" type="button"><GitMerge aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
                         { unread && <Pill $bare aria-label="Mark read" onClick={ () => mark_read( session ) } title="Mark read" type="button"><MailOpen aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        { /* The same: Close stays in ⋯ there (Archive always does) */ }
-                        { session?.live && desktop && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } data-roomy aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill> }
-                        { /* One ⋯ at a time: the small header has its own while it shows */ }
-                        { !slim_header && menu }
+                        { /* One Close and ⋯ at a time: the small header has its own while it shows */ }
+                        { !slim_header && <>{ close_button }{ menu }</> }
                     </Actions>
                 </TitleRow>
                 <Meta>
@@ -1104,6 +1087,7 @@ export function ThreadView( { thread_id } ) {
                 { portrait }
                 <h1><Toggle aria-expanded={ false } aria-label={ `${ heading }: show the full header` } onClick={ open_header } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle></h1>
                 <StatusGlyph state={ state } />
+                { close_button }
                 { menu }
             </SlimHeader> }
             { info && <Sheet close={ () => set_info( false ) } title="Thread info" width="30rem">
