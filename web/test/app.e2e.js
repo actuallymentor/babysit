@@ -1735,6 +1735,7 @@ try {
         await page.waitForSelector( `dialog[open] [aria-label="Repo: mentie, change"]` )
         page.off( `request`, lose_one )
         await page.setRequestInterception( false )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
         await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
 

@@ -642,6 +642,8 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
 
     const choose = repo => {
 
+        ticked_ref.current = false
+
         // "Create new project" without a name yet: the field now takes one
         // The old pick goes: Launch (a click outside, ⌘Enter from the message) must never
         // start the agent in the repo that was picked before naming began
@@ -652,7 +654,6 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
             return requestAnimationFrame( () => input_ref.current?.focus() )
         }
 
-        ticked_ref.current = false
         pick( repo )
         set_query( `` )
         set_naming( false )
@@ -720,9 +721,7 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
             event.preventDefault()
             const repo = open ? shown[ active ] : value
             if( event.shiftKey && open && can_tick( active ) ) return tick( repo, active )
-            // Only a row that was arrowed to: a search without a match also ends on it
-            const creates_new = repo?.kind === `start` && !none
-            if( keeps && !creates_new ) return keep_picked()
+            if( keeps ) return keep_picked()
             if( repo ) choose( repo )
             return
         }
@@ -832,7 +831,7 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
                 { repo.kind === `start` && none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
                 <li data-create={ repo.kind === `start` || undefined } data-repo={ can_tick( index ) || undefined } role="presentation">
                     { /* Keeps the focus in the search: the next key still lands there, a phone's keyboard stays as it was */ }
-                    { can_tick( index ) && <button aria-checked={ is_picked( repo ) } aria-label={ `Include ${ repo.name }` } onClick={ () => tick( repo, index ) } onMouseDown={ event => event.preventDefault() } role="checkbox" tabIndex={ -1 } title="Pick several repos (⇧Enter)" type="button">
+                    { can_tick( index ) && <button aria-checked={ is_picked( repo ) } aria-label={ `Include ${ repo.name }` } onClick={ () => tick( repo, index ) } onMouseDown={ event => event.preventDefault() } onMouseMove={ event => follow_pointer( event, index ) } role="checkbox" tabIndex={ -1 } title="Pick several repos (⇧Enter)" type="button">
                         <RepoIcon repo={ repo } />
                         <span data-box=""><Check aria-hidden="true" strokeWidth={ 3 } /></span>
                     </button> }
@@ -1608,8 +1607,7 @@ export function NewThreadSheet( { prefill } ) {
         set_repo_keys( keys )
         if( keys.length < 2 ) return
         // Waiting for every repo would have them wait for each other, one after the other
-        // (left alone otherwise: a retry knows its request by the same `when`)
-        if( when?.kind === `threads` && when.everywhere ) {
+        if( when?.kind === `threads` && when.all && when.everywhere ) {
             set_when( { ...when, everywhere: false } )
             toast( `Each repo waits for its own threads` )
         }
@@ -1722,7 +1720,7 @@ export function NewThreadSheet( { prefill } ) {
             : ports_invalid ? `Fix the ports under Advanced`
                 : !models_ok ? `One model id per agent, no spaces`
                     : ports_shared ? `Ports bind once: ${ many_repos ? `several threads` : `a group's agents` } can't share them; clear the ports under Advanced`
-                        : crowded ? `${ when || editing ? `A queued thread starts` : `Several repos start` } at most ${ MAX_QUEUED_AGENTS } agents${ when || editing ? `` : ` each` }`
+                        : crowded ? `${ many_repos ? `Several repos start` : `A queued thread starts` } at most ${ MAX_QUEUED_AGENTS } agents${ many_repos ? ` each` : `` }`
                             : when && !stored_when ? missing_from( when )
                                 : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
 
@@ -1825,9 +1823,10 @@ export function NewThreadSheet( { prefill } ) {
                     const { key } = place.repo
                     const body = queue_fields( stored, place )
                     // Sent before without an answer: the same request again, so it is queued once
-                    const same = JSON.stringify( { ...body, when: null } )
+                    // (the time as it was picked: `2h` reads later each time)
+                    const same = JSON.stringify( [ { ...body, when: null }, when ] )
                     const last = attempts_ref.current[ key ]
-                    if( last?.same !== same || last.when !== when ) attempts_ref.current[ key ] = { same, when, request_id: new_request_id() }
+                    if( last?.same !== same ) attempts_ref.current[ key ] = { same, request_id: new_request_id() }
                     const settled = () => delete attempts_ref.current[ key ]
                     return queue_launch( { ...body, request_id: attempts_ref.current[ key ].request_id } ).then( answer => {
                         settled()
@@ -1842,18 +1841,20 @@ export function NewThreadSheet( { prefill } ) {
                 const failed = places.flatMap( ( { repo }, index ) => answers[ index ].status === `rejected` ? [ { repo, message: answers[ index ].reason.message } ] : [] )
                 if( failed.length ) {
                     // Only the repos that are not queued, or that nobody answered for, stay for another try
-                    set_stays_queued( many_repos || Object.keys( attempts_ref.current ).length > 0 )
+                    set_stays_queued( true )
                     if( !many_repos ) throw new Error( failed[ 0 ].message )
                     set_repo_keys( failed.map( ( { repo } ) => repo.key ) )
                     // Each reason once, with the repos it is about
                     const reasons = [ ...new Set( failed.map( entry => entry.message ) ) ]
-                    throw new Error( reasons.map( reason => `${ failed.filter( entry => entry.message === reason ).map( ( { repo } ) => repo.name ).join( `, ` ) }: ${ reason }` ).join( ` · ` ) )
+                    throw new Error( reasons.map( reason => `${ failed.filter( entry => entry.message === reason ).map( ( { repo } ) => repo.name ).join( `, ` ) }: ${ reason }` ).join( ` · ` ) + ` · launch again for the repos still here` )
                 }
                 const threads = places.length * agents.length
                 toast( many_repos ? when ? `Queued in ${ places.length } repos` : `Starting ${ threads } threads in ${ places.length } repos…` : when ? answers[ 0 ].value : `Starting…` )
                 close()
             } catch ( error ) {
-                toast( `Queue: ${ error.message }${ many_repos ? ` · launch again for the repos still here` : `` }`, { error: true } )
+                toast( `Queue: ${ error.message }`, { error: true } )
+                // The repo field was off while sending and let go of the focus: ⌘Enter needs it in the form
+                if( desktop ) requestAnimationFrame( () => message_ref.current?.focus() )
             } finally {
                 set_busy( false )
             }

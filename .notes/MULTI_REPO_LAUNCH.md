@@ -12,4 +12,5 @@
 - Known, older than this: editing a half-started queued group, or Add an agent, to another repo keeps the group id
 - Known: a voice message's typed text counts once per repo towards the 8.5 KB cap; over it the recording stays in the sheet
 - Known: one recording for several repos is shared; deleting it in one thread removes it from the others (as in a group)
-- Council: R1 avg 6.0, R2 7.2, R3 7.3; the always-queue rewrite came from R2
+- Council: R1 avg 6.0, R2 7.2, R3 7.3, R4 7.5 (last round; its small fixes went in after it, unreviewed); the always-queue rewrite came from R2
+- Known: a voice launch refused for one of its repos does not name that repo; Retry sends only that one
