@@ -39,12 +39,16 @@ export function RepoPicture( { picture, moving = false, ...props } ) {
     </Frame>
 }
 
+// Where a card's text starts, beside its picture
+export const TEXT_LEFT = `4.75rem`
+
 /**
- * For a card, or its head: room for the picture that fills its left side. The picture is as tall as this element.
+ * Room for the picture that fills a card's left side. The picture is as tall as this element.
+ * On a card that is a link or a button, it goes on that: the gap beside the picture has to work too.
  */
 export const beside_picture = css`
     min-height: 4rem;
-    padding-left: 4.75rem;
+    padding-left: ${ TEXT_LEFT };
     position: relative;
 `
 

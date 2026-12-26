@@ -3531,6 +3531,14 @@ try {
         assert.ok( on_card.picture.width === 64 && on_card.picture.left - on_card.frame.left === 1 && on_card.frame.bottom - on_card.picture.bottom === 1, `picture up to the card's border` )
         assert.ok( on_card.state.left > on_card.picture.left && on_card.state.right < on_card.picture.right && on_card.state.bottom < on_card.picture.bottom, `state on the picture` )
 
+        // All of the card's head opens the thread, up to its edges: the picture, the gap beside it and above the title
+        const dead = await page.$eval( `[data-columns] [data-thread="th-stuck"]`, card => {
+            const { left, top, bottom } = card.getBoundingClientRect()
+            const spots = { picture: [ 30, 30 ], gap: [ 70, 30 ], above: [ 120, 3 ], below: [ 120, bottom - top - 3 ] }
+            return Object.keys( spots ).filter( spot => !document.elementFromPoint( left + spots[ spot ][ 0 ], top + spots[ spot ][ 1 ] )?.closest( `a[href="/t/th-stuck"]` ) )
+        } )
+        assert.deepEqual( dead, [] )
+
         // The edge said the status a second time
         const edges = await page.$$eval( `[data-thread="th-stuck"]`, nodes => nodes.flatMap( node => [ node, node.firstElementChild ] ).filter( node => getComputedStyle( node ).borderLeftWidth === `3px` || getComputedStyle( node ).boxShadow.includes( `inset` ) ).length )
         assert.equal( edges, 0 )
@@ -5716,7 +5724,12 @@ try {
         await phone.waitForFunction( () => document.title === `(8) Babysit` )
         await phone.waitForSelector( `[aria-label="Needs you"] [data-queued="q-failed"][data-state="failed"]` )
         assert.match( await text_of( phone, `[data-queued="q-failed"]` ), /No image/ )
-        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 250 ), `its whole title shows, over the card's width` )
+        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 200 ), `its whole title shows, over the room beside its picture` )
+        // The gap beside its picture is part of the button too
+        assert.ok( await phone.$eval( `main [data-queued="q-failed"]`, card => {
+            const { left, top, height } = card.getBoundingClientRect()
+            return [ 30, 70 ].every( x => document.elementFromPoint( left + x, top + height / 2 )?.closest( `button[aria-label^="Edit queued"]` ) )
+        } ), `the whole card opens the editor` )
 
         await phone.evaluate( () => document.querySelector( `[aria-label^="New"]` ).click() )
         await phone.waitForSelector( `[aria-label="Launch options"]` )

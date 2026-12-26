@@ -1,11 +1,11 @@
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronDown, StickyNote } from 'lucide-react'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { AgentMark, has_logo } from '../atoms/AgentMark.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
-import { RepoAvatar, beside_picture, square_foot, use_picture } from '../atoms/RepoPicture.jsx'
+import { RepoAvatar, TEXT_LEFT, beside_picture, square_foot, use_picture } from '../atoms/RepoPicture.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -40,6 +40,28 @@ const Wrap = styled.div`
     @media (prefers-reduced-motion: reduce) { &:hover { transform: none; } }
 `
 
+// A wake time is long. In a column it shares the repo's line, and ⋯ opens to its left
+const WAKE_BESIDE = css`
+    @container thread-card (max-width: 20rem) {
+        &:has(> [data-snooze]) [data-meta] { min-height: 1.25rem; padding-right: 9.25rem; }
+        &:has(> [data-snooze]) > [data-thread-menu] > div { right: 9.25rem; }
+        > [data-snooze] { bottom: 0.3125rem; position: absolute; right: 2.5rem; }
+        /* Its reach upwards would cover the title's line */
+        > [data-snooze] button::before { top: 0; }
+    }
+`
+
+// Beside a picture there is no room for both, on phones either: it gets a line of its own, and ⋯ stays on the repo's
+const WAKE_BELOW = css`
+    @container thread-card (max-width: 26rem) {
+        &:has(> [data-snooze]) > a { padding-bottom: 1.8125rem; }
+        &:has(> [data-snooze]) > [data-thread-menu] > div { bottom: 1.3125rem; }
+        > [data-snooze] { bottom: 0.3125rem; left: ${ TEXT_LEFT }; margin-left: 0; position: absolute; right: 2.5rem; }
+        > [data-snooze] button { max-width: 100%; }
+        > [data-snooze] button::before { top: 0; }
+    }
+`
+
 // Link, ⋯, wake chip and chevron sit side by side: buttons can't live inside a link
 const Head = styled.div`
     align-items: center;
@@ -47,7 +69,6 @@ const Head = styled.div`
     min-height: 2.75rem;
     padding-right: 0.25rem;
     position: relative;
-    ${ ( { $pictured } ) => $pictured && beside_picture }
     &:not(:last-child) { ${ square_foot } }
 
     /* Takes no room: it opens leftwards, over the end of the last line (clear of a long title), on hover, keyboard focus and while its menu is open */
@@ -61,26 +82,8 @@ const Head = styled.div`
     /* Touch has no hover: holding the card opens its menu, as in the thread list. A keyboard still reaches ⋯ */
     @media (pointer: coarse) { > [data-thread-menu]:not(:focus-within, :has([aria-expanded='true'])) { opacity: 0; pointer-events: none; } }
 
-    /* A wake time is long: in a column it shares the repo's line, and ⋯ opens to its left */
     > [data-snooze] { flex-shrink: 0; margin-left: 0.375rem; }
-    @container thread-card (max-width: 20rem) {
-        &:has(> [data-snooze]) [data-meta] { min-height: 1.25rem; padding-right: 9.25rem; }
-        &:has(> [data-snooze]) > [data-thread-menu] > div { right: 9.25rem; }
-        > [data-snooze] { bottom: 0.3125rem; position: absolute; right: 2.5rem; }
-        /* Its reach upwards would cover the title's line */
-        > [data-snooze] button::before { top: 0; }
-    }
-
-    /* Beside a picture there is no room for both, on phones either: the wake time gets a line of its own under the repo */
-    @container thread-card (max-width: 26rem) {
-        &:has(> [data-snooze]):has([data-avatar]) {
-            > a { padding-bottom: 1.8125rem; }
-            [data-meta] { min-height: 0; padding-right: 0; }
-            > [data-thread-menu] > div { bottom: 1.3125rem; right: 0; }
-            > [data-snooze] { bottom: 0.3125rem; left: 4.75rem; margin-left: 0; position: absolute; right: auto; }
-            > [data-snooze] button::before { top: 0; }
-        }
-    }
+    ${ ( { $pictured } ) => $pictured ? WAKE_BELOW : WAKE_BESIDE }
 `
 
 const Line = styled( Link )`
@@ -90,7 +93,11 @@ const Line = styled( Link )`
     gap: 0.5rem;
     grid-template-columns: ${ ( { $pictured } ) => $pictured ? `` : `auto ` }minmax(0, 1fr);
     min-width: 0;
-    padding: 0.3125rem 0 0.3125rem ${ ( { $pictured } ) => $pictured ? 0 : `0.75rem` };
+    padding: 0.3125rem 0 0.3125rem 0.75rem;
+    ${ ( { $pictured } ) => $pictured && css`
+        align-self: stretch;
+        ${ beside_picture }
+    ` }
 
     /* The title is never cut. Everything else starts right under it, on every card, however short the title */
     > div { min-width: 0; }

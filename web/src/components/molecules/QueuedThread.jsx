@@ -69,6 +69,9 @@ const Wrap = styled.div`
         font-size: 0.9375rem;
         > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
+        /* The card wears the focus ring, as its neighbours do: its picture would cover one inside */
+        > button:focus-visible { box-shadow: none; }
+        &:has(> button:focus-visible) { box-shadow: 0 0 0 5px var(--halo); }
         [data-title] { width: 100%; }
         /* The whole title, as on its neighbours: which repo and whose go right under it */
         [data-line] { flex: 1; flex-wrap: wrap; gap: 0.0625rem 0.375rem; }
@@ -79,7 +82,7 @@ const Wrap = styled.div`
         &:not([data-state='failed']) [data-hold] { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
     /* The picture runs along both lines */
-    ${ ( { $pictured } ) => $pictured && css`&& { ${ beside_picture } } > button { padding-left: 0; }` }
+    ${ ( { $pictured } ) => $pictured && css`> button { align-content: center; align-self: stretch; ${ beside_picture } }` }
 `
 
 const queued_menu = entry => [
