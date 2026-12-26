@@ -424,7 +424,7 @@ const write_route = async ( request, response, pathname, view, identity ) => {
     const state = view.session( match[ 1 ] )
     if( !state ) return json( response, 404, { error: `Session is unavailable or stale` } )
 
-    const body = without_user( await request_body( request, match[ 2 ] === `messages` ? MAX_MESSAGE_BODY : undefined ) )
+    const body = without_user( await request_body( request, [ `messages`, `queue` ].includes( match[ 2 ] ) ? MAX_MESSAGE_BODY : undefined ) )
     const request_id = client_request_id( body )
 
     if( match[ 2 ] === `messages` ) return json( response, 202, view.send( { attachments: body.attachments, request_id, session: state, text: body.text } ) )

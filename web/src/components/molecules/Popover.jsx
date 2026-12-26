@@ -123,10 +123,49 @@ const Aside = styled.span`
     white-space: nowrap;
 `
 
+// A row with a second action at its end: two buttons with a hairline between them, so each is a clear target
+const Row = styled.div`
+    display: flex;
+
+    > button:first-child { border-radius: 0.5rem 0 0 0.5rem; flex: 1; min-width: 0; overflow-wrap: anywhere; padding-block: 0.25rem; }
+    > [data-side] {
+        border-left: 1px solid var(--line);
+        border-radius: 0 0.5rem 0.5rem 0;
+        justify-content: center;
+        padding: 0;
+        width: 3rem;
+    }
+`
+
+// Keys: → steps onto the second action, ← back; ↑/↓ keep walking the rows
+const SideRow = ( { side, done, children } ) => {
+    const side_ref = useRef( null )
+    const { icon: Icon } = side
+    const step = event => {
+        const target = { ArrowRight: side_ref.current, ArrowLeft: side_ref.current?.previousElementSibling }[ event.key ]
+        if( !target || target.disabled || event.altKey || event.ctrlKey || event.metaKey ) return
+        event.preventDefault()
+        event.stopPropagation()
+        target.focus()
+    }
+
+    return <Row onKeyDown={ step } role="none">
+        { children }
+        <MenuItem $tone="var(--primary)" aria-label={ side.label } data-side disabled={ side.disabled } onClick={ () => {
+            done()
+            side.run()
+        } } ref={ side_ref } role="menuitem" title={ side.label } type="button"
+        >
+            <Icon aria-hidden="true" strokeWidth={ 1.5 } />
+        </MenuItem>
+    </Row>
+}
+
 const Item = ( { item, done } ) => {
     if( item.items ) return <Submenu done={ done } item={ item } />
+    if( item.side ) return <SideRow done={ done } side={ item.side }><Item done={ done } item={ { ...item, side: null, description: item.side.disabled ? undefined : `Right arrow: ${ item.side.label }` } } /></SideRow>
     const Icon = item.icon
-    return <MenuItem $danger={ item.danger } $tone={ item.tone } data-item={ item.id } data-tone={ item.tone_name } disabled={ item.disabled } onClick={ () => {
+    return <MenuItem $danger={ item.danger } $tone={ item.tone } aria-description={ item.description } data-item={ item.id } data-tone={ item.tone_name } disabled={ item.disabled } onClick={ () => {
         done()
         item.run()
     } } role="menuitem" type="button"
@@ -177,7 +216,7 @@ const Submenu = ( { item, done } ) => {
  * collapsible row, so only the `end` group (archive, close) shows up front.
  * The `end` group is always set apart by a rule.
  * @param {Object} props
- * @param {Object[]} props.items - `{ id, label, icon?, run, group?, danger?, tone?, tone_name?, disabled?, hint?, aside?, items? }` (`tone` = a CSS color overriding danger); `items` makes a submenu
+ * @param {Object[]} props.items - `{ id, label, icon?, run, group?, danger?, tone?, tone_name?, disabled?, hint?, aside?, side?, items? }` (`tone` = a CSS color overriding danger); `side` = a second action at the row's end, `{ label, icon, run, disabled? }`; `items` makes a submenu
  * @param {Function} props.done - Called after an item runs (closes the container)
  * @param {boolean} [props.nested=false] - Groups collapse behind their name
  */
@@ -233,7 +272,8 @@ export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref,
 
     useEffect( () => {
         if( !open ) return
-        const buttons = () => [ ...menu_ref.current?.querySelectorAll( `button:not(:disabled)` ) || [] ]
+        // One stop per row: a second action at its end is reached with →
+        const buttons = () => [ ...menu_ref.current?.querySelectorAll( `button:not(:disabled):not([data-side])` ) || [] ]
 
         // Next frame: the menu is placed and visible by then
         const frame = requestAnimationFrame( () => {
@@ -253,6 +293,8 @@ export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref,
                 close_ref.current()
                 return trigger_ref.current?.focus()
             }
+            // Enter held down: the key that sent something must not go on to press what opens next
+            if( event.key === `Enter` && event.repeat ) return event.preventDefault()
             // Tab leaves the menu: close it and carry on from the trigger
             if( event.key === `Tab` ) {
                 close_ref.current()
@@ -264,7 +306,8 @@ export const use_menu_keys = ( { open, close, trigger_ref, menu_ref, anchor_ref,
             event.stopPropagation()
             const list = buttons()
             const down = event.key === `ArrowDown`
-            const at = list.indexOf( document.activeElement )
+            const focused = document.activeElement
+            const at = list.indexOf( focused?.matches( `[data-side]` ) ? focused.previousElementSibling : focused )
             // Focus outside the list (a click on its padding): ↓ starts at the top, ↑ at the bottom
             const edge = down ? 0 : list.length - 1
             const step = down ? 1 : -1

@@ -217,7 +217,7 @@ export function AttachButton( { files, shown = true, disabled = false } ) {
         { shown && <Pair data-attach>
             <Button $bare $icon aria-label={ label } disabled={ disabled || files.full } onClick={ () => input_ref.current.click() } title={ label } type="button"><Paperclip aria-hidden="true" strokeWidth={ 1.5 } /></Button>
             { files.recent.length > 0 && <Button $bare $icon aria-expanded={ open } aria-haspopup="menu" aria-label="Recent files" disabled={ disabled } onClick={ () => set_open( !open ) } ref={ trigger_ref } title="Recent files" type="button"><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Button> }
-            { open && files.recent.length > 0 && <RecentMenu close={ () => set_open( false ) } files={ files } trigger_ref={ trigger_ref } /> }
+            { open && !disabled && files.recent.length > 0 && <RecentMenu close={ () => set_open( false ) } files={ files } trigger_ref={ trigger_ref } /> }
         </Pair> }
     </>
 }

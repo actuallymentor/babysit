@@ -916,8 +916,11 @@ const settle_launches = snapshot => {
     const live = new Set( ( snapshot.status?.sessions || [] ).map( session => session.thread_id || session.session_id ) )
     const next = state.launches.flatMap( entry => {
         const result = ( snapshot.results || [] ).find( candidate => candidate.request_id === entry.request_id )
-        if( result?.state === `failed` || Date.now() - entry.at > LAUNCH_PENDING_MS ) return []
-        if( entry.clip && snapshot.voice?.clips?.some( clip => clip.id === entry.clip && clip.state === `failed` ) ) return []
+        // A long recording, or a line of them, takes its time: the host is still on it
+        const spoken = entry.clip && snapshot.voice?.clips?.find( clip => clip.id === entry.clip )
+        if( result?.state === `failed` || spoken?.state === `failed` ) return []
+        const transcribing = spoken && snapshot.voice.ready
+        if( !transcribing && Date.now() - entry.at > LAUNCH_PENDING_MS ) return []
         const thread_id = result?.ref?.thread_id || entry.thread_id
         if( thread_id && live.has( thread_id ) ) return []
         return [ thread_id === entry.thread_id ? entry : { ...entry, thread_id } ]

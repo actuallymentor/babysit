@@ -248,7 +248,7 @@ export function MicButton( { place, disabled = false, primary = false } ) {
 
 }
 
-// Its message sits in New thread until that thread is up, not in a thread that may never come
+// Without a Starting… row it shows in New thread, not in a thread that may never come
 const starts_thread = kind => [ `launch`, `queue_launch` ].includes( kind )
 
 /** Say so when a voice message that should start a thread failed: there is no thread to show it in. */
@@ -269,6 +269,7 @@ export const use_voice_failures = () => {
 
 /**
  * Voice messages on their way: still in this browser, or being transcribed on the host.
+ * New thread leaves out launches that move along: they are no part of the next one.
  * @param {Object} props
  * @param {string} props.place - Thread id, or NEW_THREAD
  * @param {string} [props.thread_id] - Left out for messages that start a thread
@@ -277,6 +278,8 @@ export function OutgoingVoice( { place, thread_id } ) {
 
     const voice = use_store( state => state.snapshot?.voice )
     const me = use_store( state => state.me )
+    const launches = use_store( state => state.launches )
+    const stale = use_store( state => state.stale )
     const { outgoing } = use_voice( place )
     const on_host = ( voice?.clips || [] ).filter( clip => starts_thread( clip.kind ) ? !thread_id && clip.owner === me?.id : clip.thread_ids.includes( thread_id ) )
     // The host has it a moment before this browser hears so
@@ -296,7 +299,17 @@ export function OutgoingVoice( { place, thread_id } ) {
         return host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
     }
 
-    return [ ...local, ...on_host ].map( clip => {
+    // Its Starting… row stands for it, unless it is held up: then its status and Cancel are here.
+    // Once the host sends it out (no `sends` here) there is nothing left to cancel, row or no row
+    const is_starting = clip => {
+        if( clip.state === `failed` ) return false
+        if( clip.state === `sending` && !clip.sends ) return true
+        const held_up = !voice?.ready || clip.sends && ( stale || !navigator.onLine )
+        return !held_up && launches.some( entry => entry.clip === clip.id )
+    }
+    const shown = [ ...local, ...on_host ].filter( clip => thread_id || !is_starting( clip ) )
+
+    return shown.map( clip => {
         const spoken = read_spoken( read_files( clip.text ).text )
         const failed = clip.state === `failed`
         return <Pending data-voice={ clip.state } key={ clip.id }>

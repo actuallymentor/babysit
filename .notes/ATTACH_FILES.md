@@ -1,4 +1,4 @@
-# Attach several files: New thread + messages (2026-12-26): built in 2.80.0
+# Attach several files: New thread + messages (2026-12-26): built in 2.81.0
 
 - Ask (voice): attach files in New thread; attach several, there and in messages. UX options first
 - Page: `babysit artifact answers d6f9b962863b325d8994c5f49fde741b`; source `artifacts/attach-files/`, pictures redrawn into the real app by `artifacts/attach-files-shots.mjs` (needs a web build)
@@ -27,6 +27,10 @@
 - An answer picked up by another thread of the repo that runs on the host names files it can't open
 - A refused queued message has used its uploads up: queue it again works, a plain Send then needs them attached again
 - A launch or recording that failed for good keeps its files stored until it is deleted
+- The admin's "Add an agent" on a colleague's group shows that prompt's files, but the new thread can't read them (not the admin's files); same once the host has dropped them
+- A file for a colleague's thread is handed over right after the message is queued, not before: a monitor that looks in that same instant sends the text without it
+- A copy into the container that fails shows as "delivery uncertain", though nothing was typed
+- Closed host-runtime threads still show the paperclip; sending says why not
 - Big files hold the dispatcher or monitor for seconds while they are copied
 - A file gone from the store at delivery is left out, with a log warning
 

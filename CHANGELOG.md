@@ -1,8 +1,8 @@
 # Changelog
 
-## 2.80.0 — 2026-12-26
+## 2.81.0 — 2026-12-26
 
-Attach files when you start a thread, and up to 20 per message. Web 0.105.0.
+Attach files when you start a thread, and up to 20 per message. Web 0.106.0.
 
 ### Added
 - Web: New thread and Fork have a paperclip next to the message. Start several agents and each gets all the files
@@ -16,6 +16,20 @@ Attach files when you start a thread, and up to 20 per message. Web 0.105.0.
 - Web: attached files show as small tiles with a preview, on one line that swipes
 - Web: the paperclip opens your device's files right away. The ▾ beside it lists files you sent before: tick several, then Done
 - Threads already running need a restart for more than 4 files per message, or files with a queued or spoken message. Host runtime threads take no files in New thread, which says so
+
+## 2.80.0 — 2026-12-26
+
+Send a saved prompt straight from the list, and New thread starts empty after a voice launch. Web 0.105.0.
+
+### Added
+- Web: every prompt in a thread's ⚡ list has a send button. One tap sends it and leaves your draft alone; tapping the prompt itself still loads it first, and the ⚡ pill keeps its own prompt. On an archived thread the button wakes and sends, on a closed one it queues. With a keyboard, → reaches it
+
+### Changed
+- Web: a saved prompt sent to an archived or closed thread says it is on its way, then confirms
+
+### Fixed
+- Web: New thread no longer shows the recording, or its text, of the thread you just launched by voice; that launch has its Starting… row. New thread still lists a recording that failed, waits for a connection or the speech model, or has no such row (queued for later, page reloaded)
+- Web: a voice launch keeps its Starting… row while a long recording is transcribed; it went after 5 minutes
 
 ## 2.79.0 — 2026-12-26
 
