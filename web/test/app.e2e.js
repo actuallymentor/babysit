@@ -4507,6 +4507,13 @@ try {
         const rows = await phone.$$eval( `header:not( [data-slim] ) div:has( > [aria-label="Close"] ) button`, buttons => Object.values( Object.groupBy( buttons.map( button => button.getBoundingClientRect() ), ( { top } ) => Math.round( top ) ) ).map( row => Math.round( row.at( -1 ).right ) ) )
         assert.ok( rows.length > 1 && rows.every( right => right === rows[ 0 ] && right <= 390 ), JSON.stringify( rows ) )
         await shot( phone, `phone-header-large` )
+        // Closed again, the smallest phone still has room for some of the name
+        await phone.tap( `header h1 button[aria-expanded="true"]` )
+        await folded()
+        await phone.setViewport( { width: 320, height: 640, isMobile: true, hasTouch: true, deviceScaleFactor: 1 } )
+        const name_width = await phone.$eval( `[data-slim] h1 span`, name => name.getBoundingClientRect().width )
+        assert.ok( name_width >= 48, `name is ${ name_width }px` )
+        await shot( phone, `phone-slim-large` )
         await phone.close()
     } )
 
@@ -5540,6 +5547,21 @@ try {
             await page.close()
         }
 
+    } )
+
+    // Late: a rename replaces the name earlier steps look for
+    await step( `desktop: ⋯ → Rename edits the name in the header, Enter saves it`, async () => {
+        const tab = await open_page()
+        await go( tab, `/t/th-run` )
+        await click_menu( tab, `main header [aria-label="Thread actions"]` )
+        await click_menu( tab, `[role="menu"] [data-group="Organise"]` )
+        await click_menu( tab, `[role="menu"] [data-item="rename"]` )
+        await tab.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Thread name` )
+        await tab.$eval( `[aria-label="Thread name"]`, field => field.select() )
+        await tab.keyboard.type( `A new name` )
+        await tab.keyboard.press( `Enter` )
+        await tab.waitForFunction( () => document.querySelector( `main header h1` )?.textContent === `A new name` )
+        await tab.close()
     } )
 
     await step( `a thread opened by its address shows, on a slow phone too`, async () => {

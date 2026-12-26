@@ -113,7 +113,9 @@ const SlimHeader = styled( Header )`
     h1 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > a { height: ${ LINE }; margin: 0; width: 2.25rem; }
     /* The full header's gap before ⋯: Close stays put when it opens, and the tap areas stay apart */
-    > [aria-label='Close'] { margin-right: 0.25rem; }
+    > [data-close] { margin-right: 0.25rem; }
+    /* Text twice as large on a phone: the name needs the room more than its chevron and state (both in the full header) */
+    @container thread-header (max-width: 14rem) { > [data-state], h1 svg { display: none; } }
 `
 
 // A phone header's name opens and closes the rest; the chevron says so
@@ -993,7 +995,7 @@ export function ThreadView( { thread_id } ) {
     const state = row ? glyph_state( row ) : closed?.archived ? `archived` : `closed`
     const menu = <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
     // Pinned beside ⋯ in every header, at every width: it asks before it closes anything
-    const close_button = session?.live && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill>
+    const close_button = session?.live && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill>
     const accent = AGENT_ACCENTS[ agent ] || `var(--line)`
 
     // A report being written is polled by this page: updates wait for it to land
