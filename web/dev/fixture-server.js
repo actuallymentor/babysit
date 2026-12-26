@@ -14,10 +14,12 @@ import { createServer } from 'node:http'
 import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { compute_views } from '../server/views.js'
+import { IMAGE_SIGNATURES } from '../server/bridge.js'
 import { DEFAULT_REPORT_PROMPT, PROTOCOL, queued_requests, validate_host_request, validate_prefs_patch, voice_text, with_voice_text } from '../server/protocol.js'
 import { security_headers } from '../server/headers.js'
 import { scope_usage } from '../server/scope.js'
 import { parse_range } from '../server/artifacts.js'
+import { with_attachments } from '../../src/threads/attachments.js'
 import { with_transcript } from '../../src/voice/store.js'
 import { parse_question } from '../../src/agents/question.js'
 // The host's own rules, so the fixture waits for what the real one waits for
@@ -1056,6 +1058,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
     const uploads = new Map()
     const recordings = new Map()
+    // Sent images by short hash, as the host publishes them
+    const images = new Map()
 
     const transcribe = clip => later( () => {
         const { state } = fixture
@@ -1561,6 +1565,11 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             response.writeHead( range ? 206 : 200, { 'Accept-Ranges': `bytes`, 'Content-Type': `audio/webm`, 'Content-Length': end - start + 1, ...range && { 'Content-Range': `bytes ${ start }-${ end }/${ bytes.length }` } } )
             return response.end( bytes.subarray( start, end + 1 ) )
         }
+        const image = images.get( pathname.match( /^\/api\/images\/([0-9a-f]{12})$/ )?.[ 1 ] )
+        if( image ) {
+            response.writeHead( 200, { 'Content-Type': image.mime, 'Content-Length': image.bytes.length } )
+            return response.end( image.bytes )
+        }
         if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
         if( pathname === `/api/usage-stats` && !fixture.state.usage_stats ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
@@ -1695,7 +1704,15 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         if( verb === `messages` ) {
             if( typeof body.text !== `string` || !body.text.trim() ) throw failure( 400, `Message cannot be empty` )
             if( body.attachments?.length && !capable( `attachments` ) ) throw failure( 409, `Restart session to enable` )
-            add_entry( session.thread_id, `user`, body.text, body.attachments?.length ? { attachments: body.attachments } : undefined )
+            // Files become lines the agent reads, and images are offered to the web, as the monitor does
+            const files = ( body.attachments || [] ).map( ( { id, sha256, name } ) => {
+                const bytes = uploads.get( id ) || Buffer.alloc( 0 )
+                const hash = ( sha256 || createHash( `sha256` ).update( bytes ).digest( `hex` ) ).slice( 0, 12 )
+                const type = IMAGE_SIGNATURES.find( ( { matches } ) => matches( bytes ) )
+                if( type ) images.set( hash, { bytes, mime: type.mime } )
+                return { path: `/tmp/babysit-attachments/${ hash }/${ name }`, size: bytes.length, image: images.has( hash ) }
+            } )
+            add_entry( session.thread_id, `user`, with_attachments( body.text, files ), body.attachments?.length ? { attachments: body.attachments } : undefined )
             Object.assign( session, { activity: `running`, unread: false, needs: null, ready: false, last_activity_at: new Date().toISOString() } )
             changed( { sessions: true, threads: [ session.thread_id ] } )
             return ok()

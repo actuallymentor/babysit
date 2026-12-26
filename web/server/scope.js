@@ -191,8 +191,8 @@ export const scope = ( bridge, identity ) => {
     const view = {
 
         identity,
-        // Whose recordings this person may play: their own folder, the admin everybody's
-        plays: owner => can_see( owner ),
+        // Whose recordings and images this person gets: their own folder, the admin everybody's
+        sees: owner => can_see( owner ),
         // Viewers sharing a key see the same thing (the stream groups by it)
         key: !admin ? user : sees_invites( identity ) ? ADMIN_ID : `${ ADMIN_ID }|no-invites`,
 

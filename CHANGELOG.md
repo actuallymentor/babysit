@@ -2,7 +2,13 @@
 
 ## 2.79.0 — 2026-12-26
 
-Refresh on the Usage page counts again at current prices. Web 0.104.0.
+See the images you send, and refresh the Usage page at current prices. Web 0.104.0.
+
+### Added
+- Web: images sent with a message show in the conversation, one or several, instead of their file paths. They show from the tap on Send. A tap on one shows it whole
+- Web: images sent earlier show too, for as long as the host keeps the file (Settings › Files). After that, only the name is left
+- Web: a recent image picked from the paperclip menu shows its picture in the message box
+- Web API: `GET /api/images/:id`, for browser logins; colleagues get only what they sent themselves
 
 ### Changed
 - Web: the Usage page's refresh button has the host count right away, at newly fetched prices. It used to reload the last count, up to 10 minutes old, at prices up to a day old. Needs the host on 2.79 too

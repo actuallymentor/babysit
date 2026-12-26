@@ -17,6 +17,7 @@ import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
 import { read_prefs } from './prefs.js'
 import { prune_files, stored_files } from '../threads/files.js'
+import { sync_images } from '../threads/images.js'
 import { prefs_path_for } from '../users/files.js'
 import { ADMIN_ID, owner_of, read_users, users_path } from '../users/store.js'
 import { log } from '../utils/log.js'
@@ -634,6 +635,15 @@ export const create_publisher = ( {
         }
     }
 
+    // Apart from the list: a picture that can't be shown must not hold back what can be sent again
+    const offer_images = () => {
+        try {
+            sync_images( { root: files_root, bridge_dir } )
+        } catch ( error ) {
+            log.debug( `Images not offered to the web: ${ error.message }` )
+        }
+    }
+
     return {
 
         /**
@@ -726,6 +736,7 @@ export const create_publisher = ( {
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
             if( offer_files( prefs.files ) ) written.push( `files` )
+            offer_images()
 
             // Whole-host CPU, RAM, swap and disk usage (sampled every 10s; republished on change or every 60s)
             if( now() - system_at >= SYSTEM_REFRESH_MS ) {
