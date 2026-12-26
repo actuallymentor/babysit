@@ -13,6 +13,7 @@ import { REQUEST_ID } from './protocol.js'
 import { scope } from './scope.js'
 import { newest } from './newest.js'
 import { StreamHub } from './stream.js'
+import { serve_picture } from './pictures.js'
 import { serve_image } from './images.js'
 import { serve_recording } from './voice.js'
 import { security_headers } from './headers.js'
@@ -548,6 +549,13 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
     if( image ) {
         const found = await serve_image( request, response, { id: image[ 1 ], state_dir: bridge.state_dir, sees: view.sees } )
         return found || json( response, 404, { error: `This image is no longer stored` } )
+    }
+
+    // A repository's picture, for whoever sees that repository
+    const picture = [ `GET`, `HEAD` ].includes( request.method ) && pathname.match( /^\/api\/pictures\/([^/]+)$/ )
+    if( picture ) {
+        const found = await serve_picture( request, response, { name: picture[ 1 ], state_dir: bridge.state_dir, pictures: view.host_file( `fleet` )?.pictures } )
+        return found || json( response, 404, { error: `This picture was replaced` } )
     }
 
     if( request.method === `GET` ) {

@@ -454,6 +454,8 @@ export const create_publisher = ( {
     usage_index = USAGE_INDEX_PATH,
     // Off unless given (serve.js): tests must never count the real archive
     collect_usage = null,
+    // Pictures per repository (pictures.js); off unless given, for the same reason: they ask a model
+    pictures = null,
     // Skills per repo and from the user's home (src/web_host/skills.js)
     skills = () => ( { user: [], shared: false, repos: {} } ),
     defaults = () => ( {} ),
@@ -671,6 +673,7 @@ export const create_publisher = ( {
             const asks = build_asks( asks_root )
             const current = catalog()
             refresh_recover( records )
+            pictures?.draw_missing( records, live )
             // Checked every publish, so a dismiss or archive clears its row at once:
             // archived threads live in the Archive drawer, closed ones are done
             const settled = new Set( records.filter( session => session.archived_at || session.expected_open === false ).map( session => session.babysit_id ) )
@@ -693,7 +696,9 @@ export const create_publisher = ( {
                 // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
                 // `message_files`: `files` on every request that carries a message
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files`, ...pictures?.enabled() ? [ `pictures` ] : [] ],
+                // Repo key → `{ id, hue }`: its picture's file name and color
+                pictures: safely( () => pictures?.published() ),
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {
