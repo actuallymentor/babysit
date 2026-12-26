@@ -2912,6 +2912,9 @@ try {
         const at_board = () => page.waitForFunction( () => location.pathname === `/` && document.querySelector( `main section[aria-label="Working"]` ), { timeout: 5_000 } )
         const open = async thread => {
             await go( page, `/t/${ thread }` )
+            // The previous thread can still be up: wait for this one's name
+            const { title, name } = [ ...fixture.state.sessions, ...fixture.state.fleet.history ].find( entry => entry.thread_id === thread )
+            await page.waitForFunction( ( ...names ) => names.some( wanted => wanted && document.querySelector( `main header h1` )?.textContent.includes( wanted ) ), {}, title, name )
             await page.waitForSelector( `[aria-label="Timeline"]` )
         }
         const confirm_close = async () => {
@@ -2929,6 +2932,17 @@ try {
         assert.ok( fixture.state.sessions.some( session => session.thread_id === `th-dry` ), `forwarded only after the host closed it` )
         await page.waitForSelector( `main [data-thread="th-dry"][data-leaving]` )
         await page.waitForFunction( () => !document.querySelector( `main [data-thread="th-dry"]` ), { timeout: 10_000 } )
+        fixture.set_host_delay( 300 )
+
+        // Close, then straight on to another thread: the close landing later leaves you there
+        fixture.set_host_delay( 500 )
+        await open( `th-parked` )
+        await confirm_close()
+        await page.waitForFunction( () => location.pathname === `/` )
+        await go( page, `/t/th-run` )
+        await page.waitForFunction( () => [ ...document.querySelectorAll( `[role="status"], [role="alert"]` ) ].some( toast => /^Closed /.test( toast.textContent.trim() ) ) )
+        await wait( 800 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-run` )
         fixture.set_host_delay( 300 )
 
         // Opened on purpose afterwards: it stays, to read or resume
@@ -2956,6 +2970,16 @@ try {
         assert.equal( await page.evaluate( () => location.pathname ), `/t/th-run` )
         await page.click( `main textarea`, { count: 3 } )
         await page.keyboard.press( `Backspace` )
+
+        // The same with only a file attached: leaving would drop it
+        await open( `th-done` )
+        const input = await page.$( `main form[aria-label="Composer"] input[type="file"]` )
+        await input.uploadFile( write_temp( `kept.txt`, `keep me` ) )
+        await page.waitForFunction( () => document.querySelector( `main form[aria-label="Composer"]` ).textContent.includes( `kept.txt` ) )
+        fixture.end_session( `th-done` )
+        await page.waitForFunction( () => !document.querySelector( `main header button[aria-label="Close"]` ) )
+        await wait( 500 )
+        assert.equal( await page.evaluate( () => location.pathname ), `/t/th-done` )
 
         // Closed from elsewhere, nothing being written: the board
         await open( `th-triage` )
@@ -3725,9 +3749,11 @@ try {
 
         // Archiving closes it, so the board takes over; opened again, the post-it is there
         await page.waitForFunction( () => location.pathname === `/` )
-        await page.waitForFunction( () => document.querySelector( `aside [data-thread]` ) && !document.querySelector( `aside [data-thread="th-wait"]` ) )
+        await page.waitForSelector( `main section[aria-label="Working"]` )
+        // Counted out (2 loops before): opened any earlier it is still live, and closing sends you off again
+        await page.waitForFunction( () => /· 1 loop\b/.test( document.querySelector( `main` ).innerText ) )
         await go( page, `/t/th-wait` )
-        await page.waitForSelector( `[aria-label="Note to self"]` )
+        await page.waitForSelector( `section[aria-label="Note to self"]` )
         assert.match( await text_of( page, `section[aria-label="Note to self"]` ), /flip DNS, then delete the old worker/ )
 
         // Clear deletes it

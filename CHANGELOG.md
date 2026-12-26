@@ -6,7 +6,7 @@ A closed thread takes you to the board. Web 0.107.0.
 
 ### Changed
 - Web: Close and Archive go from the thread's page to the board at once, without waiting for the host. If the host refuses, a message says why and the card is back to normal
-- Web: a thread that closes some other way while you have it open (from a terminal, another device, by itself) goes to the board too, unless a message is half written. A restart or crash keeps you on the page. Needs the host on 2.82 too
+- Web: a thread that closes some other way while you have it open (from a terminal, another device, by itself) goes to the board too, unless you are in the middle of a message (text, files or a recording). A restart or crash keeps you on the page. Needs the host on 2.82 too
 - Closed and archived threads you open yourself still show, to read, resume or wake
 
 ## 2.80.0 — 2026-12-26
