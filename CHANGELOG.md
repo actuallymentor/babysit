@@ -16,6 +16,14 @@ Attach files when you start a thread, and up to 20 per message. Web 0.106.0.
 - Web: attached files show as small tiles with a preview, on one line that swipes
 - Web: the paperclip opens your device's files right away. The ▾ beside it lists files you sent before: tick several, then Done
 - Threads already running need a restart for more than 4 files per message, or files with a queued or spoken message. Host runtime threads take no files in New thread, which says so
+Start one prompt in several repos at once. Web 0.106.0.
+
+### Added
+- Web: New thread takes several repos. Tap a repo's icon in the list to tick it along with the others (⇧Enter by keyboard); a tap on the line still picks just that one. Each repo gets its own threads: several agents make one group per repo, and threads in different repos are not grouped
+- Web: launches in several repos go through the launch queue, so any number starts as the host has room. Launching later and voice messages take several repos too. Needs a host with the launch queue (2.70+)
+
+### Fixed
+- Web: a queued launch that starts right away can be edited without picking a time first
 
 ## 2.80.0 — 2026-12-26
 

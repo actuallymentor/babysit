@@ -25,18 +25,29 @@ const VOICE_ROOM = 64
  */
 export const create_intake = ( { bridge_dir, files_root, limits, now = Date.now } ) => {
 
-    // An upload can be taken once, but every agent of a group launch names it, and so does a
-    // retry after a refusal: what it became, for as long as the upload would have lived
+    // An upload can be taken once, but every agent of a group launch names it, so does every repo
+    // of a launch in several (those arrive together), and so does a retry after a refusal: what it
+    // became, or is becoming, for as long as the upload would have lived
     const taken = new Map()
+
+    const claim = ( source, user ) => claim_attachment( web_bridge_paths( bridge_dir ).uploads, source, { limits: limits(), user, root: files_root } )
+
+    // The first request to name an upload takes it; the others wait for what it became
+    const take_once = ( file, key, user ) => {
+        const stored = claim( file, user )
+        taken.set( key, { stored, at: now() } )
+        // Nothing came of it: the next request looks for itself
+        stored.catch( () => taken.delete( key ) )
+        return stored
+    }
 
     const take = async ( file, user ) => {
         const key = `${ user }/${ file.id }`
         const known = taken.get( key )
-        const source = known ? { sha256: known.sha256, name: file.name } : file
         try {
-            const stored = await claim_attachment( web_bridge_paths( bridge_dir ).uploads, source, { limits: limits(), user, root: files_root } )
-            if( file.id && !known ) taken.set( key, { sha256: stored.sha256, at: now() } )
-            return stored
+            if( file.id && !known ) return await take_once( file, key, user )
+            const { sha256 } = known ? await known.stored : file
+            return await claim( known ? { sha256, name: file.name } : file, user )
         } catch ( error ) {
             // Said by name: one of twenty is hard to guess
             if( error instanceof FileError ) throw new FileError( /not found|no longer/.test( error.message ) ? `${ file.name } is no longer on the server. Attach it again` : `${ file.name }: ${ error.message }` )

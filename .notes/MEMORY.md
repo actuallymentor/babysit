@@ -57,6 +57,7 @@
 | [MOBILE_THREAD_OPTIONS.md](MOBILE_THREAD_OPTIONS.md) | Roomier phone thread view (2.69.0): picks, measurements, what was checked on a real iPhone | Before changing the phone thread header, composer or card spacing |
 | [SLOW_CONNECTIONS.md](SLOW_CONNECTIONS.md) | Web app on slow connections: how to measure, what costs time, decisions | Before adding requests, bigger documents or dependencies to the web app |
 | [LAUNCH_QUEUE_PLAN.md](LAUNCH_QUEUE_PLAN.md) | Launch queue (launch when threads close / PRs close / at a time): rules, architecture, decision page; built in 2.70.0 | Before changing queued launches |
+| [MULTI_REPO_LAUNCH.md](MULTI_REPO_LAUNCH.md) | New thread in several repos (2.81.0): what the user asked, rules, the host's 6-at-once limit | Before changing the repo picker or how New thread sends launches |
 | [VOICE_MESSAGES.md](VOICE_MESSAGES.md) | Voice messages: what the user picked, measured speech quality, agent audio support, iPhone behaviour, known limits | Before changing voice messages, speech to text or audio for agents |
 | [ATTACH_FILES.md](ATTACH_FILES.md) | Several files in New thread and messages: options page id, picks, how it was built (2.81.0), accepted limits | Before changing attachments, uploads or the paperclip |
 | [MESSAGE_IMAGES.md](MESSAGE_IMAGES.md) | Images shown in messages (2.79.0): design, accepted limits, how to check in Safari's engine | Before changing attachments, `/api/images/` or how message text is shown |

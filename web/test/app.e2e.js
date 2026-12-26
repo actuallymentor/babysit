@@ -1784,6 +1784,122 @@ try {
         await page.keyboard.press( `Escape` )
     } )
 
+    await step( `new thread sheet: a repo's icon ticks several, each repo gets its own thread, unrelated to the others`, async () => {
+        fixture.reset()
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        const tick = name => page.click( `dialog [role="checkbox"][aria-label="Include ${ name }"]` )
+        const has_clone = () => page.$$eval( `dialog [aria-label="Switches"] button`, buttons => buttons.some( button => /Clone/.test( button.textContent ) ) )
+        const ticked = () => page.$$eval( `dialog #repo-list [role="checkbox"][aria-checked="true"]`, nodes => nodes.map( node => node.getAttribute( `aria-label` ).replace( `Include `, `` ) ).sort() )
+
+        // The likely repo is ticked already. Unticked, it stays that way, and ticking goes on later
+        await page.waitForSelector( `dialog [role="checkbox"]` )
+        assert.deepEqual( await ticked(), [ `babysit` ] )
+        await tick( `babysit` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        assert.equal( await page.$eval( `dialog button[type="submit"]`, button => button.disabled ), true )
+        await page.focus( `dialog input[aria-label="Search repos"]` )
+        await tick( `babysit` )
+
+        // An icon adds one, and the list and the search stay open
+        await tick( `couchcaster` )
+        await tick( `dolist` )
+        assert.deepEqual( await ticked(), [ `babysit`, `couchcaster`, `dolist` ] )
+        assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Search repos` )
+        assert.match( await text_of( page, `dialog button[type="submit"]` ), /Launch 3/ )
+
+        // A folder of repos can't be cloned; the others still are
+        await tick( `dev` )
+        assert.ok( await has_clone() )
+        await tick( `dev` )
+
+        // A tap on the line itself picks just that one
+        await page.evaluate( () => [ ...document.querySelectorAll( `dialog [role="option"]` ) ].find( node => node.textContent.startsWith( `dolist` ) ).click() )
+        await page.waitForSelector( `dialog [aria-label="Repo: dolist, change"]` )
+        assert.match( await text_of( page, `dialog button[type="submit"]` ), /^Launch$/ )
+
+        // Keyboard: ⇧Enter ticks a search match, Enter keeps what is ticked and moves on
+        await page.click( `dialog [aria-label="Repo: dolist, change"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.type( `couch` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `couchcaster` )
+        await page.keyboard.down( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Shift` )
+        await page.waitForSelector( `dialog [aria-label="Include couchcaster"][aria-checked="true"]` )
+        // Unticked down to one, Enter keeps that one, not the highlighted row that was just let go
+        await page.keyboard.down( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repo: dolist, change"]` )
+        await page.click( `dialog [aria-label="Repo: dolist, change"]` )
+        await tick( `couchcaster` )
+        // A search that was only looked at adds nothing, and one without a match drops nothing
+        await page.keyboard.type( `ment` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `mentie` )
+        await page.keyboard.type( `zz` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"]` )?.textContent.startsWith( `Create new project` ) )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repos: dolist, couchcaster, change"]` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+
+        // One agent: a thread per repo, and nothing that ties them together
+        await page.keyboard.type( `Bump the dependencies` )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
+        for( const key of [ `dolist`, `couchcaster` ] ) {
+            const { body } = await posted( request => request.body?.kind === `queue_launch` && request.body.launch.repo_key === key && request.body.launch.message === `Bump the dependencies` )
+            assert.deepEqual( [ body.agents, body.launch.group ], [ [ { agent: `claude` } ], undefined ] )
+        }
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        // Landed, or the next reset strands their Starting… rows
+        await page.waitForFunction( () => ![ ...document.querySelectorAll( `[data-state="starting"]` ) ].length, { timeout: 8_000 } )
+    } )
+
+    await step( `new thread sheet: several repos and agents make one group per repo; a lost answer is asked again, never launched twice`, async () => {
+        fixture.reset()
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog [role="checkbox"]` )
+        for( const name of [ `couchcaster`, `dolist`, `mentie`, `airier` ] ) await page.click( `dialog [aria-label="Include ${ name }"]` )
+        await click_text( page, `dialog button`, `Done` )
+        // A pill drops its repo, and the focus stays in the form
+        await page.click( `dialog [aria-label="Remove airier"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Repos: babysit, couchcaster, dolist, mentie, change` )
+        await page.type( `#first-message`, `Check the licenses` )
+        await page.click( `dialog button[aria-label="Add an agent"]` )
+        const direct = host_posts( `launch` ).length
+
+        // One answer gets lost: only that repo stays, and the retry is the same request
+        const lost = []
+        await page.setRequestInterception( true )
+        const lose_one = request => {
+            if( request.method() !== `POST` || !request.postData()?.includes( `Check the licenses` ) || !request.postData().includes( `"repo_key":"mentie"` ) ) return request.continue()
+            lost.push( JSON.parse( request.postData() ).request_id )
+            request.abort()
+        }
+        page.on( `request`, lose_one )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 8` )
+        await page.waitForSelector( `dialog[open] [aria-label="Repo: mentie, change"]` )
+        page.off( `request`, lose_one )
+        await page.setRequestInterception( false )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        const entries = host_posts( `queue_launch` ).filter( ( { body } ) => body.launch.message === `Check the licenses` )
+        assert.deepEqual( entries.map( ( { body } ) => body.launch.repo_key ).sort(), [ `babysit`, `couchcaster`, `dolist`, `mentie` ] )
+        assert.equal( entries.find( ( { body } ) => body.launch.repo_key === `mentie` ).body.request_id, lost.at( -1 ) )
+        assert.ok( entries.every( ( { body } ) => body.agents.length === 2 && Date.parse( body.when.at ) === 0 ) )
+        assert.equal( new Set( entries.map( ( { body } ) => body.launch.group ) ).size, 4 )
+        assert.equal( host_posts( `launch` ).length, direct )
+        fixture.reset()
+    } )
+
     await step( `new thread sheet: + Create new project names a folder, launches with project + root, no clone`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
@@ -3065,7 +3181,7 @@ try {
             const probe = document.createElement( `span` )
             probe.style.color = `var(${ variable })`
             document.body.append( probe )
-            const color = getComputedStyle( probe ).color
+            const { color } = getComputedStyle( probe )
             probe.remove()
             return color
         }, name )
