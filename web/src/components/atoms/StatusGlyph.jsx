@@ -97,7 +97,7 @@ export function StatusGlyph( { state, labelled = false, hollow = false, quiet = 
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
     const ringed = Number.isFinite( ring ) && !labelled
 
-    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $quiet={ quiet && labelled } $ring={ ringed } $text={ text } data-state={ state } title={ labelled ? undefined : label }>
+    return <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $quiet={ quiet && labelled } $ring={ ringed } $text={ text } data-hollow={ hollow || undefined } data-state={ state } title={ labelled ? undefined : label }>
         <Icon aria-hidden="true" strokeWidth={ 1.75 } />
         { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ label }</span> }
         { ringed && <Ring left={ ring } /> }

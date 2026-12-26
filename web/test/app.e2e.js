@@ -146,6 +146,9 @@ const context_menu = async ( page, selector ) => {
     }
 }
 
+// Toasts from earlier steps lie over the middle of a thread's header, its note included
+const clear_toasts = page => page.$$eval( `[aria-label="Dismiss"]`, buttons => buttons.forEach( button => button.click() ) )
+
 // Where we're at lives in the thread page's ⋯ menu, ungrouped at the top
 const open_where = async page => {
     await click_menu( page, `[aria-label="Thread actions"]` )
@@ -3692,8 +3695,8 @@ try {
         // Leaving the field goes back to reading; clicking the text types in it again
         await leave_note()
         await page.waitForFunction( () => document.querySelector( `section[aria-label="Note to self"] p` )?.textContent === `check the deploy` )
-        // Near its start: toasts from earlier steps can sit over the middle
-        await page.click( `section[aria-label="Note to self"] p`, { offset: { x: 8, y: 8 } } )
+        await clear_toasts( page )
+        await page.click( `section[aria-label="Note to self"] p` )
         await page.waitForSelector( `section[aria-label="Note to self"] textarea[data-note]` )
         await page.waitForFunction( () => document.activeElement?.matches( `textarea[data-note]` ) )
         await page.keyboard.press( `End` )
@@ -3719,6 +3722,7 @@ try {
         await page.waitForSelector( `header button[aria-label="Edit note (n)"]` )
         await page.waitForSelector( `section[aria-label="Note to self"] p[data-clamped]` )
         assert.ok( await page.$( `section[aria-label="Note to self"] a[href="https://example.com/swipe-spec"]` ) )
+        await clear_toasts( page )
         await click_text( page, `section[aria-label="Note to self"] button`, `Show all` )
         await page.waitForFunction( () => !document.querySelector( `section[aria-label="Note to self"] p[data-clamped]` ) )
         await click_text( page, `section[aria-label="Note to self"] button`, `Show less` )
@@ -5520,6 +5524,82 @@ try {
             await page.setRequestInterception( false )
             await page.close()
         }
+
+    } )
+
+    await step( `a repo's picture marks its cards and tints its threads, and moves only while an agent works`, async () => {
+
+        const page = await open_page()
+        page_ref.current = page
+        const loaded = selector => page.waitForFunction( css => {
+            const image = document.querySelector( css )
+            return image?.complete && image.naturalWidth > 0
+        }, { timeout: 5_000 }, `${ selector } [data-picture] img` )
+        const source = selector => page.$eval( `${ selector } [data-picture] img`, image => image.getAttribute( `src` ) )
+        const card = id => `[data-columns] [data-thread="${ id }"]`
+        const { pictures } = fixture.state.fleet
+
+        // Working moves, idle stands still; the status is a badge on it and the name stays
+        await loaded( card( `th-run` ) )
+        await loaded( card( `th-done` ) )
+        assert.equal( await source( card( `th-run` ) ), `/api/pictures/${ pictures.babysit.id }.svg` )
+        assert.equal( await source( card( `th-done` ) ), `/api/pictures/${ pictures.babysit.id }-still.svg` )
+        assert.equal( await page.$eval( `${ card( `th-done` ) } [data-avatar] [data-state]`, glyph => glyph.dataset.state ), `done` )
+        assert.equal( await text_of( page, `${ card( `th-done` ) } [data-repo-pill]` ), `babysit` )
+
+        // Stuck and still working: it moves. A group: one picture, moving while one member works
+        assert.doesNotMatch( await source( card( `th-stuck` ) ), /-still/ )
+        assert.equal( await page.$$eval( `[data-columns] [data-group] [data-picture]`, found => found.length ), 1 )
+        assert.doesNotMatch( await source( `[data-columns] [data-group]` ), /-still/ )
+
+        // Asked for less movement: nothing moves
+        await page.emulateMediaFeatures( [ { name: `prefers-reduced-motion`, value: `reduce` } ] )
+        await page.waitForFunction( () => document.querySelector( `[data-picture]` ) && !document.querySelector( `[data-moving]` ) )
+        assert.match( await source( card( `th-run` ) ), /-still/ )
+        await page.emulateMediaFeatures( [] )
+
+        // Its thread takes its color; the picture sits in the header, clear of the title
+        await go( page, `/t/th-done` )
+        await loaded( `[data-tinted] header` )
+        const { hue, gap } = await page.$eval( `[data-tinted]`, thread => ( {
+            hue: thread.style.getPropertyValue( `--hue` ),
+            gap: thread.querySelector( `header h1` ).getBoundingClientRect().left - thread.querySelector( `header [data-picture]` ).getBoundingClientRect().right,
+        } ) )
+        assert.equal( hue, String( pictures.babysit.hue ) )
+        assert.ok( gap >= 0, `title over the picture: ${ gap }` )
+
+        // A repo without one looks as it always did
+        await go( page, `/t/th-triage` )
+        await page.waitForFunction( () => document.querySelector( `header h1` ) && !document.querySelector( `[data-tinted]` ) )
+
+        // Not liked: another one, from the thread's menu
+        const before = pictures.babysit.id
+        await go( page, `/t/th-done` )
+        await loaded( `[data-tinted] header` )
+        await page.click( `[aria-label="Thread actions"]` )
+        await click_text( page, `[role=menu] button`, `Organise` ).catch( () => {} )
+        await click_text( page, `[role=menuitem]`, `New repo picture` )
+        await posted( ( { body } ) => body?.kind === `repo_picture` && body.repo_key === `babysit` )
+        await page.waitForFunction( id => !document.querySelector( `[data-tinted] header [data-picture] img` )?.src.includes( id ), { timeout: 5_000 }, before )
+        await loaded( `[data-tinted] header` )
+        await page.close()
+
+        // A phone keeps it in the line that is always there, opened or not
+        const phone = await open_page( { width: 390, height: 780, mobile: true } )
+        await go( phone, `/t/th-done` )
+        const square = async css => {
+            await phone.waitForSelector( css, { visible: true } )
+            return phone.$eval( css, element => {
+                const { left, top, width } = element.getBoundingClientRect()
+                return { left, top, width }
+            } )
+        }
+        const slim = await square( `[data-slim] [data-picture]` )
+        assert.equal( slim.width, 28 )
+        await phone.click( `[data-slim] h1 button` )
+        const opened = await square( `header:not([data-slim], [data-away]) [data-picture]` )
+        assert.ok( Math.abs( slim.left - opened.left ) < 1 && Math.abs( slim.top - opened.top ) < 1, JSON.stringify( { slim, opened } ) )
+        await phone.close()
 
     } )
 

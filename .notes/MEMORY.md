@@ -59,4 +59,4 @@
 | [LAUNCH_QUEUE_PLAN.md](LAUNCH_QUEUE_PLAN.md) | Launch queue (launch when threads close / PRs close / at a time): rules, architecture, decision page; built in 2.70.0 | Before changing queued launches |
 | [VOICE_MESSAGES.md](VOICE_MESSAGES.md) | Voice messages: what the user picked, measured speech quality, agent audio support, iPhone behaviour, known limits | Before changing voice messages, speech to text or audio for agents |
 | [MESSAGE_IMAGES.md](MESSAGE_IMAGES.md) | Images shown in messages (2.79.0): design, accepted limits, how to check in Safari's engine | Before changing attachments, `/api/images/` or how message text is shown |
-| [REPO_PICTURES.md](REPO_PICTURES.md) | A generated picture per repository (board, thread theme): options page id, recs, what image generation costs and how to call it | Before building repo pictures, or generating images through Codex |
+| [REPO_PICTURES.md](REPO_PICTURES.md) | A generated picture per repository (board, thread theme): picks, how it is built, which logins can draw and how fast, image generation through Codex | Before changing repo pictures, calling an agent CLI headless, or generating images |

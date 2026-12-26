@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.81.0 — 2026-12-26
+
+Every repository gets a picture of its own. Web 0.106.0.
+
+### Added
+- Web: when a repository has its first running thread, an AI reads its README and draws it a small animated picture, once. On the board it is every card's profile picture, with the state as a badge on its corner; a group has one in its heading. It moves only while an agent works, and never with reduced motion
+- Web: a thread's header shows its repository's picture, and the thread takes its colour. Warnings, errors and Finished keep theirs. On phones it is a small square beside the back arrow
+- Any login can draw: the thread's own agent goes first, then Claude, Codex, Antigravity or OpenCode, whichever works on the host. Until one has, the board looks as before
+- Web: ⋯ → Organise → New repo picture draws another one (admin)
+- `web: { pictures: false }` in `~/.babysitrc.yaml` turns it off. The start of the README goes to the AI that draws, which has no tools: a hostile README can't make it read or change anything. A `--sandbox` thread never starts a drawing
+- Web API: `GET /api/pictures/:id.svg`, `pictures` in `GET /api/fleet`, and the `repo_picture` request
+
+### Changed
+- Web: a repository with a picture has that picture's colour everywhere its name is tinted
+
 ## 2.80.0 — 2026-12-26
 
 Send a saved prompt straight from the list, and New thread starts empty after a voice launch. Web 0.105.0.
