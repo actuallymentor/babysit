@@ -135,6 +135,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
             return status
         },
         start_update: () => begin_update( { launch: run_update } ),
+        recount_usage: () => publisher.recount_usage(),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
         publish_fleet: () => publisher.publish_all(),

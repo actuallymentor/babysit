@@ -13,6 +13,8 @@ import { PRICES, PRICES_AT } from './prices.js'
 const CATALOG_URL = `https://models.dev/api.json`
 const REFRESH_MS = 24 * 60 * 60_000
 const RETRY_MS = 60 * 60_000
+// Someone pressing Refresh gets new prices now, but holding it down never hammers the catalog
+const FRESH_MS = 60_000
 const TIMEOUT_MS = 60_000
 // About four times the catalog of late 2026
 const MAX_BYTES = 32 * 1024 ** 2
@@ -126,12 +128,13 @@ const read_saved = path => {
  * internet keeps its estimate, and the page shows how old its prices are.
  * @param {Object} [options]
  * @param {string} [options.path] - Where fetched prices are saved
+ * @param {boolean} [options.fresh=false] - Someone asked: fetch again unless that was tried in the last minute
  * @param {AbortSignal} [options.signal] - Stops the fetch; the only thing that rejects
  * @param {Function} [options.now=Date.now] - Clock seam
  * @param {string} [options.url] - Catalog address seam
  * @returns {Promise<{ prices: Object, prices_at: string }>} `prices_at`: the day they are from
  */
-export const current_prices = async ( { path = USAGE_PRICES_PATH, signal, now = Date.now, url = CATALOG_URL } = {} ) => {
+export const current_prices = async ( { path = USAGE_PRICES_PATH, fresh = false, signal, now = Date.now, url = CATALOG_URL } = {} ) => {
 
     let saved = read_saved( path )
     // An updated Babysit can carry newer prices than a host that was offline since
@@ -148,7 +151,8 @@ export const current_prices = async ( { path = USAGE_PRICES_PATH, signal, now = 
         saved = document
     }
 
-    if( age( saved.fetched_at ) >= REFRESH_MS && age( saved.tried_at ) >= RETRY_MS ) try {
+    const [ refresh_ms, retry_ms ] = fresh ? [ FRESH_MS, FRESH_MS ] : [ REFRESH_MS, RETRY_MS ]
+    if( age( saved.fetched_at ) >= refresh_ms && age( saved.tried_at ) >= retry_ms ) try {
         const { prices: known } = best()
         const fetched = parse_prices( await fetch_catalog( url, signal ), known )
         // Models that left the catalog keep their last price: their work still counts for 90 days

@@ -69,7 +69,7 @@ const UPLOADS_DIR = `uploads`
 // strict filename patterns, so this file is never taken for a request.
 const ORIGIN_FILE = `origin.json`
 // Magic bytes decide whether an upload is an image; anything else is spooled as `.bin`
-const IMAGE_SIGNATURES = [
+export const IMAGE_SIGNATURES = [
     { extension: `png`, mime: `image/png`, matches: bytes => bytes.subarray( 0, 8 ).equals( Buffer.from( [ 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a ] ) ) },
     { extension: `jpg`, mime: `image/jpeg`, matches: bytes => bytes.subarray( 0, 3 ).equals( Buffer.from( [ 0xff, 0xd8, 0xff ] ) ) },
     { extension: `webp`, mime: `image/webp`, matches: bytes => bytes.subarray( 0, 4 ).toString( `latin1` ) === `RIFF` && bytes.subarray( 8, 12 ).toString( `latin1` ) === `WEBP` },

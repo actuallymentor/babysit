@@ -56,6 +56,8 @@ export const KIND_POLICY = Object.freeze( {
     voice_clip: `owner`,
     voice_setup: `admin`,
     update: `admin`,
+    // The Usage page's refresh button; everyone still sees only their own numbers
+    count_usage: `self`,
 
     // Monitor kinds (each launch's own consumer)
     text: `owner`,

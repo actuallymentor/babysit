@@ -424,6 +424,63 @@ try {
         await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [aria-label^="Remove "]` ) )
     } )
 
+    await step( `images: a message shows the pictures sent with it, on its way, in the conversation and whole on a tap`, async () => {
+        // Its own page: the reload would close what later steps left open on the shared one
+        const page = await open_page()
+        await go( page, `/t/th-run` )
+        const input = await page.waitForSelector( `form[aria-label="Composer"] input[type="file"]` )
+        // Two real pictures, drawn here
+        const [ red, blue ] = await page.evaluate( () => [ [ `crimson`, 640, 400 ], [ `royalblue`, 300, 600 ] ].map( ( [ color, width, height ] ) => {
+            const canvas = Object.assign( document.createElement( `canvas` ), { width, height } )
+            const painter = canvas.getContext( `2d` )
+            painter.fillStyle = color
+            painter.fillRect( 0, 0, width, height )
+            painter.fillStyle = `white`
+            painter.fillRect( width / 4, height / 4, width / 2, height / 2 )
+            return canvas.toDataURL( `image/png` ).split( `,` )[ 1 ]
+        } ) )
+        await input.uploadFile( write_temp( `red.png`, Buffer.from( red, `base64` ) ), write_temp( `blue.png`, Buffer.from( blue, `base64` ) ) )
+        await page.waitForFunction( () => document.querySelectorAll( `form[aria-label="Composer"] img[src^="blob:"]` ).length === 2 && !document.querySelector( `form[aria-label="Composer"] [data-unsaved]` ) )
+        await page.type( `form[aria-label="Composer"] textarea`, `Compare these two` )
+
+        // Before the answer to Send: this browser's own copies
+        const shown = prefix => page.waitForFunction( prefix => {
+            const images = [ ...document.querySelectorAll( `[aria-label="Timeline"] [data-images] img` ) ]
+            return images.length === 2 && images.every( image => image.getAttribute( `src` ).startsWith( prefix ) && image.complete && image.naturalWidth > 0 )
+        }, {}, prefix )
+        const own_copies = shown( `blob:` )
+        await click_text( page, `button`, `Send` )
+        await own_copies
+        // Then the host's, and still after a reload
+        await shown( `/api/images/` )
+        // Also when the host is a moment late with one
+        let late = true
+        await page.setRequestInterception( true )
+        page.on( `request`, request => {
+            const refused = late && request.url().includes( `/api/images/` )
+            if( refused ) late = false
+            return refused ? request.respond( { status: 404 } ) : request.continue()
+        } )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await shown( `/api/images/` )
+        assert.equal( late, false )
+        assert.equal( ( await text_of( page, `[aria-label="Timeline"]` ) ).includes( `/tmp/babysit-attachments` ), false )
+
+        await page.click( `[aria-label="Open blue.png"]` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open] img[alt="blue.png"]` )?.naturalHeight === 600 )
+        await animations_done( page )
+        // Still there when the turn ends and the message moves to another card
+        const { state } = fixture
+        state.sessions.find( session => session.thread_id === `th-run` ).activity = `idle`
+        fixture.touch_sessions()
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Timeline"] [data-live]` ) )
+        const { bottom, screen } = await page.$eval( `dialog[open] img`, image => ( { bottom: image.getBoundingClientRect().bottom, screen: innerHeight } ) )
+        assert.ok( bottom <= screen, `the whole image fits: ends at ${ bottom } of ${ screen }` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await page.close()
+    } )
+
     await step( `settings: file limits save in range, and cap the next upload`, async () => {
         await go( page, `/t/th-run` )
         await page.click( `[aria-label="Settings"]` )
@@ -3465,6 +3522,12 @@ try {
     } )
 
     await step( `archive: drawer with sizes, archived thread banner, wake and close for good`, async () => {
+        // The banner scrolls with the conversation, which may still be landing: a click by
+        // position then hits nothing (seen on slow runners), so press the button itself
+        const press_banner = async text => {
+            const button = await page.waitForFunction( wanted => [ ...document.querySelectorAll( `[aria-label="Archived thread"] button` ) ].find( element => element.textContent.includes( wanted ) && !element.disabled ), {}, text )
+            await button.evaluate( element => element.click() )
+        }
         await go( page, `/` )
         await click_text( page, `summary`, `Archive` )
         assert.match( await text_of( page, `summary::-p-text(Archive)` ), /Archive · 4 · 2 GB/ )
@@ -3493,21 +3556,21 @@ try {
         assert.equal( await page.$( `main ::-p-text(This thread is closed)` ), null )
 
         // Change wake date: only wake_at, nothing launches
-        await click_text( page, `[aria-label="Archived thread"] button`, `Change wake date` )
+        await press_banner( `Change wake date` )
         // datetime-local typing is locale-bound: set it the way React hears it
         await page.waitForSelector( `#wake-at` )
         await page.$eval( `#wake-at`, input => {
             Object.getOwnPropertyDescriptor( HTMLInputElement.prototype, `value` ).set.call( input, `2030-01-01T09:00` )
             input.dispatchEvent( new Event( `input`, { bubbles: true } ) )
         } )
-        await click_text( page, `[aria-label="Archived thread"] button`, `Save wake date` )
+        await press_banner( `Save wake date` )
         const schedule = await posted( request => request.body?.kind === `wake` )
         assert.equal( schedule.body.thread_id, `th-arch-1` )
         assert.match( schedule.body.wake_at, /^2030-01-01T/ )
         assert.equal( schedule.body.text, undefined )
 
         // Close for good confirms, then unarchives
-        await click_text( page, `[aria-label="Archived thread"] button`, `Close for good` )
+        await press_banner( `Close for good` )
         await page.waitForSelector( `dialog[open] [data-confirm]` )
         await page.click( `dialog[open] [data-confirm]` )
         await posted( request => request.body?.kind === `unarchive` && request.body.thread_id === `th-arch-1` )
@@ -3515,10 +3578,10 @@ try {
 
         // Wake and send… wakes with a first message
         await go( page, `/t/th-arch-2` )
-        await click_text( page, `[aria-label="Archived thread"] button`, `Wake and send` )
+        await press_banner( `Wake and send` )
         await page.waitForSelector( `#wake-text` )
         await page.type( `#wake-text`, `Pick it back up` )
-        await page.click( `[aria-label="Archived thread"] form button[type="submit"]` )
+        await page.$eval( `[aria-label="Archived thread"] form button[type="submit"]`, button => button.click() )
         const woken = await posted( request => request.body?.kind === `wake` && request.body.thread_id === `th-arch-2` )
         assert.equal( woken.body.text, `Pick it back up` )
         await page.waitForSelector( `section[aria-labelledby="threads-heading"] [data-thread="th-arch-2"]` )
@@ -5201,6 +5264,46 @@ try {
         await back.evaluate( () => document.dispatchEvent( new Event( `visibilitychange` ) ) )
         await back.waitForFunction( () => document.querySelector( `main` ).innerText.includes( `$12.60` ), { timeout: 5_000 } )
         await back.close()
+    } )
+
+    await step( `usage: refresh has the host count again at current prices; thousands keep a decimal`, async () => {
+        const hour = Math.floor( Date.now() / 3_600_000 )
+        const page = await open_page()
+        const costs = dollars => ( { rows: [ [ hour, 0, 0, 0, 1_000, dollars ] ] } )
+        const says = text => page.waitForFunction( wanted => document.querySelector( `main` ).innerText.includes( wanted ), { timeout: 5_000 }, text )
+        const asked = () => fixture.requests.filter( ( { body } ) => body?.kind === `count_usage` ).length
+        const REFRESH = `[aria-label="Refresh usage"]`
+        const idle = () => page.waitForSelector( `${ REFRESH }:not(:disabled)` )
+        fixture.state.usage_stats = { ...fixture.state.usage_stats, ...costs( 13_000 ) }
+
+        await go( page, `/usage` )
+        await says( `$13.0K` )
+        assert.equal( asked(), 0, `opening the page counts nothing` )
+
+        // Only a new count knows this price
+        fixture.state.usage_recount = costs( 13_500 )
+        await page.click( REFRESH )
+        await says( `Counting…` )
+        await says( `$13.5K` )
+        await idle()
+        assert.equal( asked(), 1 )
+
+        // A count that fails says so and keeps the numbers
+        fixture.state.usage_error = `No python3`
+        await page.click( REFRESH )
+        await says( `Could not refresh usage: No python3` )
+        await idle()
+        await says( `$13.5K` )
+
+        // An older host cannot count on request: the button reads what it has
+        fixture.set_fleet( { host_kinds: fixture.state.fleet.host_kinds.filter( kind => kind !== `count_usage` ) } )
+        fixture.state.usage_stats = { ...fixture.state.usage_stats, ...costs( 14_200 ) }
+        await wait( 300 )
+        await page.click( REFRESH )
+        await says( `$14.2K` )
+        assert.equal( asked(), 2 )
+        fixture.reset()
+        await page.close()
     } )
 
     await step( `slow line: sent messages, new threads and closes show before the server answers, and come back when refused`, async () => {

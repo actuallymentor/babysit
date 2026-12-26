@@ -13,6 +13,7 @@ import { REQUEST_ID } from './protocol.js'
 import { scope } from './scope.js'
 import { newest } from './newest.js'
 import { StreamHub } from './stream.js'
+import { serve_image } from './images.js'
 import { serve_recording } from './voice.js'
 import { security_headers } from './headers.js'
 
@@ -537,8 +538,15 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
     // Somebody's voice: not for read-only logins or API keys
     const recording = [ `GET`, `HEAD` ].includes( request.method ) && identity.role === `write` && pathname.match( /^\/api\/voice\/([^/]+)$/ )
     if( recording ) {
-        const found = await serve_recording( request, response, { id: recording[ 1 ], state_dir: bridge.state_dir, plays: view.plays } )
+        const found = await serve_recording( request, response, { id: recording[ 1 ], state_dir: bridge.state_dir, plays: view.sees } )
         return found || json( response, 404, { error: `This recording is deleted` } )
+    }
+
+    // Part of a message, so whoever reads the message may see it, also on a read-only login
+    const image = [ `GET`, `HEAD` ].includes( request.method ) && pathname.match( /^\/api\/images\/([^/]+)$/ )
+    if( image ) {
+        const found = await serve_image( request, response, { id: image[ 1 ], state_dir: bridge.state_dir, sees: view.sees } )
+        return found || json( response, 404, { error: `This image is no longer stored` } )
     }
 
     if( request.method === `GET` ) {

@@ -105,7 +105,9 @@ export const store_file = async ( source, name, { limits, user = ADMIN_ID, root 
             if( !own && total + ( known ? size : 0 ) > limits.store_gb * GIB ) throw new FileError( `File storage is full of recently sent files. Try again in half an hour, or raise the limit in Settings › Files` )
 
             dropped.forEach( other => rmSync( join( root, other ), { force: true } ) )
-            renameSync( temporary, path )
+            // Bytes already there stay: image previews link to that very file (images.js)
+            const kept = known && lstatSync( path, { throwIfNoEntry: false } )?.size === size
+            if( !kept ) renameSync( temporary, path )
             index.files = files
         } )
         return { sha256, name: stored_name, size, path }
@@ -162,15 +164,21 @@ const keep_newest = ( counts = new Map() ) => ( { owner } ) => {
 }
 
 /**
- * Stored files for the web's recent list and duplicate check, last used first:
- * one row per person who sent the file, with their own name and last use.
+ * Everything stored: one row per person who sent the file, with their own name and last use.
  * @param {Object} [options] - `{ root }`
  * @returns {{ sha256: string, name: string, size: number, used_at: string, owner: string }[]}
  */
-export const stored_files = ( { root = FILES_DIR } = {} ) => read_index( root )
+export const every_stored_file = ( { root = FILES_DIR } = {} ) => read_index( root )
     .flatMap( ( [ sha256, { people, size } ] ) => Object.entries( people )
         .filter( ( [ owner ] ) => ANY_USER_ID.test( owner ) )
         .map( ( [ owner, { name, used_at } ] ) => ( { sha256, name, size, used_at, owner } ) ) )
+
+/**
+ * Stored files for the web's recent list and duplicate check, last used first.
+ * @param {Object} [options] - `{ root }`
+ * @returns {Object[]} Rows of every_stored_file, the newest MAX_PUBLISHED per person
+ */
+export const stored_files = ( options = {} ) => every_stored_file( options )
     .sort( ( first, second ) => Date.parse( second.used_at ) - Date.parse( first.used_at ) )
     .filter( keep_newest() )
 
