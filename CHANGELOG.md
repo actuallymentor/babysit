@@ -11,7 +11,7 @@ See the images you send, and refresh the Usage page at current prices. Web 0.104
 - Web API: `GET /api/images/:id`, for browser logins; colleagues get only what they sent themselves
 
 ### Changed
-- Web: the Usage page's refresh button has the host count right away, at newly fetched prices. It used to reload the last count, up to 10 minutes old, at prices up to a day old. Needs the host on 2.79 too
+- Web: the Usage page's refresh button has the host count right away, at newly fetched prices. It used to reload the last count, up to 10 minutes old, at prices up to a day old. At most one such count a minute. Needs the host on 2.79 too
 - Web: thousands on the Usage page keep a decimal: `$13.5K`, not `$14K`
 
 ## 2.78.1 — 2026-12-25

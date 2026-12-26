@@ -3550,9 +3550,14 @@ try {
         assert.equal( await page.$( `main ::-p-text(This thread is closed)` ), null )
 
         // Change wake date: only wake_at, nothing launches
-        await click_text( page, `[aria-label="Archived thread"] button`, `Change wake date` )
+        // On a slow runner the banner can move under the pointer and the click hits nothing: click again
+        for( let attempt = 0; !await page.$( `#wake-at` ); attempt++ ) {
+            await click_text( page, `[aria-label="Archived thread"] button`, `Change wake date` )
+            await page.waitForSelector( `#wake-at`, { timeout: 5_000 } ).catch( error => {
+                if( attempt >= 2 ) throw error
+            } )
+        }
         // datetime-local typing is locale-bound: set it the way React hears it
-        await page.waitForSelector( `#wake-at` )
         await page.$eval( `#wake-at`, input => {
             Object.getOwnPropertyDescriptor( HTMLInputElement.prototype, `value` ).set.call( input, `2030-01-01T09:00` )
             input.dispatchEvent( new Event( `input`, { bubbles: true } ) )

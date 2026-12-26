@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto'
 import { dirname, join } from 'path'
 
 import { ADMIN_ID } from '../users/store.js'
+import { log } from '../utils/log.js'
 import { FILES_DIR } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { image_type_at } from './attachments.js'
@@ -52,6 +53,16 @@ const is_image = ( sha256, path ) => {
     return known_types.get( sha256 )
 }
 
+// One file that can't be read or linked must not hold back the others: the next pass tries it again
+const attempt = ( { sha256 }, action ) => {
+    try {
+        return action()
+    } catch ( error ) {
+        log.debug( `Image ${ sha256.slice( 0, 12 ) } not offered to the web: ${ error.message }` )
+        return false
+    }
+}
+
 /**
  * Make the web's images match the store: offer what is missing (also images sent
  * before previews existed), take away what the store dropped.
@@ -68,12 +79,12 @@ export const sync_images = ( { root = FILES_DIR, bridge_dir = WEB_BRIDGE_DIR } =
     // Bytes that went missing are the store's to sort out
     const stored = every_stored_file( { root } )
         .map( file => ( { ...file, path: join( root, file.sha256 ) } ) )
-        .filter( ( { sha256, path } ) => existsSync( path ) && is_image( sha256, path ) )
+        .filter( file => existsSync( file.path ) && attempt( file, () => is_image( file.sha256, file.path ) ) )
 
     // Leftovers first: a full disk must not keep them
     const wanted = new Set( stored.map( ( { sha256, owner } ) => image_path( sha256, owner, bridge_dir ) ) )
     offered.filter( path => !wanted.has( path ) ).forEach( path => rmSync( path, { force: true } ) )
 
-    stored.forEach( file => publish_image( file, file.owner, { bridge_dir } ) )
+    stored.forEach( file => attempt( file, () => publish_image( file, file.owner, { bridge_dir } ) ) )
 
 }

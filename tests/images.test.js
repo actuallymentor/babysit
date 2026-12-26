@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Readable } from 'stream'
@@ -62,6 +62,16 @@ it( `the same image from two people is one file on disk, and stays past the rece
     writeFileSync( join( images, `.DS_Store` ), `` )
     sync()
     for( const owner of [ `admin`, ADA ] ) expect( statSync( join( images, owner, sha256.slice( 0, 12 ) ) ).ino ).toBe( statSync( path ).ino )
+} )
+
+it( `one image that can't be offered holds back no other`, async () => {
+    // The admin's folder can't be made, and theirs comes first
+    mkdirSync( images, { recursive: true } )
+    writeFileSync( join( images, `admin` ), `not a folder` )
+    await store( PNG )
+    const fine = await store( Buffer.concat( [ PNG, PNG ] ), { user: ADA } )
+    expect( sync ).not.toThrow()
+    expect( readdirSync( join( images, ADA ) ) ).toContain( fine.sha256.slice( 0, 12 ) )
 } )
 
 it( `an empty store is no error`, () => {

@@ -273,8 +273,9 @@ export const Composer = memo( function Composer( { session, thread_id, answer, c
     const [ text, set_text ] = useState( () => read_draft( thread_id ) )
     // Attached files and an open Queue-at menu are kept across an update reload (use_draft)
     const [ attachments, set_attachments ] = use_draft( `attachments:${ thread_id }`, [] )
-    // An upload cut off by a forced reload never finishes: drop its chip
-    useEffect( () => set_attachments( current => current.every( is_ready ) ? current : current.filter( is_ready ) ), [] )
+    // After a forced reload: an upload it cut off never finishes, so its chip goes, and a `blob:` preview died with the page
+    const revive = attachment => attachment.preview?.startsWith( `blob:` ) ? { ...attachment, preview: null } : attachment
+    useEffect( () => set_attachments( current => current.length ? current.filter( is_ready ).map( revive ) : current ), [] )
     const [ queueing, set_queueing ] = use_draft( `queue-at:${ thread_id }`, false )
     const [ at, set_at ] = use_draft( `queue-at-time:${ thread_id }`, local_input_time( Date.now() + 30 * 60_000 ) )
     const [ interrupt, set_interrupt ] = use_draft( `queue-at-interrupt:${ thread_id }`, false )

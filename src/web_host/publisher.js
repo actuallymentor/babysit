@@ -59,6 +59,8 @@ const SYSTEM_REFRESH_MS = 10_000
 const SYSTEM_HEARTBEAT_MS = 60_000
 // The transcript archive itself is refreshed every 10 minutes
 const USAGE_REFRESH_MS = 10 * 60_000
+// Asked for again this soon: the last fresh count is the answer, so nobody can keep the host counting
+const RECOUNT_MS = 60_000
 
 // Same label monitors publish as `directory`: the last two path levels
 const compact_directory = path => path ? path.split( sep ).filter( Boolean ).slice( -2 ).join( `/` ) || null : null
@@ -481,6 +483,7 @@ export const create_publisher = ( {
     let measuring = null
     let counting = null
     let counting_fresh = false
+    let recounted_at = -Infinity
     let counted_at = -Infinity
     let last_usage = null
     const stopping = new AbortController()
@@ -611,6 +614,7 @@ export const create_publisher = ( {
                 publish_if_changed( `usage_stats`, document )
                 // A cut-short first pass goes on right away
                 if( document.status === `building` ) counted_at = -Infinity
+                else if( fresh ) recounted_at = now()
             } )
             .catch( error => {
                 if( stopping.signal.aborted ) return
@@ -771,11 +775,13 @@ export const create_publisher = ( {
 
         /**
          * Count usage now, at newly fetched prices, and publish it. A scheduled pass under
-         * way may have older prices, so it ends first; one that somebody asked for is shared.
+         * way may have older prices, so it ends first; one that somebody asked for is shared,
+         * also for a minute after it.
          * @returns {Promise<void>} Once published; a failed count is published as such, see refresh_usage
          */
         async recount_usage() {
             while( counting && !counting_fresh ) await counting
+            if( now() - recounted_at < RECOUNT_MS ) return
             refresh_usage( sessions(), users(), { fresh: true } )
             await counting
         },

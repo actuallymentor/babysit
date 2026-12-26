@@ -108,7 +108,8 @@ it( `counts at once at fresh prices when asked, after the pass under way; people
 
     const files = {}
     const passes = []
-    const publisher = publisher_with( files, { sessions: () => [], collect_usage: options => new Promise( resolve => passes.push( { options, resolve } ) ) } )
+    let clock = Date.now()
+    const publisher = publisher_with( files, { sessions: () => [], now: () => clock, collect_usage: options => new Promise( resolve => passes.push( { options, resolve } ) ) } )
     const later = () => new Promise( resolve => setTimeout( resolve, 1 ) )
 
     await publisher.publish_all()
@@ -127,5 +128,15 @@ it( `counts at once at fresh prices when asked, after the pass under way; people
     await joined
     expect( files.usage_stats ).toEqual( { status: `ok`, rows: [ 2 ] } )
     expect( passes ).toHaveLength( 2 )
+
+    // Again within the minute: that count is the answer. After it, a new one
+    await publisher.recount_usage()
+    expect( passes ).toHaveLength( 2 )
+    clock += 61_000
+    const later_on = publisher.recount_usage()
+    await later()
+    expect( passes ).toHaveLength( 3 )
+    passes[2].resolve( { document: { status: `ok`, rows: [ 3 ] }, errors: [] } )
+    await later_on
 
 } )
