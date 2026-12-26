@@ -1,6 +1,6 @@
 import { Layers } from 'lucide-react'
 import styled from 'styled-components'
-import { EDGES, ThreadRow } from './ThreadRow.jsx'
+import { ThreadRow } from './ThreadRow.jsx'
 import { Popover } from './Popover.jsx'
 import { group_menu } from './group_menu.js'
 import { NEEDS_LABELS, glyph_state, group_title } from '../../modules/triage.js'
@@ -28,6 +28,16 @@ const Head = styled.div`
     &:hover { background: var(--hover); }
     @media (pointer: coarse) { > div:last-child { opacity: 1; } }
 `
+
+// A dot's color says "look here" or "busy"; resting states have none
+const DOTS = {
+    ask: `var(--warning)`, question: `var(--warning)`, auth: `var(--warning)`, dry: `var(--warning)`, waiting: `var(--warning)`,
+    stuck: `var(--danger)`,
+    done: `var(--success)`, turn: `var(--success)`,
+    running: `var(--accent)`, starting: `var(--accent)`, woke: `var(--accent)`,
+    loop: `var(--loop)`,
+    archived: `var(--cold)`,
+}
 
 // One dot per agent in its state color; the member rows below say it in words
 const Dots = styled.span`
@@ -57,7 +67,7 @@ export const GroupRow = ( { group, rows, row_props } ) => {
             <Layers aria-hidden="true" strokeWidth={ 1.5 } />
             <strong title={ title }>{ title }</strong>
             <Dots aria-label={ summary } role="img" title={ summary }>
-                { states.map( ( state, index ) => <i key={ rows[ index ].thread_id } style={ { background: EDGES[ state ] || `var(--border)` } } /> ) }
+                { states.map( ( state, index ) => <i key={ rows[ index ].thread_id } style={ { background: DOTS[ state ] || `var(--border)` } } /> ) }
             </Dots>
             <div><Popover items={ group_menu( group, rows ) } label={ `Actions for group ${ title }` } /></div>
         </Head>

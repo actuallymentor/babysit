@@ -34,6 +34,7 @@ const dark_colors = `
     --success: #8fcf9f;
     --loop: #c3aef0;
     --cold: #8ec2ef;
+    --agent-claude: #f08a55; --agent-codex: #6ba4ff; --agent-antigravity: #c792f5; --agent-opencode: #f4f7f9;
     --repo-fill: 38% 0.09;
     --repo-ink: 90% 0.09;
     --repo-dot: 74% 0.13;
@@ -76,6 +77,8 @@ const GlobalStyle = createGlobalStyle`
         --success: #2f7a55;
         --loop: #7a5fb8;
         --cold: #3f7fb8;
+        /* Whose thread it is. OpenCode is black, so near-white on dark */
+        --agent-claude: #d9692f; --agent-codex: #2f73e0; --agent-antigravity: #9a4fd6; --agent-opencode: #16161d;
         /* Repo pills and dots: oklch lightness + chroma, the hue comes per repo (lightness in %: iOS 16.0–16.1 refuse a bare number) */
         --repo-fill: 91% 0.07;
         --repo-ink: 40% 0.13;

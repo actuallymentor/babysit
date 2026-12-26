@@ -8,7 +8,6 @@ import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { SnoozeChip } from './SnoozeChip.jsx'
-import { EDGES } from './ThreadRow.jsx'
 import { thread_menu } from './thread_menu.js'
 import { glyph_state, use_model } from '../../modules/triage.js'
 import { effective_muted, muted_for } from '../../modules/muted.js'
@@ -23,17 +22,13 @@ const Wrap = styled.div`
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 0.625rem;
-    /* The status color as a stripe down the left edge, like the sidebar rows. Resting cards
-       draw it transparent. Hover and focus add their shadows beside it, never instead of it */
-    --stripe: inset 3px 0 0 ${ ( { $stripe } ) => $stripe };
-    box-shadow: var(--stripe);
     container: thread-card / inline-size;
     font-size: 0.9375rem;
     line-height: 1.4;
     transition: transform 160ms ease, box-shadow 160ms ease;
 
-    &:hover { box-shadow: var(--stripe), 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
-    &:has(> div > a:focus-visible) { box-shadow: var(--stripe), 0 0 0 5px var(--halo); }
+    &:hover { box-shadow: 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
+    &:has(> div > a:focus-visible) { box-shadow: 0 0 0 5px var(--halo); }
     a { color: inherit; outline: none; text-decoration: none; }
     /* The card wears the focus ring */
     && a:focus-visible { box-shadow: none; }
@@ -149,23 +144,17 @@ const NoteChip = styled.span`
     span { -webkit-box-orient: vertical; -webkit-line-clamp: 4; display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; }
 `
 
-// A numbered-choice question needs you as much as a plain ask does; a launch on its way is busy
-const CARD_EDGES = { ...EDGES, question: `var(--warning)`, starting: `var(--accent)` }
-
 /**
  * What a thread shows on the board, as a card of its own or as a row in a group's.
  * @param {Object} row - Thread row
- * @returns {{ state: string, stripe: string, ask: string|undefined, summary: string|undefined, note: string|undefined, context_menu: Function }}
+ * @returns {{ state: string, ask: string|undefined, summary: string|undefined, note: string|undefined, context_menu: Function }}
  */
 export const use_card = row => {
 
     const { prefs, fleet } = use_model()
     const coarse = use_coarse()
 
-    // The stripe uses the sidebar's edge colors: a color says "look here" or "busy",
-    // resting states (idle, frozen, snoozed) have none
     const state = glyph_state( row )
-    const stripe = !row.snoozed && CARD_EDGES[ state ] || `transparent`
 
     // A muted reply (Settings → Muted) never stands in as the card's text
     const muted = muted_for( effective_muted( prefs, fleet ) )
@@ -182,12 +171,12 @@ export const use_card = row => {
         event.currentTarget.querySelector( `[data-thread-menu] [aria-haspopup="menu"]` ).click()
     }
 
-    return { state, stripe, ask: row.open_asks?.[ 0 ]?.text, summary, note: row.note ?? note_of( prefs, row.thread_id )?.text, context_menu }
+    return { state, ask: row.open_asks?.[ 0 ]?.text, summary, note: row.note ?? note_of( prefs, row.thread_id )?.text, context_menu }
 
 }
 
 /**
- * A thread as a compact card (board columns): state glyph with a left-edge stripe in its color,
+ * A thread as a compact card (board columns): state glyph with the agent's logo on it,
  * the full title (the slug is the tooltip), and under it the repo and age, then rare marks. ⌄ unfolds the rest in
  * place: state and agent in words, the open ask, the summary and the note to self.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, right-click, or a long-press on touch.
@@ -199,7 +188,7 @@ export function ThreadCard( { row, ...props } ) {
     const navigate = useNavigate()
     const details_id = useId()
     const [ open, set_open ] = useState( false )
-    const { state, stripe, ask, summary, note, context_menu } = use_card( row )
+    const { state, ask, summary, note, context_menu } = use_card( row )
 
     // A launch on its way is shown, never opened or acted on
     const live = !row.pending
@@ -214,11 +203,11 @@ export function ThreadCard( { row, ...props } ) {
         if( !event.defaultPrevented ) context_menu( event )
     }
 
-    return <Wrap $stripe={ stripe } data-leaving={ row.session?.leaving || undefined } data-thread={ row.thread_id } { ...bind } onContextMenu={ open_menu }>
+    return <Wrap data-leaving={ row.session?.leaving || undefined } data-thread={ row.thread_id } { ...bind } onContextMenu={ open_menu }>
         <Head>
             <Line aria-disabled={ row.pending || undefined } to={ to } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
                 { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
-                <StatusGlyph hollow={ Boolean( row.snoozed ) } state={ state } />
+                <StatusGlyph agent={ row.session?.agent } hollow={ Boolean( row.snoozed ) } state={ state } />
                 <div>
                     <strong title={ row.title !== row.name ? row.name : undefined }>{ title }</strong>
                     <span data-meta="">

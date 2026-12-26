@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.81.0 — 2026-12-26
+
+See which agent runs each thread. Web 0.106.0.
+
+### Added
+- Web: the status icon carries the agent's logo on its corner, on board cards and in the thread list, archived and closed threads included. Orange Claude, blue Codex, purple Antigravity, black OpenCode (near-white in the dark theme)
+
+### Changed
+- Web: cards and thread rows have no colored edge on the left any more; it repeated the status icon
+- Web: the line on top of an open thread and the agent circles in a group message use the same agent colors. OpenCode was green there, Codex a grayish blue
+
+### Fixed
+- Web: a group's dot in the thread list is yellow, not gray, for an agent waiting on your answer to its question
+
 ## 2.80.0 — 2026-12-26
 
 Send a saved prompt straight from the list, and New thread starts empty after a voice launch. Web 0.105.0.
