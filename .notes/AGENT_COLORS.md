@@ -24,3 +24,4 @@
 - Logos: `@lobehub/icons-static-svg` (MIT), one-color versions.
 - Fixture server: also needs `npm ci` in the repo root, not only in `web/`.
 - Council, 3 rounds: 6.4 → 7.5 (one reviewer cut off) → 8. It moved the ★ from `both` to `edge`. Reviewers would drop matching the other agent colors, which nobody asked for: the page says "I would", so check the answer before doing it.
+- Council on the build, 2 rounds: 7.5 → 8.5. The logo covers part of the loop countdown ring: accepted, the picked preview showed it.
