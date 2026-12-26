@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.80.0 — 2026-12-26
+
+Send a saved prompt straight from the list. Web 0.105.0.
+
+### Added
+- Web: every prompt in a thread's ⚡ list has a send button. One tap sends it and leaves your draft alone; tapping the prompt itself still loads it first. On an archived thread the button wakes and sends, on a closed one it queues. With a keyboard, → reaches it
+
+### Changed
+- Web: a saved prompt sent to an archived or closed thread now gets a confirmation from the host
+
 ## 2.79.0 — 2026-12-26
 
 See the images you send, and refresh the Usage page at current prices. Web 0.104.0.

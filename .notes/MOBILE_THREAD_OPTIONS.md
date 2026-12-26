@@ -11,7 +11,7 @@
 
 ## Picks → built
 - header **shrink**, composer **line**, typing **both** (against ★ compact), space **edge**
-- Saved prompts on phones fill the box: an icon-only ⚡ has no pill to load a pick onto, and a pick may never send (2.64+ decision)
+- Saved prompts on phones fill the box: an icon-only ⚡ has no pill to load a pick onto, and a pick may never send (2.64+ decision). Since 2.80.0 each prompt also has its own send button (voice request: one tap to send on mobile); the pick itself still never sends. New thread has no such button: there it would launch
 - The full header is still the 2.64 "rows" pick (title on its own line); shrinking happens on scroll in either direction, because scrolling up is how a thread is reread
 
 ## Verified on the test iPhone (iOS 16.7, Safari, fixture build over a cloudflared tunnel)
