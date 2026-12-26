@@ -4,7 +4,8 @@
  * Run: `npm run build --prefix web && node web/test/voice.e2e.js` (SHOTS=<dir> keeps screenshots)
  */
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { start_fixture_server } from '../dev/fixture-server.js'
@@ -109,6 +110,12 @@ const scenarios = {
         await press( page, `Stop`, `[data-recording]` )
         await page.waitForSelector( `[data-voice-held]` )
         await page.type( `textarea`, `About the header:` )
+        // A file goes along with the sound
+        const directory = mkdtempSync( join( tmpdir(), `voice-file-` ) )
+        writeFileSync( join( directory, `header.txt` ), `header` )
+        await ( await page.$( `form[aria-label="Composer"] input[type="file"]` ) ).uploadFile( join( directory, `header.txt` ) )
+        await page.waitForSelector( `[data-file="header.txt"][aria-busy="false"]` )
+        rmSync( directory, { recursive: true } )
         await click( page, `[data-voice-held] button[aria-label="Play voice message"]` )
         await page.waitForSelector( `[data-voice-held] button[aria-label="Pause"]` )
         await shot( page, `held` )
@@ -118,6 +125,7 @@ const scenarios = {
         await page.keyboard.up( COMMAND )
         await wait_until( () => sent().length, `typed text goes with the clip` )
         assert.match( sent()[ 0 ].sends[ 0 ].item.text, /^About the header:\n\n\[Voice message / )
+        assert.deepEqual( sent()[ 0 ].files.map( ( { name } ) => name ), [ `header.txt` ] )
         await page.waitForFunction( () => !document.querySelector( `textarea` ).value )
         await has_text( page, `Make the login button blue` )
 

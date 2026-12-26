@@ -847,8 +847,8 @@ export const build_docker_command_args = ( options ) => {
                 // prepare_docker_launch uploads private files through the
                 // Docker API before this container starts. They are not flags.
                 continue
-            } else if( mount.type === `synced_file` || mount.type === `secret_env` ) {
-                // Staged credential files and secret environment bootstraps are
+            } else if( [ `synced_file`, `secret_env`, `copy_tree` ].includes( mount.type ) ) {
+                // Attached files, staged credential files and secret environment bootstraps are
                 // materialized before container start, never in Docker metadata.
                 continue
             } else if( mount.type === `env` ) {

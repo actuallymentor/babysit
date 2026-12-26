@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 // ACTIONS: monitor actions (watch shortcuts + summarize), one list shared with the monitor
-import { ACTIONS, HOST_REQUEST_FILE, IDENTIFIER, LEGACY_IMAGE_MAX_BYTES, LINK_LOCK, MAX_ATTACHMENTS, MAX_MOUNTS, MAX_TEXT_BYTES, MOUNT_NAME, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_TTL_MS, file_limits, host_request_name, is_attachment, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
+import { ACTIONS, HOST_REQUEST_FILE, IDENTIFIER, LEGACY_IMAGE_MAX_BYTES, LEGACY_MAX_ATTACHMENTS, LINK_LOCK, MAX_ATTACHMENTS, MAX_MOUNTS, MAX_TEXT_BYTES, MOUNT_NAME, PROTOCOL, ProtocolError, REQUEST_ID, UPLOAD_FILE, UPLOAD_MAX_FILES, UPLOAD_TTL_MS, file_limits, host_request_name, is_attachment, is_key, monitor_request_name, normalize_question, setting_label, validate_host_request, validate_monitor_request } from './protocol.js'
 import { log } from 'mentie'
 import { compute_views } from './views.js'
 import { scope_host_document } from './scope.js'
@@ -603,6 +603,7 @@ export class BridgeStore {
             if( !Array.isArray( attachments ) || !attachments.every( is_attachment ) ) throw http_error( `Invalid attachments`, 400 )
             if( attachments.length ) {
                 this.require_capability( session, `attachments` )
+                if( attachments.length > LEGACY_MAX_ATTACHMENTS && !session.capabilities.includes( `many_files` ) ) throw http_error( restart_notice( `more than ${ LEGACY_MAX_ATTACHMENTS } files per message` ), 409 )
                 body.attachments = attachments.map( attachment => this.checked_attachment( session, attachment, stored ) )
             }
         }

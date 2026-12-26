@@ -557,3 +557,4 @@
 - 2026-12-26: 2.80.0 / web 0.105.0 (#125, was numbered 2.79.1): New thread no longer shows the recording of the thread launched before it (voice request). See VOICE_MESSAGES.md.
 - 2026-12-26: monstermerge, second release: #123 (send button on saved prompts) + #125 (voice launch recordings), both opened mid-run, as 2.80.0 (#124). Council on #123's part: 8.2 (7/8/8/8/9/9). #125 had its own council.
 - 2026-12-26: options page for a generated picture per repository (voice request, nothing built). See REPO_PICTURES.md.
+- 2026-12-26: 2.81.0 / web 0.106.0 (PR): files in New thread and Fork, 20 per message, with queued, spoken, answering and waking messages. Picks: tiles, split, 20, drop and paste. See ATTACH_FILES.md. Council, 4 rounds of five (OpenAI, Gemini, Claude): 7.0, 7.4, 7.6, 7.7. Fixed: a colleague's spoken files were taken as the admin's, refused messages lost their files, waiting files did not count toward the room. Left as limits: see ATTACH_FILES.md.

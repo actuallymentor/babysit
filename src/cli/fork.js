@@ -27,6 +27,8 @@ import { close_session, use_launch_environment } from './recover.js'
 import { host_fork_refusal } from '../modes/host.js'
 import { host_git_env } from '../utils/host_git.js'
 import { owner_of } from '../users/store.js'
+import { CONTAINER_DIR, stage_files } from '../threads/attachments.js'
+import { named_files } from '../threads/named_files.js'
 
 // Container paths the fork reads its handoff and the parent's raw transcript from
 export const HANDOFF_CONTAINER_PATH = `/tmp/babysit-fork-handoff.md`
@@ -506,6 +508,7 @@ export const cmd_fork = async ( cmd, {
     copy_volumes = copy_agent_state_volumes,
     export_transcript = export_parent_transcript,
     forks_dir = join( BABYSIT_DIR, `forks` ),
+    files_root = undefined,
     clones_dir = CLONES_DIR,
     load_clone = load_managed_clone,
     kind_of = workspace_kind,
@@ -618,6 +621,10 @@ export const cmd_fork = async ( cmd, {
         if( !transcript ) log.warn( `Could not read the parent transcript; the handoff carries metadata and Git state only.` )
 
     }
+
+    // Files named in the person's first words go in with the launch: the agent reads them first thing
+    const files = cmd.message && !host ? named_files( cmd.message, { owner: owner_of( parent ), root: files_root } ) : []
+    if( files.length ) mounts.push( { type: `copy_tree`, source: stage_files( files, fork_dir ), target: CONTAINER_DIR } )
 
     const fork = {
         // A fork belongs to whoever owns its parent (missing = admin)
