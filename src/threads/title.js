@@ -2,6 +2,7 @@ import { log } from '../utils/log.js'
 import { MAX_NAME_CHARACTERS } from '../web_bridge/protocol.js'
 import { checked_display_name, rename_thread } from '../web_host/rename.js'
 import { read_journal, read_thread_meta, update_thread_meta } from './journal.js'
+import { without_files } from './named_files.js'
 
 /**
  * Auto-title: a thread launched without a name gets one from the person's
@@ -132,7 +133,7 @@ export const create_titler = ( {
     const seeded = () => {
         try {
             const text = read_thread_meta( thread_id, store ).first_message
-            return typeof text === `string` && text.trim() ? text : undefined
+            return typeof text === `string` && text.trim() ? without_files( text ) : undefined
         } catch ( error ) {
             log.debug( `Could not read the first message for ${ thread_id }: ${ error.message }` )
             return undefined

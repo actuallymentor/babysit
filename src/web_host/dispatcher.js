@@ -19,7 +19,7 @@ import { ARTIFACTS_DIR, ASKS_DIR, THREADS_DIR, VOICE_DIR, WEB_HOST_DIR, WEB_PREF
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { LAUNCH_SWITCHES, PROTOCOL, RESTART_SWITCHES, queued_requests, validate_host_request } from '../web_bridge/protocol.js'
-import { patch_prefs, set_notify_level } from './prefs.js'
+import { patch_prefs, read_prefs, set_notify_level } from './prefs.js'
 import { begin_receipt, finish_receipt, note_receipt, read_receipt, recent_receipts } from './receipts.js'
 import { authorize_workspace, NO_ROOTS_MESSAGE, read_web_roots } from './authorize.js'
 import { build_catalog, resolve_preset_path } from './catalog.js'
@@ -42,6 +42,7 @@ import { SETTINGS, apply_settings, settings_path, write_setting } from '../setti
 import { log } from '../utils/log.js'
 import { create_voice } from '../voice/service.js'
 import { without_mark } from '../voice/store.js'
+import { create_intake } from './intake.js'
 import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
 
 /**
@@ -97,6 +98,9 @@ const pick = ( request, keys ) => Object.fromEntries( keys.filter( key => reques
 
 const FENCED = [ `fork`, `close`, `restart`, `account`, `freeze`, `archive` ]
 const LIFECYCLE = [ `launch`, `fork`, `close`, `restart`, `account`, `freeze`, `resume`, `recover`, `dismiss`, `archive`, `wake` ]
+
+// A monitor rewrites its state every few seconds: an older one is gone
+const LIVE_STATE_MS = 60_000
 
 // How long a voice message waits for a launch that a restart left behind
 const ADOPT_MS = 10 * 60_000
@@ -179,6 +183,8 @@ export const create_dispatcher = ( {
     // Voice messages: the store, the speech engine (null = this host's own) and what the web shows
     voice_root = VOICE_DIR,
     voice_engine = undefined,
+    // Files that come with a message (undefined = this host's store)
+    files_root = undefined,
     publish_voice = () => {},
     slug_of = github_slug,
     list_pulls = open_pulls,
@@ -458,6 +464,31 @@ export const create_dispatcher = ( {
         return user
     }
 
+
+    const intake = create_intake( { bridge_dir, files_root, limits: () => read_prefs( { path: prefs_path } ).files, now } )
+
+    // Files are copied into the thread's container right before the message is typed:
+    // refused here when there is no container, or its monitor is from before that
+    const refuse_files = request => {
+        const thread_id = request.kind === `ask` ? find_ask( request.ask_id ).ask.thread_id : request.thread_id
+        const launch = request.kind === `fork` ? load_exact( request.babysit_id, load ) : thread_id && thread_launches( thread_id, sessions() )[ 0 ]
+        if( !launch ) return
+        if( session_runtime( launch ) === `host` ) refuse( `A thread on the host runtime cannot take files` )
+        if( request.kind === `fork` ) return
+        const state = read_live_state( launch.babysit_id, { bridge_dir } )
+        const live = state && Date.now() - Date.parse( state.updated_at ) < LIVE_STATE_MS
+        if( live && !state.capabilities?.includes( `many_files` ) ) refuse( `Restart this thread to send it files this way` )
+    }
+
+    /** A request, or a voice message with its requests, once its files are stored and named in the text. */
+    const with_files = async request => {
+        const sends = request.sends || [ request ]
+        sends.forEach( refuse_files )
+        const user = request.user || ADMIN_ID
+        // Only the admin writes for someone else: in their thread, or in a queued launch of theirs
+        const target = user === ADMIN_ID && ( sends[ 0 ].replaces ? queued_entry( sends[ 0 ].replaces ) : target_of( sends[ 0 ] ) )
+        return intake( request, { user, owner: target ? owner_of( target ) : user } )
+    }
 
     /**
      * An early, friendly refusal for a colleague's launch or fork,
@@ -919,6 +950,13 @@ export const create_dispatcher = ( {
         const user = authorize( request )
         const target = { babysit_id: request.babysit_id, epoch: request.epoch }
         if( FENCED.includes( request.kind ) ) assert_live_launch( target, fence )
+        // Once its files are stored and named in its text, it is a request like any other
+        if( request.files && request.kind !== `voice` ) {
+            const { request: complete, hand_over } = await with_files( request )
+            const outcome = await handle( complete, { babysit_id: claimed_id, queued_id } )
+            hand_over()
+            return outcome
+        }
 
         switch ( request.kind ) {
 
@@ -938,7 +976,7 @@ export const create_dispatcher = ( {
             // An unnamed thread is titled from exactly this text, never from the transcript
             // (which can surface Babysit's own launch prompt as the "first" user turn).
             // A multi-agent submit: every thread of it carries the same group id, and the
-            // prompt even when named (the group's "Add an agent" reuses it; the titler
+            // prompt even when named (the group's "Add an agent" reuses it, files included; the titler
             // never titles a named thread)
             const meta = {
                 ...request.message && ( !request.name || request.group ) ? { first_message: without_mark( request.message ) } : {},
@@ -1261,7 +1299,7 @@ export const create_dispatcher = ( {
             // Refused now, not after minutes of transcribing (each is checked again when it runs)
             for( const send of request.sends ) authorize( { ...send, user: request.user } )
             const threads = request.sends.map( send => send.kind === `ask` ? find_ask( send.ask_id ).ask.thread_id : send.thread_id )
-            await voice.take( request, [ ...new Set( threads.filter( Boolean ) ) ] )
+            await voice.take( request, [ ...new Set( threads.filter( Boolean ) ) ], request.files && with_files )
             return { message: `Transcribing…`, ref: { clip_id: request.clip.id } }
         }
 

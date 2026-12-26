@@ -8,12 +8,15 @@ import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
+import { AttachButton, DropArea, FileTiles } from '../molecules/Attachments.jsx'
 import { LaunchButton, waitable_threads } from '../molecules/LaunchButton.jsx'
 import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { RemoteStatus } from '../molecules/RemoteStatus.jsx'
 import { use_menu_keys } from '../molecules/Popover.jsx'
 import { use_desktop } from '../../hooks/use_media.js'
 import { use_outside } from '../../hooks/use_outside.js'
+import { files_bytes, use_attachments, use_drop, wire_files } from '../../hooks/use_attachments.js'
+import { read_files, with_kept_files } from '../../modules/images.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
@@ -185,7 +188,10 @@ const MessageBox = styled.div`
     display: grid;
     /* One shrinkable column: a long prompt name truncates in its pill, never widens the sheet */
     grid-template-columns: minmax(0, 1fr);
+    /* The drop area covers it */
+    position: relative;
 
+    > [data-files] { padding: 0.5rem 0.625rem 0; }
     &:focus-within { border-color: var(--accent); box-shadow: 0 0 0 5px var(--halo); }
     textarea {
         background: transparent;
@@ -211,10 +217,20 @@ const MessageBox = styled.div`
     @media (max-width: 47.99rem) {
         /* ⚡ alone (no voice here) stays left. Only ⚡: Fork's lone agent menu opens leftwards from the right edge */
         > div > :is(button[aria-label='Prompts'], :has(> button[aria-label='Saved prompts'])):only-child { margin-left: 0; }
+        /* The paperclip keeps the microphone company on the right */
+        > div > [data-attach] { margin-left: auto; }
+        > div > [data-attach] ~ button[aria-label='Record a voice message'] { margin-left: 0; }
         /* A clip fills the one line; recording never changes the box's height */
         > div > [data-voice-held] { flex: 1; }
         > div > [data-recording] { min-height: 2rem; }
     }
+`
+
+// Under the message box, when the options rule files out
+const NoFiles = styled.p`
+    color: var(--muted);
+    font-size: 0.8125rem;
+    margin: -0.75rem 0 0;
 `
 
 // The recorder, or the clip waiting to go with the message
@@ -1376,7 +1392,10 @@ export function NewThreadSheet( { prefill } ) {
         const taken = group_rows.map( row => row.session?.agent )
         return [ agent_entry( group ? AGENTS.find( value => !taken.includes( value ) ) || `claude` : `claude` ) ]
     } )
-    const [ message, set_message ] = useState( () => editing?.launch.message || prefill?.message || `` )
+    // An edited one names its files in its message: they show as files, not as text
+    const [ before ] = useState( () => read_files( editing?.launch.message || prefill?.message || `` ) )
+    const [ message, set_message ] = useState( before.text )
+    const kept_files = useState( () => before.files.map( ( file, index ) => ( { ...file, key: `${ index }-${ file.line }` } ) ) )
     const [ options, set_options ] = useState( () => editing ? options_of_fields( editing.launch ) : launch_defaults() )
     const [ name, set_name ] = useState( () => editing?.launch.name || `` )
     const [ preset_id, set_preset_id ] = useState( () => editing?.launch.preset_id || null )
@@ -1388,6 +1407,12 @@ export function NewThreadSheet( { prefill } ) {
     const [ first_when ] = useState( when )
     const [ busy, set_busy ] = useState( false )
     const [ away, set_away ] = useState( false )
+    const files = use_attachments( { state: kept_files, sending: busy } )
+    const takes_files = Boolean( fleet?.host_features?.includes( `message_files` ) )
+    const can_attach = takes_files && !options.host
+    const { dragging, box: drop_box, paste } = use_drop( { enabled: can_attach && !busy, add: files.add } )
+    // Speak the first message instead of typing it
+    const { recording, held } = use_voice( NEW_THREAD )
 
     const close = () => close_sheet( prefill )
     const known_repo = fresh || repos.find( repo => repo.key === repo_key || repo.path === repo_key )
@@ -1518,7 +1543,7 @@ export function NewThreadSheet( { prefill } ) {
         ...fresh ? { project: fresh.name, root: fresh.root } : { repo_key: known_repo.key },
         ...rich ? request_fields( picked_options, { offered: mounts_of( fleet ).map( mount => mount.name ) } ) : legacy_fields( picked_options ),
         ...name.trim() && { name: name.trim() },
-        ...message.trim() && { message },
+        ...message.trim() && { message: with_kept_files( message, files.items ) },
         ...preset_id && { preset_id },
         ...grouped && { group: group_id },
     }
@@ -1537,7 +1562,11 @@ export function NewThreadSheet( { prefill } ) {
     // The host refuses a first message over its cap or with control characters: say so before Launch does.
     // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
     // JSON-escaped: measure the exact body Launch would send
-    const bytes = encode( message )
+    // The host names the files under the text: they share its room
+    const bytes = encode( message ) + files_bytes( files.items )
+    // New ones travel beside the message, one list for every agent
+    const new_files = wire_files( files.items )
+    const along = new_files.length ? { files: new_files } : {}
     // Queued, one request carries every agent: `launch` holds what they share
     const live_entry = editing && moved_on( editing, queued.find( entry => entry.id === editing.id ) )
     const queue_fields = stored => ( { when: stored, launch: base, agents: requests.map( ( { agent: name_of_agent, model, effort } ) => ( { agent: name_of_agent, ...model && { model }, ...effort && { effort } } ) ), ...editing && { replaces: editing.id, rev: ( live_entry || editing ).rev } } )
@@ -1545,7 +1574,7 @@ export function NewThreadSheet( { prefill } ) {
     const stored_when = when && when_of( when, now )
     // Edited to start now: due at once, through the same queue
     const sized = when || editing ? queue_fields( stored_when || RIGHT_AWAY ) : fields
-    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( when || editing ? `queue_launch` : `launch`, { ...sized, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( when || editing ? `queue_launch` : `launch`, { ...sized, ...along, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     // Launch is off for the message, a bad model id, or a bad port (Advanced may be folded): the footer says which
@@ -1554,12 +1583,13 @@ export function NewThreadSheet( { prefill } ) {
     // Fixed host ports bind once: a second container on the same port would fail to start
     const ports_shared = ( several || Boolean( group ) ) && !options.host && ( options.ports || [] ).length > 0
     const crowded = Boolean( when || editing ) && agents.length > MAX_QUEUED_AGENTS
-    const invalid = message_invalid || ports_invalid || !models_ok || ports_shared || crowded || Boolean( when && !stored_when )
+    const files_problem = files_refusal( files, message, options.host, held || recording )
+    const invalid = message_invalid || files.uploading || Boolean( files_problem ) || ports_invalid || !models_ok || ports_shared || crowded || Boolean( when && !stored_when )
     const size = `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
     // Blocking reasons first; the near-cap count is only a heads-up
     const problem = unsafe ? `Unsupported control characters`
         : bytes > MAX_TEXT_BYTES || body_too_big ? size
-            : ports_invalid ? `Fix the ports under Advanced`
+            : files_problem ? files_problem : ports_invalid ? `Fix the ports under Advanced`
                 : !models_ok ? `One model id per agent, no spaces`
                     : ports_shared ? `Ports bind once: a group's agents can't share them; clear the ports under Advanced`
                         : crowded ? `A queued thread starts at most ${ MAX_QUEUED_AGENTS } agents`
@@ -1580,8 +1610,6 @@ export function NewThreadSheet( { prefill } ) {
             .map( blocker => ( { thread_id: blocker.thread_id, title: blocker.name || `A thread`, state: `closed`, repo: blocker.state || `Not running`, repo_key: editing.when.scope === `repo` ? editing.repo?.key : undefined, mine: true } ) ),
     ]
 
-    // Speak the first message instead of typing it
-    const { recording, held } = use_voice( NEW_THREAD )
     const can_speak = use_can_speak()
     // Put away it has left already: by the time it closes, another sheet may be recording
     useEffect( () => away ? undefined : () => leave_place( NEW_THREAD ), [ away ] )
@@ -1624,7 +1652,7 @@ export function NewThreadSheet( { prefill } ) {
         try {
             const clip = recording ? await stop_recording() : held
             if( !clip ) return
-            const spoken = { message: with_mark( message, clip ) }
+            const spoken = { message: with_kept_files( with_mark( message, clip ), files.items ) }
             const queued_launch = () => {
                 const stored = live_entry && when === first_when ? live_entry.when : when ? when_of( when, Date.now() ) : RIGHT_AWAY
                 if( !stored ) throw new Error( `that time has passed` )
@@ -1635,10 +1663,11 @@ export function NewThreadSheet( { prefill } ) {
             const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `Voice message`
             // Before it goes out: a refusal takes these rows away again
             if( !when && !editing ) sends.forEach( body => expect_launch( clip.id, body, { directory: known_repo.path, title, message } ) )
-            await send_clip( clip, sends ).catch( error => {
+            await send_clip( clip, sends, new_files ).catch( error => {
                 forget_voice_launch( clip.id )
                 throw error
             } )
+            files.sent( files.items )
             toast( when ? `Queued once your voice message is transcribed` : `Starts once your voice message is transcribed` )
             close()
         } catch ( error ) {
@@ -1661,11 +1690,12 @@ export function NewThreadSheet( { prefill } ) {
                 const stored = live_entry && when === first_when ? live_entry.when : when ? when_of( when, sent_at ) : RIGHT_AWAY
                 // It read as a time when the button was drawn, and passed since
                 if( !stored ) throw new Error( `that time has passed` )
-                const body = queue_fields( stored )
+                const body = { ...queue_fields( stored ), ...along }
                 // Sent before without an answer: the same request again, so it is queued once
                 const same = JSON.stringify( { ...body, when: null } )
                 if( attempt_ref.current?.same !== same || attempt_ref.current.when !== when ) attempt_ref.current = { same, when, request_id: new_request_id() }
                 const answer = await queue_launch( { ...body, request_id: attempt_ref.current.request_id } )
+                files.sent( files.items )
                 toast( when ? answer : `Starting…` )
                 close()
             } catch ( error ) {
@@ -1685,12 +1715,13 @@ export function NewThreadSheet( { prefill } ) {
             // Each launched agent leaves the sheet: a retry sends only the rest, into the same group
             for( const [ index, request ] of requests.entries() ) {
                 const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ request.agent ] } thread`
-                const answer = await launch( request, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
+                const answer = await launch( { ...request, ...along }, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
                 // The rest is not for the next person to launch
                 if( answer.signed_out ) return
                 set_agents( current => current.length > 1 ? current.filter( entry => entry.id !== agents[ index ].id ) : current )
                 set_launched( current => [ ...current, request.agent ] )
             }
+            files.sent( files.items )
             const where = fresh ? `new project ${ fresh.name }` : known_repo.name
             toast( requests.length > 1 ? `Launching ${ requests.length } agents in ${ where }…` : group ? `Adding ${ AGENT_NAMES[ requests[ 0 ].agent ] } to the group…` : `Launching in ${ where }…` )
             close()
@@ -1738,6 +1769,8 @@ export function NewThreadSheet( { prefill } ) {
     const clip = recording ? <Recorder recording={ recording } /> : held && <HeldClip clip={ held } disabled={ busy } />
     const mic = can_speak && !recording && <MicButton disabled={ busy || Boolean( read_spoken( message ) ) } place={ NEW_THREAD } />
 
+    const attach = can_attach && <AttachButton disabled={ busy } files={ files } />
+
     return <Sheet away={ away } close={ close } max_height="60rem" title={ editing ? `Edit queued thread` : group ? `Add an agent` : `New thread` } width="54rem">
         { /* data-unsaved: its picks live only here, so an update reload waits until it closes (pwa.js can_swap) */ }
         <form data-unsaved onKeyDown={ shortcut } onSubmit={ submit } style={ { display: `grid`, gap: `1.125rem`, gridTemplateColumns: `minmax(0, 1fr)` } }>
@@ -1751,11 +1784,14 @@ export function NewThreadSheet( { prefill } ) {
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
             <OutgoingList><OutgoingVoice place={ NEW_THREAD } /></OutgoingList>
-            <MessageBox>
-                <textarea aria-describedby="first-message-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
+            <MessageBox { ...drop_box }>
+                <DropArea count={ dragging } />
+                <FileTiles disabled={ busy } files={ files } />
+                <textarea aria-describedby="first-message-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } onPaste={ paste } placeholder="What should it work on? (optional)" ref={ message_ref } value={ message } />
                 { desktop && clip && <Spoken>{ clip }</Spoken> }
                 { desktop ? <div>
                     { prompt_control }
+                    { attach }
                     { mic }
                     <Agents aria-busy={ busy } aria-label="Agents" inert={ busy || undefined } role="group">
                         { agents.map( ( entry, index ) => <AgentChip change={ next => change_agent( index, next ) } entry={ entry } isolated={ isolated } key={ entry.id } remove={ several ? () => remove_agent( index ) : undefined } tune={ can_tune } /> ) }
@@ -1765,9 +1801,11 @@ export function NewThreadSheet( { prefill } ) {
                 </div> : <div>
                     { /* One line, always: the recorder takes it over, a clip takes the microphone's place */ }
                     { !recording && prompt_control }
+                    { !recording && attach }
                     { clip || mic }
                 </div> }
             </MessageBox>
+            { takes_files && options.host && <NoFiles>Files can't go with Host runtime (Advanced)</NoFiles> }
 
             { /* Switches as chips, always in view; name, preset and rarer flags behind Advanced */ }
             <LaunchOptions accounts={ accounts } agent={ agent } change={ set_options } env_groups={ fleet.env_groups } lead={ lead } mounts={ mounts_of( fleet ) } lead_summary={ lead_summary } no_clone={ no_clone } options={ options } rich={ rich } swipe />
@@ -1792,6 +1830,13 @@ export function NewThreadSheet( { prefill } ) {
 }
 
 // ── Fork ────────────────────────────────────────────────────────────
+
+// Why a sheet's files can't go yet
+function files_refusal( { items }, message, host, spoken ) {
+    if( !items.length ) return ``
+    if( host ) return `Files can't go with Host runtime: remove them, or turn it off under Advanced`
+    return message.trim() || spoken ? `` : `Say what to do with the files`
+}
 
 // Agents without a native CLI fork: theirs is always a summary handoff
 const NO_NATIVE_FORK = [ `antigravity` ]
@@ -1840,6 +1885,9 @@ export function ForkSheet( { sheet } ) {
     const [ busy, set_busy ] = useState( false )
     const [ away, set_away ] = useState( false )
     const message_ref = useRef( null )
+    const files = use_attachments( { state: useState( [] ), sending: busy } )
+    const can_attach = !host_parent && Boolean( fleet?.host_features?.includes( `message_files` ) )
+    const { dragging, box: drop_box, paste } = use_drop( { enabled: can_attach && !busy, add: files.add } )
 
     const close = () => close_sheet( sheet )
 
@@ -1902,18 +1950,20 @@ export function ForkSheet( { sheet } ) {
     }
 
     // The host refuses an oversized or control-character message: say so before Fork does
-    const bytes = encode( message )
-    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `fork`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
+    const bytes = encode( message ) + files_bytes( files.items )
+    const files_problem = files_refusal( files, message )
+    const along = files.items.length ? { files: wire_files( files.items ) } : {}
+    const body_too_big = Boolean( fields ) && encode( JSON.stringify( host_op( `fork`, { ...fields, ...along, request_id: REQUEST_ID_SIZED } ).body ) ) > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
     const message_invalid = bytes > MAX_TEXT_BYTES || body_too_big || unsafe
     // Same words as the dispatcher's refusal, which stays the real check (the kind may be stale)
     const uncopyable = workspace_parent && !host_parent && options.mode === `regular`
     // Mirrors the dispatcher: a read-only fork of a clone would live outside the web roots
     const clone_mudbox = ( has( `clone` ) || Boolean( parent?.launch?.clone ) ) && !host_parent && options.mode === `mudbox`
-    const invalid = message_invalid || !model_ok || uncopyable || clone_mudbox
+    const invalid = message_invalid || files.uploading || Boolean( files_problem ) || !model_ok || uncopyable || clone_mudbox
     const problem = unsafe ? `Unsupported control characters`
         : bytes > MAX_TEXT_BYTES * 0.9 || body_too_big ? `${ bytes.toLocaleString() } / 16,384 bytes`
-            : !model_ok ? `One model id, no spaces`
+            : files_problem ? files_problem : !model_ok ? `One model id, no spaces`
                 : uncopyable ? `A folder of repos cannot be copied; fork it as Mudbox`
                     : clone_mudbox ? `A clone thread forks as Regular (a fresh copy) or Sandbox` : ``
 
@@ -1926,8 +1976,9 @@ export function ForkSheet( { sheet } ) {
             // As in New thread: gone at once, back when refused
             put_sheet_away( sheet )
             set_away( true )
-            const answer = await launch( fields, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
+            const answer = await launch( { ...fields, ...along }, { directory: parent.directory, title, repo_key: parent.repo_key, forked_from: parent.thread_id }, `Fork ${ parent.name }`, `fork` )
             if( answer.signed_out ) return
+            files.sent( files.items )
             toast( `Forking ${ parent.name }…` )
             close()
         } catch ( error ) {
@@ -1973,9 +2024,12 @@ export function ForkSheet( { sheet } ) {
             </Field>
 
             { /* First message, with the agent in its bar */ }
-            <MessageBox>
-                <textarea aria-describedby="fork-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } placeholder="What should the fork do next? (optional)" ref={ message_ref } value={ message } />
+            <MessageBox { ...drop_box }>
+                <DropArea count={ dragging } />
+                <FileTiles disabled={ busy } files={ files } />
+                <textarea aria-describedby="fork-problem" aria-invalid={ message_invalid } aria-label="First message" id="first-message" onChange={ event => set_message( event.target.value ) } onPaste={ paste } placeholder="What should the fork do next? (optional)" ref={ message_ref } value={ message } />
                 <div>
+                    { can_attach && <AttachButton disabled={ busy } files={ files } /> }
                     <InlineMenu button={ { 'aria-label': `Agent: ${ AGENT_NAMES[ agent ] }`, disabled: host_parent } } items={ agent_items } label="Agent" up>
                         { AGENT_NAMES[ agent ] }<ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
                     </InlineMenu>

@@ -3,8 +3,10 @@ import { spawnSync } from 'child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { Readable } from 'stream'
 
 import { parse_args } from '../src/cli/parse.js'
+import { store_file } from '../src/threads/files.js'
 import { host_git_env } from '../src/utils/host_git.js'
 import { get_agent } from '../src/agents/index.js'
 import { log } from '../src/utils/log.js'
@@ -508,6 +510,36 @@ describe( `cmd_fork`, () => {
         // Uploaded, so the host copy is gone; the record names where the fork reads it
         expect( cmd.fork.record.fork_handoff ).toBe( `/tmp/babysit-fork-handoff.md` )
         expect( readdirSync( join( directory, `forks` ) ) ).toEqual( [] )
+
+    } )
+
+    it( `takes the files its first message names into the container, before the agent starts`, async () => {
+
+        const files_root = join( directory, `files` )
+        const { sha256 } = await store_file( Readable.from( [ `the spec` ] ), `spec.md`, { limits: { max_mb: 1, keep_days: 30, store_gb: 1 }, root: files_root } )
+        const message = `build it\n\n[Attached file: /tmp/babysit-attachments/${ sha256.slice( 0, 12 ) }/spec.md (1 KB)]`
+        const uploads = []
+        await capture_console( () => cmd_fork( { ...parse_args( [ `fork`, `p-1`, `--share`, `--yes` ] ), message }, {
+            list_sessions_fn: async () => [ { name: `t-parent` } ],
+            list_stored_sessions_fn: () => [ parent() ],
+            start: async cmd => {
+                const { mounts, prompt } = await cmd.fork.prepare( { workspace, mode: {}, clone_branch: null } )
+                expect( prompt( `` ) ).toContain( message )
+                uploads.push( ...mounts.map( ( { type, source, target } ) => [ type, target, readFileSync( join( source, sha256.slice( 0, 12 ), `spec.md` ), `utf8` ) ] ) )
+                return { babysit_id: `fork-id`, name: `feature-fork` }
+            },
+            copy_volumes: async () => 0,
+            input: { isTTY: false },
+            chdir: () => {},
+            files_root,
+            forks_dir: join( directory, `forks` ),
+            clones_dir: join( directory, `clones` ),
+        } ) )
+
+        expect( uploads ).toEqual( [ [ `copy_tree`, `/tmp/babysit-attachments`, `the spec` ] ] )
+        // Only the links go: the store keeps the file
+        expect( readdirSync( join( directory, `forks` ) ) ).toEqual( [] )
+        expect( readFileSync( join( files_root, sha256 ), `utf8` ) ).toBe( `the spec` )
 
     } )
 

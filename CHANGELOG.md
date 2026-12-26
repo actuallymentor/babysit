@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.81.0 — 2026-12-26
+
+Attach files when you start a thread, and up to 20 per message. Web 0.106.0.
+
+### Added
+- Web: New thread and Fork have a paperclip next to the message. Start several agents and each gets all the files
+- Web: drop files on the message box, or paste them
+- Web: files also go with queued messages, voice messages, answers to an agent's question, and messages that wake an archived thread. They used to go with Send only
+- Web: a thread queued for later keeps its files until it starts, also past the "keep files" setting
+- Web API: `files` on `POST /api/host` for `launch`, `fork`, `queue_launch`, `queue`, `wake`, `ask` and `voice`
+
+### Changed
+- Web: up to 20 files per message, was 4
+- Web: attached files show as small tiles with a preview, on one line that swipes
+- Web: the paperclip opens your device's files right away. The ▾ beside it lists files you sent before: tick several, then Done
+- Threads already running need a restart for more than 4 files per message, or files with a queued or spoken message. Host runtime threads take no files in New thread, which says so
+
 ## 2.80.0 — 2026-12-26
 
 Send a saved prompt straight from the list, and New thread starts empty after a voice launch. Web 0.105.0.

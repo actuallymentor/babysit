@@ -70,6 +70,27 @@ const fake_signals = () => new EventEmitter()
 
 describe( `prepared Docker launch`, () => {
 
+    it( `copies a folder of attached files as it is, never through the archive`, async () => {
+
+        const { mount } = private_transport()
+        const options = make_options( mount )
+        const copies = []
+        const launch = await prepare_docker_launch( { ...options, creds_mounts: [ ...options.creds_mounts, { type: `copy_tree`, source: `/host/attachments`, target: `/tmp/babysit-attachments` } ] }, {
+            signal_target: fake_signals(),
+            run_command: async ( command, args ) => {
+                if( args.includes( `create` ) ) {
+                    expect( args.join( ` ` ) ).not.toContain( `/host/attachments` )
+                    return CONTAINER_ID
+                }
+                if( args.includes( `cp` ) ) copies.push( args.slice( args.indexOf( `cp` ) + 1 ) )
+                return ``
+            },
+        } )
+        expect( copies ).toEqual( [ [ `-`, `${ CONTAINER_ID }:/` ], [ `/host/attachments`, `${ CONTAINER_ID }:/tmp/babysit-attachments` ] ] )
+        launch.handoff()
+
+    } )
+
     const gate_label = supported => ( args ) =>
         args.includes( `image` ) && args.includes( `inspect` ) ? `sha256:test ${ supported ? `1` : `` }` : null
 

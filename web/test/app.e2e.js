@@ -369,11 +369,11 @@ try {
 
     await step( `attach file: image preview under the real CSP, any type, duplicates and recents skip the upload`, async () => {
         await go( page, `/t/th-run` )
-        await page.waitForSelector( `[aria-label="Attach file"]` )
+        await page.waitForSelector( `form[aria-label="Composer"] [aria-label="Attach files"]` )
         const uploads = () => fixture.requests.filter( request => request.path === `/api/uploads` ).length
         const input = await page.$( `form[aria-label="Composer"] input[type="file"]` )
         const chip = name => page.waitForSelector( `[aria-label="Remove ${ name }"]` )
-        const ready = name => page.waitForFunction( text => [ ...document.querySelectorAll( `form[aria-label="Composer"] span[title]` ) ].some( span => span.textContent === text ), {}, name )
+        const ready = name => page.waitForFunction( text => [ ...document.querySelectorAll( `form[aria-label="Composer"] [data-file]` ) ].some( tile => tile.dataset.file === text && tile.getAttribute( `aria-busy` ) === `false` ), {}, name )
         // 1×1 red PNG; the chip's preview is a blob: URL the CSP must allow
         const png = Buffer.from( `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==`, `base64` )
         await input.uploadFile( write_temp( `preview.png`, png ) )
@@ -396,32 +396,184 @@ try {
         await ready( `copy.txt` )
         assert.equal( uploads(), 2 )
 
-        // Recents: one tap, no upload; what is already attached is not offered twice
-        await page.click( `[aria-label="Attach file"]` )
-        await page.waitForSelector( `[role="menu"] [data-item="attach-upload"]` )
-        assert.deepEqual( await page.$$eval( `[role="menu"] [data-item^="attach-"]`, items => items.map( item => item.textContent ) ), [ `Upload a file…`, `quarterly-report.pdf2.3 MB` ] )
-        await click_text( page, `[role="menuitem"]`, `quarterly-report.pdf` )
+        // Recents: a tick each, no upload, open until Done; the one attached already is ticked
+        const ticks = () => page.$$eval( `[role="menuitemcheckbox"]`, rows => rows.map( row => [ row.dataset.recent, row.getAttribute( `aria-checked` ) ] ) )
+        await page.click( `form[aria-label="Composer"] [aria-label="Recent files"]` )
+        await page.waitForSelector( `[role="menuitemcheckbox"]` )
+        assert.deepEqual( await ticks(), [ [ `quarterly-report.pdf`, `false` ], [ `notes.txt`, `true` ] ] )
+        await page.click( `[data-recent="quarterly-report.pdf"]` )
         await chip( `quarterly-report.pdf` )
-
-        // Queueing carries text only: refused, and nothing is lost
-        await page.type( `form[aria-label="Composer"] textarea`, `Read these` )
-        await page.click( `[aria-label="Queue options"]` )
-        await page.click( `[data-item="queue-idle"]` )
-        await page.waitForFunction( () => document.body.textContent.includes( `Files only go with Send` ) )
-        assert.equal( fixture.requests.some( request => request.body?.op === `add` ), false )
-        assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 3 )
+        await page.click( `[data-recent="notes.txt"]` )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Remove copy.txt"]` ) )
+        await page.click( `[data-recent="notes.txt"]` )
+        await chip( `notes.txt` )
+        await click_text( page, `[role="menuitem"]`, `Done` )
+        await page.waitForFunction( () => !document.querySelector( `[role="menu"]` ) )
 
         // The cap holds when more is picked at once than fits
-        await input.uploadFile( write_temp( `four.txt`, `4` ), write_temp( `five.txt`, `5` ) )
-        await page.waitForFunction( () => document.body.textContent.includes( `Up to 4 files per message: 1 not added` ) )
-        await ready( `four.txt` )
-        assert.equal( ( await page.$$( `form[aria-label="Composer"] [aria-label^="Remove "]` ) ).length, 4 )
-        await page.click( `[aria-label="Remove four.txt"]` )
+        await page.type( `form[aria-label="Composer"] textarea`, `Read these` )
+        const count = () => page.$$eval( `form[aria-label="Composer"] [data-file]`, tiles => tiles.length )
+        await input.uploadFile( ...Array.from( { length: 18 }, ( _, at ) => write_temp( `more-${ at }.txt`, `more ${ at }` ) ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `Up to 20 files per message: 1 not added` ) )
+        await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [data-unsaved]` ) )
+        assert.equal( await count(), 20 )
+        for( let at = 0; at < 17; at++ ) await page.$eval( `[aria-label="Remove more-${ at }.txt"]`, button => button.click() )
+        await page.waitForFunction( () => document.querySelectorAll( `form[aria-label="Composer"] [data-file]` ).length === 3 )
         await click_text( page, `button`, `Send` )
         const sent = await posted( request => request.body?.text === `Read these` )
-        assert.deepEqual( sent.body.attachments.map( ( { name, id, sha256 } ) => [ name, Boolean( id ), Boolean( sha256 ) ] ), [ [ `data.csv`, true, false ], [ `copy.txt`, false, true ], [ `quarterly-report.pdf`, false, true ] ] )
-        assert.equal( uploads(), 3 )
+        assert.deepEqual( sent.body.attachments.map( ( { name, id, sha256 } ) => [ name, Boolean( id ), Boolean( sha256 ) ] ), [ [ `data.csv`, true, false ], [ `quarterly-report.pdf`, false, true ], [ `notes.txt`, false, true ] ] )
+        assert.equal( uploads(), 19 )
         await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [aria-label^="Remove "]` ) )
+    } )
+
+    await step( `files: dropped and pasted ones attach, go with a queued message, and an edit keeps them`, async () => {
+        fixture.reset()
+        const page = await open_page()
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `form[aria-label="Composer"] [aria-label="Attach files"]` )
+        const fire = ( type, names ) => page.evaluate( ( type, names ) => {
+            const data = new DataTransfer()
+            names.forEach( name => data.items.add( new File( [ name ], name, { type: `text/plain` } ) ) )
+            const options = { bubbles: true, cancelable: true }
+            const target = document.querySelector( `form[aria-label="Composer"] textarea` )
+            target.dispatchEvent( type === `paste` ? new ClipboardEvent( type, { ...options, clipboardData: data } ) : new DragEvent( type, { ...options, dataTransfer: data } ) )
+        }, type, names )
+        await fire( `dragover`, [ `a.txt`, `b.txt` ] )
+        await page.waitForFunction( () => document.querySelector( `[data-drop]` )?.textContent === `Drop 2 files to attach` )
+        await fire( `drop`, [ `a.txt`, `b.txt` ] )
+        await fire( `paste`, [ `c.txt` ] )
+        await page.waitForFunction( () => document.querySelectorAll( `form[aria-label="Composer"] [data-file][aria-busy="false"]` ).length === 3 && !document.querySelector( `[data-drop]` ) )
+
+        await page.type( `form[aria-label="Composer"] textarea`, `Queued with files` )
+        // Refused by the host, a moment after the server took it: words and files are still there, and go again
+        fixture.state.files_error = `a.txt is no longer on the server`
+        await page.click( `[aria-label="Queue options"]` )
+        await page.click( `[data-item="queue-idle"]` )
+        await page.waitForFunction( () => document.body.textContent.includes( `a.txt is no longer on the server` ) )
+        assert.equal( await page.$$eval( `form[aria-label="Composer"] [data-file]`, tiles => tiles.length ), 3 )
+        assert.equal( await page.$eval( `form[aria-label="Composer"] textarea`, box => box.value ), `Queued with files` )
+        fixture.state.files_error = null
+        const refused = fixture.requests.splice( 0 ).find( request => request.body?.kind === `queue` )
+        await page.click( `[aria-label="Queue options"]` )
+        await page.click( `[data-item="queue-idle"]` )
+        const added = await posted( request => request.path === `/api/host` && request.body.kind === `queue` )
+        assert.notEqual( added.body.request_id, refused.body.request_id )
+        assert.deepEqual( added.body.files.map( ( { name } ) => name ).sort(), [ `a.txt`, `b.txt`, `c.txt` ] )
+        await page.waitForFunction( () => !document.querySelector( `form[aria-label="Composer"] [data-file]` ) )
+
+        // In the queue: the words, the files by name, and an edit of the words alone
+        const queued = () => fixture.state.sessions.find( ( { thread_id } ) => thread_id === `th-run` ).queue.items.find( ( { text } ) => text.includes( `with files` ) )
+        while( !queued() ) await wait( 50 )
+        if( !await page.$( `#queue-panel` ) ) await page.click( `[aria-controls="queue-panel"]` )
+        await page.waitForFunction( () => document.querySelectorAll( `#queue-panel [data-file]` ).length === 3 )
+        assert.equal( ( await text_of( page, `#queue-panel` ) ).includes( `babysit-attachments` ), false )
+        const before = queued().text
+        await page.evaluate( () => document.querySelector( `#queue-panel [data-file]` ).closest( `li` ).querySelector( `[aria-label^="Edit"]` ).click() )
+        await page.waitForSelector( `#queue-panel textarea` )
+        assert.equal( await page.$eval( `#queue-panel textarea`, box => box.value ), `Queued with files` )
+        await page.focus( `#queue-panel textarea` )
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `End` )
+        await page.keyboard.up( `Control` )
+        await page.keyboard.type( ` now` )
+        await click_text( page, `#queue-panel button`, `Save` )
+        const edited = await posted( request => request.body?.op === `update` )
+        assert.equal( edited.body.item.text.trim(), before.replace( `with files`, `with files now` ).trim() )
+        await page.close()
+    } )
+
+    await step( `files: New thread sends them to every agent, a scheduled one keeps them, host runtime refuses them, a fork takes them`, async () => {
+        fixture.reset()
+        const page = await open_page()
+        const attach = async ( ...names ) => {
+            const input = await page.waitForSelector( `dialog[open] input[type="file"]` )
+            await input.uploadFile( ...names.map( name => write_temp( name, name ) ) )
+            await page.waitForFunction( count => document.querySelectorAll( `dialog[open] [data-file][aria-busy="false"]` ).length === count, {}, names.length )
+        }
+        const names = request => request.body.files?.map( ( { name } ) => name )
+        const launch_off = () => page.$eval( `dialog[open] button[type="submit"]`, button => button.disabled )
+
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `#first-message` )
+        await attach( `one.txt`, `two.txt` )
+        assert.equal( await launch_off(), true )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` ).textContent.includes( `Say what to do with the files` ) )
+        await page.type( `#first-message`, `Read both` )
+        await click_text( page, `dialog[open] button`, `Agent` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        // The host refuses: the sheet comes back with both files
+        fixture.state.files_error = `one.txt is no longer on the server`
+        await page.click( `dialog[open] button[type="submit"]` )
+        await page.waitForFunction( () => document.body.textContent.includes( `one.txt is no longer on the server` ) )
+        await page.waitForFunction( () => document.querySelectorAll( `dialog[open] [data-file]` ).length === 2 )
+        fixture.state.files_error = null
+        fixture.requests.splice( 0 )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        await page.click( `dialog[open] button[type="submit"]` )
+        while( fixture.requests.filter( request => request.body?.kind === `launch` ).length < 2 ) await wait( 50 )
+        await page.waitForFunction( () => !document.querySelector( `dialog` ) )
+        const launches = fixture.requests.filter( request => request.body?.kind === `launch` )
+        assert.equal( launches.length, 2 )
+        launches.forEach( request => assert.deepEqual( names( request ), [ `one.txt`, `two.txt` ] ) )
+        // Sent: the uploads are the host's, never thrown away
+        assert.equal( fixture.requests.some( request => request.path.endsWith( `/discard` ) ), false )
+        await page.close()
+
+        // Scheduled: the entry names them until it starts. Opened again they are files, not text
+        const later = await open_page()
+        later.setDefaultTimeout( 10_000 )
+        const attach_later = async name => {
+            const count = await later.$$eval( `dialog[open] [data-file]`, tiles => tiles.length )
+            const input = await later.waitForSelector( `dialog[open] input[type="file"]` )
+            await input.uploadFile( write_temp( name, name ) )
+            await later.waitForFunction( wanted => document.querySelectorAll( `dialog[open] [data-file][aria-busy="false"]` ).length === wanted, {}, count + 1 )
+        }
+        await go( later, `/` )
+        await later.click( `[aria-label="New thread in babysit"]` )
+        await later.waitForSelector( `#first-message` )
+        await attach_later( `kept.txt` )
+        await later.type( `#first-message`, `Read it later` )
+
+        // Host runtime has no container to put them in: it says so and holds Launch
+        const host_chip = () => later.$$eval( `dialog [role="group"] button`, buttons => buttons.find( button => button.textContent.trim() === `Host runtime` ).click() )
+        await later.$eval( `dialog [aria-controls="launch-advanced"]`, button => button.click() )
+        await host_chip()
+        await later.waitForFunction( () => document.querySelector( `dialog[open]` ).textContent.includes( `Files can't go with Host runtime` ) && document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        assert.equal( await later.$( `dialog[open] [data-attach]` ), null )
+        await host_chip()
+
+        await later.click( `[aria-label="Launch options"]` )
+        await click_menu( later, `[role="menu"] [data-item="all"]` )
+        await later.click( `dialog[open] button[type="submit"]` )
+        assert.deepEqual( names( await posted( request => request.body?.kind === `queue_launch` ) ), [ `kept.txt` ] )
+        while( !fixture.state.launch_queue.length ) await wait( 50 )
+        const stored = fixture.state.launch_queue[ 0 ].launch.message
+        assert.match( stored, /^Read it later\s+\[Attached file: \/tmp\/babysit-attachments\/[0-9a-f]{12}\/kept\.txt/ )
+        await later.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await later.waitForSelector( `[data-sidebar] [data-queued]` )
+        await later.$eval( `[data-sidebar] [data-queued] button`, button => button.click() )
+        await later.waitForSelector( `dialog[open] [data-file="kept.txt"]` )
+        assert.equal( await later.$eval( `#first-message`, box => box.value ), `Read it later` )
+        await attach_later( `added.txt` )
+        await later.waitForFunction( () => !document.querySelector( `dialog[open] button[type="submit"]` ).disabled )
+        await later.click( `dialog[open] button[type="submit"]` )
+        const changed_entry = await posted( request => request.body?.kind === `queue_launch` && request.body.replaces )
+        assert.equal( changed_entry.body.launch.message.trim(), stored.trim() )
+        assert.deepEqual( names( changed_entry ), [ `added.txt` ] )
+        await later.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Fork
+        await go( later, `/t/th-run` )
+        await later.waitForSelector( `[aria-label="Timeline"]` )
+        await click_menu( later, `[aria-label="Thread actions"]` )
+        await click_text( later, `[role="menuitem"]`, `Session` )
+        await click_text( later, `[role="menuitem"]`, `Fork…` )
+        await later.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `Fork of` ) )
+        await attach_later( `fork.txt` )
+        await later.type( `#first-message`, `Try this file` )
+        await click_text( later, `dialog button[type="submit"]`, `Fork` )
+        assert.deepEqual( names( await posted( request => request.body?.kind === `fork` ) ), [ `fork.txt` ] )
+        await later.close()
     } )
 
     await step( `images: a message shows the pictures sent with it, on its way, in the conversation and whole on a tap`, async () => {
@@ -526,7 +678,7 @@ try {
         await go( page, `/t/th-run` )
         const input = await page.waitForSelector( `form[aria-label="Composer"] input[type="file"]` )
         await input.uploadFile( write_temp( `left.txt`, `left behind` ) )
-        await page.waitForFunction( () => [ ...document.querySelectorAll( `form[aria-label="Composer"] span[title]` ) ].some( span => span.textContent === `left.txt` ) )
+        await page.waitForSelector( `form[aria-label="Composer"] [data-file="left.txt"][aria-busy="false"]` )
         await page.evaluate( () => document.querySelector( `a[href="/t/th-ask"]` ).click() )
         await posted( request => request.path.endsWith( `/discard` ) )
     } )
@@ -4794,8 +4946,10 @@ try {
             await in_mode( phone, `open` )
 
             // A recent file from the paperclip, then three uploads with long names
-            await phone.tap( `form[aria-label="Composer"] [aria-label="Attach file"]` )
-            await click_menu( phone, `[role="menu"] [data-item^="attach-"]:not([data-item="attach-upload"])` )
+            await phone.tap( `form[aria-label="Composer"] [aria-label="Recent files"]` )
+            await phone.waitForSelector( `[role="menuitemcheckbox"]` )
+            await phone.tap( `[role="menuitemcheckbox"]` )
+            await click_text( phone, `[role="menuitem"]`, `Done` )
             await phone.waitForSelector( `form[aria-label="Composer"] [aria-label^="Remove "]` )
             const picker = await phone.$( `form[aria-label="Composer"] input[type="file"]` )
             await picker.uploadFile( ...[ 1, 2, 3 ].map( number => write_temp( `a-really-long-quarterly-report-name-${ number }.csv`, Buffer.from( `row ${ number }` ) ) ) )
