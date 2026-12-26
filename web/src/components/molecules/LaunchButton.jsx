@@ -93,11 +93,12 @@ const Tick = ( { checked, change, children, ...props } ) => <Option aria-checked
  */
 function ThreadsPanel( { draft, change, repo, threads, queued } ) {
 
-    const here = item => item.repo_key === repo?.key
+    // Launching in several repos, each waits for its own
+    const here = item => ( repo?.keys || [ repo?.key ] ).includes( item.repo_key )
     // One picked elsewhere stays in view after the switch goes off
     const listed = [
         ...threads.filter( thread => draft.everywhere || here( thread ) || draft.thread_ids.includes( thread.thread_id ) ),
-        ...queued.filter( entry => draft.everywhere || entry.repo?.key === repo?.key && entry.repo || draft.entry_ids.includes( entry.id ) ),
+        ...queued.filter( entry => draft.everywhere || entry.repo && here( { repo_key: entry.repo.key } ) || draft.entry_ids.includes( entry.id ) ),
     ]
     // Picked and closed (or started) since: still shown, so it can be let go
     const gone = [
@@ -196,7 +197,7 @@ const TITLES = { threads: `After threads close`, pulls: `After pull requests clo
  * @param {boolean} props.editing - Changing a queued launch
  * @param {Object|null} props.draft - What it waits for (launch_when.js), null = launch now
  * @param {Function} props.change - ( draft|null ) => void
- * @param {Object|null} props.repo - `{ key, name, fresh }`
+ * @param {Object|null} props.repo - `{ key, name, keys }`; `keys` = every picked repo
  * @param {Object[]} props.threads - Open threads: `{ thread_id, title, state, repo, repo_key, loop, mine }`
  * @param {Object[]} props.queued - Queued launches that can be waited for
  * @param {string|null} props.no_pulls - Why pull requests cannot be waited for

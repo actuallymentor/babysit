@@ -1632,6 +1632,114 @@ try {
         await page.keyboard.press( `Escape` )
     } )
 
+    await step( `new thread sheet: a repo's icon ticks several, each repo gets its own thread, unrelated to the others`, async () => {
+        fixture.reset()
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        const tick = name => page.click( `dialog [role="checkbox"][aria-label="Include ${ name }"]` )
+        const ticked = () => page.$$eval( `dialog #repo-list [role="checkbox"][aria-checked="true"]`, nodes => nodes.map( node => node.getAttribute( `aria-label` ).replace( `Include `, `` ) ).sort() )
+
+        // The likely repo is ticked already; an icon adds one, and the list and the search stay open
+        await page.waitForSelector( `dialog [role="checkbox"]` )
+        assert.deepEqual( await ticked(), [ `babysit` ] )
+        await tick( `couchcaster` )
+        await tick( `dolist` )
+        assert.deepEqual( await ticked(), [ `babysit`, `couchcaster`, `dolist` ] )
+        assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Search repos` )
+        assert.match( await text_of( page, `dialog button[type="submit"]` ), /Launch 3/ )
+
+        // A tap on the line itself picks just that one
+        await page.evaluate( () => [ ...document.querySelectorAll( `dialog [role="option"]` ) ].find( node => node.textContent.startsWith( `dolist` ) ).click() )
+        await page.waitForSelector( `dialog [aria-label="Repo: dolist, change"]` )
+        assert.match( await text_of( page, `dialog button[type="submit"]` ), /^Launch$/ )
+
+        // Keyboard: ⇧Enter ticks a search match, Enter keeps what is ticked and moves on
+        await page.click( `dialog [aria-label="Repo: dolist, change"]` )
+        await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search repos` )
+        await page.keyboard.type( `couch` )
+        await page.waitForFunction( () => document.querySelector( `dialog [role="option"][data-active="true"] span` )?.textContent === `couchcaster` )
+        await page.keyboard.down( `Shift` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Shift` )
+        await page.waitForSelector( `dialog [aria-label="Include couchcaster"][aria-checked="true"]` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog [aria-label="Repos: dolist, couchcaster, change"]` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+
+        // One agent: a thread per repo, and nothing that ties them together
+        await page.keyboard.type( `Bump the dependencies` )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
+        const launches = await Promise.all( [ `dolist`, `couchcaster` ].map( key => posted( request => request.body?.kind === `launch` && request.body.repo_key === key && request.body.message === `Bump the dependencies` ) ) )
+        assert.ok( launches.every( ( { body } ) => body.agent === `claude` && body.group === undefined ) )
+        for( const { body } of launches ) await wait_until( () => fixture.state.results.find( result => result.request_id === body.request_id )?.state === `done`, `launch answered` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+    } )
+
+    await step( `new thread sheet: several repos and agents make one group per repo; a refusal keeps only what is left`, async () => {
+        fixture.reset()
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog [role="checkbox"]` )
+        await page.click( `dialog [aria-label="Include couchcaster"]` )
+        await page.click( `dialog [aria-label="Include dolist"]` )
+        await click_text( page, `dialog button`, `Done` )
+        // A pill drops its repo
+        await page.click( `dialog [aria-label="Remove dolist"]` )
+        await page.waitForSelector( `dialog [aria-label="Repos: babysit, couchcaster, change"]` )
+        await page.type( `#first-message`, `Audit the logs` )
+        await page.click( `dialog button[aria-label="Add an agent"]` )
+
+        // The third of four is refused: babysit is done, couchcaster still needs both
+        const mine = () => host_posts( `launch` ).filter( ( { body } ) => body.message === `Audit the logs` )
+        await page.setRequestInterception( true )
+        let sent = 0
+        const refuse_third = request => {
+            if( request.method() === `POST` && request.url().endsWith( `/api/host` ) && request.postData()?.includes( `Audit the logs` ) && ++sent === 3 ) return request.respond( { status: 400, contentType: `application/json`, body: JSON.stringify( { error: `No room` } ) } )
+            request.continue()
+        }
+        page.on( `request`, refuse_third )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 4` )
+        await page.waitForSelector( `dialog[open] [aria-label="Repo: couchcaster, change"]` )
+        page.off( `request`, refuse_third )
+        await page.setRequestInterception( false )
+        await click_text( page, `dialog button[type="submit"]`, `Launch 2` )
+        await wait_until( () => mine().length === 4, `every pair launched once` )
+
+        const groups = Object.groupBy( mine(), ( { body } ) => body.repo_key )
+        for( const key of [ `babysit`, `couchcaster` ] ) {
+            assert.deepEqual( groups[ key ].map( ( { body } ) => body.agent ).sort(), [ `claude`, `codex` ] )
+            assert.ok( groups[ key ][ 0 ].body.group )
+            assert.equal( groups[ key ][ 0 ].body.group, groups[ key ][ 1 ].body.group )
+        }
+        assert.notEqual( groups.babysit[ 0 ].body.group, groups.couchcaster[ 0 ].body.group )
+        for( const { body } of mine() ) await wait_until( () => fixture.state.results.find( result => result.request_id === body.request_id )?.state === `done`, `launch answered` )
+    } )
+
+    await step( `new thread sheet: more threads than the host starts at once go through its queue, one entry per repo`, async () => {
+        fixture.reset()
+        await go( page, `/` )
+        await page.waitForSelector( `#needs-heading` )
+        await page.keyboard.press( `c` )
+        await page.waitForSelector( `dialog [role="checkbox"]` )
+        for( const name of [ `couchcaster`, `dolist`, `mentie` ] ) await page.click( `dialog [aria-label="Include ${ name }"]` )
+        await click_text( page, `dialog button`, `Done` )
+        await page.type( `#first-message`, `Check the licenses` )
+        await page.click( `dialog button[aria-label="Add an agent"]` )
+        assert.match( await text_of( page, `dialog form` ), /6 start at a time/ )
+        const direct = host_posts( `launch` ).length
+        await click_text( page, `dialog button[type="submit"]`, `Launch 8` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        const entries = host_posts( `queue_launch` ).filter( ( { body } ) => body.launch.message === `Check the licenses` )
+        assert.deepEqual( entries.map( ( { body } ) => body.launch.repo_key ).sort(), [ `babysit`, `couchcaster`, `dolist`, `mentie` ] )
+        assert.ok( entries.every( ( { body } ) => body.agents.length === 2 && Date.parse( body.when.at ) === 0 ) )
+        assert.equal( new Set( entries.map( ( { body } ) => body.launch.group ) ).size, 4 )
+        assert.equal( host_posts( `launch` ).length, direct )
+        fixture.reset()
+    } )
+
     await step( `new thread sheet: + Create new project names a folder, launches with project + root, no clone`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
@@ -2913,7 +3021,7 @@ try {
             const probe = document.createElement( `span` )
             probe.style.color = `var(${ variable })`
             document.body.append( probe )
-            const color = getComputedStyle( probe ).color
+            const { color } = getComputedStyle( probe )
             probe.remove()
             return color
         }, name )
