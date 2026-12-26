@@ -64,3 +64,4 @@
 | [REPO_PICTURES.md](REPO_PICTURES.md) | A generated picture per repository (board, thread theme): picks, how it is built, which logins can draw and how fast, image generation through Codex | Before changing repo pictures, calling an agent CLI headless, or generating images |
 | [AGENT_COLORS.md](AGENT_COLORS.md) | Card edge shows the agent, not the status: options page id, recs, trial colors, build notes | Before changing card or thread list edges, or agent colors |
 | [BIGGER_AVATARS.md](BIGGER_AVATARS.md) | Bigger repo pictures on board cards (built in 2.81.1): options page id, picks, measurements, build notes | Before changing RepoAvatar, its badges or the card's left side |
+| [AVATAR_STYLE.md](AVATAR_STYLE.md) | One cohesive style and palette for repo pictures, refresh with history: options page id, recs, prompts tried, findings | Before changing how pictures are drawn, colored, redrawn or kept |

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One look for the thread pictures: 5 choices</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+    <header class="intro">
+        <h1>One look for the thread pictures, and a way to change them</h1>
+        <p>Today every picture is drawn in its own style and colors, so together they look like stickers from different sets. A new one can only be asked for deep in the ⋯ menu, and it <b>throws the old one away</b>.</p>
+        <p>Below you choose <b>one drawing style</b>, <b>how it uses our colors</b>, and <b>how you get a new picture or an old one back</b>. ★ marks what I recommend.</p>
+        <p>A picture belongs to a <b>repository</b>, so all its threads show the same one, as they do today. Changing it changes it on all of them.</p>
+        <p class="mut">Every new picture here was really drawn by AI, the way Babysit would do it. The screens are frozen copies of the app with sample threads. Nothing is built yet.</p>
+        <div class="tools"><button class="btn quiet" id="theme" type="button"></button></div>
+    </header>
+
+    <div id="decisions"></div>
+
+    <section class="decision">
+        <h2>The whole board with your choices</h2>
+        <p>Where you have not picked yet, it shows ★.</p>
+        <div class="stage" id="board"></div>
+    </section>
+
+    <section class="decision">
+        <h2>What happens whatever you pick</h2>
+        <ul>
+            <li><b>Threads of one repository keep sharing a picture.</b> If you want each thread to have its own, write that under “Anything else?”.</li>
+            <li><b>Every repository gets redrawn once</b> in the new style, one at a time, once it has a running thread. That uses a little of your AI limit. Today's picture stays under its earlier pictures, in its old style.</li>
+            <li><b>The last 12 pictures are kept</b> for each repository.</li>
+            <li><b>Thread pages use our normal blue.</b> Today a page takes its picture's color, such as pink for couchcaster.</li>
+            <li><b>Pictures still move</b> only while an agent is working.</li>
+        </ul>
+        <details class="more"><summary>Does the style hold when another AI draws?</summary>
+            <p>Babysit draws with whichever login works, so I tried the “Cut paper” instructions on three AIs. Babysit also replaces any color that is not ours with the nearest one that is, so the colors always match.</p>
+            <div class="artists" id="artists"></div>
+        </details>
+    </section>
+
+    <section class="decision" id="finish">
+        <h2>Your choices</h2>
+        <ul id="summary"></ul>
+        <label class="field">Anything else?<textarea id="general" rows="3"></textarea></label>
+        <div class="tools">
+            <button class="btn" id="stars" type="button">Use ★ for the rest</button>
+            <button class="btn quiet" id="copy" type="button">Copy all decisions</button>
+        </div>
+        <p class="mut" id="status" role="status">Press Submit in Babysit before you close this page, or your choices are lost.</p>
+    </section>
+</main>
+<script src="snapshots.js"></script>
+<script src="drawings.js"></script>
+<script src="paint.js"></script>
+<script src="look.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
