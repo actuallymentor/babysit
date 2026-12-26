@@ -2940,7 +2940,9 @@ try {
         await confirm_close()
         await page.waitForFunction( () => location.pathname === `/` )
         await go( page, `/t/th-run` )
-        await page.waitForFunction( () => [ ...document.querySelectorAll( `[role="status"], [role="alert"]` ) ].some( toast => /^Closed /.test( toast.textContent.trim() ) ) )
+        const deadline = Date.now() + 10_000
+        while( fixture.state.sessions.some( session => session.thread_id === `th-parked` ) && Date.now() < deadline ) await wait( 50 )
+        assert.ok( fixture.state.fleet.history.some( thread => thread.thread_id === `th-parked` ), `the host never closed it` )
         await wait( 800 )
         assert.equal( await page.evaluate( () => location.pathname ), `/t/th-run` )
         fixture.set_host_delay( 300 )
