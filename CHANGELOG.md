@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.83.0 — 2026-12-26
+
+Close is always in the thread header, renaming moves to ⋯. Web 0.108.0.
+
+### Changed
+- Web: the thread header always shows Close, beside ⋯: on phones (the one-line header too) and in narrow windows, where it was only in ⋯. It still asks first
+- Web: the pencil beside a thread's name is gone; rename from ⋯ › Organise › Rename
+
 ## 2.80.0 — 2026-12-26
 
 Send a saved prompt straight from the list, and New thread starts empty after a voice launch. Web 0.105.0.
