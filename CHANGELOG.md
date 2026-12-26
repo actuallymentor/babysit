@@ -6,10 +6,10 @@ Start one prompt in several repos at once. Web 0.106.0.
 
 ### Added
 - Web: New thread takes several repos. Tap a repo's icon in the list to tick it along with the others (⇧Enter by keyboard); a tap on the line still picks just that one. Each repo gets its own threads: several agents make one group per repo, and threads in different repos are not grouped
-- Web: more than 6 threads at once start as the host has room, through the launch queue. Queued launches and voice messages take several repos too
+- Web: launches in several repos go through the launch queue, so any number starts as the host has room. Launching later and voice messages take several repos too. Needs a host with the launch queue (2.70+)
 
-### Changed
-- Web: when a launch of several is refused halfway, the sheet comes back with only the repos and agents that did not start
+### Fixed
+- Web: a queued launch that starts right away can be edited without picking a time first
 
 ## 2.80.0 — 2026-12-26
 

@@ -242,7 +242,7 @@ const scenarios = {
         await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
         await wait_until( () => fixture.state.sessions.length === before + 2, `both start once transcribed` )
         const [ { sends } ] = sent()
-        assert.deepEqual( sends.map( send => [ send.repo_key, send.group ] ), [ [ `babysit`, undefined ], [ `couchcaster`, undefined ] ] )
+        assert.deepEqual( sends.map( ( { launch } ) => [ launch.repo_key, launch.group ] ), [ [ `babysit`, undefined ], [ `couchcaster`, undefined ] ] )
     },
 
     'keeps a launch on its way out of the next New thread, unless it shows nowhere else': async ( { open, fixture, sent } ) => {

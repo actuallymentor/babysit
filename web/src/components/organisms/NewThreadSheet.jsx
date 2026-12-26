@@ -551,6 +551,8 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
         return roots.map( root => new_project( root, name ) ).filter( fresh => !repos.some( repo => repo.path === fresh.path ) )
     }, [ can_create, naming, name, roots, repos ] )
     const shown = [ ...naming ? [] : found, ...creates ]
+    // Repos come first; a project that is still to be made is only ever picked alone
+    const can_tick = index => Boolean( toggle ) && !naming && index < found.length
     // Nothing real to pick: no repo matches the search, or no usable name yet
     const none = naming ? !creates.length : !found.length
 
@@ -581,7 +583,11 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
     const close = () => {
         set_open( false )
         set_naming( false )
-        if( value ) set_editing( false )
+        ticked_ref.current = false
+        if( !value ) return
+        set_editing( false )
+        // The next time starts from the whole list
+        set_query( `` )
     }
     use_outside( open, ref, close )
 
@@ -646,6 +652,7 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
             return requestAnimationFrame( () => input_ref.current?.focus() )
         }
 
+        ticked_ref.current = false
         pick( repo )
         set_query( `` )
         set_naming( false )
@@ -706,13 +713,15 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
             // Back on the search: the layout effect re-highlights an empty one, a typed one starts at the top
             return set_active( 0 )
         }
-        // Several ticked, or just ticked or unticked down to one
-        const keeps = !naming && ( several || Boolean( value ) && ticked_ref.current )
+        // Several ticked, or just ticked or unticked down to one or none: that stands, whatever is highlighted
+        const keeps = !naming && ( several || ticked_ref.current )
         if( event.key === `Enter` ) {
             event.preventDefault()
             const repo = open ? shown[ active ] : value
-            if( event.shiftKey && toggle && open && found.includes( repo ) && !naming ) return tick( repo, active )
-            if( keeps && repo?.kind !== `start` ) return keep_picked()
+            if( event.shiftKey && open && can_tick( active ) ) return tick( repo, active )
+            // Only a row that was arrowed to: a search without a match also ends on it
+            const creates_new = repo?.kind === `start` && !none
+            if( keeps && !creates_new ) return keep_picked()
             if( repo ) choose( repo )
             return
         }
@@ -724,13 +733,13 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
                 set_naming( false )
                 return set_open( false )
             }
-            // A typed search with no match, or a name with no row to pick, stays put:
-            // falling back to the earlier repo would launch in the wrong place
-            if( open && ( naming || query ) && none ) return event.preventDefault()
             if( keeps ) {
                 event.preventDefault()
                 return keep_picked()
             }
+            // A typed search with no match, or a name with no row to pick, stays put:
+            // falling back to the earlier repo would launch in the wrong place
+            if( open && ( naming || query ) && none ) return event.preventDefault()
             const repo = open && shown[ active ] || !naming && value
             if( !repo ) return set_open( false )
             event.preventDefault()
@@ -819,14 +828,14 @@ function RepoPicker( { repos, picked, pick, toggle, done, roots, can_create = fa
                 { !query && index === first_other && <li role="presentation"><small>Other repos</small></li> }
                 { /* No repo matches: say so above the create row, not under it */ }
                 { repo.kind === `start` && none && <li style={ { color: `var(--muted)`, padding: `0.5rem` } }>No git repos match under { roots.join( `, ` ) }</li> }
-                <li data-create={ repo.kind === `start` || undefined } data-repo={ toggle && found.includes( repo ) || undefined } role="presentation">
+                <li data-create={ repo.kind === `start` || undefined } data-repo={ can_tick( index ) || undefined } role="presentation">
                     { /* Keeps the focus in the search: the next key still lands there, a phone's keyboard stays as it was */ }
-                    { toggle && found.includes( repo ) && <button aria-checked={ is_picked( repo ) } aria-label={ `Include ${ repo.name }` } onClick={ () => tick( repo, index ) } onMouseDown={ event => event.preventDefault() } role="checkbox" tabIndex={ -1 } title="Pick several repos (⇧Enter)" type="button">
+                    { can_tick( index ) && <button aria-checked={ is_picked( repo ) } aria-label={ `Include ${ repo.name }` } onClick={ () => tick( repo, index ) } onMouseDown={ event => event.preventDefault() } role="checkbox" tabIndex={ -1 } title="Pick several repos (⇧Enter)" type="button">
                         <RepoIcon repo={ repo } />
                         <span data-box=""><Check aria-hidden="true" strokeWidth={ 3 } /></span>
                     </button> }
                     <button aria-selected={ is_picked( repo ) } data-active={ index === active } id={ option_id( repo ) } onClick={ () => choose( repo ) } onMouseMove={ event => follow_pointer( event, index ) } role="option" tabIndex={ -1 } type="button">
-                        { !( toggle && found.includes( repo ) ) && <RepoIcon repo={ repo } /> }
+                        { !can_tick( index ) && <RepoIcon repo={ repo } /> }
                         <span>{ is_new( repo ) ? `Create “${ repo.name }”` : repo.name }</span>
                         { row_detail( repo, roots ).map( ( text, part ) => part && !text ? null : <small key={ part }>{ text }</small> ) }
                         { !toggle && is_picked( repo ) && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
@@ -1263,8 +1272,6 @@ function AgentField( { agents, change, remove, add, busy, tune, isolated = false
 /** A fresh agent entry; ids keep React keys and field ids apart. */
 // As the protocol: the host starts a queued launch's agents together, or not yet
 const MAX_QUEUED_AGENTS = 6
-// What the host starts at once (dispatcher MAX_CHILDREN); it refuses a launch beyond that, its queue waits
-const MAX_AT_ONCE = 6
 
 const agent_entry = agent => ( { id: new_request_id(), agent, model: ``, effort: `` } )
 
@@ -1458,8 +1465,8 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
  * then the first message as a composer: ⚡ saved prompt pill (fills the message)
  * and Agent ▾ in its bar. Mode and switch chips (YOLO, Clone, Loop, Docker, Devices)
  * stay in view; Advanced holds name, preset, AGENTS.md, host, ports, env, account, DNS. Launch sits
- * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request
- * per agent and repo: the agents of one repo are a group, several repos have nothing in common;
+ * in a sticky footer; ⌘/Ctrl+Enter or ⌘/Ctrl+S launches from anywhere. One `launch` request per
+ * agent. Several repos: one `queue_launch` each, and nothing that ties their threads together;
  * ▾ beside Launch queues it instead (after threads or pull requests close, or at a time);
  * the page stays put and the thread appears in the sidebar and board right away.
  * @param {Object} props
@@ -1500,7 +1507,8 @@ export function NewThreadSheet( { prefill } ) {
     // The last queue request per repo, until the host answers it
     const attempts_ref = useRef( {} )
     const name_of = use_name_of()
-    const [ when, set_when ] = useState( () => editing ? draft_of( editing.when ) : null )
+    // (one that was to start right away waits for nothing but room)
+    const [ when, set_when ] = useState( () => editing && editing.when.at !== RIGHT_AWAY.at ? draft_of( editing.when ) : null )
     const [ first_when ] = useState( when )
     const [ busy, set_busy ] = useState( false )
     const [ away, set_away ] = useState( false )
@@ -1510,8 +1518,11 @@ export function NewThreadSheet( { prefill } ) {
     const picked_repos = fresh ? [ fresh ] : [ ...new Set( repo_keys.map( key => repos.find( repo => repo.key === key || repo.path === key ) ).filter( Boolean ) ) ]
     const [ known_repo ] = picked_repos
     const many_repos = picked_repos.length > 1
+    // Several repos go through the host's queue: it starts them as there is room, where a direct
+    // launch is refused once too much runs, after the sheet has closed
+    const can_queue = Boolean( fleet?.host_features?.includes( `launch_queue` ) )
     // An edit changes one queued launch, and an added agent joins one group: both stay in one repo
-    const can_pick_many = !editing && !group
+    const can_pick_many = can_queue && !editing && !group
     const message_ref = useRef( null )
 
     // A repo header "+" names a known repo: start on its chip, typing the message.
@@ -1648,7 +1659,7 @@ export function NewThreadSheet( { prefill } ) {
     // Built once: the size check measures exactly what Launch sends
     const group_ids_ref = useRef( {} )
     const group_of = repo => editing?.launch.group || group || ( group_ids_ref.current[ repo.key ] ||= new_request_id() )
-    // Launched from this sheet already (a refusal halfway): never again, and the rest still join their group
+    // Agents already launched from this sheet (a refusal mid-group): the rest still join their group
     const [ launched, set_launched ] = useState( [] )
     const options_for = repo => uncloneable( repo ) ? { ...options, clone: false } : options
     const base_of = repo => ( {
@@ -1658,7 +1669,7 @@ export function NewThreadSheet( { prefill } ) {
         ...name.trim() && { name: name.trim() },
         ...message.trim() && { message },
         ...preset_id && { preset_id },
-        ...can_group && ( several || group || editing?.launch.group || launched.some( entry => entry.repo_key === repo.key ) ) && { group: group_of( repo ) },
+        ...can_group && ( several || group || editing?.launch.group || launched.includes( repo.key ) ) && { group: group_of( repo ) },
     } )
     // Host runtime always reads host preferences (request_fields drops the switch there)
     const isolated = !options.host && options.ignore_host_agents_md
@@ -1668,13 +1679,9 @@ export function NewThreadSheet( { prefill } ) {
         // The default level goes as no pick, as the segments show it
         ...can_tune && entry.effort && entry.effort !== default_of( fleet, entry.agent, isolated ).effort && { effort: entry.effort },
     } )
-    // Every repo with the agents it still has to start
-    const places = picked_repos.map( repo => ( {
-        repo,
-        base: base_of( repo ),
-        entries: agents.filter( entry => !launched.some( done => done.repo_key === repo.key && done.id === entry.id && done.agent === entry.agent ) ),
-    } ) ).filter( place => place.entries.length )
-    const starts = places.flatMap( ( { repo, base, entries } ) => entries.map( entry => ( { repo, entry, request: { ...base, ...agent_fields( entry ) } } ) ) )
+    const places = picked_repos.map( repo => ( { repo, base: base_of( repo ) } ) )
+    // Launched directly, each agent is a request of its own
+    const requests = known_repo ? agents.map( entry => ( { ...places[ 0 ].base, ...agent_fields( entry ) } ) ) : []
 
     // The host refuses a first message over its cap or with control characters: say so before Launch does.
     // The web server also caps the whole request (17 KiB), where newlines and quotes count double once
@@ -1682,20 +1689,15 @@ export function NewThreadSheet( { prefill } ) {
     const bytes = encode( message )
     // Queued, one request per repo carries every agent: `launch` holds what they share
     const live_entry = editing && moved_on( editing, queued.find( entry => entry.id === editing.id ) )
-    const queue_fields = ( stored, { base, entries } ) => ( { when: stored, launch: base, agents: entries.map( agent_fields ), ...editing && { replaces: editing.id, rev: ( live_entry || editing ).rev } } )
+    const queue_fields = ( stored, { base } ) => ( { when: stored, launch: base, agents: agents.map( agent_fields ), ...editing && { replaces: editing.id, rev: ( live_entry || editing ).rev } } )
     const now = Date.now()
     const stored_when = when && when_of( when, now )
-    // More than the host starts at once: its queue starts them as there is room, a direct launch is refused
-    const can_queue = Boolean( fleet?.host_features?.includes( `launch_queue` ) )
-    // (a colleague's own limit can be lower)
-    const at_once = Math.min( MAX_AT_ONCE, grants?.session_cap || MAX_AT_ONCE )
-    const overflow = many_repos && starts.length > at_once
-    // Edited to start now: due at once, through the same queue. A launch that went to the queue
-    // stays there: with fewer left, a direct retry of one without an answer could start it twice
-    const [ overflowed, set_overflowed ] = useState( false )
-    const queues = Boolean( when || editing || can_queue && ( overflow || overflowed ) )
+    // Edited to start now: due at once, through the same queue. A repo whose request was never answered
+    // stays there too: a direct launch beside it could start it twice
+    const unanswered = picked_repos.some( repo => attempts_ref.current[ repo.key ] )
+    const queues = Boolean( when || editing || many_repos || unanswered )
     // The largest request stands in for all of them
-    const largest = ( queues ? places.map( place => queue_fields( stored_when || RIGHT_AWAY, place ) ) : starts.map( ( { request } ) => request ) )
+    const largest = ( queues ? places.map( place => queue_fields( stored_when || RIGHT_AWAY, place ) ) : requests )
         .reduce( ( most, fields ) => Math.max( most, encode( JSON.stringify( host_op( queues ? `queue_launch` : `launch`, { ...fields, request_id: REQUEST_ID_SIZED } ).body ) ) ), 0 )
     const body_too_big = largest > MAX_REQUEST_BYTES
     const unsafe = UNSAFE_TEXT.test( message )
@@ -1706,21 +1708,17 @@ export function NewThreadSheet( { prefill } ) {
     // Fixed host ports bind once: a second container on the same port would fail to start
     const ports_shared = ( several || many_repos || Boolean( group ) ) && !options.host && ( options.ports || [] ).length > 0
     const crowded = queues && agents.length > MAX_QUEUED_AGENTS
-    // A host without a queue would refuse the ones that don't fit
-    const too_many = overflow && !queues
-    const invalid = !starts.length || too_many || message_invalid || ports_invalid || !models_ok || ports_shared || crowded || Boolean( when && !stored_when )
+    const invalid = message_invalid || ports_invalid || !models_ok || ports_shared || crowded || Boolean( when && !stored_when )
     const size = `${ bytes.toLocaleString() } / 16,384 bytes${ body_too_big && bytes <= MAX_TEXT_BYTES ? ` · newlines and quotes count double` : `` }`
     // Blocking reasons first; the near-cap count is only a heads-up
-    const problem = known_repo && !starts.length ? `Already launched there; pick another repo or add an agent`
-        : unsafe ? `Unsupported control characters`
-            : bytes > MAX_TEXT_BYTES || body_too_big ? size
-                : ports_invalid ? `Fix the ports under Advanced`
-                    : !models_ok ? `One model id per agent, no spaces`
-                        : ports_shared ? `Ports bind once: ${ many_repos ? `several threads` : `a group's agents` } can't share them; clear the ports under Advanced`
-                            : too_many ? `At most ${ at_once } threads at once`
-                                : crowded ? `A queued thread starts at most ${ MAX_QUEUED_AGENTS } agents`
-                                    : when && !stored_when ? missing_from( when )
-                                        : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
+    const problem = unsafe ? `Unsupported control characters`
+        : bytes > MAX_TEXT_BYTES || body_too_big ? size
+            : ports_invalid ? `Fix the ports under Advanced`
+                : !models_ok ? `One model id per agent, no spaces`
+                    : ports_shared ? `Ports bind once: ${ many_repos ? `several threads` : `a group's agents` } can't share them; clear the ports under Advanced`
+                        : crowded ? `${ when || editing ? `A queued thread starts` : `Several repos start` } at most ${ MAX_QUEUED_AGENTS } agents${ when || editing ? `` : ` each` }`
+                            : when && !stored_when ? missing_from( when )
+                                : bytes > MAX_TEXT_BYTES * 0.9 ? size : ``
 
     // Launch later: what there is to wait for. An edited one also keeps threads that are open
     // but not live (crashed, restarting), so saving it never lets one go unseen
@@ -1773,7 +1771,7 @@ export function NewThreadSheet( { prefill } ) {
     /** The same launch, carried by the recording: the host transcribes it, then starts the threads. */
     const submit_spoken = async () => {
         // The host takes at most this many requests per recording: one per repo when queued, else one per thread
-        if( ( queues ? places : starts ).length > MAX_QUEUED_AGENTS ) return toast( `A voice message starts at most ${ MAX_QUEUED_AGENTS } ${ queues ? `repos` : `agents` }`, { error: true } )
+        if( ( queues ? places : agents ).length > MAX_QUEUED_AGENTS ) return toast( `A voice message starts at most ${ MAX_QUEUED_AGENTS } ${ queues ? `repos` : `agents` }`, { error: true } )
         // A queued launch that was spoken: its message has room for one recording
         if( read_spoken( message ) ) return toast( `This message already has a recording. Send the new one as its own thread`, { error: true } )
         set_busy( true )
@@ -1786,10 +1784,10 @@ export function NewThreadSheet( { prefill } ) {
                 if( !stored ) throw new Error( `that time has passed` )
                 return places.map( place => host_op( `queue_launch`, queue_fields( stored, { ...place, base: { ...place.base, ...spoken } } ) ).body )
             }
-            const sends = queues ? queued_launch() : starts.map( ( { request } ) => host_op( `launch`, { ...request, ...spoken } ).body )
+            const sends = queues ? queued_launch() : requests.map( request => host_op( `launch`, { ...request, ...spoken } ).body )
             const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `Voice message`
             // Before it goes out: a refusal takes these rows away again
-            if( !queues ) sends.forEach( ( body, index ) => expect_launch( clip.id, body, { directory: starts[ index ].repo.path, title, message } ) )
+            if( !queues ) sends.forEach( body => expect_launch( clip.id, body, { directory: known_repo.path, title, message } ) )
             await send_clip( clip, sends ).catch( error => {
                 forget_voice_launch( clip.id )
                 throw error
@@ -1808,7 +1806,7 @@ export function NewThreadSheet( { prefill } ) {
         if( !known_repo || busy || invalid ) return
         if( recording || held ) return submit_spoken()
         set_busy( true )
-        // Later, an edit of something queued, or more than fits at once: one request per repo,
+        // Later, an edit of something queued, or several repos: one request per repo,
         // and the sheet stays until the host took them
         if( queues ) {
             try {
@@ -1817,7 +1815,6 @@ export function NewThreadSheet( { prefill } ) {
                 const stored = live_entry && when === first_when ? live_entry.when : when ? when_of( when, sent_at ) : RIGHT_AWAY
                 // It read as a time when the button was drawn, and passed since
                 if( !stored ) throw new Error( `that time has passed` )
-                set_overflowed( !when && !editing )
                 const answers = await Promise.allSettled( places.map( place => {
                     const { key } = place.repo
                     const body = queue_fields( stored, place )
@@ -1834,13 +1831,14 @@ export function NewThreadSheet( { prefill } ) {
                         throw error
                     } )
                 } ) )
-                const failed = answers.find( ( { status } ) => status === `rejected` )
-                if( failed ) {
+                const failed = places.flatMap( ( { repo }, index ) => answers[ index ].status === `rejected` ? [ { repo, message: answers[ index ].reason.message } ] : [] )
+                if( failed.length ) {
                     // Only the repos that are not queued, or that nobody answered for, stay for another try
-                    if( many_repos ) set_repo_keys( places.filter( ( _, index ) => answers[ index ].status === `rejected` ).map( ( { repo } ) => repo.key ) )
-                    throw failed.reason
+                    if( many_repos ) set_repo_keys( failed.map( ( { repo } ) => repo.key ) )
+                    throw new Error( [ ...new Set( failed.map( ( { message: reason } ) => reason ) ) ].join( ` · ` ) )
                 }
-                toast( !when ? many_repos ? `Starting ${ starts.length } threads, ${ at_once } at a time…` : `Starting…` : many_repos ? `Queued in ${ places.length } repos` : answers[ 0 ].value )
+                const threads = places.length * agents.length
+                toast( many_repos ? when ? `Queued in ${ places.length } repos` : `Starting ${ threads } threads in ${ places.length } repos…` : when ? answers[ 0 ].value : `Starting…` )
                 close()
             } catch ( error ) {
                 toast( `Queue: ${ error.message }${ many_repos ? ` · launch again for the repos still here` : `` }`, { error: true } )
@@ -1852,29 +1850,24 @@ export function NewThreadSheet( { prefill } ) {
         // The thread shows as Starting… at once, so the sheet has nothing left to say; a refusal brings it back
         put_sheet_away( prefill )
         set_away( true )
-        const started = []
         try {
             // Stays on this page: the threads show up in the sidebar and board as Starting…
-            // One at a time, so a refusal stops the rest instead of half a group failing silently
-            for( const start of starts ) {
-                const { repo, request } = start
+            // One at a time, so a refusal stops the rest instead of half a group failing silently.
+            // Each launched agent leaves the sheet: a retry sends only the rest, into the same group
+            for( const [ index, request ] of requests.entries() ) {
                 const title = name.trim() || message.trim().split( `\n` )[ 0 ].slice( 0, 80 ) || `New ${ AGENT_NAMES[ request.agent ] } thread`
-                const answer = await launch( request, { directory: repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ many_repos ? repo.name : name.trim() || repo.name }` )
+                const answer = await launch( request, { directory: known_repo.path, title }, `Launch ${ AGENT_NAMES[ request.agent ] } in ${ name.trim() || known_repo.name }` )
                 // The rest is not for the next person to launch
                 if( answer.signed_out ) return
-                started.push( start )
+                set_agents( current => current.length > 1 ? current.filter( entry => entry.id !== agents[ index ].id ) : current )
+                set_launched( current => [ ...current, known_repo.key ] )
             }
-            const where = fresh ? `new project ${ fresh.name }` : many_repos ? `${ picked_repos.length } repos` : known_repo.name
-            toast( starts.length > 1 ? `Launching ${ starts.length } ${ many_repos ? `threads` : `agents` } in ${ where }…` : group ? `Adding ${ AGENT_NAMES[ starts[ 0 ].entry.agent ] } to the group…` : `Launching in ${ where }…` )
+            const where = fresh ? `new project ${ fresh.name }` : known_repo.name
+            toast( requests.length > 1 ? `Launching ${ requests.length } agents in ${ where }…` : group ? `Adding ${ AGENT_NAMES[ requests[ 0 ].agent ] } to the group…` : `Launching in ${ where }…` )
             close()
         } catch ( error ) {
-            // What is left stays in the sheet: a retry sends only that, into the same groups
-            const left = starts.filter( start => !started.includes( start ) )
-            set_launched( [ ...launched, ...started.map( ( { repo, entry } ) => ( { repo_key: repo.key, id: entry.id, agent: entry.agent } ) ) ] )
-            set_agents( agents.filter( entry => left.some( other => other.entry.id === entry.id ) ) )
-            if( many_repos ) set_repo_keys( picked_repos.filter( repo => left.some( other => other.repo === repo ) ).map( ( { key } ) => key ) )
             set_away( false )
-            toast( `Launch: ${ error.message }${ starts.length > 1 ? ` · what is still here did not launch; launch again to retry it` : `` }`, { error: true } )
+            toast( `Launch: ${ error.message }${ requests.length > 1 ? ` · the agents still here did not launch; launch again to retry them` : `` }`, { error: true } )
         } finally {
             set_busy( false )
         }
@@ -1955,10 +1948,10 @@ export function NewThreadSheet( { prefill } ) {
                 { /* Only a problem with the message is announced (it wraps); the repo path is not a live region */ }
                 <div>
                     <span id="first-message-problem" role="status">{ problem }</span>
-                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? many_repos ? `One group per repo · ` : `One group · ` : `` }{ stored_when && `${ when_label( stored_when, { name_of } ) } · ` }{ overflow && !when && `${ at_once } start at a time · ` }{ fresh ? `New git repo at ` : `In ` }{ many_repos ? places.map( ( { repo } ) => repo.name ).join( `, ` ) : known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
+                    { !problem && <span>{ known_repo ? <>{ group ? `Joins “${ group_title( group_rows ) }” · ` : several ? many_repos ? `One group per repo · ` : `One group · ` : `` }{ stored_when && `${ when_label( stored_when, { name_of } ) } · ` }{ fresh ? `New git repo at ` : `In ` }{ many_repos ? picked_repos.map( repo => repo.name ).join( `, ` ) : known_repo.path }<i> · </i><kbd>{ shortcut_hint( `Enter` ) }</kbd></> : `Pick a repo to launch` }</span> }
                 </div>
                 <LaunchButton
-                    busy={ busy } change={ set_when } count={ starts.length } disabled={ !known_repo || invalid } draft={ when } editing={ Boolean( editing ) }
+                    busy={ busy } change={ set_when } count={ Math.max( 1, picked_repos.length ) * agents.length } disabled={ !known_repo || invalid } draft={ when } editing={ Boolean( editing ) }
                     no_pulls={ !known_repo ? `Pick a repo first` : many_repos ? `One repo at a time` : fresh ? `Not for a new project` : workspace ? `Not for a folder of repos` : owner_grants && !owner_grants.env ? `Needs the env grant` : null }
                     offered={ can_queue } queued={ queued.filter( entry => entry.id !== editing?.id && entry.state !== `launching` && theirs( entry ) ) }
                     repo={ known_repo && { key: fresh ? null : known_repo.key, name: many_repos ? `the same repo` : known_repo.name, keys: picked_repos.map( ( { key } ) => key ) } } threads={ open_threads }

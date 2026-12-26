@@ -94,6 +94,7 @@ const Tick = ( { checked, change, children, ...props } ) => <Option aria-checked
 function ThreadsPanel( { draft, change, repo, threads, queued } ) {
 
     // Launching in several repos, each waits for its own
+    const several = repo?.keys?.length > 1
     const here = item => ( repo?.keys || [ repo?.key ] ).includes( item.repo_key )
     // One picked elsewhere stays in view after the switch goes off
     const listed = [
@@ -122,17 +123,17 @@ function ThreadsPanel( { draft, change, repo, threads, queued } ) {
                 ? <li key={ item.thread_id }><Tick change={ () => pick( `thread_ids`, item.thread_id ) } checked={ draft.thread_ids.includes( item.thread_id ) }>
                     <StatusGlyph state={ item.state } />
                     <span>{ item.title }</span>
-                    { !here( item ) && <small>{ item.repo }</small> }
+                    { ( !here( item ) || several ) && <small>{ item.repo }</small> }
                 </Tick></li>
                 : <li key={ item.id }><Tick change={ () => pick( `entry_ids`, item.id ) } checked={ draft.entry_ids.includes( item.id ) }>
                     <StatusGlyph state="queued" />
                     <span>{ item.title }</span>
-                    <small>Queued{ item.repo && !here( { repo_key: item.repo.key } ) ? ` · ${ item.repo.name }` : `` }</small>
+                    <small>Queued{ item.repo && ( several || !here( { repo_key: item.repo.key } ) ) ? ` · ${ item.repo.name }` : `` }</small>
                 </Tick></li> ) }
             { gone.map( ( [ key, id, label ] ) => <li key={ id }><Tick change={ () => pick( key, id ) } checked><span>{ label }</span></Tick></li> ) }
         </List> }
         <p>{ draft.all ? `Starts once they are all closed; idle still counts as open. Loops don't count.` : `Starts once ${ draft.thread_ids.length + draft.entry_ids.length === 1 ? `it is` : `they are all` } closed; idle still counts as open.` }</p>
-        <Switch change={ everywhere => change( { ...draft, everywhere } ) } checked={ draft.everywhere } disabled={ !repo?.key || repo.keys?.length > 1 } label="Include other repos" />
+        <Switch change={ everywhere => change( { ...draft, everywhere } ) } checked={ draft.everywhere } disabled={ !repo?.key || several } label="Include other repos" />
     </>
 
 }
