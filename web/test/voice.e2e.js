@@ -230,6 +230,21 @@ const scenarios = {
         assert.equal( sent()[ 0 ].sends[ 0 ].kind, `launch` )
     },
 
+    'starts a thread in each of several repos by voice': async ( { open, fixture, sent } ) => {
+        const page = await open( `/` )
+        await page.keyboard.press( `c` )
+        await click( page, `dialog [aria-label="Include couchcaster"]` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await record( page, 1_500 )
+        const before = fixture.state.sessions.length
+        await click( page, `dialog button[type="submit"]` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await wait_until( () => fixture.state.sessions.length === before + 2, `both start once transcribed` )
+        const [ { sends } ] = sent()
+        assert.deepEqual( sends.map( ( { launch } ) => [ launch.repo_key, launch.group ] ), [ [ `babysit`, undefined ], [ `couchcaster`, undefined ] ] )
+    },
+
     'keeps a launch on its way out of the next New thread, unless it shows nowhere else': async ( { open, fixture, sent } ) => {
         const page = await open( `/` )
         const open_sheet = async () => {
