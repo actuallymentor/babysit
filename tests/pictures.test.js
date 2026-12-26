@@ -29,9 +29,10 @@ describe( `a drawing in a model's answer`, () => {
         for( const bad of [
             `<script>alert(1)</script>`, `<foreignObject><p>x</p></foreignObject>`, `<image href="https://x.test/a.png"/>`, `<a href="#x"><g/></a>`,
             `<g onload="alert(1)"/>`, `<use href="https://x.test/a.svg#b"/>`, `<use xlink:href="data:image/svg+xml,x"/>`, `<rect fill="url(https://x.test/a)"/>`,
-            `<rect style="fill:url('//x.test')"/>`, `<style>@import "https://x.test"</style>`, `<style>.b{fill:u\\72l(x)}</style>`, `<g>&xxe;</g>`, `<![CDATA[x]]>`, `<g id="b"><use href="#a"/><use href="#a"/></g>`, `<animate attributeName="x"/>`,
+            `<rect style="fill:url('//x.test')"/>`, `<style>@import "https://x.test"</style>`, `<style>.b{fill:u\\72l(x)}</style>`, `<g>&xxe;</g>`, `<![CDATA[x]]>`, `<g id="b"><use href="#a"/><use href="#a"/></g>`,
+            `<mask id="b"><g mask="url(#a)"/></mask>`, `<clipPath id="b"><rect style="clip-path:url(#a)"/></clipPath>`, `<style>.b{mask:url(#a)}</style>`, `<animate attributeName="x"/>`,
         ] ) expect( () => read_drawing( drawing( bad ) ), bad ).toThrow()
-        expect( () => read_drawing( drawing( `<rect fill="url(#sky)"/><rect style="fill:url('#sky')"/>` ) ) ).not.toThrow()
+        expect( () => read_drawing( drawing( `<mask id="a" style="mask-type:alpha"><rect fill="url(#sky)"/></mask><g mask="url(#a)"/><rect fill="url(#sky)"/><rect style="fill:url('#sky')"/>` ) ) ).not.toThrow()
     } )
 
     it( `is refused when a browser could not show it, or it stands still`, () => {
@@ -212,7 +213,7 @@ describe( `the pictures`, () => {
         await pictures.settled()
 
         // What a sandbox thread keeps to itself stays there, also with another thread's login
-        await expect( pictures.redraw( key( `cast` ), [ thread( `cast`, { modifiers: [ `sandbox` ] } ), ...records ], live ) ).rejects.toThrow( `Unknown repository` )
+        await expect( pictures.redraw( key( `cast` ), [ thread( `cast`, { modifiers: [ `sandbox` ] } ), ...records ], live ) ).rejects.toThrow( `only has sandbox threads, or none` )
 
         // Never on a colleague's login
         await expect( pictures.redraw( key( `app` ), [ thread( `app`, { owner: `u_aaaaaaaaaaaa` } ) ], live ) ).rejects.toThrow( `start or resume one` )
@@ -221,7 +222,7 @@ describe( `the pictures`, () => {
         await pictures.redraw( key( `closed` ), records, live )
         expect( Object.keys( pictures.published() ) ).toHaveLength( 3 )
         await expect( pictures.redraw( key( `app` ), records, new Set() ) ).rejects.toThrow( `start or resume one` )
-        await expect( pictures.redraw( `nope`, records, live ) ).rejects.toThrow( `Unknown repository` )
+        await expect( pictures.redraw( `nope`, records, live ) ).rejects.toThrow( `only has sandbox threads, or none` )
     } )
 
     it( `can be turned off, and on again, while the service runs`, async () => {

@@ -20,6 +20,9 @@ const ATTRIBUTE = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g
 const reaches_out = text => /\\|@import|&(?!(?:amp|lt|gt|quot|apos);)/i.test( text )
     || [ ...text.matchAll( /url\(\s*(.)(.?)/gi ) ].some( ( [ , first, second ] ) => ( /["']/.test( first ) ? second : first ) !== `#` )
 
+// Cutting by a mask or clip path, as an attribute or in CSS
+const CUTS = /(?:^|[^\w-])(?:mask|mask-image|clip-path)\s*[=:]/i
+
 // The frame is ours; what else the root says (`fill="none"`) belongs to the drawing
 const ROOT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"`
 const FRAME = [ `viewBox`, `width`, `height`, `preserveAspectRatio` ]
@@ -52,6 +55,7 @@ export const read_drawing = answer => {
 
         if( part[ 0 ] !== `<` ) {
             if( open.at( -1 )?.name === `title` ) subject = part.replace( /\s+/g, ` ` ).trim().slice( 0, 80 )
+            if( open.at( -1 )?.name === `style` && CUTS.test( part ) ) throw new Error( `the drawing cuts from its style` )
             if( reaches_out( part ) ) throw new Error( `the drawing loads something` )
             continue
         }
@@ -73,6 +77,8 @@ export const read_drawing = answer => {
         if( new Set( names ).size !== names.length ) throw new Error( `the drawing is not valid XML` )
         // A copy inside something that can be copied too: a few of those lines, and a browser hangs
         if( name === `use` && open.some( parent => parent.named ) ) throw new Error( `the drawing copies its copies` )
+        // The same with a mask in a mask: five levels took a browser 0.3 s, seven take many seconds
+        if( CUTS.test( attributes ) && open.some( parent => [ `mask`, `clipPath` ].includes( parent.name ) ) ) throw new Error( `the drawing cuts its cuts` )
         if( name === `svg` && ( open.length || !/viewBox\s*=\s*["']0 0 400 400["']/.test( attributes ) ) ) throw new Error( `the drawing has another frame` )
         if( !empty ) open.push( { name, named: names.includes( `id` ) } )
 

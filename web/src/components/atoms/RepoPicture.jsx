@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import styled from 'styled-components'
+import { use_reduced_motion } from '../../hooks/use_media.js'
 import { picture_of, picture_url } from '../../modules/pictures.js'
 import { use_model } from '../../modules/triage.js'
 
@@ -27,10 +28,13 @@ export const use_picture = repo_key => picture_of( use_model().fleet, repo_key )
  */
 export function RepoPicture( { picture, moving = false, ...props } ) {
 
-    const src = picture_url( picture.id, moving )
+    // Decided here: a browser does not always tell a drawing in an <img> about reduced motion
+    const reduced = use_reduced_motion()
+    const moves = moving && !reduced
+    const src = picture_url( picture.id, moves )
     const [ broken, set_broken ] = useState( null )
 
-    return <Frame aria-hidden="true" data-moving={ moving || undefined } data-picture={ picture.id } style={ { '--hue': picture.hue } } { ...props }>
+    return <Frame aria-hidden="true" data-moving={ moves || undefined } data-picture={ picture.id } style={ { '--hue': picture.hue } } { ...props }>
         { broken !== src && <img alt="" draggable={ false } onError={ () => set_broken( src ) } src={ src } /> }
     </Frame>
 }

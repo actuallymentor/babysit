@@ -8,6 +8,9 @@
 - OpenCode: `run` uses its *default* model, which a ChatGPT login may refuse (`Unsupported service_tier: flex`), so the launch's `--model` is passed. `OPENCODE_PERMISSION={"*":"deny"}` takes its tools away (tried: it had no shell).
 - **A README is untrusted, so the artists have no tools.** Tried with a planted secret: plain `agy --print` read a file outside its folder and printed it; `codex exec -s read-only` kept a shell. What works: agy `--settings '{"permissions":{"deny":["read_file(*)",…]}}'` (a bare `"*"` does nothing), codex `-c features.shell_tool=false` and friends, claude `--tools ''`, opencode `OPENCODE_PERMISSION`. After changing a CLI's flags, plant a secret and try again.
 - Never drawn from a sandbox thread; a redraw runs only on the admin's own threads, one at a time per repo.
+- `prefers-reduced-motion` inside an SVG shown through `<img>` did not stop it in Chrome 157 (frames compared): the page picks the still copy itself.
+- Copies of copies (`<use>`) and masks in masks grow by a power per level: five mask levels cost 0.3 s a frame, so `picture_svg.js` refuses nesting.
+- Models write `!important` in their own reduced-motion rule: taken out, not refused, or good drawings are lost.
 - Seven colors (`PICTURE_COLORS`), never red or yellow, least used first; an eighth repo shares one.
 - `web/src/modules/data.js` `normalize_fleet` keeps only fields it knows: a new fleet field needs a line there, or nothing shows and nothing complains.
 - Fixture pictures: `web/dev/pictures/`.

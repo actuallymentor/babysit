@@ -25,4 +25,4 @@ export const picture_url = ( id, moving ) => `/api/pictures/${ id }${ moving ? `
  * @param {Object|null} row - Thread row
  * @returns {boolean}
  */
-export const is_working = row => Boolean( row && !row.snoozed && row.session?.live && row.session.activity === `running` && row.session.status !== `frozen` )
+export const is_working = row => Boolean( row && !row.pending && !row.snoozed && row.session?.live && row.session.activity === `running` && row.session.status !== `frozen` )

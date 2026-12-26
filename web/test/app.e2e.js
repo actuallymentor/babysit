@@ -5552,6 +5552,12 @@ try {
         assert.equal( await page.$$eval( `[data-columns] [data-group] [data-picture]`, found => found.length ), 1 )
         assert.doesNotMatch( await source( `[data-columns] [data-group]` ), /-still/ )
 
+        // Asked for less movement: nothing moves
+        await page.emulateMediaFeatures( [ { name: `prefers-reduced-motion`, value: `reduce` } ] )
+        await page.waitForFunction( () => document.querySelector( `[data-picture]` ) && !document.querySelector( `[data-moving]` ) )
+        assert.match( await source( card( `th-run` ) ), /-still/ )
+        await page.emulateMediaFeatures( [] )
+
         // Its thread takes its color; the picture sits in the header, clear of the title
         await go( page, `/t/th-done` )
         await loaded( `[data-tinted] header` )

@@ -91,8 +91,10 @@ export const repo_notes = path => {
         description = String( JSON.parse( read( `package.json` ) ).description || `` )
     } catch { /* no package, or not one with a description */ }
 
-    const readme = names.find( name => /^readme(\.\w+)?$/i.test( name ) )
+    const readme = names.find( name => /^readme(\.(md|markdown|txt|rst|adoc|org))?$/i.test( name ) )
     return [ description.slice( 0, MAX_LINE_CHARS ), readme && read( readme ).slice( 0, MAX_README_CHARS ), names.length && `Files: ${ names.slice( 0, MAX_NAMES ).join( `, ` ).slice( 0, MAX_LINE_CHARS ) }` ].filter( Boolean ).join( `\n\n` )
+        // A command line takes no NUL, and nobody reads the rest
+        .replace( /[\0-\x08\x0b-\x1f]/g, `` )
 
 }
 
@@ -240,6 +242,8 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
 
         const problems = []
         for( const { name, ask } of artists( session ) ) {
+            // Turned off meanwhile: the README goes to nobody else
+            if( !enabled() ) throw new Error( `Pictures are turned off on the host` )
             try {
                 const { svg, subject } = read_drawing( await ask( prompt, { signal: stopping.signal } ) )
                 stopping.signal.throwIfAborted()
@@ -268,7 +272,8 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
             write_atomic_json( path, { repos } )
             failed.delete( key )
             log.info( `${ picture.drawn_by } drew a picture for a repository: ${ picture.subject || `untitled` }` )
-            return on_change()
+            // It is there now; a failing publish is the next pass's to repeat
+            return Promise.resolve().then( on_change ).catch( error => log.debug( `Picture not published yet: ${ error.message }` ) )
         } )
         drawing = attempt.catch( () => {} ).finally( () => drawing = null )
         return attempt
@@ -323,7 +328,7 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
         async redraw( key, records, live ) {
             if( !enabled() ) throw new Error( `Pictures are turned off on the host` )
             const workspace = session_original_workspace( records.find( session => key_of( session ) === key && !is_sandbox( session ) ) )
-            if( !workspace ) throw new Error( `Unknown repository` )
+            if( !workspace ) throw new Error( `This repository only has sandbox threads, or none: nothing of it is sent out` )
             // Only the admin asks for one, so on the admin's login: a thread of this repository first, else any
             const usable = records.filter( session => can_draw( session, live ) && is_admin( session.owner ) )
             const session = usable.find( session => key_of( session ) === key ) || usable[ 0 ]
