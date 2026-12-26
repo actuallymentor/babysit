@@ -840,7 +840,7 @@ export const submit = async ( operation, { label = `Request`, follow: should_fol
 export const host = ( kind, fields, label, { queue = true, follow = true } = {} ) => submit( host_op( kind, fields ), { label, follow, queue } )
 
 // A launch nobody hears back about stops looking like it is starting
-const LAUNCH_PENDING_MS = 5 * 60_000
+export const LAUNCH_PENDING_MS = 5 * 60_000
 
 /**
  * Launch a thread without leaving the page: the new thread shows at once in

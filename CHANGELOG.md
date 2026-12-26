@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.78.2 — 2026-12-26
+
+New thread starts empty after a voice launch. Web 0.103.2.
+
+### Fixed
+- Web: New thread no longer shows the recording, or its text, of the thread you just launched by voice. It lists a recording only when its thread did not start: it failed, or has been held up for 5 minutes
+
 ## 2.78.1 — 2026-12-25
 
 Calmer board cards. Web 0.103.1.

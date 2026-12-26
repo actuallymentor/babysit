@@ -4,7 +4,7 @@ import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { confirm } from '../../modules/actions.js'
 import { disk_size } from '../../modules/format.js'
-import { forget_voice_launch, host, toast, use_store } from '../../modules/store.js'
+import { LAUNCH_PENDING_MS, forget_voice_launch, host, toast, use_store } from '../../modules/store.js'
 import { MAX_SECONDS, can_record, clip_url, clock_of, read_spoken, remove_clip, retry_clip, start_recording, stop_recording, use_voice } from '../../modules/voice.js'
 
 const breathe = keyframes`
@@ -247,8 +247,11 @@ export function MicButton( { place, disabled = false, primary = false } ) {
 
 }
 
-// Its message sits in New thread until that thread is up, not in a thread that may never come
+// A failed one is offered in New thread, not in a thread that may never come
 const starts_thread = kind => [ `launch`, `queue_launch` ].includes( kind )
+
+// On its way it is no part of the next New thread. Held up (offline, no speech model yet) it shows there after all
+const is_starting = ( { state, sent_at, created_at } ) => state !== `failed` && Date.now() - new Date( sent_at || created_at ) < LAUNCH_PENDING_MS
 
 /** Say so when a voice message that should start a thread failed: there is no thread to show it in. */
 export const use_voice_failures = () => {
@@ -268,6 +271,7 @@ export const use_voice_failures = () => {
 
 /**
  * Voice messages on their way: still in this browser, or being transcribed on the host.
+ * New thread lists only those that did not start their thread: failed, or held up.
  * @param {Object} props
  * @param {string} props.place - Thread id, or NEW_THREAD
  * @param {string} [props.thread_id] - Left out for messages that start a thread
@@ -295,7 +299,9 @@ export function OutgoingVoice( { place, thread_id } ) {
         return host( `voice_clip`, { id: clip.id, op: `delete` }, `Delete recording` ).catch( error => toast( error.message, { error: true } ) )
     }
 
-    return [ ...local, ...on_host ].map( clip => {
+    const shown = [ ...local, ...on_host ].filter( clip => thread_id || !is_starting( clip ) )
+
+    return shown.map( clip => {
         const spoken = read_spoken( clip.text )
         const failed = clip.state === `failed`
         return <Pending data-voice={ clip.state } key={ clip.id }>
