@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><style>*{animation:none!important}</style><style>@media (prefers-reduced-motion: reduce){*{animation:none!important}}</style>
+<style>
+.babysit-rock,.babysit-moon,.babysit-cloud,.babysit-star,.babysit-dream{transform-box:fill-box;transform-origin:center;animation:4s ease-in-out infinite}
+.babysit-rock{transform-origin:50% 85%;animation-name:babysit-rock}
+.babysit-moon{animation-name:babysit-moon;animation-duration:7s}
+.babysit-cloud{animation-name:babysit-cloud;animation-duration:9s}
+.babysit-star{animation-name:babysit-star;animation-duration:3s}
+.babysit-dream{animation-name:babysit-dream;animation-duration:5s}
+@keyframes babysit-rock{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}
+@keyframes babysit-moon{0%,100%{transform:translateY(-8px) rotate(-6deg)}50%{transform:translateY(10px) rotate(6deg)}}
+@keyframes babysit-cloud{0%,100%{transform:translateX(-14px)}50%{transform:translateX(16px)}}
+@keyframes babysit-star{0%,100%{transform:scale(.55) rotate(0deg)}50%{transform:scale(1.35) rotate(45deg)}}
+@keyframes babysit-dream{0%{transform:translate(18px,28px) scale(.5);opacity:0}25%,70%{opacity:1}100%{transform:translate(-10px,-22px) scale(1.1);opacity:0}}
+</style>
+<path fill="#238c8d" d="M0 0H400V400H0z"/>
+<circle cx="200" cy="215" r="172" fill="#2d9d9a"/>
+<circle cx="200" cy="225" r="128" fill="#39aaa3"/>
+<g class="babysit-moon">
+<path fill="#ffe29a" d="M297 24C352 29 378 93 346 135C320 169 272 166 249 140C298 147 334 104 319 62C315 47 308 34 297 24Z"/>
+</g>
+<path class="babysit-star" fill="#fff4cf" d="M213 38l6 16 16 6-16 6-6 16-6-16-16-6 16-6z"/>
+<path class="babysit-star" style="animation-delay:-1.5s" fill="#fff4cf" d="M366 180l4 12 12 4-12 4-4 12-4-12-12-4 12-4z"/>
+<g class="babysit-dream" fill="#d9f5e8">
+<circle cx="103" cy="137" r="8"/><circle cx="83" cy="108" r="13"/><circle cx="97" cy="68" r="21"/>
+</g>
+<g class="babysit-cloud" fill="#78c9bc">
+<path d="M45 371q4-28 35-23q18-30 52-10q34-14 45 15q29-3 31 18z"/>
+<path d="M235 378q5-23 30-19q18-29 48-10q30-5 34 29z"/>
+</g>
+<g class="babysit-rock">
+<path fill="none" stroke="#8f3f49" stroke-width="18" stroke-linecap="round" d="M55 328Q200 404 345 328"/>
+<path fill="#a84a50" d="M54 238H346V270H54z"/>
+<path stroke="#315c6b" stroke-width="9" d="M200 137V105"/>
+<circle cx="200" cy="100" r="15" fill="#ffc857"/>
+<g fill="#f47f68"><circle cx="111" cy="193" r="23"/><circle cx="289" cy="193" r="23"/></g>
+<rect x="112" y="128" width="176" height="135" rx="55" fill="#eefbf2"/>
+<rect x="134" y="155" width="132" height="76" rx="34" fill="#174f5d"/>
+<path fill="none" stroke="#8ff0d2" stroke-width="9" stroke-linecap="round" d="M154 188q17 18 34 0M212 188q17 18 34 0M190 213q10 8 20 0"/>
+<g fill="#f7998a"><circle cx="151" cy="211" r="8"/><circle cx="249" cy="211" r="8"/></g>
+<path fill="#ffc857" d="M72 247q32-23 64-7t64 0t64 0t64 7v35H72z"/>
+<g fill="#eefbf2"><ellipse cx="139" cy="242" rx="19" ry="14"/><ellipse cx="261" cy="242" rx="19" ry="14"/></g>
+<path fill="#f47f68" d="M54 257Q200 279 346 257Q336 350 263 356H137Q64 350 54 257Z"/>
+<path fill="none" stroke="#ffab87" stroke-width="12" stroke-linecap="round" d="M54 257Q200 279 346 257"/>
+<path fill="#ffe29a" d="M200 327l-23-21c-15-16 8-36 23-18c15-18 38 2 23 18z"/>
+<g stroke="#a84a50" stroke-width="18" stroke-linecap="round"><path d="M54 228V281M346 228V281"/></g>
+<g fill="#ffc857"><circle cx="54" cy="221" r="15"/><circle cx="346" cy="221" r="15"/></g>
+</g>
+</svg>

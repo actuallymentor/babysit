@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><style>*{animation:none!important}</style><style>@media (prefers-reduced-motion: reduce){*{animation:none!important}}</style>
+<style>
+.mentie-head,.mentie-eye,.mentie-mail,.mentie-moon,.mentie-star{transform-box:fill-box;transform-origin:center}
+.mentie-head{transform-origin:50% 90%;animation:mentie-tilt 7s ease-in-out infinite}
+.mentie-mail{animation:mentie-bob 4s ease-in-out infinite}
+.mentie-eye{animation:mentie-blink 5s infinite}
+.mentie-moon{animation:mentie-float 9s ease-in-out infinite}
+.mentie-star{animation:mentie-twinkle 3s ease-in-out infinite}
+@keyframes mentie-tilt{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(7deg)}}
+@keyframes mentie-bob{0%,100%{transform:translateY(6px)}50%{transform:translateY(-14px) rotate(-3deg)}}
+@keyframes mentie-blink{0%,42%,50%,100%{transform:scaleY(1)}46%{transform:scaleY(.08)}}
+@keyframes mentie-float{0%,100%{transform:translateY(-8px) rotate(-8deg)}50%{transform:translateY(16px) rotate(8deg)}}
+@keyframes mentie-twinkle{0%,100%{transform:scale(.4)}50%{transform:scale(1.4)}}
+</style>
+<rect width="400" height="400" fill="#8c6cd0"/>
+<circle cx="200" cy="200" r="175" fill="#9d7fdc"/>
+<path class="mentie-moon" d="M350 22A36 36 0 1 0 380 78A30 30 0 0 1 350 22Z" fill="#ffd166"/>
+<path class="mentie-star" d="M42 55l5 14 14 5-14 5-5 14-5-14-14-5 14-5z" fill="#fff1d6"/>
+<path class="mentie-star" style="animation-delay:-1.5s" d="M365 202l4 11 11 4-11 4-4 11-4-11-11-4 11-4z" fill="#fff1d6"/>
+<path d="M0 362Q200 335 400 355V400H0Z" fill="#5a3b8c"/>
+<!-- body -->
+<path d="M95 200C48 245 56 325 108 350L140 260ZM305 200C352 245 344 325 292 350L260 260Z" fill="#8f4535"/>
+<ellipse cx="200" cy="263" rx="112" ry="103" fill="#c96a45"/>
+<ellipse cx="200" cy="285" rx="77" ry="76" fill="#f6cf9b"/>
+<path d="M161 342q10 12 20 0q10 12 20 0q10 12 20 0q10 12 20 0" fill="none" stroke="#c96a45" stroke-width="6" stroke-linecap="round"/>
+<g stroke="#ffb53d" stroke-width="15" stroke-linecap="round">
+<path d="M155 358v15M175 361v15M225 361v15M245 358v15"/>
+</g>
+<!-- head -->
+<g class="mentie-head">
+<path d="M82 135L72 35Q125 50 155 75Q200 62 245 75Q275 50 328 35L318 135C340 205 280 235 200 235S60 205 82 135Z" fill="#c96a45"/>
+<path d="M85 55L100 105L135 75ZM315 55L300 105L265 75Z" fill="#8f4535"/>
+<path d="M200 111C170 70 91 85 93 148C95 208 165 224 200 210C235 224 305 208 307 148C309 85 230 70 200 111Z" fill="#fff1d6"/>
+<g class="mentie-eye">
+<circle cx="148" cy="145" r="35" fill="#ffc545"/>
+<circle cx="150" cy="147" r="24" fill="#321f4d"/>
+<circle cx="159" cy="137" r="9" fill="#fff"/>
+</g>
+<g class="mentie-eye">
+<circle cx="252" cy="145" r="35" fill="#ffc545"/>
+<circle cx="250" cy="147" r="24" fill="#321f4d"/>
+<circle cx="259" cy="137" r="9" fill="#fff"/>
+</g>
+<path d="M182 174Q200 164 218 174Q212 196 200 205Q188 196 182 174Z" fill="#ffa52f"/>
+</g>
+<!-- letter and wingtips -->
+<g class="mentie-mail">
+<rect x="112" y="235" width="176" height="108" rx="12" fill="#fffaf0" stroke="#321f4d" stroke-width="7"/>
+<path d="M118 337L180 286M282 337L220 286" stroke="#d9c4ee" stroke-width="6" stroke-linecap="round"/>
+<path d="M118 242L200 301L282 242" fill="none" stroke="#321f4d" stroke-width="7" stroke-linejoin="round"/>
+<circle cx="200" cy="298" r="20" fill="#f0586b"/>
+<path d="M200 310C178 296 189 280 200 292C211 280 222 296 200 310Z" fill="#fff1d6"/>
+<path d="M92 260Q127 262 134 280Q149 290 128 297Q139 312 116 312Q92 310 86 285ZM308 260Q273 262 266 280Q251 290 272 297Q261 312 284 312Q308 310 314 285Z" fill="#a9533b"/>
+</g>
+</svg>
