@@ -4581,7 +4581,8 @@ try {
         await phone.tap( `form[aria-label="Composer"] [aria-label="Saved prompts"]` )
         await click_menu( phone, `[role="menu"] [data-item="prompt-p1"]` )
         await phone.waitForFunction( css => document.querySelector( css ).value === `First this.\n\nRun the tests, then ship.`, {}, MESSAGE )
-        assert.equal( fixture.requests.filter( request => request.path.endsWith( `/messages` ) ).length, 0 )
+        // By its words: the message of the step before may arrive again, its tab closed before the answer (the outbox, same request id)
+        assert.equal( fixture.requests.filter( request => request.path.endsWith( `/messages` ) && request.body?.text?.includes( `then ship` ) ).length, 0 )
         await phone.close()
     } )
 

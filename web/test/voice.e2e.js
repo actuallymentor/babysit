@@ -230,6 +230,47 @@ const scenarios = {
         assert.equal( sent()[ 0 ].sends[ 0 ].kind, `launch` )
     },
 
+    'keeps a launch on its way out of the next New thread, unless it shows nowhere else': async ( { open, fixture, sent } ) => {
+        const page = await open( `/` )
+        const open_sheet = async () => {
+            await page.keyboard.press( `c` )
+            await page.waitForSelector( `dialog #first-message` )
+        }
+        const starting_row = () => page.$$eval( `[data-thread]`, rows => rows.some( row => row.textContent.includes( `Voice message` ) ) )
+
+        // Still being transcribed: its Starting… row says so, the next thread starts empty
+        fixture.state.voice_ms = 60_000
+        await open_sheet()
+        await page.waitForSelector( `dialog [role="option"][data-active="true"]` )
+        await page.keyboard.press( `Enter` )
+        await page.waitForFunction( () => document.activeElement?.id === `first-message` )
+        await record( page, 1_500 )
+        await click( page, `dialog button[type="submit"]` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await wait_until( () => sent().length, `the host has the recording` )
+        await forgotten( page )
+        await open_sheet()
+        await wait( 500 )
+        await shot( page, `next-new-thread` )
+        assert.ok( await starting_row(), `its row stands for it` )
+        assert.equal( await page.$( `dialog [data-voice], dialog [data-voice-held]` ), null, `no recording of the thread before` )
+
+        // Failed: the row goes, so it is offered here, and stays in sight through a Retry
+        const [ clip ] = fixture.state.voice.clips
+        Object.assign( clip, { state: `failed`, error: `No speech heard` } )
+        fixture.touch_voice()
+        await page.waitForSelector( `dialog [data-voice="failed"]` )
+        assert.equal( await starting_row(), false )
+        await page.evaluate( () => [ ...document.querySelectorAll( `dialog [data-voice] button` ) ].find( button => button.textContent === `Retry` ).click() )
+        await page.waitForSelector( `dialog [data-voice="waiting"]` )
+
+        // The thread starts with its transcript: not this one's message, row or no row
+        Object.assign( clip, { state: `sending`, text: `${ clip.text }\nMake the login button blue` } )
+        fixture.touch_voice()
+        await page.waitForSelector( `dialog [data-voice]`, { hidden: true } )
+        assert.ok( await page.$( `dialog[open]` ) )
+    },
+
     'asks the admin once to download the model': async ( { open, fixture } ) => {
         fixture.state.voice.ready = false
         const page = await open( undefined, { dark: true } )
