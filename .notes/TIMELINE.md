@@ -556,3 +556,4 @@
 - 2026-12-26: 2.80.0 / web 0.105.0: send button beside every saved prompt in the thread composer (voice request, mobile first). Numbered past the open 2.79.0 PRs (#120–#122). Council R1 avg 7.25, R2 7.4, R3 7.6: fixed lost desktop focus, phone keyboard closing mid-draft, the pill swapping its prompt, no feedback on archived/closed threads. Accepted: a second tap after the server took a wake or queue sends again.
 - 2026-12-26: 2.80.0 / web 0.105.0 (#125, was numbered 2.79.1): New thread no longer shows the recording of the thread launched before it (voice request). See VOICE_MESSAGES.md.
 - 2026-12-26: monstermerge, second release: #123 (send button on saved prompts) + #125 (voice launch recordings), both opened mid-run, as 2.80.0 (#124). Council on #123's part: 8.2 (7/8/8/8/9/9). #125 had its own council.
+- 2026-12-26: options page for a generated picture per repository (voice request, nothing built). See REPO_PICTURES.md.

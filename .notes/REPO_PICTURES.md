@@ -1,0 +1,26 @@
+# Repository pictures (2026-12-26): options stage, nothing built
+
+- Ask (voice): every repo its own generated, perhaps animated picture; like profile pictures on the board; theme the thread. Options page first.
+- Page: https://babysit.mylentor.life/?artifact=51693ef9feb8dd314ba02ab29edd7df0 → `babysit artifact answers 51693ef9feb8dd314ba02ab29edd7df0` → `{ picks: { art, card, thread, motion }, comments, general }`
+- Source: `artifacts/repo-pictures/`. `look.js` holds every option as CSS + DOM on the real app; `artifacts/repo-pictures-snapshot.mjs` refreezes the app.
+
+| Decision | ★ | Others |
+| --- | --- | --- |
+| `art` | `painted` | `mascot`, `drawn` |
+| `card` | `avatar` (36px, status as a 20px badge) | `right` (thumbnail before the chevron), `cover` |
+| `thread` | `banner` (picture + tint in the header) | `small`, `room` |
+| `motion` | `working` | `always`, `never` |
+
+## Measured
+- Codex's built-in image tool works headless with the ChatGPT login: `codex exec --skip-git-repo-check -s danger-full-access "<prompt>" </dev/null`, about 45 s, 1254px PNG. Eight at once worked.
+- Second pose = same tool with the first as input: `codex exec "<prompt>" -i file.png` (**prompt before `-i`**, the flag is variadic). 45–80 s, lines up almost exactly. That gives blinks without any animation model.
+- Sizes: 128px webp 2–5 KB, 512px 15–35 KB per pose. Claude Sonnet's animated SVG: 20 s, about 3.5 KB.
+- Without a color in the prompt every SVG came out navy: always pass the repo's color.
+
+## Findings for the build
+- A thread's tint must avoid red and yellow (they mean trouble): a coral header beside "Stuck" read as an error.
+- Wide crops pan, squares sway: a tilted wide crop shows its corners.
+- On phones only the one-line bar stays on screen, so the picture goes there.
+- Agent-made SVG is untrusted: show it through `<img>`, never inline. An `<img>` SVG can't be paused, so keep a still copy.
+- At 36px, pictures need clearly different *backgrounds*: two dark ones with an orange subject read as the same tile. A pale status tint disappears on a 20px badge, so it is filled with the status color.
+- Council, 2 rounds: 7.2, then 6.9 (changes made after round 2 were not scored again). Reviewers would cut `cover`, `room` and `always`; kept, because the owner asked for vibe and it is their call. A README sent to OpenAI must be said out loud.
