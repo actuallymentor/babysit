@@ -9,7 +9,8 @@ const LOGOS = {
     opencode: `M16 6H8v12h8V6zm4 16H4V2h16v20z`,
 }
 
-// On the lower right corner of what it marks. The gap around it takes the color of the row behind it
+// On the lower right corner of what it marks. The gap around it is painted in the color of the row behind it:
+// a row that is not plain surface, or tints on hover, sets `--behind` and uses it as its own background
 const Mark = styled.svg`
     background: var(--behind, var(--surface-sidebar, var(--surface)));
     border-radius: 0.25rem;
@@ -17,8 +18,12 @@ const Mark = styled.svg`
     box-shadow: 0 0 0 1.5px var(--behind, var(--surface-sidebar, var(--surface)));
     color: ${ ( { $accent } ) => $accent };
     height: 0.8125rem;
+    /* The tooltip is the icon's */
+    pointer-events: none;
     position: absolute;
     right: -0.3125rem;
+    /* In step with the rows' hover tint */
+    transition: background 160ms ease, box-shadow 160ms ease;
     width: 0.8125rem;
 `
 

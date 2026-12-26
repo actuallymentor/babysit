@@ -36,6 +36,7 @@ const Member = styled.div`
     display: flex;
     min-height: 2.75rem;
     padding-right: 0.25rem;
+    transition: background 160ms ease;
 
     &:last-child { border-radius: 0 0 0.5625rem 0.5625rem; }
     &:hover { --behind: var(--hover); background: var(--behind); }

@@ -11,6 +11,9 @@ See which agent runs each thread. Web 0.106.0.
 - Web: cards and thread rows have no colored edge on the left any more; it repeated the status icon
 - Web: the line on top of an open thread and the agent circles in a group message use the same agent colors. OpenCode was green there, Codex a grayish blue
 
+### Fixed
+- Web: a group's dot in the thread list is yellow, not gray, for an agent waiting on your answer to its question
+
 ## 2.80.0 — 2026-12-26
 
 Send a saved prompt straight from the list, and New thread starts empty after a voice launch. Web 0.105.0.

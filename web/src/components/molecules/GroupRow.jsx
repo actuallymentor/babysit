@@ -31,10 +31,10 @@ const Head = styled.div`
 
 // A dot's color says "look here" or "busy"; resting states have none
 const DOTS = {
-    ask: `var(--warning)`, auth: `var(--warning)`, dry: `var(--warning)`, waiting: `var(--warning)`,
+    ask: `var(--warning)`, question: `var(--warning)`, auth: `var(--warning)`, dry: `var(--warning)`, waiting: `var(--warning)`,
     stuck: `var(--danger)`,
     done: `var(--success)`, turn: `var(--success)`,
-    running: `var(--accent)`, woke: `var(--accent)`,
+    running: `var(--accent)`, starting: `var(--accent)`, woke: `var(--accent)`,
     loop: `var(--loop)`,
     archived: `var(--cold)`,
 }

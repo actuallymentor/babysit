@@ -190,7 +190,9 @@ const Empty = styled.p`
 
 // Names need the room in a narrow list (tablet sidebar, flyout, small phone): there the action shows its icon only
 const HistoryRow = styled.li`
+    --behind: var(--surface-sidebar, var(--background));
     align-items: center;
+    background: var(--behind);
     border-radius: 0.5rem;
     container: history-row / inline-size;
     display: grid;
@@ -198,8 +200,9 @@ const HistoryRow = styled.li`
     grid-template-columns: auto minmax(0, 1fr) auto;
     list-style: none;
     padding: 0.5rem;
+    transition: background 160ms ease;
 
-    &:hover { --behind: var(--hover); background: var(--behind); }
+    &:hover { --behind: var(--hover); }
     a { color: inherit; font-weight: 600; min-width: 0; overflow: hidden; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
     small { color: var(--muted); font-size: 0.75rem; grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     small[data-note] { align-items: center; color: var(--note-text, var(--warning-text)); display: flex; gap: 0.3rem; }
