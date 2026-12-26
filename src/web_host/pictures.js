@@ -186,8 +186,14 @@ export const artists_of = ( session, { run_command = run, accounts = list_claude
 
 // ── The pictures ────────────────────────────────────────────────────
 
-/** Whether pictures are drawn at all: `web: { pictures: false }` turns them off. */
-export const pictures_enabled = ( { read_global = read_global_config } = {} ) => read_global()?.web?.pictures !== false
+/** Whether pictures are drawn at all: `web: { pictures: false }` turns them off. So does a config we can't read: it may say just that. */
+export const pictures_enabled = ( { config_path } = {} ) => {
+    try {
+        return read_global_config( config_path, { strict: true } ).web?.pictures !== false
+    } catch {
+        return false
+    }
+}
 
 const key_of = session => {
     const workspace = session_original_workspace( session )
@@ -268,8 +274,9 @@ export const create_pictures = ( { path = PICTURES_PATH, bridge_dir = WEB_BRIDGE
     // One at a time; the caller never has to handle what `drawing` itself throws
     const start = ( key, ...where ) => {
         const attempt = draw( key, ...where ).then( picture => {
+            // Saved before it is shown: what the board has survives a restart
+            write_atomic_json( path, { repos: { ...repos, [ key ]: picture } } )
             repos[ key ] = picture
-            write_atomic_json( path, { repos } )
             failed.delete( key )
             log.info( `${ picture.drawn_by } drew a picture for a repository: ${ picture.subject || `untitled` }` )
             // It is there now; a failing publish is the next pass's to repeat

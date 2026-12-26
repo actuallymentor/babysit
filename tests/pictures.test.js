@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 
 import { repo_key_for } from '../src/asks/store.js'
 import { picture_files, read_drawing } from '../src/web_host/picture_svg.js'
@@ -30,7 +30,8 @@ describe( `a drawing in a model's answer`, () => {
             `<script>alert(1)</script>`, `<foreignObject><p>x</p></foreignObject>`, `<image href="https://x.test/a.png"/>`, `<a href="#x"><g/></a>`,
             `<g onload="alert(1)"/>`, `<use href="https://x.test/a.svg#b"/>`, `<use xlink:href="data:image/svg+xml,x"/>`, `<rect fill="url(https://x.test/a)"/>`,
             `<rect style="fill:url('//x.test')"/>`, `<style>@import "https://x.test"</style>`, `<style>.b{fill:u\\72l(x)}</style>`, `<g>&xxe;</g>`, `<![CDATA[x]]>`, `<g id="b"><use href="#a"/><use href="#a"/></g>`,
-            `<mask id="b"><g mask="url(#a)"/></mask>`, `<clipPath id="b"><rect style="clip-path:url(#a)"/></clipPath>`, `<style>.b{mask:url(#a)}</style>`, `<animate attributeName="x"/>`,
+            `<mask id="b"><g mask="url(#a)"/></mask>`, `<clipPath id="b"><rect style="clip-path:url(#a)"/></clipPath>`, `<style>.b{mask:url(#a)}</style>`,
+            `<style>.b{-webkit-mask-image:url(#a)}</style>`, `<mask id="b" mask="url(#a)"><g/></mask>`, `<use href="#a"/>`.repeat( 61 ), `<animate attributeName="x"/>`,
         ] ) expect( () => read_drawing( drawing( bad ) ), bad ).toThrow()
         expect( () => read_drawing( drawing( `<mask id="a" style="mask-type:alpha"><rect fill="url(#sky)"/></mask><g mask="url(#a)"/><rect fill="url(#sky)"/><rect style="fill:url('#sky')"/>` ) ) ).not.toThrow()
     } )
@@ -240,8 +241,15 @@ describe( `the pictures`, () => {
         expect( Object.keys( pictures.published() ) ).toEqual( [ key( `app` ) ] )
         expect( prompts ).toHaveLength( 1 )
 
-        expect( pictures_enabled( { read_global: () => ( {} ) } ) ).toBe( true )
-        expect( pictures_enabled( { read_global: () => ( { web: { pictures: false } } ) } ) ).toBe( false )
+        const config_path = join( mkdtempSync( join( tmpdir(), `pictures-config-` ) ), `rc.yaml` )
+        expect( pictures_enabled( { config_path } ) ).toBe( true )
+        writeFileSync( config_path, `web:\n  pictures: false\n` )
+        expect( pictures_enabled( { config_path } ) ).toBe( false )
+
+        // A typo elsewhere in the file does not turn them back on
+        writeFileSync( config_path, `web:\n  pictures: false\nfoo: [ 1\n` )
+        expect( pictures_enabled( { config_path } ) ).toBe( false )
+        rmSync( dirname( config_path ), { recursive: true } )
     } )
 
     it( `reach the web in the fleet, one pass after they are drawn`, async () => {
