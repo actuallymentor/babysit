@@ -39,6 +39,8 @@ import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
+import { is_working } from '../../modules/pictures.js'
+import { RepoPicture, use_picture } from '../atoms/RepoPicture.jsx'
 import { read_images } from '../../modules/images.js'
 import { spoken_words } from '../../modules/voice.js'
 import { ago, AGENT_NAMES, duration, compact_number, model_label } from '../../modules/format.js'
@@ -46,12 +48,26 @@ import { kept, use_draft } from '../../hooks/use_draft.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { READING_WIDTH, use_reading_width } from '../../hooks/use_reading_width.js'
 
+// oklch at the picture's hue (--hue): strong enough to read as a color, never as a warning
+const TINT = {
+    light: `--accent: oklch(72% 0.1 var(--hue)); --primary: oklch(43% 0.1 var(--hue)); --halo: oklch(72% 0.1 var(--hue) / 30%); --soft: oklch(94% 0.024 var(--hue)); --head: oklch(95.5% 0.024 var(--hue));`,
+    dark: `--accent: oklch(78% 0.1 var(--hue)); --primary: oklch(82% 0.1 var(--hue)); --halo: oklch(78% 0.1 var(--hue) / 30%); --soft: oklch(38% 0.06 var(--hue)); --head: oklch(31% 0.065 var(--hue));`,
+}
+
 // The conversation column; where we're at (⋯ menu) and the side chat (header icon) open as modals
 const Page = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     height: 100%;
     min-height: 0;
+
+    /* A repo with a picture gives its thread the picture's color: header, buttons, links, running marks.
+       Warnings, errors and Finished keep theirs */
+    @supports (color: oklch(50% 0.1 200)) {
+        &[data-tinted] { ${ TINT.light } }
+        html[data-theme='dark'] &[data-tinted] { ${ TINT.dark } }
+        @media (prefers-color-scheme: dark) { html:not([data-theme='light']) &[data-tinted] { ${ TINT.dark } } }
+    }
 `
 
 // A phone header's first line: with its borders (4px) a whole touch target
@@ -85,6 +101,22 @@ const Header = styled.header`
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
 
+    /* Its picture runs into it from the left */
+    &[data-pictured] { background: var(--head, var(--background)); position: relative; }
+    @media (min-width: 48rem) {
+        &[data-pictured] { padding-left: 10rem; }
+        > [data-picture] { background: none; border-radius: 0; inset: 0 auto 0 0; mask-image: linear-gradient(90deg, #000 45%, transparent); position: absolute; width: 10rem; }
+        /* A drawing keeps its key part here, so a wide strip still shows it */
+        > [data-picture] img { object-position: 50% 42%; }
+    }
+    /* Beside a tablet's sidebar the title needs the room */
+    @media (min-width: 48rem) and (max-width: 64rem) {
+        &[data-pictured] { padding-left: 6.5rem; }
+        > [data-picture] { width: 6.5rem; }
+    }
+    /* Phones: a small square after the back arrow, in the line that is always there */
+    @media (max-width: 47.99rem) { [data-picture] { border-radius: 0.4375rem; height: 1.75rem; margin-right: 0.25rem; width: 1.75rem; } }
+
     /* Focused by code only, as a place to go on from */
     &:focus { box-shadow: none; outline: none; }
 
@@ -95,7 +127,7 @@ const Header = styled.header`
         background: var(--background);
         inset: 0 0 auto;
         padding: env(safe-area-inset-top) 1rem 0.625rem;
-        position: absolute;
+        &, &[data-pictured] { position: absolute; }
 
         &[data-away] { display: none; }
     }
@@ -160,6 +192,7 @@ const TitleRow = styled.div`
         /* Back left, every icon in one group on the right, wrapping inside it with large text.
            Back and ⋯ sit exactly where the small header has them */
         > a:first-child { align-self: flex-start; height: ${ LINE }; }
+        > a:first-child + [data-picture] { align-self: flex-start; margin: calc((${ LINE } - 1.75rem) / 2) 0.25rem 0 -0.25rem; }
         > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
         /* The muted mark takes an icon's place in it */
         > div:last-child > svg { color: var(--muted); height: 1rem; margin: 0 0.5rem; width: 1rem; }
@@ -942,6 +975,7 @@ export function ThreadView( { thread_id } ) {
 
     const agent = session?.agent || closed?.agent
     const repo_key = session?.repo_key || closed?.repo_key
+    const picture = use_picture( repo_key )
     const isolated = session ? session.modifiers.includes( `ignore-host-agents-md` ) : closed?.isolated === true
     const sandbox = session ? session.modifiers.includes( `sandbox` ) : closed?.sandbox === true
     // The composer is memoized: same list object until the host or the thread changes
@@ -985,7 +1019,7 @@ export function ThreadView( { thread_id } ) {
     const cost = model.cost[ thread_id ]
     // Safe to close?: the list row's verdict (a merged detail could hold an older one)
     const close_tone = close_look( summary_session )
-    const stand_in = row || { thread_id, name, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
+    const stand_in = row || { thread_id, name, repo_key, pinned: model.prefs.pins.includes( thread_id ), labels: model.prefs.labels[ thread_id ] || [], session: null }
     const modes = session?.modifiers || []
     const muted = model.prefs.notify[ thread_id ] === `mute`
     const muted_mark = muted && <BellOff aria-label="Notifications muted" role="img" strokeWidth={ 1.5 } />
@@ -1011,18 +1045,21 @@ export function ThreadView( { thread_id } ) {
     const back = !desktop && <Back aria-label="Back to threads" to="/threads"><ChevronLeft aria-hidden="true" strokeWidth={ 1.5 } /></Back>
     const state = row ? glyph_state( row ) : closed?.archived ? `archived` : `closed`
     const menu = <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
-    const accent = AGENT_ACCENTS[ agent ] || `var(--line)`
+    const accent = picture ? `var(--accent)` : AGENT_ACCENTS[ agent ] || `var(--line)`
+    const portrait = picture && <RepoPicture moving={ is_working( row ) } picture={ picture } />
 
     // A report being written is polled by this page: updates wait for it to land
-    return <Page data-unsaved={ report.status === `pending` || undefined }>
+    return <Page data-tinted={ picture ? `` : undefined } data-unsaved={ report.status === `pending` || undefined } style={ picture ? { '--hue': picture.hue } : undefined }>
         { /* A custom width is a desktop thing: phones and narrow windows keep the default.
             Desktop keeps a gutter each side for the resize grips, clear of the scrollbar */ }
         <Column ref={ column } style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>
 
             { /* Slim header: title, agent · model, repo, state; the rest under ⋯ → Thread info */ }
-            <Header $accent={ accent } data-away={ slim_header || undefined } inert={ writing || slim_header } ref={ header } tabIndex={ -1 }>
+            <Header $accent={ accent } data-away={ slim_header || undefined } data-pictured={ picture ? `` : undefined } inert={ writing || slim_header } ref={ header } tabIndex={ -1 }>
+                { desktop && portrait }
                 <TitleRow>
                     { back }
+                    { !desktop && portrait }
                     <Name fold={ desktop ? undefined : fold_header } heading={ heading } thread_id={ thread_id } />
                     { desktop && muted_mark }
                     <Actions>
@@ -1060,8 +1097,9 @@ export function ThreadView( { thread_id } ) {
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />
             </Header>
-            { slim_header && <SlimHeader $accent={ accent } data-slim inert={ writing }>
+            { slim_header && <SlimHeader $accent={ accent } data-pictured={ picture ? `` : undefined } data-slim inert={ writing }>
                 { back }
+                { portrait }
                 <h1><Toggle aria-expanded={ false } aria-label={ `${ heading }: show the full header` } onClick={ open_header } type="button"><span>{ heading }</span><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></Toggle></h1>
                 <StatusGlyph state={ state } />
                 { menu }

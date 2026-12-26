@@ -89,6 +89,21 @@ export const recount_usage = async () => {
     if( result?.state !== `done` ) throw new Error( result?.message || `the host is still counting, or not running` )
 }
 
+// Every login on the host may get its turn at drawing
+const PICTURE_MS = 9 * 60_000
+
+/** Have the host draw a repository another picture; the old one stays until it is there. */
+export const new_picture = async repo_key => {
+    try {
+        const { request_id } = await host( `repo_picture`, { repo_key }, `Picture`, { queue: false, follow: false } )
+        toast( `Drawing a new picture. It shows up here in about half a minute` )
+        const result = await wait_for_result( request_id, PICTURE_MS )
+        if( result?.state === `failed` ) throw new Error( result.message )
+    } catch ( error ) {
+        toast( `No new picture: ${ error.message }`, { error: true } )
+    }
+}
+
 // ── Confirm dialog ──────────────────────────────────────────────────
 
 /**

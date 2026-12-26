@@ -189,6 +189,8 @@ export const create_dispatcher = ( {
     start_update = async () => refuse( `Not available` ),
     // Counts usage again at new prices; resolves once the web can read it
     recount_usage = async () => refuse( `Not available` ),
+    // Draws a repository another picture (pictures.js); resolves once the web can show it
+    redraw_picture = async () => refuse( `Not available` ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -1279,6 +1281,9 @@ export const create_dispatcher = ( {
 
         case `count_usage`:
             return { message: `Counting…`, job: recount_usage().then( () => ( { message: `Counted` } ) ) }
+
+        case `repo_picture`:
+            return { message: `Drawing…`, job: redraw_picture( request.repo_key ).then( () => ( { message: `New picture` } ) ) }
 
         default:
             return refuse( `Unsupported request kind` )

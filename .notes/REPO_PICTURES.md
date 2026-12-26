@@ -1,4 +1,16 @@
-# Repository pictures (2026-12-26): options stage, nothing built
+# Repository pictures (built 2026-12-26, CLI 2.81.0, web 0.106.0)
+
+**Picked:** `art: drawn`, `card: avatar`, `thread: banner`, `motion: working`. Mid-build the owner added: must work for people without Codex, across models. So no image API at all: any text model answers an SVG.
+
+- Host: `src/web_host/pictures.js` (who draws, prompt, one at a time, retries, store `~/.babysit/pictures.json`), `picture_svg.js` (checks the answer, still copy). Web: `modules/pictures.js`, `atoms/RepoPicture.jsx`, tint in `ThreadView.jsx`, `server/pictures.js`.
+- Order: the thread's own agent, then claude, codex, antigravity, opencode. In the thread's container, or on the host for a host thread.
+- Real runs, all four (2026-12-26): Claude 12–18 s, OpenCode 18 s, Codex 25–41 s, Antigravity 28–34 s with `--effort low` (161 s without).
+- OpenCode: `run` uses its *default* model, which a ChatGPT login may refuse (`Unsupported service_tier: flex`), so the launch's `--model` is passed. `OPENCODE_PERMISSION={"*":"deny"}` takes its tools away (tried: it had no shell).
+- Seven colors (`PICTURE_COLORS`), never red or yellow, least used first; an eighth repo shares one.
+- `web/src/modules/data.js` `normalize_fleet` keeps only fields it knows: a new fleet field needs a line there, or nothing shows and nothing complains.
+- Fixture pictures: `web/dev/pictures/`.
+
+## Options stage
 
 - Ask (voice): every repo its own generated, perhaps animated picture; like profile pictures on the board; theme the thread. Options page first.
 - Page: https://babysit.mylentor.life/?artifact=51693ef9feb8dd314ba02ab29edd7df0 → `babysit artifact answers 51693ef9feb8dd314ba02ab29edd7df0` → `{ picks: { art, card, thread, motion }, comments, general }`

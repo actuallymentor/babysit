@@ -24,6 +24,7 @@ import { with_transcript } from '../../src/voice/store.js'
 import { parse_question } from '../../src/agents/question.js'
 // The host's own rules, so the fixture waits for what the real one waits for
 import { check_when } from '../../src/web_host/launch_when.js'
+import { picture_files, picture_id, read_drawing } from '../../src/web_host/picture_svg.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -61,6 +62,7 @@ const HOST_REQUIRED = {
     voice_clip: [ `id`, `op` ],
     voice_setup: [],
     count_usage: [],
+    repo_picture: [ `repo_key` ],
     update: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
@@ -200,6 +202,12 @@ const REPOS = [
     // A long name and path: the repo picker, chip and footer must truncate it, never overflow
     { key: `observability-pipeline`, path: `/home/me/work/clients/northwind-logistics/platform-observability-pipeline-multi-tenant-experiments`, name: `platform-observability-pipeline-multi-tenant-experiments` },
 ]
+
+// Real drawings, as the host would keep them
+const PICTURES = Object.fromEntries( Object.entries( { babysit: 195, couchcaster: 335, dolist: 140, mentie: 295 } ).map( ( [ key, hue ] ) => {
+    const { svg } = read_drawing( readFileSync( new URL( `./pictures/${ key }.svg`, import.meta.url ), `utf8` ) )
+    return [ key, { id: picture_id( svg ), hue, ...picture_files( svg ) } ]
+} ) )
 
 // The monitor's `directory` label: last two path levels
 const compact_directory = path => path.split( `/` ).filter( Boolean ).slice( -2 ).join( `/` )
@@ -688,10 +696,12 @@ const seed_state = ( { no_roots = false } = {} ) => {
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage`, `repo_picture` ],
             // The last `babysit update`; none yet
             update: null,
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `pictures` ],
+            // The other repos have none yet
+            pictures: Object.fromEntries( [ `babysit`, `couchcaster`, `dolist` ].map( key => [ key, { id: PICTURES[ key ].id, hue: PICTURES[ key ].hue } ] ) ),
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -1127,6 +1137,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( state.usage_error ) throw failure( 400, state.usage_error )
             Object.assign( state.usage_stats, { generated_at: new Date().toISOString() }, state.usage_recount )
             return { message: `Counted`, host: [ `usage_stats` ] }
+        }
+
+        // The next one is always mentie's drawing, in the repo's own color
+        if( body.kind === `repo_picture` ) {
+            if( state.picture_error ) throw failure( 400, state.picture_error )
+            state.fleet.pictures[ body.repo_key ] = { ...state.fleet.pictures[ body.repo_key ], id: PICTURES.mentie.id }
+            return { message: `New picture`, host: [ `fleet` ] }
         }
 
         if( body.kind === `voice_setup` ) {
@@ -1839,6 +1856,9 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 if( pathname === `/api/me` ) return json( response, 200, fixture.me )
                 if( pathname === `/api/users` ) return fixture.me.user?.admin === false ? json( response, 403, { error: `Admin only` } ) : json( response, 200, { users: fixture.users } )
                 if( pathname === `/api/stream` ) return handle_stream( request, response )
+                const [ , picture_name, still ] = pathname.match( /^\/api\/pictures\/([a-f0-9]{12})(-still)?\.svg$/ ) || []
+                const picture = Object.values( PICTURES ).find( ( { id } ) => id === picture_name )
+                if( picture ) return response.writeHead( 200, { 'Content-Type': `image/svg+xml`, 'Cache-Control': `private, max-age=31536000, immutable` } ).end( still ? picture.still : picture.moving )
                 if( request.method === `GET` ) return handle_get( pathname, response, request )
                 if( request.method === `POST` ) return await handle_post( pathname, request, response )
                 return json( response, 405, { error: `Method not allowed` } )

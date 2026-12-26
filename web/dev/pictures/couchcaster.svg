@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><style>@media (prefers-reduced-motion: reduce){*{animation:none!important}}</style>
+<style>
+.couchcaster-sun{animation:couchcaster-rise 9s ease-in-out infinite}
+.couchcaster-boat{animation:couchcaster-sail 7s ease-in-out infinite}
+.couchcaster-phone{animation:couchcaster-bob 4s ease-in-out infinite}
+.couchcaster-wave{animation:couchcaster-beam 3s linear infinite}
+@keyframes couchcaster-rise{0%,100%{transform:translateY(-10px)}50%{transform:translateY(20px)}}
+@keyframes couchcaster-sail{0%,100%{transform:translateX(-22px)}50%{transform:translateX(8px)}}
+@keyframes couchcaster-bob{0%,100%{transform:translateY(4px)}50%{transform:translateY(-12px)}}
+@keyframes couchcaster-beam{0%{transform:translate(-12px,12px);opacity:0}30%,70%{opacity:1}100%{transform:translate(12px,-12px);opacity:0}}
+</style>
+<defs>
+<clipPath id="couchcaster-screen"><rect x="55" y="71" width="300" height="194" rx="16"/></clipPath>
+</defs>
+<rect width="400" height="400" fill="#ee7f72"/>
+<circle cx="200" cy="190" r="180" fill="#f3968a"/>
+<ellipse cx="205" cy="350" rx="175" ry="22" fill="#c9566a"/>
+<path d="M172 46L207 62L246 30" fill="none" stroke="#5b2752" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M112 280L92 342M298 280L318 342" stroke="#451d40" stroke-width="18" stroke-linecap="round"/>
+<rect x="35" y="55" width="340" height="238" rx="34" fill="#451d40"/>
+<rect x="35" y="50" width="340" height="232" rx="32" fill="#6d3163"/>
+<g clip-path="url(#couchcaster-screen)">
+<rect x="55" y="71" width="300" height="194" fill="#ffd9b8"/>
+<g class="couchcaster-sun">
+<circle cx="276" cy="134" r="40" fill="#ffe29a"/>
+<circle cx="276" cy="134" r="29" fill="#ffbf47"/>
+</g>
+<path d="M55 190Q120 105 190 180Q235 145 355 200V265H55Z" fill="#a84f7c"/>
+<rect x="55" y="204" width="300" height="61" fill="#369c9a"/>
+<g class="couchcaster-boat">
+<path d="M271 151V208H233Z" fill="#fff4e2"/>
+<path d="M278 166L304 208H278Z" fill="#ee6f68"/>
+<path d="M225 213H315L297 232H244Z" fill="#451d40"/>
+</g>
+<path d="M55 236Q93 222 130 236T205 236T280 236T355 236V265H55Z" fill="#267c84"/>
+</g>
+<g fill="none" stroke-linecap="round">
+<g class="couchcaster-wave">
+<path d="M123 193Q153 195 157 228" stroke="#451d40" stroke-width="20"/>
+<path d="M123 193Q153 195 157 228" stroke="#fff4e2" stroke-width="11"/>
+</g>
+<g class="couchcaster-wave" style="animation-delay:-2s">
+<path d="M126 167Q180 170 184 225" stroke="#451d40" stroke-width="20"/>
+<path d="M126 167Q180 170 184 225" stroke="#fff4e2" stroke-width="11"/>
+</g>
+<g class="couchcaster-wave" style="animation-delay:-1s">
+<path d="M129 141Q207 145 211 222" stroke="#451d40" stroke-width="20"/>
+<path d="M129 141Q207 145 211 222" stroke="#fff4e2" stroke-width="11"/>
+</g>
+</g>
+<g class="couchcaster-phone">
+<g transform="rotate(-10 86 294)">
+<rect x="35" y="211" width="102" height="172" rx="23" fill="#451d40"/>
+<rect x="40" y="213" width="92" height="164" rx="19" fill="#fff4e2"/>
+<rect x="49" y="232" width="74" height="126" rx="9" fill="#ffbf47"/>
+<circle cx="86" cy="290" r="27" fill="#6d3163"/>
+<path d="M78 275L102 290L78 305Z" fill="#fff4e2" stroke="#fff4e2" stroke-width="5" stroke-linejoin="round"/>
+<rect x="71" y="220" width="30" height="6" rx="3" fill="#6d3163"/>
+</g>
+</g>
+</svg>

@@ -4,6 +4,7 @@ import { ChevronDown, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
+import { RepoAvatar, use_picture } from '../atoms/RepoPicture.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -12,6 +13,7 @@ import { EDGES } from './ThreadRow.jsx'
 import { thread_menu } from './thread_menu.js'
 import { glyph_state, use_model } from '../../modules/triage.js'
 import { effective_muted, muted_for } from '../../modules/muted.js'
+import { is_working } from '../../modules/pictures.js'
 import { note_of } from '../../modules/notes.js'
 import { set_ui } from '../../modules/store.js'
 import { AGENT_NAMES, ago } from '../../modules/format.js'
@@ -120,7 +122,7 @@ const Details = styled( Link )`
     display: grid;
     gap: 0.375rem;
     grid-template-columns: minmax(0, 1fr);
-    padding: 0 0.75rem 0.75rem 2.75rem;
+    padding: 0 0.75rem 0.75rem ${ ( { $pictured } ) => $pictured ? `3.5rem` : `2.75rem` };
 
     > div { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
     small { color: var(--muted); font-size: 0.8125rem; }
@@ -187,7 +189,8 @@ export const use_card = row => {
 }
 
 /**
- * A thread as a compact card (board columns): state glyph with a left-edge stripe in its color,
+ * A thread as a compact card (board columns): its repo's picture with the state as a badge (the state
+ * glyph alone until there is a picture), a left-edge stripe in the state's color,
  * the full title (the slug is the tooltip), and under it the repo and age, then rare marks. ⌄ unfolds the rest in
  * place: state and agent in words, the open ask, the summary and the note to self.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, right-click, or a long-press on touch.
@@ -200,6 +203,7 @@ export function ThreadCard( { row, ...props } ) {
     const details_id = useId()
     const [ open, set_open ] = useState( false )
     const { state, stripe, ask, summary, note, context_menu } = use_card( row )
+    const picture = use_picture( row.repo_key )
 
     // A launch on its way is shown, never opened or acted on
     const live = !row.pending
@@ -218,12 +222,12 @@ export function ThreadCard( { row, ...props } ) {
         <Head>
             <Line aria-disabled={ row.pending || undefined } to={ to } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
                 { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
-                <StatusGlyph hollow={ Boolean( row.snoozed ) } state={ state } />
+                <RepoAvatar moving={ is_working( row ) } picture={ picture }><StatusGlyph hollow={ Boolean( row.snoozed ) } state={ state } /></RepoAvatar>
                 <div>
                     <strong title={ row.title !== row.name ? row.name : undefined }>{ title }</strong>
                     <span data-meta="">
                         <span data-where="">
-                            <RepoPill quiet row={ row } />
+                            <RepoPill plain={ Boolean( picture ) } quiet row={ row } />
                             { !row.snoozed && <time>{ ago( row.recent_at ) }</time> }
                         </span>
                         { note && <NoteMark data-note-mark="" title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.75 } /></NoteMark> }
@@ -239,7 +243,7 @@ export function ThreadCard( { row, ...props } ) {
             { live && <FoldButton aria-controls={ open ? details_id : undefined } aria-expanded={ open } aria-label={ `Details of ${ title }` } onClick={ () => set_open( !open ) }><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></FoldButton> }
         </Head>
         { /* Opens the thread and drags like the line; the keyboard already has that one */ }
-        { live && open && <Details data-details="" id={ details_id } onDragStart={ props.onDragStart } tabIndex={ -1 } to={ to }>
+        { live && open && <Details $pictured={ Boolean( picture ) } data-details="" id={ details_id } onDragStart={ props.onDragStart } tabIndex={ -1 } to={ to }>
             <div>
                 <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
                 { session && <small>{ AGENT_NAMES[ session.agent ] || session.agent }</small> }

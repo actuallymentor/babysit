@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import styled from 'styled-components'
+import { picture_of } from '../../modules/pictures.js'
 import { repo_hue, repo_hues } from '../../modules/repos.js'
 import { use_model } from '../../modules/triage.js'
 
@@ -48,17 +49,21 @@ const Dotted = styled.small`
         width: 0.4375rem;
     }
     @supports (color: oklch(50% 0.1 200)) { &::before { background: oklch(var(--repo-dot) var(--hue)); } }
+    /* Beside its picture the dot has nothing left to say */
+    &[data-plain]::before { content: none; }
 `
 
 /**
  * Every listed repo's hue, shared by all pills: distinct repos get distinct
- * colors (until there are more repos than hues). Recomputed only when the set of names changes.
+ * colors (until there are more repos than hues). A repo with a picture has the picture's.
+ * Recomputed only when the set of names or pictures changes.
  * @returns {Map<string, number>} name → oklch hue
  */
 const use_repo_hues = () => {
-    const { rows } = use_model()
+    const { rows, fleet } = use_model()
     const names = [ ...new Set( ( rows || [] ).map( row => row.repo ).filter( Boolean ) ) ].sort().join( `\n` )
-    return useMemo( () => repo_hues( names.split( `\n` ) ), [ names ] )
+    const pictured = JSON.stringify( ( rows || [] ).flatMap( ( { repo, repo_key } ) => repo && picture_of( fleet, repo_key ) ? [ [ repo, picture_of( fleet, repo_key ).hue ] ] : [] ) )
+    return useMemo( () => new Map( [ ...repo_hues( names.split( `\n` ) ), ...JSON.parse( pictured ) ] ), [ names, pictured ] )
 }
 
 /**
@@ -67,13 +72,14 @@ const use_repo_hues = () => {
  * @param {Object} props
  * @param {Object} props.row - Thread row (`repo`)
  * @param {boolean} [props.quiet=false] - A dot and gray text (board cards)
+ * @param {boolean} [props.plain=false] - Quiet, without the dot: the card shows the repo's picture
  */
-export function RepoPill( { row, quiet = false, ...props } ) {
+export function RepoPill( { row, quiet = false, plain = false, ...props } ) {
 
     const hues = use_repo_hues()
     if( !row?.repo ) return null
 
     const hue = hues.get( row.repo ) ?? repo_hue( row.repo )
     const Look = quiet ? Dotted : Pill
-    return <Look data-repo-pill="" style={ { '--hue': hue } } { ...props }>{ row.repo }</Look>
+    return <Look data-plain={ plain || undefined } data-repo-pill="" style={ { '--hue': hue } } { ...props }>{ row.repo }</Look>
 }
