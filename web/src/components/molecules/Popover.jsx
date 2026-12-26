@@ -143,7 +143,7 @@ const SideRow = ( { side, done, children } ) => {
     const { icon: Icon } = side
     const step = event => {
         const target = { ArrowRight: side_ref.current, ArrowLeft: side_ref.current?.previousElementSibling }[ event.key ]
-        if( !target || event.altKey || event.ctrlKey || event.metaKey ) return
+        if( !target || target.disabled || event.altKey || event.ctrlKey || event.metaKey ) return
         event.preventDefault()
         event.stopPropagation()
         target.focus()
@@ -163,9 +163,9 @@ const SideRow = ( { side, done, children } ) => {
 
 const Item = ( { item, done } ) => {
     if( item.items ) return <Submenu done={ done } item={ item } />
-    if( item.side ) return <SideRow done={ done } side={ item.side }><Item done={ done } item={ { ...item, side: null, keys: `ArrowRight` } } /></SideRow>
+    if( item.side ) return <SideRow done={ done } side={ item.side }><Item done={ done } item={ { ...item, side: null, description: `Right arrow: ${ item.side.label }` } } /></SideRow>
     const Icon = item.icon
-    return <MenuItem $danger={ item.danger } $tone={ item.tone } aria-keyshortcuts={ item.keys } data-item={ item.id } data-tone={ item.tone_name } disabled={ item.disabled } onClick={ () => {
+    return <MenuItem $danger={ item.danger } $tone={ item.tone } aria-description={ item.description } data-item={ item.id } data-tone={ item.tone_name } disabled={ item.disabled } onClick={ () => {
         done()
         item.run()
     } } role="menuitem" type="button"

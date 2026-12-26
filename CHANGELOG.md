@@ -5,10 +5,10 @@
 Send a saved prompt straight from the list. Web 0.105.0.
 
 ### Added
-- Web: every prompt in a thread's ⚡ list has a send button. One tap sends it and leaves your draft alone; tapping the prompt itself still loads it first. On an archived thread the button wakes and sends, on a closed one it queues. With a keyboard, → reaches it
+- Web: every prompt in a thread's ⚡ list has a send button. One tap sends it and leaves your draft alone; tapping the prompt itself still loads it first, and the ⚡ pill keeps its own prompt. On an archived thread the button wakes and sends, on a closed one it queues. With a keyboard, → reaches it
 
 ### Changed
-- Web: a saved prompt sent to an archived or closed thread now gets a confirmation from the host
+- Web: a saved prompt sent to an archived or closed thread says it is on its way, then confirms
 
 ## 2.78.1 — 2026-12-25
 
