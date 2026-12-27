@@ -529,11 +529,11 @@ A root that is not a repo but holds repos (e.g. `~/dev`) is also a **workspace**
 
 Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" / auto-titles (each agent's workhorse: Claude Opus, Codex/OpenCode `gpt-6.2-sol`; `web: { codex_summary_model: … }` overrides). Unnamed threads are titled from your first message, once.
 
-**Repository pictures**: when a repository has its first running thread, an AI reads its README and draws it a small animated picture, once: a head made of blocks, in Babysit's own colors. It shows on the board and in the thread's header.
+**Repository pictures**: when a repository has its first running thread, an AI reads its README and draws it a small animated picture, once. It shows on the board and in the thread's header.
 
 - Needs no login in particular: the thread's own agent draws, else the next of Claude, Codex, Antigravity and OpenCode that can. None can: the coloured dot stays, and it tries again after 10 minutes, then ever later (at most a day)
 - Sent to that AI: the repository's name, description, file names and the first 5,000 characters of the README. It has no tools, so a README can't make it read or change anything; a `--sandbox` thread never starts one
-- Don't like it? **↻** on the picture in a thread's header (phones: tap the picture; or ⋯ → Organise → **Repo picture…**) draws another, or takes back one of the last 12. For everyone who can use the repository; drawn on a login of their own running threads
+- Don't like it? A thread's ⋯ → Organise → **New repo picture** (admin) draws another subject in the same colour
 - Off: `web: { pictures: false }` in `~/.babysitrc.yaml`
 
 **Colleagues** (trusted people, each with their own key and grants; guard rails against accidents, not a sandbox):

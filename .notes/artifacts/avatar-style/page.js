@@ -4,27 +4,47 @@ const $ = ( query, root = document ) => root.querySelector( query )
 
 const DECISIONS = [
     {
-        id: `style`, title: `1. Which mix of blocks and mascot?`, kind: `cards`, today: true,
-        text: `Each version uses the blocks you picked and gives them a mascot's face. The same six repositories are drawn in each, on the deep blue you picked. Large on top, then as they look on the board.`,
-        why: `★ keeps the poster look you picked and has the most character. The head fills the picture, so it is also the easiest to recognize when small.`,
-        more: `The eyes are the same in every picture. Babysit gives the AI the exact shapes for them, so they cannot drift. In the first two, Babysit supplies the whole mascot too, and the AI only draws the object. The AI picks a subject that fits the repository from its README.`,
+        id: `mark`, title: `1. How should a card show its repository?`, kind: `cards`,
+        text: `Every version is the board without pictures. The state icon with the agent's logo stays on the left, where it was.`,
+        why: `★ is your idea. The edge is the first thing your eye meets when you run down a column, and it adds no new object to the card.`,
+        more: `Before the pictures, the left edge showed the thread's state, such as gold for “needs you”. That repeated the state icon, so it was taken out. Here the same edge says which repository it is, which nothing else on the card shows at a glance. The colors avoid red and gold, because on the state icons those mean trouble. About seven colors are easy to tell apart, so from the eighth repository on they repeat. That is why the name always stays next to the color.`,
         options: [
-            { id: `heads`, star: true, name: `Block heads`, pro: `The most character, and every repository gets its own`, con: `The subject is a hint, such as a bottle's cap as a hat, not a literal picture`, info: `An object that fits the project becomes a head. For this one I already let the AI choose the objects itself, as it would for you: a baby bottle for babysit, a couch for couchcaster, a pocket tool for mentie.` },
-            { id: `alive`, name: `Objects with eyes`, pro: `The clearest subject: the television is a television, with a face`, con: `The faces sit in different places, so they line up less neatly in a column`, info: `The object itself is the mascot: your geometric blocks plus one pair of eyes.` },
-            { id: `peeker`, name: `Mascot peeking up`, pro: `The most alike: the same big face everywhere, with the object on its head`, con: `The object gets less than half of the picture, and the status icon covers a corner of the face`, info: `One mascot, seen from close by at the bottom edge. Only what it balances changes.` },
-            { id: `holder`, name: `Mascot holding something`, pro: `The most like the mascot you saw before, now in blocks`, con: `The smallest details, so the hardest to tell apart on the board`, info: `One mascot, seen whole, with the object in front of its belly.` },
-            { id: `tiles`, name: `Abstract tiles`, pro: `The most abstract: a pattern of nine tiles that happens to look back at you`, con: `You learn which one is which; the subject is hard to guess`, info: `Nine tiles with one or two shapes each. Two of them always hold the eyes.` },
+            { id: `edge`, star: true, name: `Colored left edge and name`, pro: `You see runs of one color down the column, and the card itself stays white`, con: `From about the eighth repository on, colors repeat and you need the name`, info: `A 4-pixel edge in the repository's color, and the name in the same color instead of a gray name with a dot. A group of agents gets one edge.` },
+            { id: `sections`, name: `One block per repository`, pro: `The clearest: the name shows once, and its threads sit together`, con: `In “Needs you” the most urgent thread is no longer always next: a block keeps its less urgent ones with it`, info: `Cards of one repository are placed under one heading with a colored line. The blocks are in the order of their first card.` },
+            { id: `label`, name: `Colored name label`, pro: `Quiet, and color and name are one thing`, con: `Small, and further into the card than an edge, so harder to skim`, info: `Only the name gets a soft colored background. No edge.` },
+            { id: `wash`, name: `Edge and tinted card`, pro: `You can spot a repository from across the room`, con: `Busier: large areas of color compete with the state icons`, info: `The colored edge, plus a light tint of that color over the whole card.` },
+            { id: `dots`, name: `Only take the pictures away`, pro: `The calmest`, con: `A small dot is easy to miss, so you read names to tell repositories apart`, info: `Exactly as it was before the pictures: a gray name with a small colored dot.` },
         ],
     },
     {
-        id: `header`, title: `2. How should the top of a thread look?`, kind: `thread`,
-        text: `You wrote that the colored header looks cartoonish. The color goes in every version below: the header gets the normal page background, and buttons and links go back to our own blue. What is left to choose is how the picture sits in it.`,
-        why: `★ is the calmest that still shows the picture, and it gives the ↻ button you picked a clear place.`,
-        more: `On a phone the header already shows the picture as a small square, so there only the color changes. Pressing ↻, or the small picture on a phone, opens the panel with “New picture” and the earlier ones.`,
+        id: `reach`, title: `2. Where else should the color show?`, kind: `thread`,
+        text: `The thread list on the left and the page of a thread can use the same color.`,
+        why: `★ makes the color mean one thing everywhere: you learn it once. In the thread it is one thin line, not the colored header you disliked.`,
+        more: `The thin line on top of a thread was there before the pictures too, in the agent's color. The agent already shows as a logo, so the line can say which repository you are in. On a phone the list and the board are separate pages, and both get the edge.`,
         options: [
-            { id: `square`, star: true, tab: `Small square`, name: `A small square beside the title`, pro: `Clean, and the same shape as on a phone`, con: `The picture is smaller than today`, info: `A 52-pixel picture with rounded corners, left of the title, with ↻ on its corner.` },
-            { id: `edge`, tab: `Edge to edge`, name: `A sharp block against the left edge`, pro: `Bigger, and it matches the cards on the board`, con: `A dark block in the corner of a light page draws more attention`, info: `The picture fills the height of the header, without the fade.` },
-            { id: `none`, tab: `No picture`, name: `No picture in the header`, pro: `The plainest`, con: `The ↻ button has no place: changing a picture is then only in the ⋯ menu`, info: `Pictures stay on the board. On a phone the small square goes as well.` },
+            { id: `all`, star: true, tab: `Everywhere`, name: `The list and the thread page too`, pro: `The same color wherever a thread shows up`, con: `A little more color on the page`, info: `Rows in the list get the same left edge. A thread gets a thin line on top, and its folder name in the color.` },
+            { id: `board`, tab: `Only the board`, name: `Only on the board`, pro: `List and thread stay fully neutral`, con: `In the list you still have to read the names`, info: `The list keeps its gray names, and the thread has no colored line.` },
+        ],
+    },
+    {
+        id: `spot`, title: `3. How do you see all threads of one repository at once?`, kind: `plain`,
+        text: `Color helps you find them; this would show only them. Try it on the big board below: it works with the option you pick here, or ★.`,
+        why: `★ adds nothing to look at until you use it. It works on a phone, and it still works when two repositories share a color.`,
+        more: `The list on the left stays complete. A line above the board says what you are looking at, so nobody thinks threads have gone missing.`,
+        options: [
+            { id: `tap`, star: true, name: `Tap a repository's name to show only its threads`, pro: `One tap, on phone and computer, across all columns`, con: `Nothing on the card says that the name can be tapped`, info: `Tap the colored name on a card. The board shows only that repository, with a “Show all” button on top.` },
+            { id: `yes`, name: `Point at a card and the others fade`, pro: `No click needed`, con: `The board flickers as the mouse moves over it, and it only works on a computer`, info: `Cards and list rows of other repositories turn mostly transparent for as long as you point.` },
+            { id: `no`, name: `Neither`, pro: `The simplest`, con: `You follow the color yourself`, info: `Cards react as they do now.` },
+        ],
+    },
+    {
+        id: `pictures`, title: `4. What happens to the pictures?`, kind: `plain`,
+        text: `They are live now, for everyone who uses this Babysit.`,
+        why: `★ is the simplest: less to maintain, and no README goes to an AI for a picture any more.`,
+        more: `The picture panel with ↻ and earlier pictures from your previous answers was built but never released. With ★ it goes too. The code stays in the project's history if you ever want it back.`,
+        options: [
+            { id: `remove`, star: true, name: `Take them out completely`, pro: `Nothing left to maintain, and no AI use for drawings`, con: `Bringing them back later is work`, info: `Pictures, the AI that draws them and their settings are removed.` },
+            { id: `off`, name: `Off, with a switch in Settings`, pro: `Anyone who likes them can turn them on`, con: `Two versions of every card to keep working`, info: `Off for everyone at first. The block pictures in one style and the ↻ panel would come with it.` },
         ],
     },
 ]
@@ -54,21 +74,21 @@ const frame_html = ( screen, device, run ) => {
         @font-face { font-family: 'Nunito Variable'; src: url(nunito.woff2); font-weight: 200 1000; }
         @font-face { font-family: 'Montserrat'; src: url(montserrat.woff2); font-weight: 100 900; }
         ${ css }
-        </style><script src="drawings.js"><\/script><script src="paint.js"><\/script><script src="look.js"><\/script></head><body>${ html }<script>
+        </style><script src="look.js"><\/script></head><body>${ html }<script>
         for( const type of [ 'click', 'submit', 'contextmenu', 'dragstart' ] ) addEventListener( type, event => event.preventDefault(), true )
         add_css( document, LOOK_CSS )
         ${ run }
         <\/script></body></html>`
 }
 
-const drawing_look = ( { style } ) => ( { style, scheme: `one` } )
 const js = JSON.stringify
 
 // On a phone, start with the preview that fits
 const first_device = innerWidth < 700 ? `phone` : `desktop`
 
-const stage = { device: first_device, show: `after` }
-const try_out = { device: first_device, header: STARS.header }
+// `show`: the version of the big board; a pick moves it along
+const stage = { device: first_device, show: STARS.mark }
+const try_out = { device: first_device, reach: STARS.reach }
 
 // What each frame last loaded
 const painted = new Map()
@@ -79,7 +99,7 @@ const shot_html = title => `<div class="shots"><div class="box"><div class="devi
 <p class="mut" data-size-note></p>`
 
 $( `#board` ).innerHTML = `<div class="bar">
-    ${ seg( `show`, `Version`, [ [ `today`, `Today` ], [ `after`, `With your choices` ] ] ) }
+    ${ seg( `show`, `Version`, [ [ `today`, `Now, with pictures` ], ...DECISIONS[ 0 ].options.map( ( { id, star, name } ) => [ id, `${ star ? `★ ` : `` }${ name }` ] ) ] ) }
     ${ seg( `device`, `Device`, Object.entries( DEVICES ).map( ( [ key, { label } ] ) => [ key, label ] ) ) }
 </div>
 ${ shot_html( `Preview of the whole board` ) }`
@@ -95,34 +115,28 @@ const fit_stage = ( root, device ) => {
     $( `[data-size-note]`, root ).textContent = [ scale < 1 && `Shown at ${ Math.round( scale * 100 ) }% of its real size.`, crop && `The sidebar is left out to save space.` ].filter( Boolean ).join( ` ` )
 }
 
-/** The whole board, today or with the picks so far (★ where nothing is picked). */
+/** The whole board in one version, with the other picks so far (★ where nothing is picked). */
 const paint_board = () => {
     document.querySelectorAll( `#board .seg button` ).forEach( node => node.setAttribute( `aria-pressed`, [ stage.show, stage.device ].includes( node.dataset.show || node.dataset.device ) ) )
-    const look = stage.show === `today` ? { style: `today` } : { ...drawing_look( look_now() ), header: look_now().header }
-    load( $( `#board iframe` ), frame_html( `board`, stage.device, `apply_look( document, ${ js( look ) } )` ) )
+    load( $( `#board iframe` ), frame_html( stage.show === `today` ? `today` : `board`, stage.device, `apply_look( document, ${ js( { ...look_now(), mark: stage.show } ) } )` ) )
     fit_stage( $( `#board` ), stage.device )
 }
 
-/** A thread with each header. */
+/** A thread and the list beside it, with and without the color. */
 const paint_thread = () => {
     const root = $( `#thread` )
-    root.querySelectorAll( `.seg button` ).forEach( node => node.setAttribute( `aria-pressed`, [ try_out.header, try_out.device ].includes( node.dataset.header || node.dataset.tryDevice ) ) )
-    const { header, device } = try_out
-    const look = header === `today` ? { style: `today` } : drawing_look( look_now() )
-    load( $( `iframe`, root ), frame_html( `thread`, device, `apply_look( document, ${ js( look ) } ); apply_header( document, ${ js( header ) } )` ) )
-    fit_stage( root, device )
+    root.querySelectorAll( `.seg button` ).forEach( node => node.setAttribute( `aria-pressed`, [ try_out.reach, try_out.device ].includes( node.dataset.reach || node.dataset.tryDevice ) ) )
+    load( $( `iframe`, root ), frame_html( `thread`, try_out.device, `apply_look( document, ${ js( { ...look_now(), reach: try_out.reach } ) } )` ) )
+    fit_stage( root, try_out.device )
 }
 
 // ── Decisions ───────────────────────────────────────────────────────
 
-// One card per repository, the same in every version
-const CARDS = [ `th-ask`, `th-stuck`, `th-limit`, `th-done`, `th-dry`, `th-parked` ]
 const SAMPLE = { width: 312, gap: 16 }
-const TALL = { cards: 468 }
+const TALL = { cards: 640 }
 
-const versions_of = ( { options, today } ) => [ ...today ? [ { id: `blocks`, name: `What you picked: blocks without a face`, now: true } ] : [], ...options ]
+const versions_of = ( { id, options } ) => [ ...id === `mark` ? [ { id: `today`, name: `Now, with pictures`, now: true } ] : [], ...options ]
 const has_gallery = ( { kind } ) => kind in TALL
-const calm = matchMedia( `(prefers-reduced-motion: reduce)` ).matches
 
 /** Loads a preview only when it changed, so nothing flashes or scrolls back without a reason. */
 const load = ( frame, html ) => {
@@ -134,13 +148,8 @@ const load = ( frame, html ) => {
 const paint_galleries = () => DECISIONS.filter( has_gallery ).forEach( decision => {
     const { id } = decision
     document.querySelectorAll( `[data-gallery='${ id }'] figure` ).forEach( ( figure, index ) => {
-        const look = drawing_look( { ...look_now(), [ id ]: versions_of( decision )[ index ].id } )
-        const frame = $( `iframe`, figure )
-        load( frame, frame_html( `board`, `phone`, `apply_look( document, ${ js( look ) } ); keep_cards( document, ${ js( CARDS ) } )` ) )
-        figure.querySelectorAll( `.big img` ).forEach( ( image, at ) => {
-            const src = picture( look.style, look.scheme, REPOS[ at ], !calm )
-            if( image.src !== src ) image.src = src
-        } )
+        const { id: version } = versions_of( decision )[ index ]
+        load( $( `iframe`, figure ), frame_html( version === `today` ? `today` : `board`, `phone`, `apply_look( document, ${ js( { mark: version } ) } ); keep_cards( document )` ) )
     } )
 } )
 
@@ -164,7 +173,6 @@ const option_html = option => `<div class="option" data-option="${ option.id }">
 </div>`
 
 const gallery_html = decision => `<div class="gallery" data-kind="${ decision.kind }" data-gallery="${ decision.id }" style="--tall: ${ TALL[ decision.kind ] }px" role="group" aria-label="All versions" tabindex="0">${ versions_of( decision ).map( version => `<figure>
-        ${ decision.kind === `cards` ? `<div class="big">${ REPOS.map( repo => `<img alt="${ repo }">` ).join( `` ) }</div>` : `` }
         <div class="sample"><iframe title="${ version.name }: sample" width="${ SAMPLE.width }" height="${ TALL[ decision.kind ] }"></iframe></div>
         ${ version.now ? `<p class="now">${ version.name }</p>` : option_html( version ) }
     </figure>` ).join( `` ) }</div>
@@ -172,7 +180,7 @@ const gallery_html = decision => `<div class="gallery" data-kind="${ decision.ki
 
 const thread_html = decision => `<div class="stage" id="thread">
         <div class="bar">
-            ${ seg( `header`, `Version`, [ [ `today`, `Today` ], ...decision.options.map( ( { id, tab, star } ) => [ id, `${ star ? `★ ` : `` }${ tab }` ] ) ] ) }
+            ${ seg( `reach`, `Version`, [ ...decision.options.map( ( { id, tab, star } ) => [ id, `${ star ? `★ ` : `` }${ tab }` ] ) ] ) }
             ${ seg( `try-device`, `Device`, Object.entries( DEVICES ).map( ( [ key, { label } ] ) => [ key, label ] ) ) }
         </div>
         ${ shot_html( `Preview of a thread` ) }
@@ -205,8 +213,8 @@ const save = () => parent.postMessage( { type: `babysit:save`, state: answers },
 
 const choose = ( id, option ) => {
     answers.picks[ id ] = option
-    stage.show = `after`
-    if( id === `header` ) try_out.header = option
+    if( id === `mark` ) stage.show = option
+    if( id === `reach` ) try_out.reach = option
 }
 
 const repaint = () => {
@@ -221,9 +229,9 @@ const repaint = () => {
 
 document.addEventListener( `click`, event => {
 
-    const trial = event.target.closest( `button[data-header], [data-try-device]` )
+    const trial = event.target.closest( `button[data-reach], [data-try-device]` )
     if( trial ) {
-        if( trial.dataset.header ) try_out.header = trial.dataset.header
+        if( trial.dataset.reach ) try_out.reach = trial.dataset.reach
         else try_out.device = trial.dataset.tryDevice
         paint_thread()
         return
@@ -256,7 +264,7 @@ $( `#stars` ).addEventListener( `click`, () => {
 } )
 
 $( `#copy` ).addEventListener( `click`, async () => {
-    const text = [ `The thread pictures, round 2`, ...DECISIONS.map( decision => `${ decision.title } ${ name_of( decision ) || `(not picked)` }${ answers.comments[ decision.id ] ? `. Comment: ${ answers.comments[ decision.id ] }` : `` }` ), answers.general && `Anything else: ${ answers.general }` ].filter( Boolean ).join( `\n` )
+    const text = [ `Repository colors instead of pictures`, ...DECISIONS.map( decision => `${ decision.title } ${ name_of( decision ) || `(not picked)` }${ answers.comments[ decision.id ] ? `. Comment: ${ answers.comments[ decision.id ] }` : `` }` ), answers.general && `Anything else: ${ answers.general }` ].filter( Boolean ).join( `\n` )
 
     // The sandboxed page may not reach the clipboard: fall back to a selectable box
     const copied = await navigator.clipboard?.writeText( text ).then( () => true, () => false )

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Power, RefreshCw, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Files, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Power, RotateCcw, Search, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
@@ -39,7 +39,7 @@ import { note_of } from '../../modules/notes.js'
 import { can, message_op, new_request_id } from '../../modules/data.js'
 import { needs_facts, needs_verdict } from '../../modules/diagnose.js'
 import { key_label, next_keys, next_label, option_hint } from '../../modules/question.js'
-import { can_change_picture, is_working } from '../../modules/pictures.js'
+import { is_working } from '../../modules/pictures.js'
 import { RepoPicture, use_picture } from '../atoms/RepoPicture.jsx'
 import { read_images } from '../../modules/images.js'
 import { spoken_words } from '../../modules/voice.js'
@@ -49,12 +49,26 @@ import { use_leave_closed } from '../../hooks/use_leave_closed.js'
 import { use_desktop } from '../../hooks/use_media.js'
 import { READING_WIDTH, use_reading_width } from '../../hooks/use_reading_width.js'
 
+// oklch at the picture's hue (--hue): strong enough to read as a color, never as a warning
+const TINT = {
+    light: `--accent: oklch(72% 0.1 var(--hue)); --primary: oklch(43% 0.1 var(--hue)); --halo: oklch(72% 0.1 var(--hue) / 30%); --soft: oklch(94% 0.024 var(--hue)); --head: oklch(95.5% 0.024 var(--hue));`,
+    dark: `--accent: oklch(78% 0.1 var(--hue)); --primary: oklch(82% 0.1 var(--hue)); --halo: oklch(78% 0.1 var(--hue) / 30%); --soft: oklch(38% 0.06 var(--hue)); --head: oklch(31% 0.065 var(--hue));`,
+}
+
 // The conversation column; where we're at (⋯ menu) and the side chat (header icon) open as modals
 const Page = styled.div`
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     height: 100%;
     min-height: 0;
+
+    /* A repo with a picture gives its thread the picture's color: header, buttons, links, running marks.
+       Warnings, errors and Finished keep theirs */
+    @supports (color: oklch(50% 0.1 200)) {
+        &[data-tinted] { ${ TINT.light } }
+        html[data-theme='dark'] &[data-tinted] { ${ TINT.dark } }
+        @media (prefers-color-scheme: dark) { html:not([data-theme='light']) &[data-tinted] { ${ TINT.dark } } }
+    }
 `
 
 // A phone header's first line: with its borders (4px) a whole touch target
@@ -88,19 +102,21 @@ const Header = styled.header`
     padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.625rem;
     z-index: 2;
 
-    /* Its picture stands before the title; the header itself stays plain */
-    &[data-pictured] { border-top-color: transparent; position: relative; }
+    /* Its picture runs into it from the left */
+    &[data-pictured] { background: var(--head, var(--background)); position: relative; }
     @media (min-width: 48rem) {
-        &[data-pictured] { padding-left: 5.25rem; }
-        > [data-portrait] { height: 3.25rem; left: 1rem; position: absolute; top: 0.75rem; width: 3.25rem; }
-        > [data-portrait] [data-picture] { border-radius: 0.75rem; }
+        &[data-pictured] { padding-left: 10rem; }
+        > [data-picture] { background: none; border-radius: 0; inset: 0 auto 0 0; mask-image: linear-gradient(90deg, #000 45%, transparent); position: absolute; width: 10rem; }
+        /* A drawing keeps its key part here, so a wide strip still shows it */
+        > [data-picture] img { object-position: 50% 42%; }
+    }
+    /* Beside a tablet's sidebar the title needs the room */
+    @media (min-width: 48rem) and (max-width: 64rem) {
+        &[data-pictured] { padding-left: 6.5rem; }
+        > [data-picture] { width: 6.5rem; }
     }
     /* Phones: a small square after the back arrow, in the line that is always there */
-    @media (max-width: 47.99rem) {
-        [data-portrait] { height: 1.75rem; margin-right: 0.25rem; width: 1.75rem; }
-        [data-portrait] [data-picture] { border-radius: 0.4375rem; }
-        [data-portrait] > i { display: none; }
-    }
+    @media (max-width: 47.99rem) { [data-picture] { border-radius: 0.4375rem; height: 1.75rem; margin-right: 0.25rem; width: 1.75rem; } }
 
     /* Focused by code only, as a place to go on from */
     &:focus { box-shadow: none; outline: none; }
@@ -118,26 +134,6 @@ const Header = styled.header`
     }
 `
 
-// The repo's picture, and the way to another one. A phone has no room for the ↻: there a tap on the picture does it
-const Portrait = styled.span`
-    background: none;
-    border: 0;
-    border-radius: 0.75rem;
-    flex-shrink: 0;
-    padding: 0;
-    position: relative;
-
-    [data-picture] { height: 100%; }
-    /* The whole height of a phone's line takes the tap */
-    &::before { content: ''; inset: -0.5rem -0.25rem; position: absolute; }
-    > i { align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 50%; bottom: -0.25rem; box-shadow: 0 1px 4px rgb(0 0 0 / 18%); color: var(--text); display: flex; height: 1.375rem; justify-content: center; position: absolute; right: -0.375rem; width: 1.375rem; }
-    > i svg { height: 0.75rem; width: 0.75rem; }
-
-    &:is(button) { cursor: pointer; }
-    &:is(button):hover > i { background: var(--hover); }
-    &:is(button):focus-visible { box-shadow: 0 0 0 4px var(--halo); outline: 2px solid var(--accent); }
-`
-
 // The phone header until its name is tapped: back, name, state, Close, ⋯
 const SlimHeader = styled( Header )`
     align-items: center;
@@ -152,7 +148,7 @@ const SlimHeader = styled( Header )`
     /* The full header's gap before ⋯: Close stays put when it opens, and the tap areas stay apart */
     > [data-close] { margin-right: 0.25rem; }
     /* Large text on a phone: the name needs the room more than its chevron, state and picture (all in the full header) */
-    @container thread-header (max-width: 16rem) { > [data-state], > [data-portrait], h1 svg { display: none; } }
+    @container thread-header (max-width: 16rem) { > [data-state], > [data-picture], h1 svg { display: none; } }
 `
 
 // A phone header's name opens and closes the rest; the chevron says so
@@ -201,7 +197,7 @@ const TitleRow = styled.div`
         /* Back left, every icon in one group on the right, wrapping inside it with large text.
            Back, Close and ⋯ sit exactly where the small header has them */
         > a:first-child { align-self: flex-start; height: ${ LINE }; }
-        > a:first-child + [data-portrait] { align-self: flex-start; margin: calc((${ LINE } - 1.75rem) / 2) 0.25rem 0 -0.25rem; }
+        > a:first-child + [data-picture] { align-self: flex-start; margin: calc((${ LINE } - 1.75rem) / 2) 0.25rem 0 -0.25rem; }
         > div:last-child { flex: 1; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: flex-end; margin: 0 -0.5rem 0 0; min-height: ${ LINE }; min-width: 0; }
         /* The muted mark takes an icon's place in it */
         > div:last-child > svg { color: var(--muted); height: 1rem; margin: 0 0.5rem; width: 1rem; }
@@ -1036,15 +1032,11 @@ export function ThreadView( { thread_id } ) {
     const menu = <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
     // Pinned beside ⋯ in every header, at every width: it asks before it closes anything
     const close_button = session?.live && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill>
-    const accent = AGENT_ACCENTS[ agent ] || `var(--line)`
-    const change_picture = can_change_picture( model.fleet, repo_key ) && { 'aria-label': `Change the repository's picture`, as: `button`, onClick: () => set_ui( { picture: repo_key } ), title: `Change picture`, type: `button` }
-    const portrait = picture && <Portrait data-portrait="" { ...change_picture }>
-        <RepoPicture moving={ is_working( row ) } picture={ picture } />
-        { change_picture && <i><RefreshCw aria-hidden="true" strokeWidth={ 1.75 } /></i> }
-    </Portrait>
+    const accent = picture ? `var(--accent)` : AGENT_ACCENTS[ agent ] || `var(--line)`
+    const portrait = picture && <RepoPicture moving={ is_working( row ) } picture={ picture } />
 
     // A report being written is polled by this page: updates wait for it to land
-    return <Page data-unsaved={ report.status === `pending` || undefined }>
+    return <Page data-tinted={ picture ? `` : undefined } data-unsaved={ report.status === `pending` || undefined } style={ picture ? { '--hue': picture.hue } : undefined }>
         { /* A custom width is a desktop thing: phones and narrow windows keep the default.
             Desktop keeps a gutter each side for the resize grips, clear of the scrollbar */ }
         <Column ref={ column } style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>

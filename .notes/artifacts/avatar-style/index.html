@@ -3,32 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blocks with a face: 2 choices</title>
+<title>Repository colors instead of pictures: 4 choices</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="page.css">
 </head>
 <body>
 <main>
     <header class="intro">
-        <h1>Blocks with a face: which mix, and what the thread header looks like</h1>
-        <p>You picked <b>geometric blocks</b> and asked for options that <b>combine them with the mascot</b>. Here are five. You also wrote that the <b>colored header looks cartoonish</b>, so there is a second question about that.</p>
-        <p>★ marks what I recommend. Every picture here was really drawn by AI, the way Babysit would do it.</p>
-        <details class="more"><summary>What is settled from your last answers</summary>
-            <ul>
-                <li>Every picture has the <b>same deep blue background</b>, with only our own colors.</li>
-                <li>A <b>↻ button on the picture</b> opens a panel with “New picture” and the earlier ones.</li>
-                <li>A new picture is <b>used right away</b>, for all threads of that repository. The last 12 are kept.</li>
-                <li><b>Everyone</b> who can use a repository can change its picture, on their own thread's login.</li>
-            </ul>
-        </details>
+        <h1>Colors instead of pictures: how to see which threads belong together</h1>
+        <p>You find the pictures too busy, and want to go back to the board without them, with the left edge of each card in a color per repository. Below are that idea and four others, on phone and desktop. ★ marks what I recommend.</p>
         <div class="tools"><button class="btn quiet" id="theme" type="button"></button></div>
     </header>
 
+    <section class="decision">
+        <h2>Do I agree that the pictures make it too busy? Yes</h2>
+        <p>A picture was the largest and most colorful thing on every card, while the repository is one of the last things you need. You open the board to see <b>what needs you</b>, and that is the small icon that ended up on a corner of the picture.</p>
+        <ul>
+            <li><b>They repeat.</b> If five threads belong to babysit, you see the same picture five times. The state icons, which do differ, have to compete with it.</li>
+            <li><b>They are measurably busier.</b> On the sample board below, strong color covers 3.9% of the columns with pictures and 0.5% with colored edges. On a phone it is 8.2% and 1.5%. That counts pixels in screenshots; it does not measure how fast you find something.</li>
+            <li><b>Drawing them all in one style helps only partly.</b> That is what your last answers led to. It fixed the clashing colors, but every card still had a small drawing on it.</li>
+        </ul>
+        <p><b>What pictures did better:</b> you recognize one without reading, also with ten repositories or when colors look alike to you. Only about seven colors are easy to tell apart. So the name has to stay readable next to the color, and it does in every option.</p>
+    </section>
+
     <div id="decisions"></div>
 
-    <section class="decision">
-        <h2>The whole board with your choice</h2>
-        <p>Until you pick, it shows ★.</p>
+    <section class="decision" id="whole">
+        <h2>The whole board, desktop and phone</h2>
+        <p>Compare any version at full size. It also follows your other choices.</p>
         <div class="stage" id="board"></div>
     </section>
 
@@ -44,8 +46,6 @@
     </section>
 </main>
 <script src="snapshots.js"></script>
-<script src="drawings.js"></script>
-<script src="paint.js"></script>
 <script src="look.js"></script>
 <script src="page.js"></script>
 </body>

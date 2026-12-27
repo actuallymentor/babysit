@@ -1,17 +1,19 @@
-// Regenerates avatar-style/snapshots.js: the real board and one thread (fixture server on :4318), frozen on a desktop and a phone.
-// First run `node dev/fixture-server.js` in web/ (after a build), then this file. Every picture gets `data-repo`; look.js fills it.
-import { writeFileSync } from 'node:fs'
+// Regenerates avatar-style/snapshots.js: the real board and one thread, frozen on a desktop and a phone, as they are
+// without pictures. Needs a web build (`npm run build` in web/); starts its own fixture server.
+import { readFileSync, writeFileSync } from 'node:fs'
 import puppeteer from '/workspace/web/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js'
+import { start_fixture_server } from '/workspace/web/dev/fixture-server.js'
 
-// The fixtures have pictures for three repositories; a set needs more to be judged
+const fixture = await start_fixture_server( { static_dir: `/workspace/web/dist` } )
+fixture.state.fleet.pictures = {}
+
+// The fixtures have three repositories on the board; telling them apart needs more to be judged
 const MOVED = {
     'th-done': [ `mentie`, `Cache answers for a day` ],
     'th-dry': [ `airier`, `Explain the spacing rules` ],
-    'th-parked': [ `notes-site`, `Host mode spike` ],
-    'th-frozen': [ `mentie`, `Retry failed requests` ],
 }
 
-const url = `http://127.0.0.1:4318/`
+const url = `${ fixture.origin }/`
 const browser = await puppeteer.launch( { executablePath: `/usr/local/bin/chromium`, args: [ `--no-sandbox` ] } )
 const login = await browser.newPage()
 await login.goto( url )
@@ -38,16 +40,23 @@ const freeze = async ( path, ready, width, height, touch ) => {
 
         for( const [ id, [ repo, title ] ] of Object.entries( moved ) ) root.querySelectorAll( `[data-thread='${ id }']` ).forEach( node => {
             const label = node.querySelector( `[data-repo-pill]` ) || [ ...node.querySelectorAll( `span, small` ) ].find( span => !span.children.length && [ `babysit`, `couchcaster` ].includes( span.textContent ) )
-            if( label ) label.textContent = repo
+            // Listed under its repository's heading: it stays there
+            if( !label ) return
+            label.textContent = repo
             const name = node.querySelector( `strong` ) || [ ...node.querySelectorAll( `span` ) ].find( span => !span.children.length && span.textContent.length > 12 )
             if( name ) name.textContent = title
         } )
 
-        root.querySelectorAll( `[data-picture]` ).forEach( picture => {
-            const card = picture.closest( `[data-thread], article, section` )
-            const label = card?.querySelector( `[data-repo-pill]` )
-            picture.dataset.repo = label?.textContent || `babysit`
-            picture.innerHTML = `<img alt="">`
+        // Every card and row says whose it is; look.js colors it
+        root.querySelectorAll( `[data-thread], [data-group]` ).forEach( node => {
+            const known = [ `babysit`, `couchcaster`, `dolist`, `mentie`, `airier`, `notes-site` ]
+            const label = [ ...node.querySelectorAll( `[data-repo-pill], span, small` ) ].find( span => !span.children.length && known.includes( span.textContent ) )
+            // In the list some have no name of their own: the heading above them has it
+            let around = node.parentNode
+            const heading = () => [ ...around.querySelectorAll( `span, h3, h4, button, strong` ) ].find( part => known.includes( part.textContent.trim() ) )
+            while( !label && around !== root && !heading() ) around = around.parentNode
+            node.dataset.repo = label?.textContent || node.parentNode.closest( `[data-group]` )?.dataset.repo || heading()?.textContent.trim() || `babysit`
+            if( label ) label.dataset.repoName = ``
         } )
         const css = [ ...document.styleSheets ].flatMap( sheet => [ ...sheet.cssRules ] ).filter( rule => !( rule instanceof CSSFontFaceRule ) ).map( rule => rule.cssText ).join( `\n` )
         return { html: root.outerHTML.replaceAll( `src="/icon.svg"`, `src="icon.svg"` ), css }
@@ -59,8 +68,11 @@ const phone = [ 390, 844, true ]
 const board = `[data-columns] [data-thread]`
 const shots = {
     board: { desktop: await freeze( ``, board, ...desktop ), phone: await freeze( ``, board, ...phone ) },
-    thread: { desktop: await freeze( `t/th-run`, `[data-pictured]`, ...desktop ), phone: await freeze( `t/th-run`, `[data-picture]`, ...phone ) },
+    thread: { desktop: await freeze( `t/th-run`, `header h1`, ...desktop ), phone: await freeze( `t/th-run`, `header h1`, ...phone ) },
 }
-writeFileSync( new URL( `avatar-style/snapshots.js`, import.meta.url ), `window.SNAPSHOTS = ${ JSON.stringify( shots ).replaceAll( `</`, `<\\/` ) }\n` )
+// `today`: the board with pictures, frozen before they went
+const { today } = JSON.parse( readFileSync( new URL( `avatar-style/snapshots.js`, import.meta.url ), `utf8` ).replace( /^window\.SNAPSHOTS = /, `` ) )
+writeFileSync( new URL( `avatar-style/snapshots.js`, import.meta.url ), `window.SNAPSHOTS = ${ JSON.stringify( { ...shots, today } ).replaceAll( `</`, `<\\/` ) }\n` )
 for( const [ kind, sizes ] of Object.entries( shots ) ) for( const [ size, { html } ] of Object.entries( sizes ) ) console.log( kind, size, html.length, [ ...html.matchAll( /data-repo="([^"]*)"/g ) ].map( match => match[ 1 ] ).join( ` ` ) )
 await browser.close()
+process.exit( 0 )

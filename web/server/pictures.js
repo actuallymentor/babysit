@@ -21,7 +21,7 @@ const PICTURE_POLICY = `default-src 'none'; style-src 'unsafe-inline'; frame-anc
 export const serve_picture = async ( request, response, { name, state_dir, pictures = {} } ) => {
 
     const [ , id ] = name.match( PICTURE_NAME ) || []
-    if( !id || !Object.values( pictures ).some( ( { earlier = [], ...current } ) => [ current, ...earlier ].some( picture => picture.id === id ) ) ) return false
+    if( !id || !Object.values( pictures ).some( picture => picture.id === id ) ) return false
 
     const handle = await open( join( state_dir, `pictures`, name ), constants.O_RDONLY | constants.O_NOFOLLOW ).catch( () => null )
     if( !handle ) return false

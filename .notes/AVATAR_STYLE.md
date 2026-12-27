@@ -1,7 +1,25 @@
-# One style for repo pictures + refresh with history: built as 2.82.0 / web 0.107.0 on ★ of round 2, waiting for its answers
+# REVERSED (2026-12-27): the owner wants no repository pictures. Options page out, nothing built
+
+- Voice note: pictures are "too visually complicated", add texture, harder to skim. Back to the state before them, the card's left edge in one shared color per repository, plus other ideas and a review of that judgement. He also called the colored thread header cartoonish.
+- **Page:** https://babysit.mylentor.life/?artifact=b46bd5a9ef2aa490f3fc3d20bbe578de → `{ picks: { mark, reach, spot, pictures }, comments, general }` (a republish gives a new id: `babysit artifact answers` alone reads the newest)
+
+| Decision | ★ | Others |
+| --- | --- | --- |
+| `mark` | `edge` (4px left edge + name in the color) | `sections`, `label`, `wash`, `dots` |
+| `reach` | `all` (list rows, thin line on top of a thread, folder name) | `board` |
+| `spot` | `tap` (repository's name filters the board) | `yes` (hover fades others), `no` |
+| `pictures` | `remove` (all of it) | `off` (switch in Settings, one-style pictures) |
+
+- Source: `artifacts/avatar-style/` (`look.js` holds every option on the frozen app), `artifacts/avatar-style-snapshot.mjs` refreezes it.
+- For the build: before 2.81 the edge was the *state* color (`995e1bd3` removed it: it repeated the icon). Draw it as `::after` over the card, not an inset shadow: rows and links inside have backgrounds that cover it. `REPO_HUES` has orange (40) and yellow (86), which read as trouble or "needs you" at edge strength: replace them. On the page: 245, 340, 135, 295, 180. Names always beside the color: hues repeat after seven.
+- Measured on the sample board (pixels with strong color): pictures 3.9% → edges 0.5% on desktop, 8.2% → 1.5% on a phone.
+- Reviewed once, before `tap` was added: Codex 8.5, Gemini 8.5, Sonnet 8. All agreed on too busy and picked edge, everywhere, no hover, remove; all three asked for the tap filter.
+- **The one-style pictures and the ↻ panel were built and tested, never released:** commit `1585cd50` on branch `babysit/20261226-225152-e0cf00785806`, taken out again after it. Only needed for `off`. The rest of this file is about that.
+
+# One style for repo pictures + refresh with history: built, not released (see top)
 
 - **Round 1 answers (2026-12-27):** `blocks`, `one`, `button`, `use`, `everyone`. Comment: combine abstract with the mascot, give options. General: the colored thread header looks cartoonish.
-- **Round 2 page:** https://babysit.mylentor.life/?artifact=6dd17ee2ce7edbc76bf0a4eba1e8488a → `{ picks: { style, header }, comments, general }`. `style`: ★ `heads`, `alive`, `peeker`, `holder`, `tiles`. `header`: ★ `square`, `edge`, `none`. A republish gives a new id: `babysit artifact answers` without one reads the newest.
+- **Round 2 page** (replaced, never answered) → `{ picks: { style, header }, comments, general }`. `style`: ★ `heads`, `alive`, `peeker`, `holder`, `tiles`. `header`: ★ `square`, `edge`, `none`. A republish gives a new id: `babysit artifact answers` without one reads the newest.
 - **If another style is picked:** the words are in `MIXES` (`artifacts/avatar-style-draw.mjs`). Swap the Style paragraph in `build_picture_prompt`, rename `STYLE`, redraw `web/dev/pictures/`. If another header: `[data-portrait]` in `ThreadView.jsx`, CSS in `artifacts/avatar-style/look.js`.
 - **Never trust samples with a given subject:** let to choose, all three AIs drew owls for nearly every project ("a creature's head" + big eyes = owl). "The object is the head, its outline is the object's outline, no owl, bird, cat or robot" fixed it: 11 real drawings, no two alike. Try `build_picture_prompt` on several READMEs and CLIs after any edit.
 - Babysit's own colors are enforced (`in_palette`), no slots to swap: one background for all, so nothing to recolor.

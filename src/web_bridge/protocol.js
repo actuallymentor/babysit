@@ -668,8 +668,8 @@ const HOST_SHAPES = {
     update: [ [], [] ],
     // Count usage again at newly fetched prices; `done` once `/api/usage-stats` has it
     count_usage: [ [], [] ],
-    // Another picture for a repository (src/web_host/pictures.js), or `picture`: back to that earlier one
-    repo_picture: [ [ `repo_key` ], [ `picture` ] ],
+    // Another picture for a repository (src/web_host/pictures.js)
+    repo_picture: [ [ `repo_key` ], [] ],
 }
 
 const is_lock = value => typeof value === `string` && LINK_LOCK.test( value )
@@ -846,7 +846,7 @@ export const validate_host_request = request => {
     if( request.user !== undefined && !USER_ID.test( request.user ) ) fail( `Invalid user` )
     if( request.created_at !== undefined && typeof request.created_at !== `string` ) fail( `Invalid creation time` )
 
-    for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id`, `group`, `picture` ] ) {
+    for( const key of [ `babysit_id`, `epoch`, `thread_id`, `repo_key`, `preset_id`, `ask_id`, `group` ] ) {
         if( request[ key ] !== undefined && !is_identifier( request[ key ] ) ) fail( `Invalid ${ key.replace( `_`, ` ` ) }` )
     }
     for( const key of [ ...LAUNCH_SWITCHES, `force`, `unfreeze`, `continue`, `pull` ] ) {

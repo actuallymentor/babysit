@@ -5946,7 +5946,7 @@ try {
 
     } )
 
-    await step( `a repo's picture marks its cards and threads, moves only while an agent works, and can be changed and changed back`, async () => {
+    await step( `a repo's picture marks its cards and tints its threads, and moves only while an agent works`, async () => {
 
         const page = await open_page()
         page_ref.current = page
@@ -5977,41 +5977,30 @@ try {
         assert.match( await source( card( `th-run` ) ), /-still/ )
         await page.emulateMediaFeatures( [] )
 
-        // In its thread it stands before the title, and colors nothing: the page keeps the app's own blue
-        const accent = () => page.$eval( `[data-transcript]`, node => getComputedStyle( node ).getPropertyValue( `--accent` ).trim() )
-        await go( page, `/t/th-triage` )
-        await page.waitForFunction( () => document.querySelector( `header h1` ) && !document.querySelector( `[data-portrait]` ) )
-        const plain = await accent()
+        // Its thread takes its color; the picture sits in the header, clear of the title
         await go( page, `/t/th-done` )
-        await loaded( `[data-portrait]` )
-        assert.equal( await accent(), plain )
-        const gap = await page.$eval( `[data-portrait]`, portrait => document.querySelector( `header h1` ).getBoundingClientRect().left - portrait.getBoundingClientRect().right )
-        assert.ok( gap >= 8, `title over the picture: ${ gap }` )
+        await loaded( `[data-tinted] header` )
+        const { hue, gap } = await page.$eval( `[data-tinted]`, thread => ( {
+            hue: thread.style.getPropertyValue( `--hue` ),
+            gap: thread.querySelector( `header h1` ).getBoundingClientRect().left - thread.querySelector( `header [data-picture]` ).getBoundingClientRect().right,
+        } ) )
+        assert.equal( hue, String( pictures.babysit.hue ) )
+        assert.ok( gap >= 0, `title over the picture: ${ gap }` )
 
-        // Not liked: another one, and back again. The panel stays open and shows both
-        const { id: before, earlier } = pictures.babysit
-        const shows = id => page.waitForFunction( id => document.querySelector( `[data-portrait] img` )?.src.includes( id ) && document.querySelector( `dialog [aria-busy] img` )?.src.includes( id ), { timeout: 5_000 }, id )
-        const tiles = () => page.$$eval( `dialog li [data-picture]`, found => found.map( tile => tile.dataset.picture ) )
-        await page.click( `button[data-portrait]` )
-        await shows( before )
-        assert.deepEqual( await tiles(), earlier.map( ( { id } ) => id ) )
-        await click_text( page, `dialog button`, `New picture` )
-        await posted( ( { body } ) => body?.kind === `repo_picture` && body.repo_key === `babysit` && !body.picture )
-        await page.waitForFunction( count => document.querySelectorAll( `dialog li` ).length === count, { timeout: 5_000 }, earlier.length + 1 )
-        const [ last ] = await tiles()
-        assert.equal( last, before )
-        await loaded( `dialog li` )
-        await page.click( `dialog li button` )
-        await posted( ( { body } ) => body?.kind === `repo_picture` && body.picture === before )
-        await shows( before )
-        await page.keyboard.press( `Escape` )
-        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        // A repo without one looks as it always did
+        await go( page, `/t/th-triage` )
+        await page.waitForFunction( () => document.querySelector( `header h1` ) && !document.querySelector( `[data-tinted]` ) )
 
-        // The same panel from the menu
+        // Not liked: another one, from the thread's menu
+        const before = pictures.babysit.id
+        await go( page, `/t/th-done` )
+        await loaded( `[data-tinted] header` )
         await page.click( `[aria-label="Thread actions"]` )
         await click_text( page, `[role=menu] button`, `Organise` ).catch( () => {} )
-        await click_text( page, `[role=menuitem]`, `Repo picture…` )
-        await shows( before )
+        await click_text( page, `[role=menuitem]`, `New repo picture` )
+        await posted( ( { body } ) => body?.kind === `repo_picture` && body.repo_key === `babysit` )
+        await page.waitForFunction( id => !document.querySelector( `[data-tinted] header [data-picture] img` )?.src.includes( id ), { timeout: 5_000 }, before )
+        await loaded( `[data-tinted] header` )
         await page.close()
 
         // A phone keeps it in the line that is always there, opened or not
@@ -6024,14 +6013,11 @@ try {
                 return { left, top, width }
             } )
         }
-        const slim = await square( `[data-slim] [data-portrait]` )
+        const slim = await square( `[data-slim] [data-picture]` )
         assert.equal( slim.width, 28 )
         await phone.click( `[data-slim] h1 button` )
-        const opened = await square( `header:not([data-slim], [data-away]) [data-portrait]` )
+        const opened = await square( `header:not([data-slim], [data-away]) [data-picture]` )
         assert.ok( Math.abs( slim.left - opened.left ) < 1 && Math.abs( slim.top - opened.top ) < 1, JSON.stringify( { slim, opened } ) )
-        // There the picture itself opens the panel
-        await phone.click( `header:not([data-slim], [data-away]) [data-portrait]` )
-        await phone.waitForFunction( () => document.querySelectorAll( `dialog[open] li` ).length > 0 )
         await phone.close()
 
     } )

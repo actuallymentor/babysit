@@ -7,8 +7,9 @@
 - Real runs, all four (2026-12-26): Claude 12–18 s, OpenCode 18 s, Codex 25–41 s, Antigravity 28–34 s with `--effort low` (161 s without).
 - OpenCode: `run` uses its *default* model, which a ChatGPT login may refuse (`Unsupported service_tier: flex`), so the launch's `--model` is passed. `OPENCODE_PERMISSION={"*":"deny"}` takes its tools away (tried: it had no shell).
 - **A README is untrusted, so the artists have no tools.** Tried with a planted secret: plain `agy --print` read a file outside its folder and printed it; `codex exec -s read-only` kept a shell. What works: agy `--settings '{"permissions":{"deny":["read_file(*)",…]}}'` (a bare `"*"` does nothing), codex `-c features.shell_tool=false` and friends, claude `--tools ''`, opencode `OPENCODE_PERMISSION`. After changing a CLI's flags, plant a secret and try again.
-- Never drawn from a sandbox thread; a redraw runs only on the asker's own threads, one at a time per repo.
-- Style, colors, history and thread tint changed in 2.82.0: AVATAR_STYLE.md wins over what is below.
+- Never drawn from a sandbox thread; a redraw runs only on the admin's own threads, one at a time per repo.
+- 2026-12-27: the owner wants them gone, see AVATAR_STYLE.md.
+- Seven colors (`PICTURE_COLORS`), never red or yellow, least used first; an eighth repo shares one.
 - `prefers-reduced-motion` inside an SVG shown through `<img>` did not stop it in Chrome 157 (frames compared): the page picks the still copy itself.
 - Copies of copies (`<use>`) and masks in masks grow by a power per level: five mask levels cost 0.3 s a frame, so `picture_svg.js` refuses nesting.
 - Models write `!important` in their own reduced-motion rule: taken out, not refused, or good drawings are lost.

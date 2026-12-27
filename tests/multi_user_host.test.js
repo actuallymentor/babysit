@@ -108,11 +108,10 @@ const make_world = ( { records = [], users = null } = {} ) => {
             return `Updating…`
         },
         recount_usage: async () => world.recounts = ( world.recounts || 0 ) + 1,
-        redraw_picture: async ( repo_key, user ) => {
-            if( world.picture_problem ) throw new Error( world.picture_problem )
-            world.redrawn = [ ...world.redrawn || [], { repo_key, user } ]
+        redraw_picture: async repo_key => {
+            if( repo_key === `gone` ) throw new Error( `Unknown repository` )
+            world.redrawn = [ ...world.redrawn || [], repo_key ]
         },
-        bring_back_picture: async ( repo_key, id ) => world.brought_back = { repo_key, id },
         publish_fleet: async () => world.fleet_published = ( world.fleet_published || 0 ) + 1,
     } )
 
@@ -572,32 +571,16 @@ describe( `user kinds`, () => {
         expect( world.recounts ).toBe( 2 )
     } )
 
-    it( `repo_picture: whoever has the repository gets another picture or an earlier one, and hears why not`, async () => {
+    it( `repo_picture: only the admin has a repository drawn again, and hears why it failed`, async () => {
         const world = make_world()
-        const [ hers, not_hers ] = [ world.repo, world.other ].map( path => repo_key_for( path ) )
-        const picture = `a1b2c3d4e5f6`
-        world.send( { kind: `repo_picture`, repo_key: not_hers }, 1 )
-        world.send( { kind: `repo_picture`, repo_key: hers, user: ADA }, 2 )
-        world.send( { kind: `repo_picture`, repo_key: not_hers, user: ADA }, 3 )
-        world.send( { kind: `repo_picture`, repo_key: not_hers, picture, user: ADA }, 4 )
+        world.send( { kind: `repo_picture`, repo_key: `abc` }, 1 )
+        world.send( { kind: `repo_picture`, repo_key: `abc`, user: ADA }, 2 )
+        world.send( { kind: `repo_picture`, repo_key: `gone` }, 3 )
         await world.settle()
         expect( world.receipt( 1 ) ).toMatchObject( { state: `done`, message: `New picture` } )
-        expect( world.receipt( 2 ) ).toMatchObject( { state: `done`, message: `New picture` } )
-        for( const n of [ 3, 4 ] ) expect( world.receipt( n ) ).toMatchObject( { state: `failed`, message: `No grant for this folder` } )
-        // Drawn on the login of whoever asked
-        expect( world.redrawn ).toHaveLength( 2 )
-        for( const drawn of [ { repo_key: not_hers, user: undefined }, { repo_key: hers, user: ADA } ] ) expect( world.redrawn ).toContainEqual( drawn )
-        expect( world.brought_back ).toBeUndefined()
-
-        world.send( { kind: `repo_picture`, repo_key: hers, picture, user: ADA }, 5 )
-        await world.settle()
-        expect( world.receipt( 5 ).state ).toBe( `done` )
-        expect( world.brought_back ).toEqual( { repo_key: hers, id: picture } )
-
-        world.picture_problem = `Already drawing one`
-        world.send( { kind: `repo_picture`, repo_key: hers }, 6 )
-        await world.settle()
-        expect( world.receipt( 6 ) ).toMatchObject( { state: `failed`, message: `Already drawing one` } )
+        expect( world.receipt( 2 ) ).toMatchObject( { state: `failed`, message: `Only the admin can do that` } )
+        expect( world.receipt( 3 ) ).toMatchObject( { state: `failed`, message: `Unknown repository` } )
+        expect( world.redrawn ).toEqual( [ `abc` ] )
     } )
 
     it( `setting: only the admin saves or clears a Babysit setting, never echoing the value`, async () => {

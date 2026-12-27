@@ -1,19 +1,5 @@
 # Changelog
 
-## 2.82.0 — 2026-12-27
-
-Repository pictures in one style and our own colors, with a way to change them and to change back. Web 0.107.0.
-
-### Added
-- Web: ↻ on the picture in a thread's header opens its pictures: draw a new one, or tap an earlier one to use it again. The last 12 are kept. On phones, tap the picture itself; ⋯ → Organise → Repo picture… opens the same panel
-- Everyone who can use a repository can change its picture, not only the admin. It is drawn on the login of one of their own running threads, never someone else's
-- Web API: `picture` on the `repo_picture` request goes back to that one; `subject` and `earlier` per picture in `GET /api/fleet`
-
-### Changed
-- Repository pictures share one style: a head made of flat blocks, with the same eyes, on deep blue. Whatever an AI paints with, only Babysit's own colors are used
-- Every picture is drawn once more in the new style, one at a time, when its repository has a running thread. The one from before is kept: tap it to have it back for good
-- Web: a thread page no longer takes its picture's color. The header is plain, with the picture as a small square before the title
-
 ## 2.81.1 — 2026-12-26
 
 Bigger repository pictures on the board. Web 0.106.1.
