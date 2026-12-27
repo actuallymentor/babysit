@@ -1,5 +1,6 @@
 import { Layers } from 'lucide-react'
 import styled from 'styled-components'
+import { FADE, repo_row, use_repo_color } from '../atoms/RepoColor.jsx'
 import { ThreadRow } from './ThreadRow.jsx'
 import { Popover } from './Popover.jsx'
 import { group_menu } from './group_menu.js'
@@ -7,6 +8,8 @@ import { NEEDS_LABELS, glyph_state, group_title } from '../../modules/triage.js'
 
 const Wrap = styled.li`
     list-style: none;
+    transition: ${ FADE };
+    ${ repo_row }
 
     /* Members hang from a thin rail under the header */
     > ul { border-left: 2px solid var(--accent); margin: 0 0 0.125rem 1.125rem !important; padding-left: 0.25rem !important; }
@@ -59,10 +62,11 @@ const Dots = styled.span`
 export const GroupRow = ( { group, rows, row_props } ) => {
 
     const title = group_title( rows )
+    const repo_color = use_repo_color( rows[ 0 ]?.repo )
     const states = rows.map( glyph_state )
     const summary = rows.map( ( row, index ) => `${ row.session?.agent }: ${ NEEDS_LABELS[ states[ index ] ] || states[ index ] }` ).join( `, ` )
 
-    return <Wrap data-group={ group }>
+    return <Wrap data-group={ group } { ...repo_color }>
         <Head aria-label={ `Group: ${ title }, ${ rows.length } agents` } role="group">
             <Layers aria-hidden="true" strokeWidth={ 1.5 } />
             <strong title={ title }>{ title }</strong>

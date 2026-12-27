@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.82.0 — 2026-12-27
+
+One color per repository instead of pictures. Web 0.107.0.
+
+### Added
+- Web: every repository has one color. Its board cards get a left edge and a light tint, its rows in the thread list an edge, and its name is written in it
+- Web: point at a card or row with a mouse and the threads of other repositories fade, on the board and in the list
+- Web: a thread has a thin line in its repository's color on top (was its agent's), and its folder's name in that color
+
+### Changed
+- Web: seven new repository colors, none that reads as a warning (orange and yellow are gone). Up to three repositories never get neighboring colors, and queued launches count too
+
+### Removed
+- Repository pictures, the AI that drew them, **New repo picture**, `GET /api/pictures/:id.svg` and the colored thread header. The host deletes the stored drawings when it starts; `web: { pictures: false }` in `~/.babysitrc.yaml` no longer does anything
+
 ## 2.81.1 — 2026-12-26
 
 Bigger repository pictures on the board. Web 0.106.1.

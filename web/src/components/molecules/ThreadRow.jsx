@@ -4,6 +4,7 @@ import { CornerDownRight, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
+import { FADE, repo_ink, repo_row, use_repo_color } from '../atoms/RepoColor.jsx'
 import { LoopChip, LoopGlyph } from './LoopTimer.jsx'
 import { Popover } from './Popover.jsx'
 import { use_note_peek } from './NotePeek.jsx'
@@ -18,6 +19,8 @@ const Wrap = styled.li`
     list-style: none;
     overflow: hidden;
     position: relative;
+    transition: ${ FADE };
+    ${ repo_row }
 
     /* Faint zebra striping separates rows without lines */
     &:nth-of-type(even) { --row-base: color-mix(in srgb, var(--text) 2.5%, var(--surface-sidebar, var(--surface))); }
@@ -99,7 +102,7 @@ const Top = styled.span`
     > svg { color: var(--muted); flex-shrink: 0; height: 0.75rem; width: 0.75rem; }
 `
 
-// The repo, muted at the row's end; the title truncates first, a long repo past 40%
+// The repo, in its color at the row's end; the title truncates first, a long repo past 40%
 const Repo = styled.span`
     color: var(--muted);
     flex-shrink: 0;
@@ -110,6 +113,7 @@ const Repo = styled.span`
     padding-left: 0.5rem;
     text-overflow: ellipsis;
     white-space: nowrap;
+    ${ repo_ink }
 `
 
 // The row has a note to self: a small post-it mark, the text on hover
@@ -201,7 +205,7 @@ const row_facts = ( row, { title, word } ) => {
 
 /**
  * One thread in a list, always one line: state glyph with the agent's logo, title, and the repo
- * muted at the end (grouped lists drop it, the group heading says it).
+ * at the end, on its repo's colored edge (grouped lists drop it, the group heading says it).
  * State word, slug, agent, labels, pin, note and loop timer live in the
  * tooltip and the accessible name. A note to self adds a post-it mark; hover
  * or keyboard focus shows the note itself (in place of the tooltip). Parked threads render inactive: muted
@@ -234,6 +238,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
     }
 
     const state = glyph_state( row )
+    const repo_color = use_repo_color( row.repo )
     // Only a counting loop mounts the ticking glyph and chip (Settings › Lists can turn them off)
     const countdown_on = use_store( current => select_prefs( current ).view.loop_countdown )
     const counting = countdown_on && Boolean( session?.queue?.loop_at )
@@ -275,7 +280,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
         else set_ui( { menu: row.thread_id } )
     }
 
-    return <Wrap data-leaving={ session?.leaving || undefined } data-inactive={ row.inactive || undefined } data-state={ state } data-thread={ row.thread_id } { ...peek_bind }>
+    return <Wrap data-leaving={ session?.leaving || undefined } data-inactive={ row.inactive || undefined } data-state={ state } data-thread={ row.thread_id } { ...member ? {} : repo_color } { ...peek_bind }>
         <Line $active={ active } $cursor={ cursor && !active } $depth={ row.depth || 0 } $inactive={ row.inactive } { ...bind } onContextMenu={ context_menu }>
             { selecting && <Check aria-label={ `Select ${ row.name }` } checked={ selected } onChange={ toggle_selected } type="checkbox" /> }
             <Row aria-current={ active ? `page` : undefined } aria-label={ facts.join( `, ` ) } onClick={ open } title={ row.note && !active ? undefined : facts.join( ` · ` ) } data-row-link to={ `/t/${ row.thread_id }` }>

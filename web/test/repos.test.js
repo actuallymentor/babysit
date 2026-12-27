@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { REPO_HUES, order_by_repo, remote_label, repo_hue, repo_hues } from '../src/modules/repos.js'
+import { select_model } from '../src/modules/triage.js'
 
 // Rows from `repo/id` strings (the repo name doubles as its key)
 const rows = ( ...ids ) => ids.map( id => ( { repo: id.split( `/` )[ 0 ], repo_key: id.split( `/` )[ 0 ], thread_id: id } ) )
@@ -34,10 +35,11 @@ test( `a group card goes by its first member's repo; the input stays untouched`,
     assert.deepEqual( ids( [ working ] ), [ [ `b/4`, `group:g` ] ] )
 } )
 
-test( `the palette is the seven Solarized accents, each hue once`, () => {
+test( `the palette is seven hues, evenly apart, none that reads as a warning`, () => {
     // Changing it reshuffles every repo's color for everyone: make that a deliberate edit
-    assert.deepEqual( REPO_HUES, [ 356, 40, 86, 119, 187, 245, 279 ] )
-    assert.equal( new Set( REPO_HUES ).size, REPO_HUES.length )
+    assert.deepEqual( REPO_HUES, [ 130, 165, 200, 235, 270, 305, 340 ] )
+    // Red to yellow is 15–110: along an edge that says trouble or "needs you"
+    assert.ok( REPO_HUES.every( hue => hue > 110 ) )
 } )
 
 test( `listed repos never share a hue while the palette lasts`, () => {
@@ -50,6 +52,23 @@ test( `listed repos never share a hue while the palette lasts`, () => {
     assert.equal( round( names.slice( 0, REPO_HUES.length ) ), REPO_HUES.length )
     assert.equal( round( names.slice( REPO_HUES.length ) ), REPO_HUES.length )
     assert.deepEqual( repo_hues( [ ...names ].reverse() ), hues )
+} )
+
+test( `up to three repos never get neighbouring hues`, () => {
+    const names = [ `babysit`, `couchcaster`, `dolist`, `mentie`, `airier`, `olivia`, `loopneus`, `yolo-factory` ]
+    const trios = names.flatMap( ( first, at ) => names.slice( at + 1 ).flatMap( ( second, next ) => names.slice( at + next + 2 ).map( third => [ first, second, third ] ) ) )
+    trios.forEach( trio => {
+        const [ low, mid, high ] = [ ...repo_hues( trio ).values() ].sort( ( one, other ) => one - other )
+        assert.ok( mid - low > 35 && high - mid > 35, `${ trio }: ${ low }, ${ mid }, ${ high }` )
+    } )
+} )
+
+test( `a queued launch's repo counts too: no thread shares its hue`, () => {
+    const state = { snapshot: { launch_queue: [ { id: `q`, state: `waiting`, repo: { key: `new`, name: `new` }, launch: {}, agents: [] } ] }, launches: [], users: [], prefs_patch: {}, me: null }
+    assert.equal( select_model( state ).hues.get( `new` ), repo_hue( `new` ) )
+    // A folder of repos goes by the name its threads have
+    const dev = { ...state, snapshot: { fleet: { repos: [ { key: `d`, name: `dev`, kind: `workspace` } ] }, launch_queue: [ { id: `q`, state: `waiting`, repo: { key: `d`, name: `dev` }, launch: {}, agents: [] } ] } }
+    assert.deepEqual( [ ...select_model( dev ).hues.keys() ], [ `dev · all repos` ] )
 } )
 
 test( `a lone repo keeps its hashed hue; blanks and duplicates are ignored`, () => {

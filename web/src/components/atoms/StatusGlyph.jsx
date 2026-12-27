@@ -102,9 +102,8 @@ const Marked = styled.span`
  * @param {boolean} [props.quiet] - With `labelled`: plain words, colored icon, no pill
  * @param {number} [props.ring] - 0–1 of a countdown left, drawn as a ring (round glyph only)
  * @param {string} [props.agent] - Whose thread it is: its logo on the corner, its name in the words (round glyph only)
- * @param {boolean} [props.bare] - With `agent`: just the words, the logo sits elsewhere (RepoAvatar)
  */
-export function StatusGlyph( { state, labelled = false, hollow = false, quiet = false, ring, agent, bare = false } ) {
+export function StatusGlyph( { state, labelled = false, hollow = false, quiet = false, ring, agent } ) {
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
     const ringed = Number.isFinite( ring ) && !labelled
     const known = has_logo( agent ) && !labelled
@@ -116,7 +115,7 @@ export function StatusGlyph( { state, labelled = false, hollow = false, quiet = 
         { ringed && <Ring left={ ring } /> }
     </Glyph>
 
-    return known && !bare ? <Marked>{ glyph }<AgentMark agent={ agent } /></Marked> : glyph
+    return known ? <Marked>{ glyph }<AgentMark agent={ agent } /></Marked> : glyph
 }
 
 // r=13 in a 30 box: the glyph is 24, so the ring sits 3px outside it
