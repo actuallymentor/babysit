@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copy buttons on agent replies: pick how they work</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main class="page" id="page">
+    <header class="head">
+        <h1>Copy buttons on what an agent writes</h1>
+        <p><b>Code blocks in a reply already have a Copy button. Tables, quotes and the reply as a whole do not.</b> To copy those in Babysit Web you have to select the text by hand, which is fiddly on a phone. The pictures are the real app with sample text and the buttons drawn in.</p>
+        <details><summary>What I will build, whatever you pick</summary><ul>
+            <li>After a tap, the copy icon turns into a check mark for a moment. If copying fails, the app says so.</li>
+            <li>A quote copied on its own comes without the “&gt;” signs in front, so you can send it straight away. Bold and links in it follow your pick for pasting.</li>
+            <li>A table inside a quote gets no second button. Code inside a quote keeps the one it has today.</li>
+            <li>The new buttons show in threads and in the side chat. Other pages stay as they are.</li>
+        </ul></details>
+    </header>
+</main>
+<footer class="bar"><span id="progress" role="status"></span><button id="copy">Copy all decisions</button></footer>
+<script src="page.js"></script>
+</body>
+</html>
