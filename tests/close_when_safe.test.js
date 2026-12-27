@@ -235,36 +235,35 @@ describe( `close when safe: the last look`, () => {
         expect( world.closed ).toEqual( [ ID ] )
     } )
 
-    it( `stays open and marked for work the verdict has not seen`, async () => {
-        const cases = {
-            'uncommitted file': world => writeFileSync( join( world.clone, `new.txt` ), `x` ),
-            'unpushed commit': world => git( world.clone, `commit`, `-q`, `--allow-empty`, `-m`, `local` ),
-            'queued message': world => mutate_queue( `t1`, queue => {
-                queue.items.push( { id: `q1`, text: `More`, trigger: `idle`, state: `pending` } )
-            }, { root: world.threads_root } ),
-            'open question': world => add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } ),
-            'web message on its way': world => writeFileSync( join( world.paths.requests, `${ ID }--e1--${ UUID( 9 ) }.json` ), `{}` ),
-            'web message being typed': world => writeFileSync( join( world.paths.inflight, `${ ID }--e1--${ UUID( 9 ) }.json` ), `{}` ),
-            'answer on its way': world => {
-                const ask = add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } )
-                respond_ask( repo_key_for( world.source ), ask.id, `This one`, { deliver: `idle`, root: world.asks_root } )
-            },
-            'answer claimed, not in the queue file yet': world => {
-                const ask = add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } )
-                respond_ask( repo_key_for( world.source ), ask.id, `This one`, { deliver: `idle`, root: world.asks_root } )
-                claim_deliveries( repo_key_for( world.source ), `t1`, { live_threads: new Set( [ `t1` ] ), root: world.asks_root } )
-            },
-            'marked stuck': world => world.update( ID, { stuck_at: new Date().toISOString() } ),
-            'verdict gone': world => world.publish( { verdict: null } ),
-            'frozen': world => world.update( ID, { frozen_at: `2026-12-24T10:00:00Z` } ),
-        }
-        for( const [ name, arrive ] of Object.entries( cases ) ) {
-            const world = make_world( { record: marked } )
-            arrive( world )
-            expect( ( await world.op() ).message, name ).toMatch( /^Still open/ )
-            expect( world.closed, name ).toEqual( [] )
-            expect( world.load( ID ).close_when_safe, name ).toBe( true )
-        }
+    // One test each: every case clones a repo, and together they outran one test's time limit on a busy runner
+    const unseen_work = {
+        'uncommitted file': world => writeFileSync( join( world.clone, `new.txt` ), `x` ),
+        'unpushed commit': world => git( world.clone, `commit`, `-q`, `--allow-empty`, `-m`, `local` ),
+        'queued message': world => mutate_queue( `t1`, queue => {
+            queue.items.push( { id: `q1`, text: `More`, trigger: `idle`, state: `pending` } )
+        }, { root: world.threads_root } ),
+        'open question': world => add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } ),
+        'web message on its way': world => writeFileSync( join( world.paths.requests, `${ ID }--e1--${ UUID( 9 ) }.json` ), `{}` ),
+        'web message being typed': world => writeFileSync( join( world.paths.inflight, `${ ID }--e1--${ UUID( 9 ) }.json` ), `{}` ),
+        'answer on its way': world => {
+            const ask = add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } )
+            respond_ask( repo_key_for( world.source ), ask.id, `This one`, { deliver: `idle`, root: world.asks_root } )
+        },
+        'answer claimed, not in the queue file yet': world => {
+            const ask = add_ask( { repo: world.source, text: `Which one?`, thread_id: `t1`, babysit_id: ID, agent: `claude` }, { root: world.asks_root } )
+            respond_ask( repo_key_for( world.source ), ask.id, `This one`, { deliver: `idle`, root: world.asks_root } )
+            claim_deliveries( repo_key_for( world.source ), `t1`, { live_threads: new Set( [ `t1` ] ), root: world.asks_root } )
+        },
+        'marked stuck': world => world.update( ID, { stuck_at: new Date().toISOString() } ),
+        'verdict gone': world => world.publish( { verdict: null } ),
+        'frozen': world => world.update( ID, { frozen_at: `2026-12-24T10:00:00Z` } ),
+    }
+    for( const [ name, arrive ] of Object.entries( unseen_work ) ) it( `stays open and marked for work the verdict has not seen: ${ name }`, async () => {
+        const world = make_world( { record: marked } )
+        arrive( world )
+        expect( ( await world.op() ).message ).toMatch( /^Still open/ )
+        expect( world.closed ).toEqual( [] )
+        expect( world.load( ID ).close_when_safe ).toBe( true )
     } )
 
     it( `never closes a sandbox, a missing container or a clone it could not read`, async () => {

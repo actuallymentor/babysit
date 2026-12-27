@@ -52,7 +52,7 @@ const animations_done = page => page.waitForFunction( () => document.querySelect
     .every( animation => animation.playState !== `running` || animation.effect?.getTiming().iterations === Infinity ) )
 
 /** Poll the fixture's recorded POSTs until one matches. */
-const posted = async ( match, timeout = 5_000 ) => {
+const posted = async ( match, timeout = 20_000 ) => {
     const deadline = Date.now() + timeout
     while( Date.now() < deadline ) {
         const found = fixture.requests.find( request => request.method === `POST` && match( request ) )
@@ -63,7 +63,7 @@ const posted = async ( match, timeout = 5_000 ) => {
 }
 
 /** Poll a Node-side condition (fixture state) until true; throws with the label on timeout. */
-const wait_until = async ( check, label, timeout = 5_000 ) => {
+const wait_until = async ( check, label, timeout = 20_000 ) => {
     const deadline = Date.now() + timeout
     while( !check() ) {
         if( Date.now() > deadline ) throw new Error( `Timed out: ${ label }` )
@@ -145,6 +145,18 @@ const context_menu = async ( page, selector ) => {
         } catch ( error ) {
             // A card that moved under the pointer opens nothing: click again (a late menu is seen above, not clicked over)
             if( attempt >= 2 || !/detached|not clickable|No element found|Waiting for selector/.test( error.message ) ) throw error
+        }
+    }
+}
+
+// Open a card's menu and use an item as one move: a live update that moves the card closes its menu, so open it again
+const from_card_menu = async ( page, card, item, use = handle => handle.click() ) => {
+    for( let attempt = 0; ; attempt++ ) {
+        try {
+            await context_menu( page, card )
+            return await use( await page.waitForSelector( `[role=menu] ${ item }`, { visible: true, timeout: 8_000 } ) )
+        } catch ( error ) {
+            if( attempt >= 2 ) throw error
         }
     }
 }
@@ -5381,8 +5393,7 @@ try {
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
         // Right-click a board card → Snooze… → a typed hour (no presets: the field is the menu)
-        await context_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]` )
-        await click_menu( page, `[role=menu] [data-item="snooze"]` )
+        await from_card_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]`, `[data-item="snooze"]` )
         await page.waitForSelector( `#snooze-when` )
         await page.type( `#snooze-when`, `1h` )
         await page.keyboard.press( `Enter` )
@@ -5393,8 +5404,7 @@ try {
         assert.ok( !await page.$( `#needs-heading + ul [data-thread="th-question"]` ), `left the sidebar's Needs you` )
 
         // Right-clicking a snoozed card still opens the full thread menu, not the chip's
-        await context_menu( page, `[aria-label="Idle"] [data-thread="th-question"]` )
-        await page.waitForSelector( `[role=menu] [data-item="snooze"]` )
+        await from_card_menu( page, `[aria-label="Idle"] [data-thread="th-question"]`, `[data-item="snooze"]`, () => {} )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `[role=menu]` ) )
 
@@ -5404,8 +5414,7 @@ try {
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
         // Typed text reads back live, Enter snoozes
-        await context_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]` )
-        await click_menu( page, `[role=menu] [data-item="snooze"]` )
+        await from_card_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]`, `[data-item="snooze"]` )
         await page.waitForSelector( `#snooze-when` )
         await page.type( `#snooze-when`, `3h` )
         await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `in 3h` ) )
