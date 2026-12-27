@@ -66,3 +66,4 @@
 | [BIGGER_AVATARS.md](BIGGER_AVATARS.md) | Bigger repo pictures on board cards (built in 2.81.1): options page id, picks, measurements, build notes | Before changing RepoAvatar, its badges or the card's left side |
 | [AVATAR_STYLE.md](AVATAR_STYLE.md) | Repository colors: picks, how it is built, running app.e2e in parallel; and the dropped pictures | Before changing how a card, row or thread shows its repository, or to run the browser suite fast |
 | [PUBLIC_BABYSIT.md](PUBLIC_BABYSIT.md) | Babysit for the public: relay design proven locally, must-dos before strangers, provider terms, decision page | Before building a relay, user addresses, passkeys, signed updates or a public launch |
+| [COPY_BLOCKS.md](COPY_BLOCKS.md) | Copy buttons on tables and quotes (2.83.0): options page id, picks, how it is built | Before changing MarkdownMessage or building copy buttons |

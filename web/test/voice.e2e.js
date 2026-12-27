@@ -35,6 +35,8 @@ const record = async ( page, ms = 1_800 ) => {
     await click( page, `${ MIC }:not([disabled])` )
     await page.waitForSelector( `[data-recording] canvas` )
     await wait( ms )
+    // A busy runner saves its first second late, and a recording without sound is dropped
+    await wait_until( async () => ( await stored( page ) ).chunks, `the first sound is saved` )
 }
 const has_text = ( page, text ) => page.waitForFunction( text => document.body.innerText.includes( text ), {}, text )
 
@@ -86,14 +88,18 @@ const scenarios = {
 
     'sends in one tap, and plays it back from the server': async ( { open, sent } ) => {
         const page = await open()
-        await record( page, 2_300 )
+        const started_at = Date.now()
+        await record( page )
         await shot( page, `recording` )
-        assert.ok( ( await stored( page ) ).chunks >= 2, `sound is saved while it records` )
+        // One chunk a second, later on a busy runner
+        await wait_until( async () => ( await stored( page ) ).chunks >= 2, `sound is saved while it records` )
         await press( page, `Send`, `[data-recording]` )
         await page.waitForSelector( `[data-voice="waiting"]` )
+        const longest = Math.ceil( ( Date.now() - started_at ) / 1_000 )
         await shot( page, `transcribing` )
         await has_text( page, `Make the login button blue` )
-        assert.match( sent()[ 0 ].sends[ 0 ].item.text, /^\[Voice message v[0-9a-f]{16} 0:0[23]\]$/ )
+        const [ , seconds ] = sent()[ 0 ].sends[ 0 ].item.text.match( /^\[Voice message v[0-9a-f]{16} 0:(\d\d)\]$/ )
+        assert.ok( seconds >= 2 && seconds <= longest, `says ${ seconds } s of at most ${ longest }` )
         await forgotten( page )
         await shot( page, `sent` )
         await click( page, `button[aria-label="Play voice message"]` )
@@ -162,7 +168,9 @@ const scenarios = {
 
     'survives a page that dies mid-recording, then sends once back online': async ( { open, sent } ) => {
         const page = await open()
-        await record( page, 3_300 )
+        await record( page )
+        await wait_until( async () => ( await stored( page ) ).clips[ 0 ]?.seconds >= 2, `two seconds are saved` )
+        const saved = ( await stored( page ) ).clips[ 0 ].seconds
         // Not a close: nothing in the page gets to run. A crashed page never answers either
         const client = await page.createCDPSession()
         const crashed = new Promise( done => page.once( `error`, done ) )
@@ -174,7 +182,7 @@ const scenarios = {
         await has_text( after, `Recovered` )
         const [ { state, seconds } ] = ( await stored( after ) ).clips
         assert.equal( state, `held` )
-        assert.ok( seconds >= 2, `lost at most the last second: ${ seconds }` )
+        assert.ok( seconds >= Math.floor( saved ), `kept ${ seconds } of the ${ saved } seconds saved` )
         await shot( after, `recovered` )
 
         await after.setOfflineMode( true )

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.83.0 — 2026-12-27
+
+Copy a table or quote from a reply with one tap. Web 0.108.0.
+
+### Added
+- Web: tables and quotes in an agent's reply have a copy icon beside them, in threads and the side chat. Documents, email and spreadsheets get them formatted, editors and terminals get the Markdown. A quote comes without its `>` signs, ready to send
+
+### Changed
+- Web: the check mark on a code block's Copy button goes away after two seconds, so you can see a second copy worked
+
 ## 2.82.0 — 2026-12-27
 
 One color per repository instead of pictures. Web 0.107.0.
