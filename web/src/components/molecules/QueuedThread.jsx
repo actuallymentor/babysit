@@ -1,14 +1,14 @@
 import { ListEnd, Pencil, Rocket, Trash2 } from 'lucide-react'
-import styled, { css } from 'styled-components'
+import styled from 'styled-components'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
-import { FADE, repo_card, repo_row, use_repo_color } from '../atoms/RepoColor.jsx'
+import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
 import { edit_queued, remove_queued, run_queued } from '../../modules/actions.js'
 import { use_clock } from '../../hooks/use_clock.js'
 import { waiting_line, when_label } from '../../modules/launch_when.js'
-import { queued_repo, use_model } from '../../modules/triage.js'
+import { use_model } from '../../modules/triage.js'
 
 // The condition, tinted like the snooze chip: both say when this comes back
 const When = styled.span`
@@ -36,7 +36,9 @@ const Wrap = styled.div`
     border-left: 3px dashed ${ ( { $failed } ) => $failed ? `var(--danger)` : `var(--border)` };
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    transition: background 160ms ease;
+    transition: background 160ms ease, ${ FADE };
+    /* In the list this dashed line is its repo's edge; one that could not start stays red */
+    @supports (color: oklch(50% 0.1 200)) { &[data-repo-name]:not([data-state='failed']) { border-left-color: oklch(var(--repo-dot) var(--hue)); } }
 
     &:hover { background: var(--hover); }
 
@@ -64,7 +66,7 @@ const Wrap = styled.div`
     /* On the board: a card like its neighbours, dashed because it is not there yet */
     ${ ( { $card } ) => $card && `
         background: var(--surface);
-        border: 1px dashed var(--border);
+        &&& { border: 1px dashed var(--border); }
         border-radius: 0.625rem;
         font-size: 0.9375rem;
         > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
@@ -81,8 +83,8 @@ const Wrap = styled.div`
         [data-why] > :first-child { flex: 0 1 auto; }
         &:not([data-state='failed']) [data-hold] { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
-    transition: ${ FADE };
-    ${ ( { $card } ) => $card ? repo_card : repo_row }
+    ${ ( { $card } ) => $card && repo_card }
+    ${ ( { $card } ) => $card && `&&:hover { background: var(--tinted-hover, var(--hover)); }` }
 `
 
 const queued_menu = entry => [
@@ -116,7 +118,7 @@ export function QueuedThread( { entry, card = false } ) {
     const failed = entry.state === `failed`
     const starting = entry.state === `launching`
     const glyph = failed ? `queue_failed` : starting ? `starting` : `queued`
-    const repo = queued_repo( entry )
+    const repo = entry.repo_name
     const repo_color = use_repo_color( repo )
 
     const when_text = when_label( entry.when, { name_of } )

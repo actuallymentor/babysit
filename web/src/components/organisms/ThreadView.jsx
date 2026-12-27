@@ -53,7 +53,6 @@ const Page = styled.div`
     grid-template-columns: minmax(0, 1fr);
     height: 100%;
     min-height: 0;
-
 `
 
 // A phone header's first line: with its borders (4px) a whole touch target
@@ -81,7 +80,7 @@ const Header = styled.header`
     border-bottom: 1px solid var(--line);
     border-top: 3px solid var(--line);
     /* Its repository's color, as on its card */
-    @supports (color: oklch(50% 0.1 200)) { border-top-color: oklch(var(--repo-dot) var(--hue)); }
+    @supports (color: oklch(50% 0.1 200)) { [data-colored] & { border-top-color: oklch(var(--repo-dot) var(--hue)); } }
     [data-folder] { ${ repo_ink } font-weight: 600; }
     container: thread-header / inline-size;
     display: grid;
@@ -931,7 +930,7 @@ export function ThreadView( { thread_id } ) {
 
     const agent = session?.agent || closed?.agent
     const repo_key = session?.repo_key || closed?.repo_key
-    const hue = use_repo_hue( ( session || closed ) && repo_name( session || closed ) )
+    const hue = use_repo_hue( session || closed ? repo_name( session || closed ) : null )
     const isolated = session ? session.modifiers.includes( `ignore-host-agents-md` ) : closed?.isolated === true
     const sandbox = session ? session.modifiers.includes( `sandbox` ) : closed?.sandbox === true
     // The composer is memoized: same list object until the host or the thread changes
@@ -1005,7 +1004,7 @@ export function ThreadView( { thread_id } ) {
     const close_button = session?.live && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill>
 
     // A report being written is polled by this page: updates wait for it to land
-    return <Page data-unsaved={ report.status === `pending` || undefined } style={ { '--hue': hue } }>
+    return <Page data-colored={ hue === null ? undefined : `` } data-unsaved={ report.status === `pending` || undefined } style={ { '--hue': hue } }>
         { /* A custom width is a desktop thing: phones and narrow windows keep the default.
             Desktop keeps a gutter each side for the resize grips, clear of the scrollbar */ }
         <Column ref={ column } style={ { '--reading-width': `${ desktop ? reading.width : READING_WIDTH.initial }rem`, '--reading-gutter': desktop ? `3rem` : `0rem` } }>

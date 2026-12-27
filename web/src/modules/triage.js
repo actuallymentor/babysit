@@ -449,7 +449,9 @@ const select_model = state => {
 
     const history = ( fleet?.history || [] ).filter( visible )
 
-    const queued = ( snapshot.launch_queue || [] ).filter( visible ).map( entry => ( { ...entry, title: queued_title( entry ), owner_name: owner_label( state.me, owner_of( entry ), state.users ) } ) )
+    // Named as its threads will be, so it has their color: a folder of repos says so in its name
+    const queued_repo = ( { repo, launch } ) => repo ? repo_label( repo.name, fleet?.repos?.find( known => known.key === repo.key )?.kind ) : launch.project || ``
+    const queued = ( snapshot.launch_queue || [] ).filter( visible ).map( entry => ( { ...entry, repo_name: queued_repo( entry ), title: queued_title( entry ), owner_name: owner_label( state.me, owner_of( entry ), state.users ) } ) )
 
     const model = {
         // Who is signed in (null before /api/me), and the colleagues the admin knows
@@ -468,7 +470,7 @@ const select_model = state => {
         needs: rank_needs( rows, server_needs && server_needs.map( entry => entry.session_id ) ),
         cost: snapshot.status?.cost || {},
         // Repo name → hue: no two repos on screen share one while the palette lasts, queued launches included
-        hues: repo_hues( [ ...rows.map( row => row.repo ), ...queued.map( queued_repo ) ] ),
+        hues: repo_hues( [ ...rows.map( row => row.repo ), ...queued.map( entry => entry.repo_name ) ] ),
         // Every live thread; parked ones stay in place and render inactive
         active: rows,
         // Loops live in their own sidebar section, out of the repo groups
@@ -493,9 +495,6 @@ const select_model = state => {
     return model
 
 }
-
-/** The repo name a queued launch goes by. */
-export const queued_repo = entry => entry.repo?.name || entry.launch.project || ``
 
 /** Everything that needs you, as badges count it: threads, and queued launches that could not start. */
 export const needs_count = model => model.needs.length + model.queued_failed.length

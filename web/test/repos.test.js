@@ -66,6 +66,9 @@ test( `up to three repos never get neighbouring hues`, () => {
 test( `a queued launch's repo counts too: no thread shares its hue`, () => {
     const state = { snapshot: { launch_queue: [ { id: `q`, state: `waiting`, repo: { key: `new`, name: `new` }, launch: {}, agents: [] } ] }, launches: [], users: [], prefs_patch: {}, me: null }
     assert.equal( select_model( state ).hues.get( `new` ), repo_hue( `new` ) )
+    // A folder of repos goes by the name its threads have
+    const dev = { ...state, snapshot: { fleet: { repos: [ { key: `d`, name: `dev`, kind: `workspace` } ] }, launch_queue: [ { id: `q`, state: `waiting`, repo: { key: `d`, name: `dev` }, launch: {}, agents: [] } ] } }
+    assert.deepEqual( [ ...select_model( dev ).hues.keys() ], [ `dev · all repos` ] )
 } )
 
 test( `a lone repo keeps its hashed hue; blanks and duplicates are ignored`, () => {

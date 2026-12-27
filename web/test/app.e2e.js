@@ -5719,7 +5719,7 @@ try {
         await phone.waitForFunction( () => document.title === `(8) Babysit` )
         await phone.waitForSelector( `[aria-label="Needs you"] [data-queued="q-failed"][data-state="failed"]` )
         assert.match( await text_of( phone, `[data-queued="q-failed"]` ), /No image/ )
-        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 200 ), `its whole title shows, over the room beside its picture` )
+        assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 200 ), `its whole title shows, over the room beside its icon` )
         // The gap beside its icon is part of the button too
         assert.ok( await phone.$eval( `main [data-queued="q-failed"]`, card => {
             const { left, top, height } = card.getBoundingClientRect()

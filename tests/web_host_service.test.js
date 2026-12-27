@@ -230,8 +230,7 @@ describe( `publisher`, () => {
         expect( existsSync( join( state, `images` ) ) ).toBe( true )
         expect( existsSync( join( babysit_dir, `keep.json` ) ) ).toBe( true )
 
-        // Gone already, or unremovable: startup goes on
-        mkdirSync( join( babysit_dir, `pictures.json`, `nested` ), { recursive: true } )
+        // Gone already: startup goes on
         expect( () => retire_pictures( { bridge_dir, babysit_dir } ) ).not.toThrow()
     } )
 

@@ -443,11 +443,12 @@ export const retire_brief = ( bridge_dir = WEB_BRIDGE_DIR ) => {
  * @param {string} [options.babysit_dir=BABYSIT_DIR] - Babysit's own folder
  */
 export const retire_pictures = ( { bridge_dir = WEB_BRIDGE_DIR, babysit_dir = BABYSIT_DIR } = {} ) => {
-    try {
-        rmSync( join( babysit_dir, `pictures.json` ), { force: true } )
-        rmSync( join( web_bridge_paths( bridge_dir ).state, `pictures` ), { force: true, recursive: true } )
-    } catch ( error ) {
-        log.warn( `Could not remove the retired repository pictures: ${ error.message }` )
+    for( const path of [ join( babysit_dir, `pictures.json` ), join( web_bridge_paths( bridge_dir ).state, `pictures` ) ] ) {
+        try {
+            rmSync( path, { force: true, recursive: true } )
+        } catch ( error ) {
+            log.warn( `Could not remove the retired ${ path }: ${ error.message }` )
+        }
     }
 }
 

@@ -12,8 +12,8 @@ import { select_model } from '../../modules/triage.js'
  * A var() line can't fall back on its own, so every rule sits in @supports: without it, edges are gray.
  */
 
-/** The repository's hue. Re-renders only when that changes. */
-export const use_repo_hue = repo => use_store( state => select_model( state ).hues.get( repo ) ?? repo_hue( repo ) )
+/** The repository's hue, null without one. Re-renders only when that changes. */
+export const use_repo_hue = repo => use_store( state => repo ? select_model( state ).hues.get( repo ) ?? repo_hue( repo ) : null )
 
 /**
  * What a card or row carries to get its repository's edge, and to step back when another repository is pointed at.
@@ -59,7 +59,8 @@ export const repo_card = css`
         @supports (color: color-mix(in oklab, oklch(50% 0.1 200) 10%, white)) {
             --tinted: color-mix(in oklab, var(--edge) var(--repo-tint), var(--surface));
             background: var(--tinted);
-            > * { --hover: color-mix(in oklab, var(--edge) 8%, var(--tinted)); --surface: var(--tinted); }
+            --tinted-hover: color-mix(in oklab, var(--edge) 8%, var(--tinted));
+            > * { --hover: var(--tinted-hover); --surface: var(--tinted); }
         }
     }
 `

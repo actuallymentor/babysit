@@ -201,7 +201,6 @@ const REPOS = [
     { key: `observability-pipeline`, path: `/home/me/work/clients/northwind-logistics/platform-observability-pipeline-multi-tenant-experiments`, name: `platform-observability-pipeline-multi-tenant-experiments` },
 ]
 
-// Real drawings, as the host would keep them
 // The monitor's `directory` label: last two path levels
 const compact_directory = path => path.split( `/` ).filter( Boolean ).slice( -2 ).join( `/` )
 
@@ -693,7 +692,6 @@ const seed_state = ( { no_roots = false } = {} ) => {
             // The last `babysit update`; none yet
             update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
-            // The other repos have none yet
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -1147,8 +1145,6 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             Object.assign( state.usage_stats, { generated_at: new Date().toISOString() }, state.usage_recount )
             return { message: `Counted`, host: [ `usage_stats` ] }
         }
-
-        // The next one is always mentie's drawing, in the repo's own color
 
         if( body.kind === `voice_setup` ) {
             Object.assign( state.voice, { installing: true, done_bytes: state.voice.bytes / 2 } )
