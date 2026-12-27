@@ -36,7 +36,7 @@ writeFileSync( state_file, JSON.stringify( {
     attachment: `detached`,
     directory: `~/babysit`,
     epoch: `browser-epoch`,
-    last_message: `## Ready\n\n- Built the bridge\n- Tested the app\n\n\`npm test\`\n\n\`\`\`js\nconst long_message = "${ `Readable code with horizontal scrolling. `.repeat( 8 ) }"\n\`\`\`\n\n${ `A completed reply stays readable while you prepare the next instruction. `.repeat( 35 ) }\n\n![blocked](https://example.com/private.png)\n\n<script>window.evil = true</script>`,
+    last_message: `## Ready\n\n- Built the bridge\n- Tested the app\n\n\`npm test\`\n\n\`\`\`js\nconst long_message = "${ `Readable code with horizontal scrolling. `.repeat( 8 ) }"\n\`\`\`\n\n| Screen | Now |\n|---|---:|\n| [Login](https://example.com/login) | **Stays put** |\n\n> Hi **all**, it is live.\n>\n> - [x] Done\n>\n> 3. Third\n>\n> \`\`\`sh\n> npm start\n> \`\`\`\n\n${ `A completed reply stays readable while you prepare the next instruction. `.repeat( 35 ) }\n\n![blocked](https://example.com/private.png)\n\n<script>window.evil = true</script>`,
     modifiers: [ `yolo` ],
     name: `Mobile release`,
     protocol: 1,
@@ -166,6 +166,29 @@ try {
     assert.equal( await page.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
     await page.click( `[aria-label="Copy code"]` )
     assert.match( await page.evaluate( () => navigator.clipboard.readText() ), /const long_message/ )
+
+    // Tables and quotes copy as Markdown and formatted at once; code in a quote keeps its own button
+    const pasted = () => page.evaluate( async () => {
+        const [ item ] = await navigator.clipboard.read()
+        const read = async type => ( await item.getType( type ) ).text()
+        return { text: await read( `text/plain` ), html: await read( `text/html` ) }
+    } )
+    await page.click( `[aria-label="Copy table"]` )
+    await page.waitForSelector( `[data-copyable] .visually-hidden` )
+    const table = await pasted()
+    assert.equal( table.text, `| Screen | Now |\n|---|---:|\n| [Login](https://example.com/login) | **Stays put** |` )
+    assert.match( table.html, /<table border="1".*<a href="https:\/\/example.com\/login">Login<\/a>.*<strong>Stays put<\/strong>/s )
+    await page.waitForSelector( `[data-copyable] .visually-hidden`, { hidden: true, timeout: 5_000 } )
+    await page.click( `[aria-label="Copy quote"]` )
+    await page.waitForSelector( `[data-copyable] .visually-hidden` )
+    const quote = await pasted()
+    assert.equal( quote.text, `Hi **all**, it is live.\n\n- [x] Done\n\n3. Third\n\n\`\`\`sh\nnpm start\n\`\`\`` )
+    assert.match( quote.html, /<strong>all<\/strong>.*npm start/s )
+    assert.match( table.html, /<td style="text-align: ?right;?">/ )
+    assert.match( quote.html, /<input(?=[^>]*type="checkbox")(?=[^>]*checked)/ )
+    assert.match( quote.html, /<ol start="3">/ )
+    assert.doesNotMatch( quote.html, /blockquote|class=|button|svg/ )
+    assert.equal( await page.$$eval( `[data-testid="markdown-message"] blockquote button`, buttons => buttons.length ), 1 )
 
     // Old deep links land on the thread
     await page.goto( `${ origin }/sessions/mobile-session`, { waitUntil: `networkidle2` } )

@@ -117,6 +117,6 @@ export function ApiDocsPage() {
             <h1>API</h1>
             <p>Read sessions and usage as JSON from scripts and dashboards.</p>
         </PageHeading>
-        <MarkdownMessage>{ reference( window.location.origin ) }</MarkdownMessage>
+        <MarkdownMessage copy_blocks={ false }>{ reference( window.location.origin ) }</MarkdownMessage>
     </Page>
 }
