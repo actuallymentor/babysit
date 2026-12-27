@@ -1,0 +1,28 @@
+<svg fill="#002b36" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+<title>Accordion head with airy, spreading bellows</title>
+<style>
+.top{animation:top 5s ease-in-out infinite}
+.mid{animation:mid 5s ease-in-out infinite}
+.btn{transform-box:fill-box;transform-origin:center;animation:btn 5s ease-in-out infinite}
+@keyframes top{0%,100%{transform:translateY(0)}50%{transform:translateY(-20px)}}
+@keyframes mid{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes btn{0%,100%{transform:scale(1)}50%{transform:scale(1.5)}}
+</style>
+<rect width="400" height="400" fill="#002b36"/>
+<rect x="120" y="80" width="160" height="100" fill="#0a3d4a"/>
+<g class="top">
+<path d="M60 80L80 60H202V100H80Z" fill="#7ec0d0"/>
+<path d="M200 60H320L340 80L320 100H200Z" fill="#376675"/>
+</g>
+<g class="mid">
+<path d="M60 140L80 120H202V162H80Z" fill="#7ec0d0"/>
+<path d="M200 120H320L340 140L320 162H200Z" fill="#376675"/>
+</g>
+<rect x="60" y="160" width="142" height="240" fill="#7ec0d0"/>
+<rect x="200" y="160" width="140" height="240" fill="#376675"/>
+<rect x="120" y="300" width="160" height="60" fill="#eaf4f7"/>
+<path d="M140 300H160V340H140ZM190 300H210V340H190ZM240 300H260V340H240Z" fill="#002b36"/>
+<circle class="btn" cx="90" cy="320" r="10" fill="#f0c040"/>
+<circle class="btn" cx="310" cy="320" r="10" fill="#e07c5a"/>
+<g class="eyes"><circle cx="140" cy="220" r="40" fill="#eaf4f7"/><circle cx="140" cy="220" r="20" fill="#002b36"/><circle cx="260" cy="220" r="40" fill="#eaf4f7"/><circle cx="260" cy="220" r="20" fill="#002b36"/></g>
+</svg>

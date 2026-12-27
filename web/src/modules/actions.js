@@ -103,18 +103,27 @@ export const recount_usage = async () => {
 // Every login on the host may get its turn at drawing
 const PICTURE_MS = 9 * 60_000
 
-/** Have the host draw a repository another picture; the old one stays until it is there. */
-export const new_picture = async repo_key => {
+// `ui.picture_busy`: repo key → `drawing` or `changing`, for as long as the host is at it
+const change_picture = async ( repo_key, busy, body, timeout_ms ) => {
+    const mark = value => set_ui( { picture_busy: { ...get_state().ui.picture_busy, [ repo_key ]: value } } )
+    mark( busy )
     try {
-        const { request_id } = await host( `repo_picture`, { repo_key }, `Picture`, { queue: false, follow: false } )
-        toast( `Drawing a new picture, about half a minute` )
-        const result = await wait_for_result( request_id, { timeout_ms: PICTURE_MS } )
-        if( !result ) return toast( `Still drawing; the new picture shows up when it is done` )
+        const { request_id } = await host( `repo_picture`, { repo_key, ...body }, `Picture`, { queue: false, follow: false } )
+        const result = await wait_for_result( request_id, { timeout_ms } )
+        if( !result ) return toast( `The host is still at it; the picture shows up when it is done` )
         if( result.state === `failed` ) throw new Error( result.message )
     } catch ( error ) {
-        toast( `No new picture: ${ error.message }`, { error: true } )
+        toast( `Picture not changed: ${ error.message }`, { error: true } )
+    } finally {
+        mark( undefined )
     }
 }
+
+/** Have the host draw a repository another picture; the one in use stays until it is there, then joins the earlier ones. */
+export const new_picture = repo_key => change_picture( repo_key, `drawing`, {}, PICTURE_MS )
+
+/** Back to one of a repository's earlier pictures. */
+export const bring_back_picture = ( repo_key, picture ) => change_picture( repo_key, `changing`, { picture } )
 
 // ── Confirm dialog ──────────────────────────────────────────────────
 

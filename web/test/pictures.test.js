@@ -7,7 +7,7 @@ import test from 'node:test'
 import { create_app } from '../server/app.js'
 
 const ADA = `u_aaaaaaaaaaaa`
-const [ SHARED, PRIVATE, LINK, UNLISTED ] = [ `1`, `2`, `3`, `4` ].map( digit => digit.repeat( 12 ) )
+const [ SHARED, PRIVATE, LINK, UNLISTED, EARLIER ] = [ `1`, `2`, `3`, `4`, `5` ].map( digit => digit.repeat( 12 ) )
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"></svg>`
 const sha256 = value => createHash( `sha256` ).update( value ).digest( `hex` )
 
@@ -25,9 +25,9 @@ test( `a picture reaches whoever sees its repository, once, and can do nothing o
     write( join( fixture, `api-keys.json` ), JSON.stringify( { protocol: 1, keys: [ { name: `ci`, token_sha256: sha256( `api-key` ) } ] } ) )
     write( join( state_dir, `host`, `fleet.json` ), JSON.stringify( {
         protocol: 1, generated_at: new Date().toISOString(), roots: [ `/dev` ], repos: [ { key: `shared`, path: `/dev/shared`, name: `shared` }, { key: `private`, path: `/dev/private`, name: `private` } ],
-        pictures: { shared: { id: SHARED, hue: 195 }, private: { id: PRIVATE, hue: 335 }, linked: { id: LINK, hue: 140 } },
+        pictures: { shared: { id: SHARED, hue: 195, earlier: [ { id: EARLIER, subject: `An owl` } ] }, private: { id: PRIVATE, hue: 335 }, linked: { id: LINK, hue: 140 } },
     } ) )
-    for( const id of [ SHARED, PRIVATE, UNLISTED ] ) write( join( state_dir, `pictures`, `${ id }.svg` ), SVG )
+    for( const id of [ SHARED, PRIVATE, UNLISTED, EARLIER ] ) write( join( state_dir, `pictures`, `${ id }.svg` ), SVG )
     write( join( state_dir, `pictures`, `${ SHARED }-still.svg` ), SVG )
     write( join( fixture, `secret.svg` ), SVG )
     symlinkSync( join( fixture, `secret.svg` ), join( state_dir, `pictures`, `${ LINK }.svg` ) )
@@ -55,6 +55,7 @@ test( `a picture reaches whoever sees its repository, once, and can do nothing o
     // Hers, someone else's, and nobody's
     const status = async ( ...request ) => ( await get( ...request ) ).status
     assert.equal( await status( `${ SHARED }.svg`, ada ), 200 )
+    assert.equal( await status( `${ EARLIER }.svg`, ada ), 200 )
     assert.equal( await status( `${ PRIVATE }.svg`, ada ), 404 )
     assert.equal( await status( `${ PRIVATE }.svg`, admin ), 200 )
     assert.equal( await status( `${ SHARED }.svg` ), 401 )

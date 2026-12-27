@@ -1,0 +1,24 @@
+<svg fill="#002b36" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+<title>A pinned note with a folded corner</title>
+<style>
+.pin{animation:press 5s ease-in-out infinite}
+.flap{transform-box:fill-box;transform-origin:0% 100%;animation:curl 6s ease-in-out infinite}
+.line{transform-box:fill-box;transform-origin:50% 50%;animation:write 4s ease-in-out infinite}
+@keyframes press{0%,55%,100%{transform:translateY(0)}70%,80%{transform:translateY(14px)}}
+@keyframes curl{0%,100%{transform:scale(1)}50%{transform:scale(0.75)}}
+@keyframes write{0%,100%{transform:scaleX(1)}50%{transform:scaleX(1.5)}}
+</style>
+<rect width="400" height="400" fill="#002b36"/>
+<rect x="60" y="120" width="142" height="280" fill="#7ec0d0"/>
+<rect x="200" y="120" width="82" height="62" fill="#376675"/>
+<rect x="200" y="180" width="140" height="220" fill="#376675"/>
+<g class="flap"><path d="M280 120L340 180H280Z" fill="#eaf4f7"/></g>
+<g class="pin">
+<rect x="160" y="78" width="80" height="64" fill="#e07c5a"/>
+<rect x="140" y="60" width="120" height="20" fill="#f0c040"/>
+<rect x="120" y="140" width="160" height="20" fill="#e07c5a"/>
+</g>
+<g class="eyes"><circle cx="140" cy="220" r="40" fill="#eaf4f7"/><circle cx="140" cy="220" r="20" fill="#002b36"/><circle cx="260" cy="220" r="40" fill="#eaf4f7"/><circle cx="260" cy="220" r="20" fill="#002b36"/></g>
+<rect x="120" y="280" width="160" height="20" fill="#002b36"/>
+<g class="line"><rect x="160" y="320" width="80" height="20" fill="#002b36"/></g>
+</svg>

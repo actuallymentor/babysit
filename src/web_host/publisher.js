@@ -703,9 +703,10 @@ export const create_publisher = ( {
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
                 // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
                 // `message_files`: `files` on every request that carries a message
+                // `picture_history`: `picture` on repo_picture, and it is no longer the admin's alone
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files`, ...pictures?.enabled() ? [ `pictures` ] : [] ],
-                // Repo key → `{ id, hue }`: its picture's file name and color
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files`, ...pictures?.enabled() ? [ `pictures`, `picture_history` ] : [] ],
+                // Repo key → `{ id, subject, hue, earlier }`: the picture in use, and those to go back to
                 pictures: safely( () => pictures?.published() ),
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {

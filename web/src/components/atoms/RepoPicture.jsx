@@ -4,15 +4,17 @@ import { use_reduced_motion } from '../../hooks/use_media.js'
 import { picture_of, picture_url } from '../../modules/pictures.js'
 import { use_model } from '../../modules/triage.js'
 
-// The picture's own color shows until it is loaded, and stays when it can't be
+// The background every picture has shows until it is loaded, and stays when it can't be.
+// The thin edge keeps it apart from a dark page
 const Frame = styled.span`
-    background: var(--soft);
+    background: #002b36;
     border-radius: 0.5625rem;
     display: block;
     flex-shrink: 0;
     overflow: hidden;
+    position: relative;
 
-    @supports (color: oklch(50% 0.1 200)) { background: oklch(66% 0.1 var(--hue)); }
+    &::after { border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%); content: ''; inset: 0; position: absolute; }
     img { display: block; height: 100%; object-fit: cover; width: 100%; }
 `
 
@@ -23,7 +25,7 @@ export const use_picture = repo_key => picture_of( use_model().fleet, repo_key )
  * A repository's picture. Decoration: the repository's name is always written near it.
  * Only ever an <img>: nothing in a drawing can run or load anything there.
  * @param {Object} props
- * @param {{ id: string, hue: number }} props.picture - From use_picture
+ * @param {{ id: string }} props.picture - From use_picture
  * @param {boolean} [props.moving=false] - Someone works in it
  */
 export function RepoPicture( { picture, moving = false, ...props } ) {
@@ -34,7 +36,7 @@ export function RepoPicture( { picture, moving = false, ...props } ) {
     const src = picture_url( picture.id, moves )
     const [ broken, set_broken ] = useState( null )
 
-    return <Frame aria-hidden="true" data-moving={ moves || undefined } data-picture={ picture.id } style={ { '--hue': picture.hue } } { ...props }>
+    return <Frame aria-hidden="true" data-moving={ moves || undefined } data-picture={ picture.id } { ...props }>
         { broken !== src && <img alt="" draggable={ false } onError={ () => set_broken( src ) } src={ src } /> }
     </Frame>
 }
@@ -90,7 +92,7 @@ const Badge = styled.span`
  * The picture on a board card: it fills the card's left side, edge to edge, with the status as a badge on its lower right corner.
  * The card makes the room for it with `beside_picture`.
  * @param {Object} props
- * @param {{ id: string, hue: number }|null} props.picture - Without one the status shows alone, as it always did
+ * @param {{ id: string }|null} props.picture - Without one the status shows alone, as it always did
  * @param {boolean} [props.moving=false]
  * @param {Object} props.children - The status icon; with a picture, `bare`: the agent's logo goes on the line under the title
  */

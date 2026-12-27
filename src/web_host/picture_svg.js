@@ -96,6 +96,45 @@ export const read_drawing = answer => {
 
 }
 
+// ── Our colors ──────────────────────────────────────────────────────
+
+/** Every color a picture has, by what it is for: the app's own, and darker or lighter shades of them. */
+export const PALETTE = {
+    back: `#002b36`,
+    quiet: `#0a3d4a`,
+    main: `#7ec0d0`,
+    side: `#376675`,
+    light: `#eaf4f7`,
+    coral: `#e07c5a`,
+    gold: `#f0c040`,
+}
+
+const rgb = hex => [ 1, 3, 5 ].map( at => parseInt( hex.slice( at, at + 2 ), 16 ) )
+const distance = ( first, second ) => Math.hypot( ...rgb( first ).map( ( part, index ) => part - rgb( second )[ index ] ) )
+const nearest = hex => Object.values( PALETTE ).reduce( ( best, color ) => distance( hex, color ) < distance( hex, best ) ? color : best )
+
+// `fill`, `stroke` and the like, as an attribute or in CSS, with what they are set to
+const PAINT = /((?:^|[\s;{"'])(?:fill|stroke|stop-color|color)\s*[:=]\s*["']?\s*)([^"';}\s]+)/gi
+const NO_COLOR = /^(?:none|transparent|inherit|url\(.*)$/i
+const NAMED = { white: PALETTE.light, black: PALETTE.back }
+
+/**
+ * A drawing in our colors, whatever the model painted with: every color goes to the nearest one we have.
+ * @param {string} svg - From read_drawing
+ * @returns {string} Throws when it names a color we can't place
+ */
+export const in_palette = svg => {
+    const painted = svg.replace( PAINT, ( _, property, value ) => {
+        if( NO_COLOR.test( value ) ) return `${ property }${ value }`
+        const [ , short, long ] = value.match( /^#(?:([0-9a-f]{3})|([0-9a-f]{6}))$/i ) || []
+        const color = short || long ? nearest( `#${ long || [ ...short ].map( digit => digit + digit ).join( `` ) }` ) : NAMED[ value.toLowerCase() ]
+        if( !color ) throw new Error( `the drawing has a color of its own: ${ value.slice( 0, 20 ) }` )
+        return `${ property }${ color }`
+    } )
+    // What has no fill is black in a browser, and black is not ours
+    return /^<svg[^>]*\sfill\s*=/.test( painted ) ? painted : painted.replace( `<svg `, `<svg fill="${ PALETTE.back }" ` )
+}
+
 const with_style = ( svg, css ) => svg.replace( /^<svg[^>]*>/, root => `${ root }<style>${ css }</style>` )
 
 /** Its name: the drawing's hash, so a file never changes under a name a browser kept. */

@@ -4,7 +4,6 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { build_picture_prompt } from '/workspace/src/web_host/pictures.js'
 import { read_drawing } from '/workspace/src/web_host/picture_svg.js'
 
 // The same subjects in every style, so only the style differs
@@ -20,12 +19,6 @@ const SUBJECTS = {
     'babysit-2': `a lighthouse`,
     'babysit-3': `a friendly robot with one antenna`,
     'babysit-4': `a baby monitor with an aerial`,
-}
-
-// Today's prompt, for the repositories the fixtures have no drawing of
-const TODAY = {
-    airier: [ `indigo blue`, `ESLint rules that give code room to breathe: airy spacing` ],
-    'notes-site': [ `sky blue`, `A small website that publishes markdown notes` ],
 }
 
 // Color slots: the model paints with these, the page (and later the host) swaps them for any scheme
@@ -47,11 +40,35 @@ ${ BUDDY }
 Then add the subject as ONE big prop in front of its belly, held in the lower half (about 170 units wide, centered near x 200, y 285, never covering the eyes or mouth, which end at y 235), and optionally one simple thing on top of its head (y 50 to 110). Two small round MAIN hands (r 20) hold the prop at its sides. Prop and hat use LIGHT, POP, GOLD and INK so they stand out from the body.`,
 }
 
+// Round 2: the owner picked `blocks` and asked for a mix with the mascot. One grid, one pair of eyes, five ways
+const GRID = `built ONLY from circles, half circles, quarter circles, squares, rectangles and right triangles that sit exactly on a grid of 20 units, most of them 80 or 160 units big. Flat fills, no strokes, no outlines, no other curves, no rounded corners. Like a Bauhaus poster.`
+const eyes = ( left, right, y, size ) => `<g class="eyes">${ [ left, right ].map( x => `<circle cx="${ x }" cy="${ y }" r="${ size }" fill="#eaf4f7"/><circle cx="${ x }" cy="${ y }" r="${ size / 2 }" fill="#002b36"/>` ).join( `` ) }</g>`
+const HOLDER = `<rect width="400" height="400" fill="#073642"/>
+<g class="body"><path d="M100 180a100 100 0 0 1 200 0z" fill="#7ec0d0"/><rect x="100" y="180" width="200" height="160" fill="#7ec0d0"/>
+<path d="M200 80a100 100 0 0 1 100 100v160h-100z" fill="#376675"/>
+<path d="M120 360a30 30 0 0 1 60 0zM220 360a30 30 0 0 1 60 0z" fill="#eaf4f7"/>
+${ eyes( 160, 240, 160, 28 ) }</g>`
+const PEEKER = `<rect width="400" height="400" fill="#073642"/>
+<g class="body"><path d="M40 400v-40a160 160 0 0 1 320 0v40z" fill="#7ec0d0"/><path d="M200 200a160 160 0 0 1 160 160v40h-160z" fill="#376675"/>
+${ eyes( 140, 260, 310, 40 ) }</g>`
+const MIXES = {
+    holder: `Style: one block mascot that every project shares. Use exactly this markup for it, unchanged, first in the drawing:
+${ HOLDER }
+Then add the subject as ONE prop in front of its belly, inside x 100 to 300 and y 210 to 350, never above y 200, so the eyes stay free. The prop is ${ GRID } At most 8 blocks. It uses LIGHT, POP, GOLD and INK so it stands out from the body. Nothing else.`,
+    peeker: `Style: one block mascot that every project shares, peeking up from the bottom edge with the subject balanced on its head. Use exactly this markup for it, unchanged, first in the drawing:
+${ PEEKER }
+Then add the subject standing on top of its head, inside x 100 to 300 and y 30 to 210, its lowest blocks touching y 210, never covering the eyes. The subject is ${ GRID } At most 8 blocks, in LIGHT, POP and GOLD, with INK for small details. Nothing else.`,
+    alive: `Style: the subject itself is the character. The subject is ${ GRID } At most 10 blocks, filling x 60 to 340 and y 60 to 340. Then it gets one pair of eyes, exactly this markup, moved as a whole with a transform to where a face would be, on a MAIN, SIDE, POP or GOLD block that is big enough: ${ eyes( 160, 240, 200, 32 ) }. No mouth, no arms. Nothing covers the eyes, also not while it moves.`,
+    // The page shows this one as the host's own prompt draws it (src/web_host/pictures.js): with this one every project got an owl
+    heads: `Style: a portrait. One creature's head, seen from the front, that would fit this project: its ears, hat, hair or horns come from the subject. The head is ${ GRID } At most 10 blocks, symmetric in its big shapes, filling x 60 to 340 and y 60 to 400, so it stands on the bottom edge. Left half MAIN, right half SIDE. Exactly these eyes, unchanged: ${ eyes( 140, 260, 220, 40 ) }. A simple beak, nose or mouth of one or two blocks below them. No body.`,
+    tiles: `Style: abstract tiles. The whole frame is a grid of 3 by 3 tiles, each 120 units, starting at x 20 and y 20, on BACK. Each tile holds one or two flat shapes that fill it exactly: a quarter circle, half circle, circle, right triangle or square, in MAIN, SIDE, LIGHT, POP, GOLD or BACK2. Together the tiles hint at the subject in an abstract way; neighbouring shapes connect across tiles into bigger ones. Leave one or two tiles empty. At most two tiles have POP or GOLD. The middle row's first two tiles are plain MAIN squares and carry exactly these eyes, last in the drawing: ${ eyes( 80, 200, 200, 40 ) }. No strokes, no rounded corners.`,
+}
+
 const prompt_of = ( style, subject ) => `Draw an animated SVG as a small profile picture. It is shown 64 pixels small, in a set with others in exactly the same style, so follow the style strictly.
 
 Subject: ${ subject }.
 
-${ STYLES[ style ] }
+${ STYLES[ style ] || MIXES[ style ] }
 
 Colors: only these hex values, written out in full. No others, no gradients, no opacity.
 - BACK ${ SLOTS.BACK }: the background, one rect that fills everything
@@ -92,12 +109,10 @@ const FILE = new URL( `avatar-style/drawings.js`, import.meta.url )
 const drawings = existsSync( FILE ) ? JSON.parse( readFileSync( FILE, `utf8` ).replace( /^window\.DRAWINGS = /, `` ) ) : { today: {} }
 const keep = () => writeFileSync( FILE, `window.DRAWINGS = ${ JSON.stringify( drawings, null, 1 ).replaceAll( `</`, `<\\/` ) }\n` )
 
-for( const key of [ `babysit`, `couchcaster`, `dolist`, `mentie` ] ) drawings.today[ key ] = read_drawing( readFileSync( `/workspace/web/dev/pictures/${ key }.svg`, `utf8` ) ).svg
-
 const wanted = process.argv.slice( 2 )
 const jobs = [
-    ...Object.entries( TODAY ).map( ( [ key, [ color, notes ] ] ) => ( { style: `today`, key, prompt: build_picture_prompt( { name: key, color, notes } ) } ) ),
     ...Object.keys( STYLES ).flatMap( style => Object.entries( SUBJECTS ).map( ( [ key, subject ] ) => ( { style, key, prompt: prompt_of( style, subject ) } ) ) ),
+    ...Object.keys( MIXES ).flatMap( style => Object.entries( SUBJECTS ).slice( 0, 6 ).map( ( [ key, subject ] ) => ( { style, key, prompt: prompt_of( style, subject ) } ) ) ),
     ...[ `codex`, `gemini` ].flatMap( artist => [ `babysit`, `mentie` ].map( key => ( { style: artist, artist, key, prompt: prompt_of( `paper`, SUBJECTS[ key ] ) } ) ) ),
 ].filter( ( { style, key } ) => wanted.length ? wanted.includes( `${ style }:${ key }` ) : !drawings[ style ]?.[ key ] )
 
@@ -107,7 +122,7 @@ const work = async () => {
         const started = Date.now()
         for( const attempt of [ 1, 2, 3 ] ) try {
             const { svg } = read_drawing( await ask( prompt, artist ) )
-            drawings[ style ] = { ...drawings[ style ], [ key ]: style === `today` ? svg : snap( svg ) }
+            drawings[ style ] = { ...drawings[ style ], [ key ]: snap( svg ) }
             keep()
             console.log( style, key, `${ Math.round( ( Date.now() - started ) / 1000 ) }s`, svg.length )
             break

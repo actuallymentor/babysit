@@ -12,6 +12,7 @@ import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { Palette } from './Palette.jsx'
 import { SnoozeSheet } from './SnoozeSheet.jsx'
+import { PictureSheet } from './PictureSheet.jsx'
 import { LoopMoveSheet } from './LoopMove.jsx'
 import { later } from '../../later.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
@@ -608,6 +609,7 @@ export function Overlays() {
     const restart = use_store( state => state.ui.restart )
     const snooze = use_store( state => state.ui.snooze )
     const loop_move = use_store( state => state.ui.loop_move )
+    const picture = use_store( state => state.ui.picture )
     const account = use_store( state => state.ui.account )
     const terminal = use_store( state => state.ui.terminal )
     const typing = use_store( state => state.ui.typing )
@@ -632,6 +634,7 @@ export function Overlays() {
         { prompts && <PromptsSheet /> }
         { labels && <Labels thread_id={ labels } /> }
         { notify && <Notify thread_id={ notify } /> }
+        { picture && <PictureSheet key={ picture } repo_key={ picture } /> }
         { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } protect_id={ protect_id } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
         { image && <ImageSheet image={ image } /> }
         { confirm && <Confirm confirm={ confirm } /> }

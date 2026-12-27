@@ -1,61 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><style>@media (prefers-reduced-motion: reduce){*{animation:none!important}}</style>
+<svg fill="#002b36" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+<title>A couch casting a signal</title>
 <style>
-.couchcaster-sun{animation:couchcaster-rise 9s ease-in-out infinite}
-.couchcaster-boat{animation:couchcaster-sail 7s ease-in-out infinite}
-.couchcaster-phone{animation:couchcaster-bob 4s ease-in-out infinite}
-.couchcaster-wave{animation:couchcaster-beam 3s linear infinite}
-@keyframes couchcaster-rise{0%,100%{transform:translateY(-10px)}50%{transform:translateY(20px)}}
-@keyframes couchcaster-sail{0%,100%{transform:translateX(-22px)}50%{transform:translateX(8px)}}
-@keyframes couchcaster-bob{0%,100%{transform:translateY(4px)}50%{transform:translateY(-12px)}}
-@keyframes couchcaster-beam{0%{transform:translate(-12px,12px);opacity:0}30%,70%{opacity:1}100%{transform:translate(12px,-12px);opacity:0}}
+.far{animation:far 4s ease-in-out infinite}
+.near{transform-box:fill-box;transform-origin:50% 100%;animation:near 4s ease-in-out infinite}
+@keyframes far{0%,100%{transform:translateY(0)}55%{transform:translateY(-16px)}}
+@keyframes near{0%,100%{transform:scale(1)}35%{transform:scale(1.3)}70%{transform:scale(1)}}
 </style>
-<defs>
-<clipPath id="couchcaster-screen"><rect x="55" y="71" width="300" height="194" rx="16"/></clipPath>
-</defs>
-<rect width="400" height="400" fill="#ee7f72"/>
-<circle cx="200" cy="190" r="180" fill="#f3968a"/>
-<ellipse cx="205" cy="350" rx="175" ry="22" fill="#c9566a"/>
-<path d="M172 46L207 62L246 30" fill="none" stroke="#5b2752" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M112 280L92 342M298 280L318 342" stroke="#451d40" stroke-width="18" stroke-linecap="round"/>
-<rect x="35" y="55" width="340" height="238" rx="34" fill="#451d40"/>
-<rect x="35" y="50" width="340" height="232" rx="32" fill="#6d3163"/>
-<g clip-path="url(#couchcaster-screen)">
-<rect x="55" y="71" width="300" height="194" fill="#ffd9b8"/>
-<g class="couchcaster-sun">
-<circle cx="276" cy="134" r="40" fill="#ffe29a"/>
-<circle cx="276" cy="134" r="29" fill="#ffbf47"/>
-</g>
-<path d="M55 190Q120 105 190 180Q235 145 355 200V265H55Z" fill="#a84f7c"/>
-<rect x="55" y="204" width="300" height="61" fill="#369c9a"/>
-<g class="couchcaster-boat">
-<path d="M271 151V208H233Z" fill="#fff4e2"/>
-<path d="M278 166L304 208H278Z" fill="#ee6f68"/>
-<path d="M225 213H315L297 232H244Z" fill="#451d40"/>
-</g>
-<path d="M55 236Q93 222 130 236T205 236T280 236T355 236V265H55Z" fill="#267c84"/>
-</g>
-<g fill="none" stroke-linecap="round">
-<g class="couchcaster-wave">
-<path d="M123 193Q153 195 157 228" stroke="#451d40" stroke-width="20"/>
-<path d="M123 193Q153 195 157 228" stroke="#fff4e2" stroke-width="11"/>
-</g>
-<g class="couchcaster-wave" style="animation-delay:-2s">
-<path d="M126 167Q180 170 184 225" stroke="#451d40" stroke-width="20"/>
-<path d="M126 167Q180 170 184 225" stroke="#fff4e2" stroke-width="11"/>
-</g>
-<g class="couchcaster-wave" style="animation-delay:-1s">
-<path d="M129 141Q207 145 211 222" stroke="#451d40" stroke-width="20"/>
-<path d="M129 141Q207 145 211 222" stroke="#fff4e2" stroke-width="11"/>
-</g>
-</g>
-<g class="couchcaster-phone">
-<g transform="rotate(-10 86 294)">
-<rect x="35" y="211" width="102" height="172" rx="23" fill="#451d40"/>
-<rect x="40" y="213" width="92" height="164" rx="19" fill="#fff4e2"/>
-<rect x="49" y="232" width="74" height="126" rx="9" fill="#ffbf47"/>
-<circle cx="86" cy="290" r="27" fill="#6d3163"/>
-<path d="M78 275L102 290L78 305Z" fill="#fff4e2" stroke="#fff4e2" stroke-width="5" stroke-linejoin="round"/>
-<rect x="71" y="220" width="30" height="6" rx="3" fill="#6d3163"/>
-</g>
-</g>
+<rect width="400" height="400" fill="#002b36"/>
+<circle cx="200" cy="200" r="180" fill="#0a3d4a"/>
+<g class="far"><path d="M120 142A80 80 0 0 1 280 142H260A60 60 0 0 0 140 142Z" fill="#f0c040"/></g>
+<g class="near"><path d="M160 142A40 40 0 0 1 240 142Z" fill="#e07c5a"/></g>
+<path d="M100 380V160A20 20 0 0 1 120 140H201V380Z" fill="#7ec0d0"/>
+<path d="M199 140H280A20 20 0 0 1 300 160V380H199Z" fill="#376675"/>
+<path d="M100 260A60 60 0 0 1 160 320V380H100Z" fill="#002b36"/>
+<path d="M300 260A60 60 0 0 0 240 320V380H300Z" fill="#002b36"/>
+<path d="M60 380V320A40 40 0 0 1 140 320V380Z" fill="#7ec0d0"/>
+<path d="M260 380V320A40 40 0 0 1 340 320V380Z" fill="#376675"/>
+<rect x="160" y="320" width="80" height="20" fill="#eaf4f7"/>
+<rect x="80" y="378" width="40" height="22" fill="#7ec0d0"/>
+<rect x="280" y="378" width="40" height="22" fill="#376675"/>
+<g class="eyes"><circle cx="140" cy="220" r="40" fill="#eaf4f7"/><circle cx="140" cy="220" r="20" fill="#002b36"/><circle cx="260" cy="220" r="40" fill="#eaf4f7"/><circle cx="260" cy="220" r="20" fill="#002b36"/></g>
 </svg>

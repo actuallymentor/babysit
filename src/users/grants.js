@@ -58,8 +58,8 @@ export const KIND_POLICY = Object.freeze( {
     update: `admin`,
     // The Usage page's refresh button; everyone still sees only their own numbers
     count_usage: `self`,
-    // Everyone who has the repository sees the new one
-    repo_picture: `admin`,
+    // Everyone who has the repository sees it and may change it; the dispatcher also asks for the folder
+    repo_picture: `self`,
 
     // Monitor kinds (each launch's own consumer)
     text: `owner`,

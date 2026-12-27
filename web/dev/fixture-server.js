@@ -203,11 +203,12 @@ const REPOS = [
     { key: `observability-pipeline`, path: `/home/me/work/clients/northwind-logistics/platform-observability-pipeline-multi-tenant-experiments`, name: `platform-observability-pipeline-multi-tenant-experiments` },
 ]
 
-// Real drawings, as the host would keep them
-const PICTURES = Object.fromEntries( Object.entries( { babysit: 195, couchcaster: 335, dolist: 140, mentie: 295 } ).map( ( [ key, hue ] ) => {
-    const { svg } = read_drawing( readFileSync( new URL( `./pictures/${ key }.svg`, import.meta.url ), `utf8` ) )
-    return [ key, { id: picture_id( svg ), hue, ...picture_files( svg ) } ]
+// Real drawings, as the host would keep them; `babysit-…` are its earlier ones, `before` from before the block heads
+const PICTURES = Object.fromEntries( [ `babysit`, `babysit-1`, `babysit-2`, `babysit-before`, `couchcaster`, `dolist`, `mentie` ].map( key => {
+    const { svg, subject } = read_drawing( readFileSync( new URL( `./pictures/${ key }.svg`, import.meta.url ), `utf8` ) )
+    return [ key, { id: picture_id( svg ), subject, ...picture_files( svg ) } ]
 } ) )
+const shown_picture = key => ( { id: PICTURES[ key ].id, subject: PICTURES[ key ].subject } )
 
 // The monitor's `directory` label: last two path levels
 const compact_directory = path => path.split( `/` ).filter( Boolean ).slice( -2 ).join( `/` )
@@ -699,9 +700,9 @@ const seed_state = ( { no_roots = false } = {} ) => {
             host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage`, `repo_picture` ],
             // The last `babysit update`; none yet
             update: null,
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files`, `pictures` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files`, `pictures`, `picture_history` ],
             // The other repos have none yet
-            pictures: Object.fromEntries( [ `babysit`, `couchcaster`, `dolist` ].map( key => [ key, { id: PICTURES[ key ].id, hue: PICTURES[ key ].hue } ] ) ),
+            pictures: Object.fromEntries( [ `babysit`, `couchcaster`, `dolist` ].map( key => [ key, { ...shown_picture( key ), hue: 215, earlier: key === `babysit` ? [ `babysit-1`, `babysit-2`, `babysit-before` ].map( shown_picture ) : [] } ] ) ),
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -1156,10 +1157,14 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { message: `Counted`, host: [ `usage_stats` ] }
         }
 
-        // The next one is always mentie's drawing, in the repo's own color
+        // The next one is always mentie's drawing. Tests set `state.picture_ms`: how long it takes
         if( body.kind === `repo_picture` ) {
             if( state.picture_error ) throw failure( 400, state.picture_error )
-            state.fleet.pictures[ body.repo_key ] = { ...state.fleet.pictures[ body.repo_key ], id: PICTURES.mentie.id }
+            const { earlier = [], ...current } = state.fleet.pictures[ body.repo_key ] || {}
+            const known = [ ...current.id ? [ { id: current.id, subject: current.subject } ] : [], ...earlier ]
+            const next = body.picture ? known.find( picture => picture.id === body.picture ) : shown_picture( `mentie` )
+            if( !next ) throw failure( 400, `That picture is gone` )
+            state.fleet.pictures[ body.repo_key ] = { ...next, hue: 215, earlier: known.filter( picture => picture.id !== next.id ) }
             return { message: `New picture`, host: [ `fleet` ] }
         }
 

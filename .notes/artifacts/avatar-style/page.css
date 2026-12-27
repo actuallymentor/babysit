@@ -110,3 +110,6 @@ main { max-width: 78rem; }
 .artists img { box-shadow: 0 0 0 1px var(--line); border-radius: .6rem; height: 6rem; width: 6rem; }
 .artists figcaption { font-size: .875rem; }
 @media (max-width: 45rem) { .artists { grid-template-columns: 1fr; } }
+
+/* Six versions: two rows of three, the page's own width */
+@media (min-width: 60.01rem) { .gallery { flex-wrap: wrap; margin-inline: auto; max-width: calc(3 * 312px + 2 * 16px); row-gap: 2.5rem; } }

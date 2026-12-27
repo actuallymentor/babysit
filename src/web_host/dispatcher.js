@@ -198,6 +198,8 @@ export const create_dispatcher = ( {
     recount_usage = async () => refuse( `Not available` ),
     // Draws a repository another picture (pictures.js); resolves once the web can show it
     redraw_picture = async () => refuse( `Not available` ),
+    // Back to one of its earlier pictures
+    bring_back_picture = async () => refuse( `Not available` ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -1321,8 +1323,12 @@ export const create_dispatcher = ( {
         case `count_usage`:
             return { message: `Counting…`, job: recount_usage().then( () => ( { message: `Counted` } ) ) }
 
-        case `repo_picture`:
-            return { message: `Drawing…`, job: redraw_picture( request.repo_key ).then( () => ( { message: `New picture` } ) ) }
+        case `repo_picture`: {
+            // Everybody's to change, but a colleague only where they could start a thread
+            if( user ) await refuse_powers( user, {}, authorized( find_repo( request.repo_key ).path ) )
+            if( request.picture ) return { message: `Changing the picture…`, job: bring_back_picture( request.repo_key, request.picture ).then( () => ( { message: `Earlier picture is back` } ) ) }
+            return { message: `Drawing…`, job: redraw_picture( request.repo_key, request.user ).then( () => ( { message: `New picture` } ) ) }
+        }
 
         default:
             return refuse( `Unsupported request kind` )

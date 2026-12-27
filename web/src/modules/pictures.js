@@ -1,13 +1,13 @@
 /**
  * Repository pictures: the host draws one per repository (src/web_host/pictures.js)
- * and lists them in `fleet.pictures` as `{ [repo_key]: { id, hue } }`.
+ * and lists them in `fleet.pictures` as `{ [repo_key]: { id, subject, earlier: [ { id, subject } ] } }`.
  */
 
 /**
  * A repository's picture, or null while it has none (or the host draws none).
  * @param {Object|null} fleet - Fleet document
  * @param {string} [repo_key]
- * @returns {{ id: string, hue: number }|null}
+ * @returns {{ id: string, subject: string, earlier: Object[] }|null}
  */
 export const picture_of = ( fleet, repo_key ) => fleet?.pictures && Object.hasOwn( fleet.pictures, repo_key ) ? fleet.pictures[ repo_key ] : null
 
@@ -18,6 +18,15 @@ export const picture_of = ( fleet, repo_key ) => fleet?.pictures && Object.hasOw
  * @returns {string}
  */
 export const picture_url = ( id, moving ) => `/api/pictures/${ id }${ moving ? `` : `-still` }.svg`
+
+/**
+ * Whether this person can change a repository's picture: everyone who can use it.
+ * Hosts before 2.82 keep no earlier ones, and draw for the admin only.
+ * @param {Object|null} fleet - Fleet document
+ * @param {string} [repo_key]
+ * @returns {boolean}
+ */
+export const can_change_picture = ( fleet, repo_key ) => Boolean( repo_key && fleet?.host_features?.includes( `picture_history` ) )
 
 /**
  * Whether an agent works in a thread right now, also when it asks you something meanwhile:
