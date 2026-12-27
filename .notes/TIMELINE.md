@@ -572,3 +572,4 @@
 - 2026-12-27: research + decision page for Babysit as a public product (voice request, nothing built). Relay design proven locally; recommendation moved to Tailscale first after review. Council, 4 rounds of six: 7.0, 7.0, 7.2, 7.2; last fixes unreviewed. See PUBLIC_BABYSIT.md
 - 2026-12-27: monstermerge #136 (repository colors) + #137 (public Babysit notes) as 2.82.0 / web 0.107.0 (#138). Only notes clashed, code is exactly #136, so no new council (#136 had its own). No open issue was resolved by it.
 - 2026-12-27: options page for Copy buttons on tables, quotes and replies (code blocks already have one). Nothing built. See COPY_BLOCKS.md
+- 2026-12-27: copy icons on tables and quotes built as picked, 2.83.0 / web 0.108.0 (#139)
