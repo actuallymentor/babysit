@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { unified } from 'unified'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import remarkParse from 'remark-parse'
 import { block_markdown } from '../src/modules/copy.js'
 
-// The first block of a kind, found by the parser the app renders with
-const copied = ( source, type ) => {
-    const find = node => node.type === type ? node : node.children?.map( find ).find( Boolean )
-    const { position } = find( unified().use( remarkParse ).use( remarkGfm ).parse( source ) )
-    return block_markdown( source, { position, tagName: type } )
+// Render as the app does and copy the first block of a kind
+const copied = ( source, tag ) => {
+    const found = []
+    const block = ( { node } ) => {
+        found.push( block_markdown( source, node ) )
+        return null
+    }
+    renderToStaticMarkup( createElement( ReactMarkdown, { components: { [ tag ]: block }, remarkPlugins: [ remarkGfm ] }, source ) )
+    return found[ 0 ]
 }
 
 test( `a table copies as the agent wrote it`, () => {
@@ -27,4 +32,8 @@ test( `a quote copies without its signs`, () => {
 
 test( `a quote keeps lazy lines, inner quotes and code`, () => {
     assert.equal( copied( `> First\nlazy\n>\n> > Inner\n>\n> \`\`\`sh\n>   npm test\n> \`\`\``, `blockquote` ), `First\nlazy\n\n> Inner\n\n\`\`\`sh\n  npm test\n\`\`\`` )
+} )
+
+test( `a quote that starts with indented code keeps its indent`, () => {
+    assert.equal( copied( `>     npm test\n>     npm run lint`, `blockquote` ), `    npm test\n    npm run lint` )
 } )

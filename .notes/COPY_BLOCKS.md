@@ -13,6 +13,10 @@
 - The icon has a grid column of its own: over the block it covers wide tables. Code blocks keep their look, also inside a quote
 - Checked in Chrome and WebKit: both take `text/plain` + `text/html` in one ClipboardItem. Pasting into real Docs, Gmail or Sheets was not tried
 
+## Accepted limits
+- A quote inside a list: lines without their own `>` keep the list's indent. Reference links (`[text][1]`) copy without their address, HTML comments and images that the app hides are in the Markdown
+- No clipboard on plain http: "Copy failed", as for code blocks
+
 ## Council on the page (3 rounds, last one 7, 6, 7; its valid points fixed, not re-scored)
 - Kept against advice: no buttons on paragraphs and lists, picking an option is how you preview it
 - Screenshots of the fixture app: it scrolls and remounts the timeline on its own. Draw on a copy, check it is still in place after the picture, and look at every picture

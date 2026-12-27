@@ -211,7 +211,8 @@ const Answer = styled.div`
 
     /* Markdown, tightened for the side chat */
     article { line-height: 1.6; max-width: none; }
-    article p, article ul, article ol, article pre, article blockquote, article table { margin: 0 0 0.5rem; }
+    article p, article ul, article ol, article pre, article blockquote, article table, article [data-copyable] { margin: 0 0 0.5rem; }
+    article [data-copyable] > :is(table, blockquote), article > [data-copyable]:last-child { margin: 0; }
     article ul, article ol { padding-left: 1.125rem; }
     article li + li { margin-top: 0.125rem; }
     article h1, article h2, article h3, article h4 { font-size: 1.0625rem; font-weight: 600; margin: 0.5rem 0 0.25rem; }

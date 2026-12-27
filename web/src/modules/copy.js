@@ -8,9 +8,14 @@
 export const block_markdown = ( source, { position, tagName } ) => {
     const lines = source.slice( position.start.offset, position.end.offset ).split( /\r?\n/ )
     // One level only: a quote in the quote keeps its sign, code in it its indent
-    const strip = tagName === `blockquote` ? /^\s*> ?/ : /^\s+/
-    return lines.map( line => line.replace( strip, `` ) ).join( `\n` ).trim()
+    const strip = tagName === `blockquote` ? /^\s*>[ \t]?/ : /^\s+/
+    const markdown = lines.map( line => line.replace( strip, `` ) ).join( `\n` )
+    // Blank lines go, the indent of a first line of code stays
+    return markdown.replace( /^(\s*\n)+/, `` ).trimEnd()
 }
+
+// What only means something inside the app. List numbers, ticked boxes, links and column alignment stay
+const APP_ONLY = /^(class|tabindex|target|rel|aria-.+|data-.+)$/
 
 /**
  * The formatted version of a block as shown, without the app's styling and buttons.
@@ -22,9 +27,8 @@ export const block_html = block => {
     const copy = block.cloneNode( true )
     copy.querySelectorAll( `[data-copy-ui]` ).forEach( node => node.remove() )
 
-    // Class names mean nothing elsewhere; links keep their address
     const nodes = [ copy, ...copy.querySelectorAll( `*` ) ]
-    nodes.forEach( node => node.getAttributeNames().filter( name => name !== `href` ).forEach( name => node.removeAttribute( name ) ) )
+    nodes.forEach( node => node.getAttributeNames().filter( name => APP_ONLY.test( name ) ).forEach( name => node.removeAttribute( name ) ) )
 
     // Without lines a pasted table is hard to read
     nodes.filter( node => node.tagName === `TABLE` ).forEach( table => {
@@ -44,10 +48,11 @@ export const block_html = block => {
  * @param {string} [content.html] - The formatted version
  */
 export const write_clipboard = async ( { text, html } ) => {
-    if( !html || !window.ClipboardItem ) return navigator.clipboard.writeText( text )
+    if( !html || !window.ClipboardItem || !navigator.clipboard.write ) return navigator.clipboard.writeText( text )
     const as_blob = ( content, type ) => new Blob( [ content ], { type } )
     await navigator.clipboard.write( [ new ClipboardItem( {
-        'text/plain': as_blob( text, `text/plain` ),
+        // The best version first: some apps go by the order
         'text/html': as_blob( html, `text/html` ),
+        'text/plain': as_blob( text, `text/plain` ),
     } ) ] )
 }

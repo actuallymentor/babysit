@@ -123,6 +123,7 @@ const Copyable = styled.div`
     grid-template-columns: minmax(0, max-content) auto;
     justify-content: start;
     margin: 0 0 1.15rem;
+    position: relative;
 
     > :is(table, blockquote) { margin: 0; }
     > blockquote > :last-child { margin-bottom: 0; }
@@ -137,7 +138,9 @@ const Copyable = styled.div`
         width: 1.75rem;
     }
     > button:hover { background: var(--hover); color: var(--text); }
-    > small { color: var(--muted); font-size: 0.8125rem; grid-column: 1 / -1; }
+    /* As wide as the block and its icon, never wider: a message must not move the icon, so it
+       runs past a narrow table instead */
+    > small { color: var(--muted); font-size: 0.8125rem; grid-column: 1 / -1; min-width: 100%; white-space: nowrap; width: 0; }
 `
 
 const CopyIcon = ( { copied } ) => copied ? <Check aria-hidden="true" strokeWidth={ 1.5 } /> : <Copy aria-hidden="true" strokeWidth={ 1.5 } />
@@ -170,10 +173,10 @@ const CopyableBlock = ( { children, node } ) => {
     if( source === null ) return block
 
     const label = Tag === `table` ? `Copy table` : `Copy quote`
-    return <Copyable>
+    return <Copyable data-copyable>
         { block }
-        <button aria-label={ copied ? `Copied` : label } onClick={ copy } title={ label } type="button"><CopyIcon copied={ copied } /></button>
-        <small role="status">{ failed && `Copy failed. Select the text to copy it.` }</small>
+        <button aria-label={ label } onClick={ copy } title={ label } type="button"><CopyIcon copied={ copied } /></button>
+        <small role="status">{ copied && <span className="visually-hidden">Copied</span> }{ failed && `Copy failed. Select the text to copy it.` }</small>
     </Copyable>
 }
 
