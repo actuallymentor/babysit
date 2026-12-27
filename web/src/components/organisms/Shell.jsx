@@ -8,6 +8,7 @@ import { SearchButton, SearchField, use_search_open } from '../molecules/Sidebar
 import { ServerLoadFooter, ServerLoadRail } from '../molecules/ServerLoadFooter.jsx'
 import { UsageFooter } from '../molecules/UsageFooter.jsx'
 import { Overlays } from './Overlays.jsx'
+import { RepoSpotlight } from '../atoms/RepoColor.jsx'
 import { SectionRail } from './SectionRail.jsx'
 import { ThreadList } from './ThreadList.jsx'
 import { later } from '../../later.jsx'
@@ -379,7 +380,7 @@ export function Shell( { menu, children } ) {
                 { children }
             </div>
         </Main>
-    </Desktop><SettingsWhenOpen menu={ menu } /><Overlays /></>
+    </Desktop><RepoSpotlight /><SettingsWhenOpen menu={ menu } /><Overlays /></>
 
     // Phone: a chat-app stack; inside a thread the thread header replaces the top bar and tabs
     const in_thread = Boolean( thread_match )
@@ -397,6 +398,6 @@ export function Shell( { menu, children } ) {
             <NavLink aria-label="Threads" to="/threads"><MessagesSquare aria-hidden="true" strokeWidth={ 1.5 } /></NavLink>
             <button aria-label="New thread" onClick={ () => new_thread() } type="button"><SquarePen aria-hidden="true" strokeWidth={ 1.5 } /></button>
         </Tabs> }
-    </Phone><SettingsWhenOpen menu={ menu } /><Overlays /></>
+    </Phone><RepoSpotlight /><SettingsWhenOpen menu={ menu } /><Overlays /></>
 
 }

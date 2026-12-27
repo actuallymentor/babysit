@@ -1,8 +1,8 @@
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronDown, Layers } from 'lucide-react'
-import styled, { css } from 'styled-components'
-import { RepoAvatar, beside_picture, square_foot, use_picture } from '../atoms/RepoPicture.jsx'
+import styled from 'styled-components'
+import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -10,7 +10,6 @@ import { FoldButton, use_card } from './ThreadCard.jsx'
 import { group_menu } from './group_menu.js'
 import { thread_menu } from './thread_menu.js'
 import { AGENT_NAMES } from '../../modules/format.js'
-import { is_working } from '../../modules/pictures.js'
 import { group_title } from '../../modules/triage.js'
 
 // The shared prompt on top, one row per agent under it: no boxes inside the box
@@ -22,10 +21,11 @@ const Wrap = styled.div`
     font-size: 0.9375rem;
     grid-template-columns: minmax(0, 1fr);
     line-height: 1.4;
+    transition: ${ FADE };
+    ${ repo_card }
 
     > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem 0.75rem; }
-    ${ ( { $pictured } ) => $pictured && css`> header { ${ beside_picture } ${ square_foot } }` }
-    /* Without a picture: as wide as the glyphs below it, so titles and names line up */
+    /* As wide as the glyphs below it, so titles and names line up */
     > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
     /* As on a thread's card: the whole title, the repo right under it */
     > header > [data-title] { flex: 1; min-width: 0; }
@@ -83,7 +83,7 @@ function MemberRow( { row, open } ) {
 }
 
 /**
- * A thread group on the board: one card, one row per agent (state, name, what it says).
+ * A thread group on the board: one card in its repo's color, one row per agent (state, name, what it says).
  * ⌄ in its header unfolds what every agent says. The group ⋯ menu sits beside it;
  * each member keeps its own thread menu.
  * @param {Object} props
@@ -95,14 +95,14 @@ export function GroupCard( { group, rows } ) {
     const [ open, set_open ] = useState( false )
     // As long as a thread's title can be
     const title = group_title( rows, 200 )
-    const picture = use_picture( rows[ 0 ]?.repo_key )
+    const repo_color = use_repo_color( rows[ 0 ]?.repo )
 
-    return <Wrap $pictured={ Boolean( picture ) } aria-label={ `Group: ${ title }` } data-group={ group } role="group">
+    return <Wrap aria-label={ `Group: ${ title }` } data-group={ group } role="group" { ...repo_color }>
         <header>
-            <RepoAvatar moving={ rows.some( is_working ) } picture={ picture }><Layers aria-hidden="true" strokeWidth={ 1.5 } /></RepoAvatar>
+            <Layers aria-hidden="true" strokeWidth={ 1.5 } />
             <div data-title="">
                 <strong>{ title }</strong>
-                <RepoPill plain={ Boolean( picture ) } quiet row={ rows[ 0 ] } />
+                <RepoPill quiet row={ rows[ 0 ] } />
             </div>
             <Popover items={ group_menu( group, rows ) } label={ `Actions for group ${ title }` } />
             <FoldButton aria-expanded={ open } aria-label={ `Details of ${ title }` } onClick={ () => set_open( !open ) }><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></FoldButton>

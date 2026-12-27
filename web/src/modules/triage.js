@@ -5,6 +5,7 @@
 import { queued_title } from './launch_when.js'
 import { apply_overrides, select_prefs, use_store } from './store.js'
 import { normalize_session } from './data.js'
+import { repo_hues } from './repos.js'
 import { repo_label } from './sections.js'
 import { compile_query, live_facts } from './query.js'
 import { snooze_state } from './snooze.js'
@@ -101,7 +102,7 @@ export const glyph_state = row => {
 export const column_of = row => row.snoozed ? `idle` : row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
 
 // `directory` is the host's last two path levels; `workspace` is only a hash
-const repo_name = session => repo_label( session.directory, session.workspace_kind )
+export const repo_name = session => repo_label( session.directory, session.workspace_kind )
 
 /**
  * One name per thread. Launches get a slug (`thread-view-phone`); the agent
@@ -466,6 +467,8 @@ const select_model = state => {
         rows,
         needs: rank_needs( rows, server_needs && server_needs.map( entry => entry.session_id ) ),
         cost: snapshot.status?.cost || {},
+        // Repo name → hue: no two repos on screen share one while the palette lasts, queued launches included
+        hues: repo_hues( [ ...rows.map( row => row.repo ), ...queued.map( queued_repo ) ] ),
         // Every live thread; parked ones stay in place and render inactive
         active: rows,
         // Loops live in their own sidebar section, out of the repo groups
@@ -490,6 +493,9 @@ const select_model = state => {
     return model
 
 }
+
+/** The repo name a queued launch goes by. */
+export const queued_repo = entry => entry.repo?.name || entry.launch.project || ``
 
 /** Everything that needs you, as badges count it: threads, and queued launches that could not start. */
 export const needs_count = model => model.needs.length + model.queued_failed.length

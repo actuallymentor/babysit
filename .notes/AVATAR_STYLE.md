@@ -1,4 +1,12 @@
-# REVERSED (2026-12-27): the owner wants no repository pictures. Options page out, nothing built
+# Repository colors (2.82.0 / web 0.107.0, 2026-12-27)
+
+- **Picked:** `wash` (edge + tinted card), `all`, `yes` (pointing fades the others), `remove`. Not ★ on mark and spot: he likes more color on cards than I guessed, as long as nothing is drawn on them.
+- Built in `web/src/components/atoms/RepoColor.jsx`. Hues: `REPO_HUES` in `modules/repos.js`, handed out in the model (`model.hues`), neighbors avoided. The seven are already evenly spaced as seen on screen; don't respace them, give fewer out.
+- Nested `data-repo-name` multiplies the fade: a group carries it, its members never do. `data-repo` is the New thread picker's.
+- `app.e2e.js` in parallel: `ONLY` regex per block of ~20 *neighboring* steps, one process each (~1 min instead of 10). Round-robin parts fail: a few steps lean on the one before.
+- Pictures are gone from the code; the host deletes the stored drawings at start (`retire_pictures`).
+
+# How it got here: the owner wanted no repository pictures
 
 - Voice note: pictures are "too visually complicated", add texture, harder to skim. Back to the state before them, the card's left edge in one shared color per repository, plus other ideas and a review of that judgement. He also called the colored thread header cartoonish.
 - **Page:** https://babysit.mylentor.life/?artifact=b46bd5a9ef2aa490f3fc3d20bbe578de → `{ picks: { mark, reach, spot, pictures }, comments, general }` (a republish gives a new id: `babysit artifact answers` alone reads the newest)

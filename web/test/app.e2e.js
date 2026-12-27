@@ -3503,7 +3503,7 @@ try {
         fixture.reset()
     } )
 
-    await step( `status icons carry the agent's logo on the board and in the thread list; no colored edges`, async () => {
+    await step( `status icons carry the agent's logo on the board and in the thread list`, async () => {
         await go( page, `/` )
         const all = `[data-thread="th-run"], [data-thread="th-stuck"], [data-thread="th-dry"], [data-thread="th-grp-agy"]`
         await page.waitForFunction( query => document.querySelectorAll( query ).length === 8, {}, all )
@@ -3516,32 +3516,20 @@ try {
         const card = `[data-columns] [data-thread="th-stuck"] a [data-state]`
         assert.deepEqual( await page.$eval( card, icon => [ icon.title, icon.textContent ] ), [ `Stuck · Codex`, `Stuck · Codex` ] )
 
-        // The logo sits on the icon's right corner. A card with a picture has it on the line under the title:
-        // the picture fills the card's left side, with only the state on it
-        const boxes = selector => page.$eval( selector, frame => Object.fromEntries( Object.entries( { frame: null, mark: `svg[data-agent]`, state: `a [data-state]`, picture: `[data-avatar]`, repo: `[data-repo-pill]` } ).map( ( [ name, query ] ) => {
-            const node = query ? frame.querySelector( query ) : frame
-            const { left, right, top, bottom, width } = node?.getBoundingClientRect() || {}
-            return [ name, node && { left, right, top, bottom, width } ]
-        } ) ) )
-        const in_list = await boxes( `li[data-thread="th-stuck"], nav [data-thread="th-stuck"], aside [data-thread="th-stuck"]` )
-        assert.equal( in_list.picture, null )
-        assert.ok( in_list.mark.width === 13 && in_list.mark.left > in_list.state.left && in_list.mark.right > in_list.state.right && in_list.mark.bottom > in_list.state.bottom, `logo on the lower right corner of the status icon` )
-        const on_card = await boxes( `[data-columns] [data-thread="th-stuck"]` )
-        assert.ok( on_card.mark.width === 13 && on_card.mark.left > on_card.picture.right && Math.abs( on_card.mark.bottom - on_card.repo.bottom ) < 6, `logo on the repo's line, beside the picture` )
-        assert.ok( on_card.picture.width === 64 && on_card.picture.left - on_card.frame.left === 1 && on_card.frame.bottom - on_card.picture.bottom === 1 && on_card.picture.top - on_card.frame.top === 1, `picture up to the card's border` )
-        assert.ok( on_card.state.left > on_card.picture.left && on_card.state.right < on_card.picture.right && on_card.state.bottom < on_card.picture.bottom, `state on the picture` )
+        // The logo sits on the icon's right corner, on a card as in the list
+        const boxes = selector => page.$eval( selector, frame => [ `svg[data-agent]`, `a [data-state]` ].map( query => frame.querySelector( query ).getBoundingClientRect().toJSON() ) )
+        for( const place of [ `[data-sidebar]`, `[data-columns]` ] ) {
+            const [ mark, state ] = await boxes( `${ place } [data-thread="th-stuck"]` )
+            assert.ok( mark.width === 13 && mark.left > state.left && mark.right > state.right && mark.bottom > state.bottom, `logo on the lower right corner of the status icon, ${ place }` )
+        }
 
-        // All of the card's head opens the thread, up to its edges: the picture, the gap beside it and above the title
+        // All of the card's head opens the thread, up to its edges: the icon, the gap beside it and above the title
         const dead = await page.$eval( `[data-columns] [data-thread="th-stuck"]`, card => {
             const { left, top, bottom } = card.getBoundingClientRect()
-            const spots = { picture: [ 30, 30 ], gap: [ 70, 30 ], above: [ 120, 3 ], below: [ 120, bottom - top - 3 ] }
+            const spots = { edge: [ 3, 20 ], icon: [ 24, 24 ], gap: [ 41, 24 ], above: [ 120, 3 ], below: [ 120, bottom - top - 3 ] }
             return Object.keys( spots ).filter( spot => !document.elementFromPoint( left + spots[ spot ][ 0 ], top + spots[ spot ][ 1 ] )?.closest( `a[href="/t/th-stuck"]` ) )
         } )
         assert.deepEqual( dead, [] )
-
-        // The edge said the status a second time
-        const edges = await page.$$eval( `[data-thread="th-stuck"]`, nodes => nodes.flatMap( node => [ node, node.firstElementChild ] ).filter( node => getComputedStyle( node ).borderLeftWidth === `3px` || getComputedStyle( node ).boxShadow.includes( `inset` ) ).length )
-        assert.equal( edges, 0 )
     } )
 
     await step( `board: titles show in full, on as many lines as they need; the repo and time always start right under them`, async () => {
@@ -3596,7 +3584,7 @@ try {
                     const apart = menu.bottom <= chip.top + 1 || menu.right <= chip.left + 1
                     const repo = node.querySelector( `[data-repo-pill]` ).getBoundingClientRect()
                     const clear = repo.right <= chip.left + 1 || repo.bottom <= chip.top + 1
-                    // Its picture takes room: the repo's name still shows in full
+                    // The repo's name shows in full
                     const pill = node.querySelector( `[data-repo-pill]` )
                     return { inside: menu.top >= card.top && menu.bottom <= card.bottom && chip.bottom < card.bottom, apart, clear, whole: pill.scrollWidth <= pill.clientWidth }
                 } )
@@ -5732,7 +5720,7 @@ try {
         await phone.waitForSelector( `[aria-label="Needs you"] [data-queued="q-failed"][data-state="failed"]` )
         assert.match( await text_of( phone, `[data-queued="q-failed"]` ), /No image/ )
         assert.ok( await phone.$eval( `main [data-queued="q-failed"] strong`, title => title.scrollWidth <= title.clientWidth + 1 && title.clientHeight > 30 && title.clientWidth > 200 ), `its whole title shows, over the room beside its picture` )
-        // The gap beside its picture is part of the button too
+        // The gap beside its icon is part of the button too
         assert.ok( await phone.$eval( `main [data-queued="q-failed"]`, card => {
             const { left, top, height } = card.getBoundingClientRect()
             return [ 30, 70 ].every( x => document.elementFromPoint( left + x, top + height / 2 )?.closest( `button[aria-label^="Edit queued"]` ) )
@@ -5946,78 +5934,58 @@ try {
 
     } )
 
-    await step( `a repo's picture marks its cards and tints its threads, and moves only while an agent works`, async () => {
+    await step( `a repo has one color on the board, in the list and on its threads; pointing at one fades the others`, async () => {
 
-        const page = await open_page()
+        fixture.reset()
+        const page = await open_page( { width: 1440, height: 900 } )
         page_ref.current = page
-        const loaded = selector => page.waitForFunction( css => {
-            const image = document.querySelector( css )
-            return image?.complete && image.naturalWidth > 0
-        }, { timeout: 5_000 }, `${ selector } [data-picture] img` )
-        const source = selector => page.$eval( `${ selector } [data-picture] img`, image => image.getAttribute( `src` ) )
-        const card = id => `[data-columns] [data-thread="${ id }"]`
-        const { pictures } = fixture.state.fleet
+        await go( page, `/` )
+        await page.waitForSelector( `[data-columns] [data-group]` )
 
-        // Working moves, idle stands still; the status is a badge on it and the name stays
-        await loaded( card( `th-run` ) )
-        await loaded( card( `th-done` ) )
-        assert.equal( await source( card( `th-run` ) ), `/api/pictures/${ pictures.babysit.id }.svg` )
-        assert.equal( await source( card( `th-done` ) ), `/api/pictures/${ pictures.babysit.id }-still.svg` )
-        assert.equal( await page.$eval( `${ card( `th-done` ) } [data-avatar] [data-state]`, glyph => glyph.dataset.state ), `done` )
-        assert.equal( await text_of( page, `${ card( `th-done` ) } [data-repo-pill]` ), `babysit` )
+        // One hue per repo, wherever it shows, and no two repos with the same
+        const marked = await page.$$eval( `[data-repo-name]`, nodes => nodes.map( node => [ node.dataset.repoName, node.style.getPropertyValue( `--hue` ), Boolean( node.closest( `[data-columns]` ) ) ] ) )
+        const hues = new Map( marked.map( ( [ repo, hue ] ) => [ repo, hue ] ) )
+        assert.ok( marked.every( ( [ repo, hue ] ) => hue && hues.get( repo ) === hue ), JSON.stringify( marked ) )
+        assert.equal( new Set( hues.values() ).size, hues.size )
+        assert.ok( marked.some( ( [ , , board ] ) => board ) && marked.some( ( [ , , board ] ) => !board ), `board and list` )
+        // A group is one thing: its agents carry no edge of their own
+        assert.equal( await page.$$eval( `[data-group] [data-repo-name]`, found => found.length ), 0 )
 
-        // Stuck and still working: it moves. A group: one picture, moving while one member works
-        assert.doesNotMatch( await source( card( `th-stuck` ) ), /-still/ )
-        assert.equal( await page.$$eval( `[data-columns] [data-group] [data-picture]`, found => found.length ), 1 )
-        assert.doesNotMatch( await source( `[data-columns] [data-group]` ), /-still/ )
+        // The card: an edge, and a tint of the same color; two repos differ
+        const look = id => page.$eval( `[data-columns] [data-thread="${ id }"]`, card => [ getComputedStyle( card, `::after` ).backgroundImage, getComputedStyle( card ).backgroundColor ] )
+        const [ own, other ] = [ await look( `th-run` ), await look( `th-stuck` ) ]
+        assert.match( own[ 0 ], /linear-gradient/ )
+        assert.ok( own[ 0 ] !== other[ 0 ] && own[ 1 ] !== other[ 1 ], JSON.stringify( { own, other } ) )
 
-        // Asked for less movement: nothing moves
-        await page.emulateMediaFeatures( [ { name: `prefers-reduced-motion`, value: `reduce` } ] )
-        await page.waitForFunction( () => document.querySelector( `[data-picture]` ) && !document.querySelector( `[data-moving]` ) )
-        assert.match( await source( card( `th-run` ) ), /-still/ )
-        await page.emulateMediaFeatures( [] )
+        // Pointing at a card: its repo stays, on the board and in the list; the rest steps back
+        const settled = ( repo, faded ) => page.waitForFunction( ( repo, faded ) => [ ...document.querySelectorAll( `[data-repo-name]` ) ]
+            .every( node => getComputedStyle( node ).opacity === ( faded && node.dataset.repoName !== repo ? `0.3` : `1` ) ), { timeout: 5_000 }, repo, faded )
+        await settled( ``, false )
+        await page.hover( `[data-columns] [data-thread="th-stuck"] a` )
+        await settled( `couchcaster`, true )
+        await page.hover( `[data-sidebar] [data-thread="th-run"] a` )
+        await settled( `babysit`, true )
+        await page.hover( `h1` )
+        await settled( ``, false )
 
-        // Its thread takes its color; the picture sits in the header, clear of the title
+        // Its thread: the line on top and the folder's name
         await go( page, `/t/th-done` )
-        await loaded( `[data-tinted] header` )
-        const { hue, gap } = await page.$eval( `[data-tinted]`, thread => ( {
-            hue: thread.style.getPropertyValue( `--hue` ),
-            gap: thread.querySelector( `header h1` ).getBoundingClientRect().left - thread.querySelector( `header [data-picture]` ).getBoundingClientRect().right,
-        } ) )
-        assert.equal( hue, String( pictures.babysit.hue ) )
-        assert.ok( gap >= 0, `title over the picture: ${ gap }` )
-
-        // A repo without one looks as it always did
-        await go( page, `/t/th-triage` )
-        await page.waitForFunction( () => document.querySelector( `header h1` ) && !document.querySelector( `[data-tinted]` ) )
-
-        // Not liked: another one, from the thread's menu
-        const before = pictures.babysit.id
-        await go( page, `/t/th-done` )
-        await loaded( `[data-tinted] header` )
-        await page.click( `[aria-label="Thread actions"]` )
-        await click_text( page, `[role=menu] button`, `Organise` ).catch( () => {} )
-        await click_text( page, `[role=menuitem]`, `New repo picture` )
-        await posted( ( { body } ) => body?.kind === `repo_picture` && body.repo_key === `babysit` )
-        await page.waitForFunction( id => !document.querySelector( `[data-tinted] header [data-picture] img` )?.src.includes( id ), { timeout: 5_000 }, before )
-        await loaded( `[data-tinted] header` )
+        await page.waitForSelector( `header [data-folder]` )
+        const line = () => page.$eval( `header:has([data-folder])`, header => [ getComputedStyle( header ).borderTopColor, getComputedStyle( header.querySelector( `[data-folder]` ) ).color, header.parentNode.parentNode.style.getPropertyValue( `--hue` ) ] )
+        const babysit = await line()
+        assert.equal( babysit[ 2 ], hues.get( `babysit` ) )
+        await go( page, `/t/th-stuck` )
+        await page.waitForFunction( before => getComputedStyle( document.querySelector( `header:has([data-folder])` ) ).borderTopColor !== before, { timeout: 5_000 }, babysit[ 0 ] )
         await page.close()
 
-        // A phone keeps it in the line that is always there, opened or not
+        // A finger points at nothing: nothing fades on a phone
         const phone = await open_page( { width: 390, height: 780, mobile: true } )
-        await go( phone, `/t/th-done` )
-        const square = async css => {
-            await phone.waitForSelector( css, { visible: true } )
-            return phone.$eval( css, element => {
-                const { left, top, width } = element.getBoundingClientRect()
-                return { left, top, width }
-            } )
-        }
-        const slim = await square( `[data-slim] [data-picture]` )
-        assert.equal( slim.width, 28 )
-        await phone.click( `[data-slim] h1 button` )
-        const opened = await square( `header:not([data-slim], [data-away]) [data-picture]` )
-        assert.ok( Math.abs( slim.left - opened.left ) < 1 && Math.abs( slim.top - opened.top ) < 1, JSON.stringify( { slim, opened } ) )
+        await go( phone, `/` )
+        const box = await ( await phone.waitForSelector( `[data-columns] [data-thread="th-stuck"]` ) ).boundingBox()
+        await phone.touchscreen.touchStart( box.x + 100, box.y + 10 )
+        await wait( 200 )
+        assert.equal( await phone.$( `[data-spotlight]` ), null )
+        await phone.touchscreen.touchEnd()
         await phone.close()
 
     } )

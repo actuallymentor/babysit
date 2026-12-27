@@ -1,11 +1,10 @@
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronDown, StickyNote } from 'lucide-react'
-import styled, { css } from 'styled-components'
-import { AgentMark, has_logo } from '../atoms/AgentMark.jsx'
+import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
-import { RepoAvatar, TEXT_LEFT, beside_picture, square_foot, use_picture } from '../atoms/RepoPicture.jsx'
+import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -13,7 +12,6 @@ import { SnoozeChip } from './SnoozeChip.jsx'
 import { thread_menu } from './thread_menu.js'
 import { glyph_state, use_model } from '../../modules/triage.js'
 import { effective_muted, muted_for } from '../../modules/muted.js'
-import { is_working } from '../../modules/pictures.js'
 import { note_of } from '../../modules/notes.js'
 import { set_ui } from '../../modules/store.js'
 import { AGENT_NAMES, ago } from '../../modules/format.js'
@@ -28,7 +26,8 @@ const Wrap = styled.div`
     container: thread-card / inline-size;
     font-size: 0.9375rem;
     line-height: 1.4;
-    transition: transform 160ms ease, box-shadow 160ms ease;
+    transition: transform 160ms ease, box-shadow 160ms ease, ${ FADE };
+    ${ repo_card }
 
     &:hover { box-shadow: 0 4px 14px rgb(0 0 0 / 8%); transform: translateY(-1px); }
     &:has(> div > a:focus-visible) { box-shadow: 0 0 0 5px var(--halo); }
@@ -40,30 +39,6 @@ const Wrap = styled.div`
     @media (prefers-reduced-motion: reduce) { &:hover { transform: none; } }
 `
 
-// A wake time is long. In a column it shares the repo's line, and ⋯ opens to its left
-const WAKE_BESIDE = css`
-    @container thread-card (max-width: 20rem) {
-        &:has(> [data-snooze]) [data-meta] { min-height: 1.25rem; padding-right: 9.25rem; }
-        &:has(> [data-snooze]) > [data-thread-menu] > div { right: 9.25rem; }
-        > [data-snooze] { bottom: 0.3125rem; position: absolute; right: 2.5rem; }
-        /* Its reach upwards would cover the title's line */
-        > [data-snooze] button::before { top: 0; }
-    }
-`
-
-// Beside a picture there is no room for both, on phones either: it gets a line of its own, and ⋯ stays on the repo's
-const WAKE_BELOW = css`
-    @container thread-card (max-width: 26rem) {
-        &:has(> [data-snooze]) > a { padding-bottom: 1.8125rem; }
-        &:has(> [data-snooze]) > [data-thread-menu] > div { bottom: 1.3125rem; }
-        /* No wider than its chip: the card under the rest of the line opens the thread */
-        > [data-snooze] { bottom: 0.3125rem; left: ${ TEXT_LEFT }; margin-left: 0; max-width: calc(100% - ${ TEXT_LEFT } - 2.5rem); position: absolute; width: fit-content; }
-        > [data-snooze] button { max-width: 100%; }
-        /* Its reach stays off the repo's line, and off the details below */
-        > [data-snooze] button::before { bottom: -0.3125rem; top: 0; }
-    }
-`
-
 // Link, ⋯, wake chip and chevron sit side by side: buttons can't live inside a link
 const Head = styled.div`
     align-items: center;
@@ -71,7 +46,6 @@ const Head = styled.div`
     min-height: 2.75rem;
     padding-right: 0.25rem;
     position: relative;
-    &:not(:last-child) { ${ square_foot } }
 
     /* Takes no room: it opens leftwards, over the end of the last line (clear of a long title), on hover, keyboard focus and while its menu is open */
     > [data-thread-menu] { align-self: stretch; opacity: 0; position: relative; transition: opacity 160ms ease; width: 0; }
@@ -85,7 +59,15 @@ const Head = styled.div`
     @media (pointer: coarse) { > [data-thread-menu]:not(:focus-within, :has([aria-expanded='true'])) { opacity: 0; pointer-events: none; } }
 
     > [data-snooze] { flex-shrink: 0; margin-left: 0.375rem; }
-    ${ ( { $pictured } ) => $pictured ? WAKE_BELOW : WAKE_BESIDE }
+
+    /* A wake time is long. In a column it shares the repo's line, and ⋯ opens to its left */
+    @container thread-card (max-width: 20rem) {
+        &:has(> [data-snooze]) [data-meta] { min-height: 1.25rem; padding-right: 9.25rem; }
+        &:has(> [data-snooze]) > [data-thread-menu] > div { right: 9.25rem; }
+        > [data-snooze] { bottom: 0.3125rem; position: absolute; right: 2.5rem; }
+        /* Its reach upwards would cover the title's line */
+        > [data-snooze] button::before { top: 0; }
+    }
 `
 
 const Line = styled( Link )`
@@ -93,13 +75,9 @@ const Line = styled( Link )`
     display: grid;
     flex: 1;
     gap: 0.5rem;
-    grid-template-columns: ${ ( { $pictured } ) => $pictured ? `` : `auto ` }minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     min-width: 0;
     padding: 0.3125rem 0 0.3125rem 0.75rem;
-    ${ ( { $pictured } ) => $pictured && css`
-        align-self: stretch;
-        ${ beside_picture }
-    ` }
 
     /* The title is never cut. Everything else starts right under it, on every card, however short the title */
     > div { min-width: 0; }
@@ -135,12 +113,12 @@ export const FoldButton = styled( Button ).attrs( { $bare: true, $icon: true, ty
     @media (prefers-reduced-motion: reduce) { svg { transition: none; } }
 `
 
-// Unfolded: what the line leaves out. Aligned with the title, or across the card under its picture
+// Unfolded: what the line leaves out. Aligned with the title
 const Details = styled( Link )`
     display: grid;
     gap: 0.375rem;
     grid-template-columns: minmax(0, 1fr);
-    padding: ${ ( { $pictured } ) => $pictured ? `0.5rem 0.75rem 0.75rem` : `0 0.75rem 0.75rem 2.75rem` };
+    padding: 0 0.75rem 0.75rem 2.75rem;
 
     > div { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
     small { color: var(--muted); font-size: 0.8125rem; }
@@ -201,9 +179,8 @@ export const use_card = row => {
 }
 
 /**
- * A thread as a compact card (board columns): its repo's picture down the left side with the state as a badge on it
- * (without a picture: the state glyph with the agent's logo on it), the full title (the slug is the tooltip),
- * and under it the agent's logo, the repo and age, then rare marks. ⌄ unfolds the rest in
+ * A thread as a compact card (board columns), in its repo's color: the state glyph with the agent's logo on it,
+ * the full title (the slug is the tooltip), and under it the repo and age, then rare marks. ⌄ unfolds the rest in
  * place: state and agent in words, the open ask, the summary and the note to self.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, right-click, or a long-press on touch.
  * @param {Object} props
@@ -215,8 +192,7 @@ export function ThreadCard( { row, ...props } ) {
     const details_id = useId()
     const [ open, set_open ] = useState( false )
     const { state, ask, summary, note, context_menu } = use_card( row )
-    const picture = use_picture( row.repo_key )
-    const agent = row.session?.agent
+    const repo_color = use_repo_color( row.repo )
 
     // A launch on its way is shown, never opened or acted on
     const live = !row.pending
@@ -231,17 +207,16 @@ export function ThreadCard( { row, ...props } ) {
         if( !event.defaultPrevented ) context_menu( event )
     }
 
-    return <Wrap data-leaving={ row.session?.leaving || undefined } data-thread={ row.thread_id } { ...bind } onContextMenu={ open_menu }>
-        <Head $pictured={ Boolean( picture ) }>
-            <Line $pictured={ Boolean( picture ) } aria-disabled={ row.pending || undefined } to={ to } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
+    return <Wrap data-leaving={ row.session?.leaving || undefined } data-thread={ row.thread_id } { ...repo_color } { ...bind } onContextMenu={ open_menu }>
+        <Head>
+            <Line aria-disabled={ row.pending || undefined } to={ to } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
                 { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
-                <RepoAvatar moving={ is_working( row ) } picture={ picture }><StatusGlyph agent={ agent } bare={ Boolean( picture ) } hollow={ Boolean( row.snoozed ) } state={ state } /></RepoAvatar>
+                <StatusGlyph agent={ row.session?.agent } hollow={ Boolean( row.snoozed ) } state={ state } />
                 <div>
                     <strong title={ row.title !== row.name ? row.name : undefined }>{ title }</strong>
                     <span data-meta="">
                         <span data-where="">
-                            { picture && has_logo( agent ) && <AgentMark agent={ agent } inline /> }
-                            <RepoPill plain={ Boolean( picture ) } quiet row={ row } />
+                            <RepoPill quiet row={ row } />
                             { !row.snoozed && <time>{ ago( row.recent_at ) }</time> }
                         </span>
                         { note && <NoteMark data-note-mark="" title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.75 } /></NoteMark> }
@@ -257,7 +232,7 @@ export function ThreadCard( { row, ...props } ) {
             { live && <FoldButton aria-controls={ open ? details_id : undefined } aria-expanded={ open } aria-label={ `Details of ${ title }` } onClick={ () => set_open( !open ) }><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></FoldButton> }
         </Head>
         { /* Opens the thread and drags like the line; the keyboard already has that one */ }
-        { live && open && <Details $pictured={ Boolean( picture ) } data-details="" id={ details_id } onDragStart={ props.onDragStart } tabIndex={ -1 } to={ to }>
+        { live && open && <Details data-details="" id={ details_id } onDragStart={ props.onDragStart } tabIndex={ -1 } to={ to }>
             <div>
                 <StatusGlyph hollow={ Boolean( row.snoozed ) } labelled quiet state={ state } />
                 { session && <small>{ AGENT_NAMES[ session.agent ] || session.agent }</small> }

@@ -12,8 +12,7 @@ import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
 import { published_settings } from '../settings/store.js'
-import { create_publisher, retire_brief } from './publisher.js'
-import { create_pictures } from './pictures.js'
+import { create_publisher, retire_brief, retire_pictures } from './publisher.js'
 import { collect_usage_stats } from '../usage_stats/collect.js'
 import { current_prices } from '../usage_stats/live_prices.js'
 import { prune_receipts } from './receipts.js'
@@ -102,9 +101,9 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     const catalog = cached_catalog( () => build_catalog( { roots: roots(), sessions: sessions() } ) )
 
     retire_brief( bridge_dir )
-    const pictures = create_pictures( { bridge_dir, on_change: () => publisher.publish_all() } )
+    retire_pictures( { bridge_dir } )
     const publisher = create_publisher( {
-        bridge_dir, roots, sessions, live_tmux, catalog, pictures,
+        bridge_dir, roots, sessions, live_tmux, catalog,
         // Named host mounts for the launch chips: name, container path, read-only; never host paths
         mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
@@ -138,7 +137,6 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         },
         start_update: () => begin_update( { launch: run_update } ),
         recount_usage: () => publisher.recount_usage(),
-        redraw_picture: async repo_key => pictures.redraw( repo_key, sessions(), await live_tmux() ),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
         publish_fleet: () => publisher.publish_all(),
@@ -215,7 +213,6 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         process.off( `SIGINT`, stop )
         dispatcher.close()
         publisher.close()
-        pictures.close()
     }
 
     print( `Babysit web dispatcher stopped; running operations continue on their own.` )

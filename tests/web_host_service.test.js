@@ -8,7 +8,7 @@ import {
     render_dispatcher_launch_agent, render_dispatcher_unit, resolve_dispatcher_service,
 } from '../src/web_host/service.js'
 import { detect_scope } from '../src/web_host/spawn.js'
-import { build_asks, create_publisher, retire_brief } from '../src/web_host/publisher.js'
+import { build_asks, create_publisher, retire_brief, retire_pictures } from '../src/web_host/publisher.js'
 import { append_journal, update_thread_meta } from '../src/threads/journal.js'
 import { apply_queue_op, mutate_queue } from '../src/threads/queue.js'
 import { archive_thread } from '../src/threads/archive.js'
@@ -212,6 +212,27 @@ describe( `publisher`, () => {
         expect( () => retire_brief( base ) ).not.toThrow()
         mkdirSync( join( host, `brief.json`, `nested` ), { recursive: true } )
         expect( () => retire_brief( base ) ).not.toThrow()
+    } )
+
+    it( `drops the repository pictures 2.81 stored, and nothing beside them`, () => {
+        const bridge_dir = make_directory()
+        const babysit_dir = make_directory()
+        const state = join( bridge_dir, `state` )
+        mkdirSync( join( state, `pictures` ), { recursive: true } )
+        mkdirSync( join( state, `images` ), { recursive: true } )
+        writeFileSync( join( state, `pictures`, `abc.svg` ), `<svg/>` )
+        writeFileSync( join( babysit_dir, `pictures.json` ), `{}` )
+        writeFileSync( join( babysit_dir, `keep.json` ), `{}` )
+
+        retire_pictures( { bridge_dir, babysit_dir } )
+        expect( existsSync( join( state, `pictures` ) ) ).toBe( false )
+        expect( existsSync( join( babysit_dir, `pictures.json` ) ) ).toBe( false )
+        expect( existsSync( join( state, `images` ) ) ).toBe( true )
+        expect( existsSync( join( babysit_dir, `keep.json` ) ) ).toBe( true )
+
+        // Gone already, or unremovable: startup goes on
+        mkdirSync( join( babysit_dir, `pictures.json`, `nested` ), { recursive: true } )
+        expect( () => retire_pictures( { bridge_dir, babysit_dir } ) ).not.toThrow()
     } )
 
     it( `publishes fleet, prefs and asks shapes, only on change`, async () => {
