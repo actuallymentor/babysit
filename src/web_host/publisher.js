@@ -11,7 +11,7 @@ import { thread_id_of } from '../threads/identity.js'
 import { ingest_thread } from '../threads/ingest.js'
 import { read_journal, read_thread_meta } from '../threads/journal.js'
 import { read_queue } from '../threads/queue.js'
-import { ARTIFACTS_DIR, ASKS_DIR, FILES_DIR, THREADS_DIR, USAGE_INDEX_PATH, WEB_PREFS_PATH } from '../utils/paths.js'
+import { ARTIFACTS_DIR, ASKS_DIR, BABYSIT_DIR, FILES_DIR, THREADS_DIR, USAGE_INDEX_PATH, WEB_PREFS_PATH } from '../utils/paths.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { publish_host_file, publish_thread } from '../web_bridge/publish.js'
 import { HOST_KINDS, IDENTIFIER, LAUNCH_SETTING } from '../web_bridge/protocol.js'
@@ -435,6 +435,24 @@ export const retire_brief = ( bridge_dir = WEB_BRIDGE_DIR ) => {
 }
 
 /**
+ * 2.81 drew a picture per repository, 2.82 took them out: drop the drawings it stored.
+ * Cleanup only, so a failure logs and never blocks startup.
+ * Safe to remove once no 2.81 hosts remain.
+ * @param {Object} [options]
+ * @param {string} [options.bridge_dir=WEB_BRIDGE_DIR] - Web bridge root
+ * @param {string} [options.babysit_dir=BABYSIT_DIR] - Babysit's own folder
+ */
+export const retire_pictures = ( { bridge_dir = WEB_BRIDGE_DIR, babysit_dir = BABYSIT_DIR } = {} ) => {
+    for( const path of [ join( babysit_dir, `pictures.json` ), join( web_bridge_paths( bridge_dir ).state, `pictures` ) ] ) {
+        try {
+            rmSync( path, { force: true, recursive: true } )
+        } catch ( error ) {
+            log.warn( `Could not remove the retired ${ path }: ${ error.message }` )
+        }
+    }
+}
+
+/**
  * Build a publisher. Seams keep tests in temp directories.
  * @param {Object} [options]
  * @returns {{ publish_all: Function, publish_results: Function }}
@@ -462,8 +480,6 @@ export const create_publisher = ( {
     usage_index = USAGE_INDEX_PATH,
     // Off unless given (serve.js): tests must never count the real archive
     collect_usage = null,
-    // Pictures per repository (pictures.js); off unless given, for the same reason: they ask a model
-    pictures = null,
     // Skills per repo and from the user's home (src/web_host/skills.js)
     skills = () => ( { user: [], shared: false, repos: {} } ),
     defaults = () => ( {} ),
@@ -681,7 +697,6 @@ export const create_publisher = ( {
             const asks = build_asks( asks_root )
             const current = catalog()
             refresh_recover( records )
-            pictures?.draw_missing( records, live )
             // Checked every publish, so a dismiss or archive clears its row at once:
             // archived threads live in the Archive drawer, closed ones are done
             const settled = new Set( records.filter( session => session.archived_at || session.expected_open === false ).map( session => session.babysit_id ) )
@@ -704,9 +719,7 @@ export const create_publisher = ( {
                 // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
                 // `message_files`: `files` on every request that carries a message
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files`, ...pictures?.enabled() ? [ `pictures` ] : [] ],
-                // Repo key → `{ id, hue }`: its picture's file name and color
-                pictures: safely( () => pictures?.published() ),
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {

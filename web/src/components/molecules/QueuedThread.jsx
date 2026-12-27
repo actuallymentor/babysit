@@ -1,7 +1,7 @@
 import { ListEnd, Pencil, Rocket, Trash2 } from 'lucide-react'
-import styled, { css } from 'styled-components'
+import styled from 'styled-components'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
-import { RepoAvatar, beside_picture, use_picture } from '../atoms/RepoPicture.jsx'
+import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -36,7 +36,9 @@ const Wrap = styled.div`
     border-left: 3px dashed ${ ( { $failed } ) => $failed ? `var(--danger)` : `var(--border)` };
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    transition: background 160ms ease;
+    transition: background 160ms ease, ${ FADE };
+    /* In the list this dashed line is its repo's edge; one that could not start stays red */
+    @supports (color: oklch(50% 0.1 200)) { &[data-repo-name]:not([data-state='failed']) { border-left-color: oklch(var(--repo-dot) var(--hue)); } }
 
     &:hover { background: var(--hover); }
 
@@ -64,12 +66,12 @@ const Wrap = styled.div`
     /* On the board: a card like its neighbours, dashed because it is not there yet */
     ${ ( { $card } ) => $card && `
         background: var(--surface);
-        border: 1px dashed var(--border);
+        &&& { border: 1px dashed var(--border); }
         border-radius: 0.625rem;
         font-size: 0.9375rem;
         > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
         > div { padding: 0.25rem 0.25rem 0 0; }
-        /* The card wears the focus ring, as its neighbours do: its picture would cover one inside */
+        /* The card wears the focus ring, as its neighbours do */
         > button:focus-visible { box-shadow: none; }
         &:has(> button:focus-visible) { box-shadow: 0 0 0 5px var(--halo); }
         [data-title] { width: 100%; }
@@ -81,8 +83,8 @@ const Wrap = styled.div`
         [data-why] > :first-child { flex: 0 1 auto; }
         &:not([data-state='failed']) [data-hold] { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
-    /* The picture runs along both lines */
-    ${ ( { $pictured } ) => $pictured && css`> button { align-content: center; align-self: stretch; ${ beside_picture } }` }
+    ${ ( { $card } ) => $card && repo_card }
+    ${ ( { $card } ) => $card && `&&:hover { background: var(--tinted-hover, var(--hover)); }` }
 `
 
 const queued_menu = entry => [
@@ -116,23 +118,21 @@ export function QueuedThread( { entry, card = false } ) {
     const failed = entry.state === `failed`
     const starting = entry.state === `launching`
     const glyph = failed ? `queue_failed` : starting ? `starting` : `queued`
-    const repo = entry.repo?.name || entry.launch.project || ``
-    // The sidebar's list has no pictures
-    const pictured = use_picture( entry.repo?.key )
-    const picture = card ? pictured : null
+    const repo = entry.repo_name
+    const repo_color = use_repo_color( repo )
 
     const when_text = when_label( entry.when, { name_of } )
     const hold_text = waiting_line( entry, { name_of, now } )
     const when = <When title={ when_text }><ListEnd aria-hidden="true" strokeWidth={ 2 } /><span>{ when_text }</span></When>
     const hold = <small data-hold="" title={ hold_text }>{ hold_text }{ !card && repo && ` · ${ repo }` }</small>
 
-    return <Wrap $card={ card } $pictured={ Boolean( picture ) } $failed={ failed } data-queued={ entry.id } data-state={ entry.state }>
+    return <Wrap $card={ card } $failed={ failed } data-queued={ entry.id } data-state={ entry.state } { ...repo_color }>
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
             <span data-title="">
-                <RepoAvatar picture={ picture }><StatusGlyph state={ glyph } /></RepoAvatar>
+                <StatusGlyph state={ glyph } />
                 <span data-line="">
                     <strong>{ entry.title }</strong>
-                    { card && <RepoPill plain={ Boolean( picture ) } quiet row={ { repo } } /> }
+                    { card && <RepoPill quiet row={ { repo } } /> }
                     <OwnerPill name={ entry.owner_name } />
                 </span>
             </span>

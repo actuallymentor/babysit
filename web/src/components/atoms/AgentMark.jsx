@@ -29,13 +29,13 @@ const Mark = styled.svg`
     flex-shrink: 0;
     height: 0.8125rem;
     width: 0.8125rem;
-    ${ ( { $inline } ) => !$inline && CORNER }
+    ${ CORNER }
 `
 
 /** Whether this agent has a logo; a newer host may name one this page doesn't know. */
 export const has_logo = agent => Object.hasOwn( LOGOS, agent || `` )
 
-/** The agent's logo as a corner badge, for a positioned parent, or `inline` in a line of text. Decoration: the parent says the name. */
-export const AgentMark = ( { agent, inline = false } ) => <Mark $accent={ AGENT_ACCENTS[ agent ] } $inline={ inline } aria-hidden="true" data-agent={ agent } fill="currentColor" fillRule="evenodd" viewBox="0 0 24 24">
+/** The agent's logo as a corner badge, for a positioned parent. Decoration: the parent says the name. */
+export const AgentMark = ( { agent } ) => <Mark $accent={ AGENT_ACCENTS[ agent ] } aria-hidden="true" data-agent={ agent } fill="currentColor" fillRule="evenodd" viewBox="0 0 24 24">
     <path clipRule="evenodd" d={ LOGOS[ agent ] } />
 </Mark>

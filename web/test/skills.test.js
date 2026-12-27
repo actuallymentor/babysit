@@ -39,6 +39,8 @@ test( `match_skills: only one leading /word, names starting with it first`, () =
 test( `a colleague gets the home skills, and only granted repos' skills`, () => {
     const document = { ...fleet, repos: [ { key: `app`, path: `/dev/app` }, { key: `other`, path: `/dev/other` } ] }
     const seen = scope_host_document( `fleet`, document, { user: `u1`, grants: { folders: [ `/dev/app` ] } } )
+    // What a 2.81 host still lists per repository: never another folder's
+    assert.equal( JSON.stringify( scope_host_document( `fleet`, { ...document, pictures: { other: { id: `x` } } }, { user: `u1`, grants: { folders: [ `/dev/app` ] } } ) ).includes( `pictures` ), false )
     assert.deepEqual( Object.keys( seen.skills.repos ), [ `app` ] )
     assert.equal( seen.skills.user.length, 2 )
 

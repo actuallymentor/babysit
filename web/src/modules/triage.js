@@ -5,6 +5,7 @@
 import { queued_title } from './launch_when.js'
 import { apply_overrides, select_prefs, use_store } from './store.js'
 import { normalize_session } from './data.js'
+import { repo_hues } from './repos.js'
 import { repo_label } from './sections.js'
 import { compile_query, live_facts } from './query.js'
 import { snooze_state } from './snooze.js'
@@ -101,7 +102,7 @@ export const glyph_state = row => {
 export const column_of = row => row.snoozed ? `idle` : row.needs ? `needs` : row.session?.activity === `running` ? `running` : row.session?.activity === `waiting` ? `waiting` : `idle`
 
 // `directory` is the host's last two path levels; `workspace` is only a hash
-const repo_name = session => repo_label( session.directory, session.workspace_kind )
+export const repo_name = session => repo_label( session.directory, session.workspace_kind )
 
 /**
  * One name per thread. Launches get a slug (`thread-view-phone`); the agent
@@ -448,7 +449,9 @@ const select_model = state => {
 
     const history = ( fleet?.history || [] ).filter( visible )
 
-    const queued = ( snapshot.launch_queue || [] ).filter( visible ).map( entry => ( { ...entry, title: queued_title( entry ), owner_name: owner_label( state.me, owner_of( entry ), state.users ) } ) )
+    // Named as its threads will be, so it has their color: a folder of repos says so in its name
+    const queued_repo = ( { repo, launch } ) => repo ? repo_label( repo.name, fleet?.repos?.find( known => known.key === repo.key )?.kind ) : launch.project || ``
+    const queued = ( snapshot.launch_queue || [] ).filter( visible ).map( entry => ( { ...entry, repo_name: queued_repo( entry ), title: queued_title( entry ), owner_name: owner_label( state.me, owner_of( entry ), state.users ) } ) )
 
     const model = {
         // Who is signed in (null before /api/me), and the colleagues the admin knows
@@ -466,6 +469,8 @@ const select_model = state => {
         rows,
         needs: rank_needs( rows, server_needs && server_needs.map( entry => entry.session_id ) ),
         cost: snapshot.status?.cost || {},
+        // Repo name → hue: no two repos on screen share one while the palette lasts, queued launches included
+        hues: repo_hues( [ ...rows.map( row => row.repo ), ...queued.map( entry => entry.repo_name ) ] ),
         // Every live thread; parked ones stay in place and render inactive
         active: rows,
         // Loops live in their own sidebar section, out of the repo groups

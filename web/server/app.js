@@ -13,7 +13,6 @@ import { REQUEST_ID } from './protocol.js'
 import { scope } from './scope.js'
 import { newest } from './newest.js'
 import { StreamHub } from './stream.js'
-import { serve_picture } from './pictures.js'
 import { serve_image } from './images.js'
 import { serve_recording } from './voice.js'
 import { security_headers } from './headers.js'
@@ -478,15 +477,6 @@ const accept_invite = async ( { invite, token } = {}, { access, bridge, timeout_
 // `Authorization: Bearer <key>` — null when the header carries no bearer token
 const bearer_token = request => request.headers.authorization?.match( /^Bearer\s+(\S+)$/i )?.[ 1 ] || null
 
-// A repository's picture, for whoever sees that repository; nothing for any other path
-const picture_route = async ( request, response, pathname, { view, state_dir } ) => {
-    const [ , name ] = [ `GET`, `HEAD` ].includes( request.method ) && pathname.match( /^\/api\/pictures\/([^/]+)$/ ) || []
-    if( !name ) return false
-    const found = await serve_picture( request, response, { name, state_dir, pictures: view.host_file( `fleet` )?.pictures } )
-    if( !found ) json( response, 404, { error: `This picture was replaced` } )
-    return true
-}
-
 const api_route = async ( request, response, { pathname, searchParams: query }, stores, config ) => {
     const { access, api_keys, bridge, hub, limiter, sessions } = stores
 
@@ -497,7 +487,6 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
         if( !key_identity ) return json( response, 401, { error: `Invalid API key` } )
         if( request.method !== `GET` ) return json( response, 403, { error: `API keys are read-only` } )
         const key_view = scope( bridge, key_identity )
-        if( await picture_route( request, response, pathname, { view: key_view, state_dir: bridge.state_dir } ) ) return
         // Streams re-read the key every tick: a removed key ends them
         const revalidate = () => {
             const current = api_keys.authenticate( bearer )
@@ -561,8 +550,6 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
         const found = await serve_image( request, response, { id: image[ 1 ], state_dir: bridge.state_dir, sees: view.sees } )
         return found || json( response, 404, { error: `This image is no longer stored` } )
     }
-
-    if( await picture_route( request, response, pathname, { view, state_dir: bridge.state_dir } ) ) return
 
     if( request.method === `GET` ) {
         // Streams rebuild this person's view from the current access files every
