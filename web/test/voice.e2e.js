@@ -35,6 +35,8 @@ const record = async ( page, ms = 1_800 ) => {
     await click( page, `${ MIC }:not([disabled])` )
     await page.waitForSelector( `[data-recording] canvas` )
     await wait( ms )
+    // A busy runner saves its first second late, and a recording without sound is dropped
+    await wait_until( async () => ( await stored( page ) ).chunks, `the first sound is saved` )
 }
 const has_text = ( page, text ) => page.waitForFunction( text => document.body.innerText.includes( text ), {}, text )
 
@@ -86,15 +88,18 @@ const scenarios = {
 
     'sends in one tap, and plays it back from the server': async ( { open, sent } ) => {
         const page = await open()
+        const started_at = Date.now()
         await record( page )
         await shot( page, `recording` )
         // One chunk a second, later on a busy runner
         await wait_until( async () => ( await stored( page ) ).chunks >= 2, `sound is saved while it records` )
         await press( page, `Send`, `[data-recording]` )
         await page.waitForSelector( `[data-voice="waiting"]` )
+        const longest = Math.ceil( ( Date.now() - started_at ) / 1_000 )
         await shot( page, `transcribing` )
         await has_text( page, `Make the login button blue` )
-        assert.match( sent()[ 0 ].sends[ 0 ].item.text, /^\[Voice message v[0-9a-f]{16} 0:(0[2-9]|[1-5]\d)\]$/ )
+        const [ , seconds ] = sent()[ 0 ].sends[ 0 ].item.text.match( /^\[Voice message v[0-9a-f]{16} 0:(\d\d)\]$/ )
+        assert.ok( seconds >= 2 && seconds <= longest, `says ${ seconds } s of at most ${ longest }` )
         await forgotten( page )
         await shot( page, `sent` )
         await click( page, `button[aria-label="Play voice message"]` )

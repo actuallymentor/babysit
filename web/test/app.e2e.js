@@ -152,16 +152,18 @@ const context_menu = async ( page, selector ) => {
 // Open a menu and use an item as one move. On CI a card's menu has closed between finding its item and clicking it,
 // cause unknown: open it once more, and say so in the log
 const from_menu = async ( page, open, item, use = handle => handle.click() ) => {
-    const pick = async () => {
-        await open()
-        return use( await page.waitForSelector( `[role=menu] ${ item }`, { visible: true, timeout: 8_000 } ) )
-    }
+    const pick = async () => use( await page.waitForSelector( `[role=menu] ${ item }`, { visible: true, timeout: 8_000 } ) )
+    await open()
     try {
         return await pick()
     } catch ( error ) {
-        // Still open: the item itself is wrong
-        if( await page.$( `[role=menu]` ) ) throw error
-        console.log( `⚠ the menu closed before ${ item } was used, opened again: ${ error.message }` )
+        const closed = !await page.$( `[role=menu]` )
+        // Still open: only an item that was redrawn under the click is worth another try
+        if( !closed && !/detached|not clickable/.test( error.message ) ) throw error
+        if( closed ) {
+            console.log( `⚠ the menu closed before ${ item } was used, opened again: ${ error.message }` )
+            await open()
+        }
         return pick()
     }
 }
