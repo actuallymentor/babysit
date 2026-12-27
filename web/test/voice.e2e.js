@@ -94,7 +94,7 @@ const scenarios = {
         await page.waitForSelector( `[data-voice="waiting"]` )
         await shot( page, `transcribing` )
         await has_text( page, `Make the login button blue` )
-        assert.match( sent()[ 0 ].sends[ 0 ].item.text, /^\[Voice message v[0-9a-f]{16} 0:(?!00)\d\d\]$/ )
+        assert.match( sent()[ 0 ].sends[ 0 ].item.text, /^\[Voice message v[0-9a-f]{16} 0:(0[2-9]|[1-5]\d)\]$/ )
         await forgotten( page )
         await shot( page, `sent` )
         await click( page, `button[aria-label="Play voice message"]` )
@@ -165,6 +165,7 @@ const scenarios = {
         const page = await open()
         await record( page )
         await wait_until( async () => ( await stored( page ) ).clips[ 0 ]?.seconds >= 2, `two seconds are saved` )
+        const saved = ( await stored( page ) ).clips[ 0 ].seconds
         // Not a close: nothing in the page gets to run. A crashed page never answers either
         const client = await page.createCDPSession()
         const crashed = new Promise( done => page.once( `error`, done ) )
@@ -176,7 +177,7 @@ const scenarios = {
         await has_text( after, `Recovered` )
         const [ { state, seconds } ] = ( await stored( after ) ).clips
         assert.equal( state, `held` )
-        assert.ok( seconds >= 2, `what was saved is kept: ${ seconds }` )
+        assert.ok( seconds >= Math.floor( saved ), `kept ${ seconds } of the ${ saved } seconds saved` )
         await shot( after, `recovered` )
 
         await after.setOfflineMode( true )

@@ -149,15 +149,20 @@ const context_menu = async ( page, selector ) => {
     }
 }
 
-// Open a card's menu and use an item as one move: a live update that moves the card closes its menu, so open it again
-const from_card_menu = async ( page, card, item, use = handle => handle.click() ) => {
-    for( let attempt = 0; ; attempt++ ) {
-        try {
-            await context_menu( page, card )
-            return await use( await page.waitForSelector( `[role=menu] ${ item }`, { visible: true, timeout: 8_000 } ) )
-        } catch ( error ) {
-            if( attempt >= 2 ) throw error
-        }
+// Open a menu and use an item as one move. On CI a card's menu has closed between finding its item and clicking it,
+// cause unknown: open it once more, and say so in the log
+const from_menu = async ( page, open, item, use = handle => handle.click() ) => {
+    const pick = async () => {
+        await open()
+        return use( await page.waitForSelector( `[role=menu] ${ item }`, { visible: true, timeout: 8_000 } ) )
+    }
+    try {
+        return await pick()
+    } catch ( error ) {
+        // Still open: the item itself is wrong
+        if( await page.$( `[role=menu]` ) ) throw error
+        console.log( `⚠ the menu closed before ${ item } was used, opened again: ${ error.message }` )
+        return pick()
     }
 }
 
@@ -5393,7 +5398,7 @@ try {
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
         // Right-click a board card → Snooze… → a typed hour (no presets: the field is the menu)
-        await from_card_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]`, `[data-item="snooze"]` )
+        await from_menu( page, () => context_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]` ), `[data-item="snooze"]` )
         await page.waitForSelector( `#snooze-when` )
         await page.type( `#snooze-when`, `1h` )
         await page.keyboard.press( `Enter` )
@@ -5404,17 +5409,16 @@ try {
         assert.ok( !await page.$( `#needs-heading + ul [data-thread="th-question"]` ), `left the sidebar's Needs you` )
 
         // Right-clicking a snoozed card still opens the full thread menu, not the chip's
-        await from_card_menu( page, `[aria-label="Idle"] [data-thread="th-question"]`, `[data-item="snooze"]`, () => {} )
+        await from_menu( page, () => context_menu( page, `[aria-label="Idle"] [data-thread="th-question"]` ), `[data-item="snooze"]`, () => {} )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `[role=menu]` ) )
 
         // The chip opens the same choices with Unsnooze on top
-        await page.click( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` )
-        await click_menu( page, `[role=menu] [data-item="unsnooze"]` )
+        await from_menu( page, () => page.click( `[aria-label="Idle"] [data-thread="th-question"] [data-snooze] button` ), `[data-item="unsnooze"]` )
         await page.waitForSelector( `[aria-label="Needs you"] [data-thread="th-question"]` )
 
         // Typed text reads back live, Enter snoozes
-        await from_card_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]`, `[data-item="snooze"]` )
+        await from_menu( page, () => context_menu( page, `[aria-label="Needs you"] [data-thread="th-question"]` ), `[data-item="snooze"]` )
         await page.waitForSelector( `#snooze-when` )
         await page.type( `#snooze-when`, `3h` )
         await page.waitForFunction( () => document.querySelector( `dialog[open] p[aria-live]` )?.textContent.includes( `in 3h` ) )
