@@ -16,12 +16,18 @@ const fixture = () => {
     temporary_dirs.push( directory )
     const executable = join( directory, `codex` )
     writeFileSync( executable, `#!${ process.execPath }
-import { writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 const args = process.argv.slice(2)
 const server = args.includes('app-server')
-const record = kind => writeFileSync(process.env.RECORD_DIR + '/' + kind + '.json', JSON.stringify({args,pid:process.pid,endpoint:process.env.BABYSIT_EFFORT_ENDPOINT,agent:process.env.BABYSIT_EFFORT_AGENT,capture:process.env.CAPTURE_SEEN,auth:process.env.BABYSIT_EFFORT_AUTH,marker:process.env.MARKER}))
+// Renamed into place: a test that waits for the file never reads half of it
+const save = (name, value) => {
+  const path = process.env.RECORD_DIR + '/' + name + '.json'
+  writeFileSync(path + '.part', JSON.stringify(value))
+  renameSync(path + '.part', path)
+}
+const record = kind => save(kind, {args,pid:process.pid,endpoint:process.env.BABYSIT_EFFORT_ENDPOINT,agent:process.env.BABYSIT_EFFORT_AGENT,capture:process.env.CAPTURE_SEEN,auth:process.env.BABYSIT_EFFORT_AUTH,marker:process.env.MARKER})
 // Mirrors app-server --ws-auth capability-token: bearer must hash to the digest
 const digest = args.includes('--ws-token-sha256') ? args[args.indexOf('--ws-token-sha256') + 1] : null
 const authorized = request => !digest || createHash('sha256').update((request.headers.get('authorization') || '').replace(/^Bearer /, '')).digest('hex') === digest
@@ -40,7 +46,7 @@ if (server) {
   } } })
   if(process.env.SERVER_TOOL) {
     const tool = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {stdio: 'ignore', detached: true})
-    writeFileSync(process.env.RECORD_DIR + '/tool.json', JSON.stringify({pid:tool.pid}))
+    save('tool', {pid:tool.pid})
   }
   if(process.env.SERVER_DIES) setTimeout(() => process.exit(19), 400)
   if(process.env.SERVER_STUBBORN) process.on('SIGTERM', () => {})

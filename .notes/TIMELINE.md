@@ -571,3 +571,5 @@
 - 2026-12-27: 2.82.0 built: one color per repository (edge, tint, pointing fades others), pictures removed. See AVATAR_STYLE.md
 - 2026-12-27: research + decision page for Babysit as a public product (voice request, nothing built). Relay design proven locally; recommendation moved to Tailscale first after review. Council, 4 rounds of six: 7.0, 7.0, 7.2, 7.2; last fixes unreviewed. See PUBLIC_BABYSIT.md
 - 2026-12-27: monstermerge #136 (repository colors) + #137 (public Babysit notes) as 2.82.0 / web 0.107.0 (#138). Only notes clashed, code is exactly #136, so no new council (#136 had its own). No open issue was resolved by it.
+- 2026-12-27: flaky tests fixed (voice request): launcher file read half-written, close-when-safe's 11 clones in one 5 s test, voice's fixed sleep, snooze menu closing before the click. Slice, closed-thread toast and saved-prompt flakes were already fixed on main. Tests only, no release
+- 2026-12-27: flaky tests PR #140, council 2 rounds of six: ~7, 7.0 (7 7 8 6 7, Neon's score cut off); valid finds fixed after, not re-scored
