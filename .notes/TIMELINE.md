@@ -569,3 +569,4 @@
 - 2026-12-26: monstermerge: #135 (bigger repo pictures) as 2.81.1 / web 0.106.1; single PR on current main, no conflicts, no extra fixes, no new council (the PR had three rounds). Open issues #16, #17, #28, #74, #76 untouched by it.
 - 2026-12-27: avatar style answered and built (one style, history), then dropped before release: the owner finds pictures too busy. Options page for one edge color per repository instead. See AVATAR_STYLE.md
 - 2026-12-27: 2.82.0 built: one color per repository (edge, tint, pointing fades others), pictures removed. See AVATAR_STYLE.md
+- 2026-12-27: research + decision page for Babysit as a public product (voice request, nothing built). Relay design proven locally; recommendation moved to Tailscale first after review. Council, 4 rounds of six: 7.0, 7.0, 7.2, 7.2; last fixes unreviewed. See PUBLIC_BABYSIT.md
