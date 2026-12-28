@@ -203,7 +203,7 @@ export const ask_session = async ( session, prompt, { signal, run_command = run,
     // The agent's own settings too: a question in the background must not start an update of its CLI
     const cwd = mkdtempSync( join( tmpdir(), `babysit-logo-` ) )
     try {
-        return await run_command( bin, args, { env: { ...build_host_env( { launch_env, agent: get_agent( session.agent ), claude_login: { account }, env_exclude: session.env_exclude || [] } ), ...OPENCODE_ENV }, cwd, detached: true, signal }, HOST_TIMEOUT_MS )
+        return await run_command( bin, args, { env: { ...build_host_env( { launch_env, agent: get_agent( session.agent ), mode: { host: true }, claude_login: { account }, env_exclude: session.env_exclude || [] } ), ...OPENCODE_ENV }, cwd, detached: true, signal }, HOST_TIMEOUT_MS )
     } finally {
         rmSync( cwd, { recursive: true, force: true } )
     }

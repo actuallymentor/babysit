@@ -99,6 +99,8 @@ describe( `who is asked`, () => {
         const [ codex ] = await asked( { agent: `codex`, runtime: `host`, launch_spec: { environment: { CODEX_HOME: `/profiles/work` } } }, host )
         expect( codex.command ).toBe( `/bin/codex` )
         expect( codex.options.env.CODEX_HOME ).toBe( `/profiles/work` )
+        // That path is the container's
+        expect( codex.options.env.CODEX_SQLITE_HOME ).toBeUndefined()
         // Started with the default profile, while this service has one of its own
         const [ plain ] = await asked( { agent: `codex`, runtime: `host`, claude_account: `old`, launch_spec: { environment: {} } }, { ...host, env: { PATH: `/bin`, CODEX_HOME: `/profiles/service` } } )
         expect( plain.options.env.CODEX_HOME ).not.toBe( `/profiles/service` )

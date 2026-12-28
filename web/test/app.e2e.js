@@ -3396,9 +3396,10 @@ try {
         near( await travel() )
 
         // Leaving the page leaves the question too: it is about a thread you no longer see
-        await page.evaluate( () => window.history.pushState( {}, ``, window.location.pathname ) )
-        await page.goBack()
+        await go( page, `/t/th-done` )
         await closed()
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `main header button[aria-label="Close"]` )
         await open_close()
 
         // A click beside it closes it, and does nothing else

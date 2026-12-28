@@ -699,7 +699,8 @@ export const create_publisher = ( {
             const asks = build_asks( asks_root )
             const current = catalog()
             refresh_recover( records )
-            logos?.look( records, live )
+            // Decoration: never a reason for the board to stop updating
+            safely( () => logos?.look( records, live ) )
             // Checked every publish, so a dismiss or archive clears its row at once:
             // archived threads live in the Archive drawer, closed ones are done
             const settled = new Set( records.filter( session => session.archived_at || session.expected_open === false ).map( session => session.babysit_id ) )

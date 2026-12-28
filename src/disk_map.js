@@ -9,6 +9,7 @@ import { DEFAULT_UNUSED_DAYS, inspect_clone_inventory, select_prune_candidates }
 import { filesystem_of, tilde } from './disk.js'
 import { docker_root_dir, image_total_bytes } from './docker/disk_usage.js'
 import { plan_docker_prune } from './docker/prune.js'
+import { read_disk_health } from './disk_health.js'
 import { command_exists } from './utils/exec.js'
 import { BABYSIT_DIR, CLONES_DIR } from './utils/paths.js'
 import { read_web_roots } from './web_host/authorize.js'
@@ -224,13 +225,13 @@ export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), ar
 export const measure_docker = async ( { image_bytes = image_total_bytes, plan = plan_docker_prune } = {} ) => {
 
     const [ images, prune ] = await Promise.all( [ image_bytes(), quietly( plan, {} ) ] )
+    if( !images && !prune.build_cache_total_bytes ) return null
+
     const parts = [
         // Summed image sizes count shared layers again and again: what only these images hold is closer
         { name: `Images`, bytes: images, can: prune.image_unique_bytes ?? prune.image_bytes },
         { name: `Build cache`, bytes: prune.build_cache_total_bytes, can: prune.build_cache_bytes },
     ].filter( ( { bytes } ) => bytes > 0 )
-    if( !parts.length ) return null
-
     return parts
         .map( ( { name, bytes, can } ) => {
             const can_bytes = Math.min( bytes, can || 0 )
@@ -274,7 +275,8 @@ export const measure_disks = async ( {
         ...read_web_roots().roots.map( path => ( { kind: `projects`, path } ) ),
     ],
     mounts = [ `/`, ...mounted_disks() ],
-    find_docker = () => command_exists( `docker` ) ? docker_root_dir() : null,
+    // `docker info` can wait minutes on a busy daemon: the disk watcher remembers its answer
+    find_docker = () => command_exists( `docker` ) ? read_disk_health()?.docker_root_dir || docker_root_dir() : null,
     docker_parts = measure_docker,
     clone_labels = label_clones,
     old_artifacts = () => closed_artifacts( DAYS_POLICY ),
@@ -306,6 +308,8 @@ export const measure_disks = async ( {
         done: done && ( counted || disk !== docker_disk ),
         docker: disk === docker_disk ? docker : null,
         ...( docker_root === false || disk === docker_disk ) && !docker && { rest_note: `Docker did not answer, so it is in here` },
+        // Older Docker, a remote one or one behind sudo: its images can be most of what is missing
+        ...docker && !docker.some( ( { name } ) => name === `Images` ) && disk === docker_disk && { rest_note: `Docker images, containers and volumes, no permission, or kept free by the system` },
         artifact_bytes: sum( artifacts.map( ( { bytes } ) => bytes || 0 ) ),
     } ) )
 
