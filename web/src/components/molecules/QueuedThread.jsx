@@ -2,6 +2,7 @@ import { ListEnd, Pencil, Rocket, Trash2 } from 'lucide-react'
 import styled from 'styled-components'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
 import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
+import { LOGO_INSET, RepoLogo } from '../atoms/RepoLogo.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -69,7 +70,7 @@ const Wrap = styled.div`
         &&& { border: 1px dashed var(--border); }
         border-radius: 0.625rem;
         font-size: 0.9375rem;
-        > button { padding: 0.5rem 0.25rem 0.5rem 0.75rem; }
+        > button { padding: 0.5rem 0.25rem 0.5rem ${ LOGO_INSET }; }
         > div { padding: 0.25rem 0.25rem 0 0; }
         /* The card wears the focus ring, as its neighbours do */
         > button:focus-visible { box-shadow: none; }
@@ -84,7 +85,7 @@ const Wrap = styled.div`
         &:not([data-state='failed']) [data-hold] { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
     ${ ( { $card } ) => $card && repo_card }
-    ${ ( { $card } ) => $card && `&&:hover { background: var(--tinted-hover, var(--hover)); }` }
+    ${ ( { $card } ) => $card && `&&:hover { --behind: var(--tinted-hover, var(--hover)); background: var(--behind); }` }
 `
 
 const queued_menu = entry => [
@@ -129,7 +130,7 @@ export function QueuedThread( { entry, card = false } ) {
     return <Wrap $card={ card } $failed={ failed } data-queued={ entry.id } data-state={ entry.state } { ...repo_color }>
         <button aria-label={ `Edit queued thread ${ entry.title }` } disabled={ starting } onClick={ () => edit_queued( entry ) } type="button">
             <span data-title="">
-                <StatusGlyph state={ glyph } />
+                { card ? <RepoLogo repo={ repo } repo_key={ entry.repo?.key }><StatusGlyph solid state={ glyph } /></RepoLogo> : <StatusGlyph state={ glyph } /> }
                 <span data-line="">
                     <strong>{ entry.title }</strong>
                     { card && <RepoPill quiet row={ { repo } } /> }

@@ -5,8 +5,7 @@ import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Count } from '../atoms/Badge.jsx'
 import { SearchButton, SearchField, use_search_open } from '../molecules/SidebarSearch.jsx'
-import { ServerLoadFooter, ServerLoadRail } from '../molecules/ServerLoadFooter.jsx'
-import { UsageFooter } from '../molecules/UsageFooter.jsx'
+import { StatusFooter, StatusRail } from '../molecules/StatusFooter.jsx'
 import { Overlays } from './Overlays.jsx'
 import { RepoSpotlight } from '../atoms/RepoColor.jsx'
 import { SectionRail } from './SectionRail.jsx'
@@ -93,14 +92,6 @@ const SideFoot = styled.div`
     justify-content: ${ ( { $rail } ) => $rail ? `center` : `flex-end` };
     padding: 0.375rem 0.5rem;
     position: relative;
-`
-
-// Pill and icons wrap as one
-const FootTools = styled.div`
-    align-items: center;
-    display: flex;
-    gap: 0.5rem;
-    margin-left: auto;
 `
 
 // Phone header: quiet dot on the gear only when server load is warm or hot
@@ -369,8 +360,8 @@ export function Shell( { menu, children } ) {
             </SideScroll>
             <SideFoot $rail={ rail }>
                 { rail
-                    ? <><ServerLoadRail />{ usage_link }{ gear }</>
-                    : <><UsageFooter /><FootTools><ServerLoadFooter />{ usage_link }{ gear }</FootTools></> }
+                    ? <><StatusRail />{ usage_link }{ gear }</>
+                    : <StatusFooter>{ usage_link }{ gear }</StatusFooter> }
             </SideFoot>
         </Sidebar>
         <Main $thread={ Boolean( thread_match ) }>

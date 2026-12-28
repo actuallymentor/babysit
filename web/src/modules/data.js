@@ -7,6 +7,7 @@ import { forget_document, held_document, read_document } from './held.js'
 import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
 import { MODEL_ID } from './launch_options.js'
+import { normalize_disk_map } from './disk_map.js'
 import { normalize_recent, normalize_usage_stats } from './usage_stats.js'
 
 // Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
@@ -272,6 +273,10 @@ export const normalize_fleet = raw => raw ? {
     host_kinds: list( raw.host_kinds ).filter( kind => typeof kind === `string` ),
     // Prefs features (2.34+: `prompts`); older dispatchers reject unknown prefs keys
     host_features: list( raw.host_features ).filter( feature => typeof feature === `string` ),
+    // Repo key → its logo (modules/logos.js); absent before 2.84
+    logos: Object.fromEntries( Object.entries( raw.logos || {} ).filter( ( [ , id ] ) => /^[a-f0-9]{12}$/.test( id ) ) ),
+    // For the admin: whether they are on, and where each came from. `on` null: can't be changed here
+    logo_control: { on: typeof raw.logo_control?.on === `boolean` ? raw.logo_control.on : null, sources: raw.logo_control?.sources || {} },
     // ~/.babysitrc groups (names only) for the env chips; 2.38+ with `launch_options`
     env_groups: list( raw.env_groups ).filter( group => Array.isArray( group?.keys ) ).map( group => ( {
         title: text( group.title ) || null,
@@ -608,6 +613,9 @@ export const load_host_files = async names => land_host_files( await fetch_host_
  * @param {string[]} names - Keys of HOST_FILES
  */
 export const empty_host_files = names => land_host_files( { round: ++host_rounds, files: names.filter( name => HOST_FILES[ name ] ).map( name => [ name, HOST_FILES[ name ][ 1 ]( null ) ] ) } )
+
+/** What fills the disk; null before the first measurement, on older hosts and for colleagues. */
+export const load_disk_map = () => optional( `/api/disk-map`, normalize_disk_map )
 
 /** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
 export const load_usage_stats = () => optional( `/api/usage-stats`, normalize_usage_stats )

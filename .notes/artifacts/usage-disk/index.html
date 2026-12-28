@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account usage and disk space: pick how they look</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main class="page" id="page">
+    <header class="head">
+        <h1>Account usage and disk space, readable at a glance</h1>
+        <p><b>Five choices: two about account usage, three about a new disk space window.</b> The pictures are the real Babysit app with each option drawn in. Accounts, folders and sizes in them are examples.</p>
+        <details><summary>What I will build, whatever you pick</summary><ul>
+            <li>Codex and OpenCode show once when Babysit is sure they use the same login. Today the same numbers show twice.</li>
+            <li>Antigravity’s limits get clear names. Today it has two pairs with the same name, “Weekly Limit Remaining / weekly”. It does not say which models a pair is for, so they may be called “pool 1” and “pool 2”.</li>
+            <li>A bar turns amber above 80% and red when the limit is reached, as in the sidebar. In Settings that now happens at 50% and 70%.</li>
+            <li>The disk is measured when you open the window and the last result is over an hour old, or when you press refresh. It runs at low priority, so threads go first.</li>
+            <li>Only the admin sees the disk window: folder names can say something about other people’s work.</li>
+            <li>Docker reports its own sizes. Its parts can share data, so freed space may be less than shown.</li>
+        </ul></details>
+    </header>
+</main>
+<footer class="bar"><span id="progress" role="status"></span><button id="copy">Copy all decisions</button></footer>
+<script src="page.js"></script>
+</body>
+</html>

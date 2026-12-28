@@ -1,5 +1,5 @@
-import { Layers2, MessagesSquare, Plus, Power } from 'lucide-react'
-import { close, ungroup_all } from '../../modules/actions.js'
+import { Image, Layers2, MessagesSquare, Plus, Power } from 'lucide-react'
+import { can_change_logos, close, ungroup_all } from '../../modules/actions.js'
 import { get_state, set_ui } from '../../modules/store.js'
 import { group_members, select_model } from '../../modules/triage.js'
 
@@ -33,6 +33,8 @@ export const group_menu = ( group, shown ) => {
         live.length > 0 && { id: `message-all`, group: `Group`, label: `Message all agents…`, icon: MessagesSquare, run: () => set_ui( { group_message: group } ) },
         // Same repo and prompt, one more agent: it joins this group
         can_group && first && { id: `add-agent`, group: `Group`, label: `Add an agent…`, icon: Plus, run: () => set_ui( { sheet: { repo_key: first.repo_key, group, message: prompt } } ) },
+        // The one the card shows
+        shown[ 0 ]?.repo_key && can_change_logos() && { id: `logo`, group: `Group`, label: `Project logo…`, icon: Image, run: () => set_ui( { logo: { repo_key: shown[ 0 ].repo_key, repo: shown[ 0 ].repo } } ) },
         can_group && settled && { id: `ungroup`, group: `Group`, label: `Ungroup`, icon: Layers2, run: () => ungroup_all( [ ...started, ...closed ] ) },
 
         settled && live.length > 0 && { id: `close-all`, group: `end`, label: `Close whole group…`, icon: Power, run: () => close( live.map( row => row.session ) ), danger: true },

@@ -12,6 +12,7 @@ import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { Palette } from './Palette.jsx'
 import { SnoozeSheet } from './SnoozeSheet.jsx'
+import { LogoSheet } from './LogoSheet.jsx'
 import { LoopMoveSheet } from './LoopMove.jsx'
 import { later } from '../../later.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
@@ -22,11 +23,12 @@ import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/s
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
 import { use_remembered_open } from '../../hooks/use_section_open.js'
+import { use_desktop } from '../../hooks/use_media.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
 
 const [ ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog ] = [ `ArtifactViewer`, `ArtifactsSheet`, `LinkPasswordDialog`, `PublicDialog` ].map( name => later( `artifacts`, name ) )
-const [ ForkSheet, NewThreadSheet, GroupMessageSheet, PromptsSheet, RestartSheet ] = [ `ForkSheet`, `NewThreadSheet`, `GroupMessageSheet`, `PromptsSheet`, `RestartSheet` ].map( name => later( `sheets`, name ) )
+const [ DiskSheet, ForkSheet, NewThreadSheet, GroupMessageSheet, PromptsSheet, RestartSheet ] = [ `DiskSheet`, `ForkSheet`, `NewThreadSheet`, `GroupMessageSheet`, `PromptsSheet`, `RestartSheet` ].map( name => later( `sheets`, name ) )
 
 const sheet_keys = new WeakMap()
 let sheets_opened = 0
@@ -158,9 +160,12 @@ function CloseVerdict( { session_id } ) {
  * With `confirm.note` (a string, maybe empty) it also offers a
  * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
  * `confirm.other` adds a second choice between Cancel and the action, resolving `other`.
+ * `confirm.anchor` (the button that asked) opens it there as a dropdown on desktop.
  * `confirm.prompts` (`[{ label, text }]`) shows what will be sent, verbatim.
  */
 function Confirm( { confirm } ) {
+    // Phones keep the bottom sheet: it is by the thumb already
+    const anchor = use_desktop() ? confirm.anchor : null
     const with_note = typeof confirm.note === `string`
     const [ note, set_note ] = useState( confirm.note || `` )
     // The host's cap: an existing longer note loads as is, a changed one over the cap can't archive yet
@@ -170,8 +175,23 @@ function Confirm( { confirm } ) {
         set_ui( { confirm: null } )
         confirm.resolve( answer && with_note ? { note } : answer )
     }
+    // The dropdown has no title to say which thread it means: leaving the page, whichever way, is a no
+    const { pathname } = useLocation()
+    const asked_on = useRef( pathname )
+    useEffect( () => {
+        if( confirm.anchor && pathname !== asked_on.current ) finish( false )
+    }, [ pathname ] )
+
     const Primary = confirm.danger ? DangerButton : Button
-    return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
+    const buttons = <Actions>
+        <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
+        { confirm.other && <Button $quiet data-confirm-other onClick={ () => finish( `other` ) } type="button">{ confirm.other }</Button> }
+        <Primary data-autofocus data-confirm disabled={ too_long } onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
+    </Actions>
+
+    return <Sheet anchor={ anchor } close={ () => finish( false ) } title={ confirm.title } width="26rem">
+        { /* A dropdown leads with its buttons: right by the mouse that opened it */ }
+        { anchor && buttons }
         { confirm.close_check && <CloseVerdict session_id={ confirm.close_check } /> }
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
         { confirm.prompts?.length > 0 && <Prompts aria-label="Prompts to send">
@@ -188,11 +208,7 @@ function Confirm( { confirm } ) {
             } } placeholder="What still needs doing?" value={ note } />
             { too_long && <small role="alert">Notes on this host hold { cap } characters; shorten it to archive.</small> }
         </NoteField> }
-        <Actions>
-            <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
-            { confirm.other && <Button $quiet data-confirm-other onClick={ () => finish( `other` ) } type="button">{ confirm.other }</Button> }
-            <Primary data-autofocus data-confirm disabled={ too_long } onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
-        </Actions>
+        { !anchor && buttons }
     </Sheet>
 }
 
@@ -616,8 +632,10 @@ export function Overlays() {
     const artifact_id = use_store( state => state.ui.artifact )
     const publicize_id = use_store( state => state.ui.publicize )
     const protect_id = use_store( state => state.ui.protect )
+    const logo = use_store( state => state.ui.logo )
     const confirm = use_store( state => state.ui.confirm )
     const image = use_store( state => state.ui.image )
+    const disk = use_store( state => state.ui.disk )
     use_artifact_links()
     use_voice_failures()
 
@@ -633,6 +651,8 @@ export function Overlays() {
         { labels && <Labels thread_id={ labels } /> }
         { notify && <Notify thread_id={ notify } /> }
         { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } protect_id={ protect_id } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
+        { disk && <DiskSheet /> }
+        { logo && <LogoSheet { ...logo } /> }
         { image && <ImageSheet image={ image } /> }
         { confirm && <Confirm confirm={ confirm } /> }
         <Toasts />

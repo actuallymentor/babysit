@@ -13,8 +13,9 @@ import { LoginsPane } from '../molecules/LoginsPane.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
+import { can_switch_logos, change_logo } from '../../modules/actions.js'
 import { artifacts_on } from '../../modules/artifacts.js'
-import { patch_prefs, set_ui, use_store } from '../../modules/store.js'
+import { patch_prefs, set_ui, toast, use_store } from '../../modules/store.js'
 import { MAX_PATTERNS, MAX_REGEX_TEXT, clean_patterns, pattern_error, pattern_matcher } from '../../modules/muted.js'
 import { use_model } from '../../modules/triage.js'
 import { is_system_stale, server_load_summary } from '../../modules/usage.js'
@@ -380,9 +381,21 @@ function MutedPane() {
     </>
 }
 
+/** Project logos on the board, for everyone on this host: off, no agent is asked for them either. */
+function LogosSwitch( { on } ) {
+    const [ busy, set_busy ] = useState( false )
+    const change = async next => {
+        set_busy( true )
+        await change_logo( { op: next ? `on` : `off` } ).catch( error => toast( `Not changed: ${ error.message }`, { error: true } ) )
+        set_busy( false )
+    }
+    return <Switch change={ change } checked={ on } disabled={ busy } hint="For everyone. Off: cards show the first letter" label="Project logos on the board" />
+}
+
 /** Thread list options, synced to every device through host prefs. */
 function ListsPane() {
     const { prefs, fleet } = use_model()
+    const can_switch = use_store( can_switch_logos )
     const { view } = prefs
     const set_view = patch => patch_prefs( { view: { ...view, ...patch } } )
     // An older host dispatcher would refuse the key (the countdown itself still shows)
@@ -395,6 +408,7 @@ function ListsPane() {
         </Row>
         <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group threads by repo" />
         { can_toggle_countdown && <Switch change={ loop_countdown => set_view( { loop_countdown } ) } checked={ view.loop_countdown } label="Loop countdown" /> }
+        { can_switch && <LogosSwitch on={ fleet.logo_control.on } /> }
         <Hint>Synced to every device.{ can_toggle_countdown && ` Loop countdown rings a loop's icon and shows the time to its next run.` }</Hint>
     </>
 }
@@ -455,7 +469,7 @@ function SystemPane() {
     return <>
         { old.length > 0 && <Notice $warning>{ old.length } { old.length === 1 ? `thread runs` : `threads run` } older helpers; restart to update: { old.map( row => row.name ).join( `, ` ) }</Notice> }
         { model.system || model.containers || model.usage
-            ? <Overview status={ { containers: model.containers, system: model.system, usage: model.usage } } />
+            ? <Overview status={ { containers: model.containers, rows: model.rows, system: model.system, usage: model.usage } } />
             : <Hint>Host and account usage appear once a session monitor or dispatcher reports them.</Hint> }
         <h3 style={ { fontSize: `1rem`, margin: 0 } }>Versions</h3>
         <Hint>Babysit web { __APP_VERSION__ }{ model.fleet?.version ? ` · host ${ model.fleet.version }` : `` }</Hint>

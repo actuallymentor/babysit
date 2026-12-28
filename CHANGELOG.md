@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.84.0 — 2026-12-28
+
+Every board card shows its project's logo, a window shows what fills the disk, and account limits are rings. Web 0.109.0.
+
+### Added
+- Web: board cards show their project's own logo, a bit larger than the old icon, with the thread's state on its corner. A project without one shows its first letter in its color. A group has the logo in its heading
+- An AI finds the logo among the images in the repository's git: once, with the running thread's own agent and login, and again only when that file is gone or, where there was none, when the images change. It gets the project's name, the image paths and sizes and the start of the README, and has no tools. Sandbox threads, and threads with agent options of their own such as a Codex profile, are never used. A redrawn logo shows up within the hour. `web: { logos: false }` in `~/.babysitrc.yaml` turns it off
+- Web, admin: **Project logo…** in a card's or group's ⋯ menu changes it: **Not this image** (another is looked for), **Upload image…**, **Use the letter**, or **Find in repository**. Finding it again starts over, so an image rejected by mistake can come back. An uploaded image is kept by Babysit, never put in the repository
+- Web, admin: Settings › Lists › **Project logos on the board** turns them off for everyone; no agent is asked then
+- Web: click Disk to see what fills it. Folders are blocks by size and a tap zooms in: thread copies by thread name, Docker, projects, home and system. It says how much `babysit prune` would clear. Admin only; needs a 2.84.0 host
+- `GET /api/disk-map`: the same as JSON
+
+### Changed
+- Web: all three board columns share one repository order, so a repository's cards form a block and the blocks come in the same order in each. Repositories in the most columns come first, and there is a little space between them. Needs you was ranked by urgency alone; it still is inside each repository
+- Web: on board cards the agent's logo moved to the line under the title, before the project's name. The thread list keeps its state icons
+- Web: account usage is one ring per account instead of a list. The outer ring is the week, the inner one 5 hours. Point at or tap a ring for exact numbers, reset times and credits
+- Web: the sidebar's usage line and server button open one card with accounts and server together. Load, sizes and the heaviest threads are in Settings › System
+- Web: usage in Settings turns amber above 80% and red at the limit, like the sidebar (was 50% and 70%)
+- Web: Search and Artifacts left the thread header; both are in ⋯
+- Web: on a computer, a thread's Close button asks in a dropdown right under it, buttons first, instead of a dialog in the middle of the screen. Phones keep the sheet at the bottom
+
+### Fixed
+- Web: a two-finger swipe on a Mac goes back in the browser with the pointer over the board, instead of bouncing the columns (broken since 2.77.0). Where the columns scroll sideways, the swipe goes back once they are at their start
+- Web: agents on the same login (Codex and OpenCode) no longer show the same limits twice, and Antigravity's two pairs of limits with the same names are "pool 1" and "pool 2"
+
 ## 2.83.0 — 2026-12-27
 
 Copy a table or quote from a reply with one tap. Web 0.108.0.

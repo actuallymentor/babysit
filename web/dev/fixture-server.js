@@ -61,6 +61,8 @@ const HOST_REQUIRED = {
     voice_clip: [ `id`, `op` ],
     voice_setup: [],
     count_usage: [],
+    measure_disk: [],
+    logo: [ `op` ],
     update: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
@@ -200,6 +202,13 @@ const REPOS = [
     // A long name and path: the repo picker, chip and footer must truncate it, never overflow
     { key: `observability-pipeline`, path: `/home/me/work/clients/northwind-logistics/platform-observability-pipeline-multi-tenant-experiments`, name: `platform-observability-pipeline-multi-tenant-experiments` },
 ]
+
+// As the host keeps them, by repo key: one that fills its square, and a white one that needs a dark tile.
+// The other repositories have none
+const LOGOS = Object.fromEntries( Object.entries( {
+    babysit: readFileSync( new URL( `../public/icon.svg`, import.meta.url ), `utf8` ),
+    couchcaster: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M35 25l40 25-40 25z" fill="#fff"/></svg>`,
+} ).map( ( [ key, svg ] ) => [ key, { id: createHash( `sha256` ).update( svg ).digest( `hex` ).slice( 0, 12 ), svg } ] ) )
 
 // The monitor's `directory` label: last two path levels
 const compact_directory = path => path.split( `/` ).filter( Boolean ).slice( -2 ).join( `/` )
@@ -688,10 +697,12 @@ const seed_state = ( { no_roots = false } = {} ) => {
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage`, `measure_disk`, `logo` ],
             // The last `babysit update`; none yet
             update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
+            logos: Object.fromEntries( Object.entries( LOGOS ).map( ( [ key, { id } ] ) => [ key, id ] ) ),
+            logo_control: { on: true, sources: Object.fromEntries( Object.keys( LOGOS ).map( key => [ key, `found` ] ) ) },
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -725,6 +736,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
             recover: [ { id: `bs-crashed`, name: `crashed-session`, blockers: [] }, { id: `bs-stale`, name: `stale-session`, status: `blocked`, blockers: [ `Docker daemon differs from the original launch` ] } ],
         },
         usage_stats: seed_usage_stats( now ),
+        disk_map: seed_disk_map( now ),
         recent_threads: {
             // Newest first, live and closed alike
             threads: [ ...sessions, ...history ].filter( ( { thread_id }, index, all ) => all.findIndex( other => other.thread_id === thread_id ) === index ).slice( 0, 30 ).map( ( thread, index ) => ( {
@@ -772,6 +784,36 @@ const seed_state = ( { no_roots = false } = {} ) => {
         },
     }
 }
+
+// ── Disk map ────────────────────────────────────────────────────────
+
+const GB = 1024 ** 3
+const folder = ( path, gb, more = {} ) => ( { name: path.split( `/` ).at( -1 ), path, bytes: gb * GB, ...more } )
+
+/** Made-up sizes on a 480 GB disk, the shape of state/host/disk_map.json. */
+export const seed_disk_map = now => ( {
+    protocol: 1, kind: `disk_map`, measuring: false, error: null, measured_at: iso( now, 4 ), checked_at: iso( now, 4 ),
+    disks: [ {
+        path: `/`, total_bytes: 480 * GB, free_bytes: 78 * GB, used_bytes: 402 * GB,
+        groups: [
+            { id: `docker`, name: `Docker`, note: `all projects`, bytes: 148 * GB, can_bytes: 62 * GB, kids: [
+                { name: `Build cache`, bytes: 61 * GB, can_bytes: 44 * GB }, { name: `Images`, bytes: 54 * GB, can_bytes: 18 * GB }, { name: `Containers`, bytes: 21 * GB }, { name: `Volumes`, bytes: 12 * GB },
+            ] },
+            { id: `clones`, name: `Thread copies`, note: `~/.babysit/clones`, bytes: 96 * GB, can_bytes: 37 * GB, kids: [
+                folder( `~/.babysit/clones/copy-1`, 14, { name: `copy-table-buttons`, note: `babysit · unused 41d`, can_bytes: 14 * GB, kids: [ folder( `~/.babysit/clones/copy-1/node_modules`, 9 ), folder( `~/.babysit/clones/copy-1/.git`, 4 ) ] } ),
+                folder( `~/.babysit/clones/copy-2`, 12, { name: `player-rewrite`, note: `dolist · unused 38d`, can_bytes: 12 * GB } ),
+                folder( `~/.babysit/clones/copy-3`, 11, { name: `web-notes-autosave`, note: `babysit · open` } ),
+                folder( `~/.babysit/clones/copy-4`, 11, { name: `login-jump`, note: `dolist · unused 33d`, can_bytes: 11 * GB } ),
+                { name: `Smaller folders and files`, bytes: 48 * GB },
+            ] },
+            { id: `projects`, name: `Projects`, note: `~/code`, bytes: 71 * GB, can_bytes: 0, kids: [ folder( `~/code/couchcaster`, 29 ), folder( `~/code/babysit`, 17 ), folder( `~/code/loopneus`, 14 ), { name: `Smaller folders and files`, bytes: 11 * GB } ] },
+            { id: `home`, name: `Home folder`, note: `the rest of ~`, bytes: 38 * GB, can_bytes: 0, kids: [ folder( `~/.cache`, 15 ), folder( `~/Downloads`, 13 ), folder( `~/.npm`, 6 ), { name: `Smaller folders and files`, bytes: 4 * GB } ] },
+            { id: `system`, name: `System`, note: `everything else`, bytes: 31 * GB, can_bytes: 0, kids: [ folder( `/var`, 17 ), folder( `/usr`, 14 ) ] },
+            { id: `babysit`, name: `Babysit data`, note: `~/.babysit`, bytes: 9 * GB, can_bytes: 2 * GB, kids: [ folder( `~/.babysit/transcripts`, 5 ), folder( `~/.babysit/web-bridge`, 4 ) ] },
+            { id: `rest`, name: `Not measured`, note: `no permission, or kept free by the system`, bytes: 9 * GB },
+        ],
+    } ],
+} )
 
 // ── Usage statistics ────────────────────────────────────────────────
 
@@ -1144,6 +1186,40 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( state.usage_error ) throw failure( 400, state.usage_error )
             Object.assign( state.usage_stats, { generated_at: new Date().toISOString() }, state.usage_recount )
             return { message: `Counted`, host: [ `usage_stats` ] }
+        }
+
+        // Under way until a test puts a finished `state.disk_map` there
+        if( body.kind === `measure_disk` ) {
+            state.disk_map = { ...state.disk_map, measuring: true, checked_at: new Date().toISOString() }
+            return { message: `Measuring…`, host: [] }
+        }
+
+        if( body.kind === `logo` ) {
+            const { op, repo_key, png } = body
+            // An own image is only replaced by who saw it
+            if( state.fleet.logo_control.sources[ repo_key ] === `own` && body.logo !== state.fleet.logos[ repo_key ] ) throw failure( 400, `The logo has changed meanwhile` )
+            const { fleet } = state
+            if( op === `on` || op === `off` ) {
+                fleet.logo_control.on = op === `on`
+                // As the host: none are listed while they are off
+                if( op === `off` ) [ state.kept_logos, fleet.logos ] = [ fleet.logos, {} ]
+                else fleet.logos = state.kept_logos
+            } else {
+                delete fleet.logos[ repo_key ]
+                fleet.logo_control.sources[ repo_key ] = { upload: `own`, letter: `letter`, ignore: `none`, find: `none` }[ op ]
+                if( op === `upload` ) {
+                    const data = Buffer.from( png, `base64` )
+                    const id = createHash( `sha256` ).update( data ).digest( `hex` ).slice( 0, 12 )
+                    state.own_logos = { ...state.own_logos, [ id ]: data }
+                    fleet.logos[ repo_key ] = id
+                }
+                // An agent finds it again in no time
+                if( op === `find` && LOGOS[ repo_key ] ) {
+                    fleet.logos[ repo_key ] = LOGOS[ repo_key ].id
+                    fleet.logo_control.sources[ repo_key ] = `found`
+                }
+            }
+            return { message: `Done`, host: [ `fleet` ] }
         }
 
         if( body.kind === `voice_setup` ) {
@@ -1570,6 +1646,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/launch-queue': () => ( { entries: judge_queue() } ),
         '/api/usage-stats': () => fixture.state.usage_stats,
         '/api/recent-threads': () => fixture.state.recent_threads,
+        '/api/disk-map': () => fixture.state.disk_map,
         '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
     }
 
@@ -1590,6 +1667,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         }
         if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
         if( pathname === `/api/usage-stats` && !fixture.state.usage_stats ) return json( response, 404, { error: `Not published yet` } )
+        if( pathname === `/api/disk-map` && ( !fixture.state.disk_map || fixture.me.user?.admin === false ) ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
 
         const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)$/ )
@@ -1666,7 +1744,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             // Only for the web server, which checks it against the login
             const { signed_in_as: _, ...host_body } = body
             // Queue requests too: a wrong shape here is a wrong shape on the host
-            if( host_body.files || [ `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip` ].includes( body.kind ) ) {
+            if( host_body.files || [ `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `logo` ].includes( body.kind ) ) {
                 try {
                     validate_host_request( { ...host_body, request_id } )
                 } catch ( error ) {
@@ -1849,6 +1927,10 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 if( pathname === `/api/me` ) return json( response, 200, fixture.me )
                 if( pathname === `/api/users` ) return fixture.me.user?.admin === false ? json( response, 403, { error: `Admin only` } ) : json( response, 200, { users: fixture.users } )
                 if( pathname === `/api/stream` ) return handle_stream( request, response )
+                const own = fixture.state.own_logos?.[ pathname.match( /^\/api\/logos\/([a-f0-9]{12})$/ )?.[ 1 ] ]
+                if( own ) return response.writeHead( 200, { 'Content-Type': `image/png` } ).end( own )
+                const logo = Object.values( LOGOS ).find( ( { id } ) => pathname === `/api/logos/${ id }` )
+                if( logo ) return response.writeHead( 200, { 'Content-Type': `image/svg+xml`, 'Cache-Control': `private, max-age=31536000, immutable` } ).end( logo.svg )
                 if( request.method === `GET` ) return handle_get( pathname, response, request )
                 if( request.method === `POST` ) return await handle_post( pathname, request, response )
                 return json( response, 405, { error: `Method not allowed` } )

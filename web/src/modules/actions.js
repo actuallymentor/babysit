@@ -87,8 +87,37 @@ export const update_host = async () => {
     if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
 }
 
+/** Whether this person can turn logos on and off: not on an older host, nor when its config file has them off. A cached fleet can be older too. */
+export const can_switch_logos = ( state = get_state() ) => state.role === `write` && state.me?.admin !== false && typeof select_model( state ).fleet?.logo_control?.on === `boolean`
+
+/** Whether they can change one project's. */
+export const can_change_logos = ( state = get_state() ) => can_switch_logos( state ) && select_model( state ).fleet.logo_control.on
+
+/**
+ * Change one project's logo, or turn all of them on or off. Resolves once the host did, throws why not.
+ * @param {Object} fields - `{ op, repo_key?, logo?, png? }` (protocol `logo`)
+ */
+export const change_logo = async fields => {
+    const { request_id } = await host( `logo`, fields, `Project logo`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( result?.state !== `done` ) throw new Error( result?.message || `the host has not answered yet` )
+}
+
 // Seconds, usually; a big archive takes up to 2 minutes, behind a pass under way twice that. Longer means a first count of a big archive, or no host: the page follows by itself then
 const COUNT_MS = 4 * 60_000
+
+/** Whether this person may see what fills the disk: folder names are the admin's. The host has to know how, too. */
+export const can_see_disk = state => state.me?.admin !== false && Boolean( select_model( state ).fleet?.host_kinds?.includes( `measure_disk` ) )
+
+/** Whether they may also have the host measure it. */
+export const can_measure_disk = state => state.role === `write` && can_see_disk( state )
+
+/** Have the host measure the disk. Resolves once it is under way; the disk map tells the rest. */
+export const measure_disk = async () => {
+    const { request_id } = await host( `measure_disk`, {}, `Disk`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( result?.state !== `done` ) throw new Error( result?.message || `the host has not answered yet` )
+}
 
 /** Whether this person can have the host count usage now; older hosts only count every 10 minutes. */
 export const can_recount = state => state.role === `write` && Boolean( select_model( state ).fleet?.host_kinds?.includes( `count_usage` ) )
@@ -110,6 +139,7 @@ export const recount_usage = async () => {
  * @param {string} options.action - Confirm button label
  * @param {boolean} [options.danger=false] - Destructive styling
  * @param {string} [options.other] - Label of a second, quieter choice
+ * @param {Element} [options.anchor] - The button that asks: a dropdown there on desktop, not a centered dialog
  */
 export const confirm = options => new Promise( resolve => set_ui( { confirm: { ...options, resolve } } ) )
 
@@ -205,8 +235,9 @@ const set_close_when_safe = ( session, on ) => host( `close_when_safe`, { babysi
  * @param {Object|Object[]} sessions - Live session(s)
  * @param {Object} [options]
  * @param {boolean} [options.verdict=false] - Lead with the safe-to-close verdict (thread header and its ⋯ menu)
+ * @param {Element} [options.anchor] - The Close button, to ask right there
  */
-export const close = async ( sessions, { verdict = false } = {} ) => {
+export const close = async ( sessions, { verdict = false, anchor = null } = {} ) => {
     const list = [ sessions ].flat().filter( session => session?.live )
     if( !list.length ) return false
     const names = list.length === 1 ? list[ 0 ].name : `${ list.length } threads`
@@ -219,7 +250,7 @@ export const close = async ( sessions, { verdict = false } = {} ) => {
         `The agent stops and its container is removed. History stays and the thread can be resumed.`,
         waiting ? `Set to close by itself once nothing would be lost.` : can_wait && `“When safe” waits until the agent is done and nothing would be lost.`,
     ].filter( Boolean ).join( ` ` )
-    const answer = await confirm( { title: `Close ${ names }?`, body, action: can_wait ? `Close now` : `Close`, danger: true, close_check, ...can_wait && { other: waiting ? `Keep open` : `When safe` } } )
+    const answer = await confirm( { title: `Close ${ names }?`, body, action: can_wait ? `Close now` : `Close`, danger: true, close_check, anchor, ...can_wait && { other: waiting ? `Keep open` : `When safe` } } )
     if( !answer ) return false
     if( answer === `other` ) {
         list.filter( session => session.close_when_safe === waiting ).forEach( session => set_close_when_safe( session, !waiting ) )

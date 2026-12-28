@@ -1,6 +1,6 @@
-import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, GitMerge, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, GitMerge, Image, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
 import { close_look } from '../../modules/close_check.js'
-import { archive, can_snooze, close, mark_read, merge_branch, restart, set_group, set_ready, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
+import { archive, can_change_logos, can_snooze, close, mark_read, merge_branch, restart, set_group, set_ready, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { note_of } from '../../modules/notes.js'
 import { get_state, set_ui } from '../../modules/store.js'
@@ -43,7 +43,7 @@ export const snooze_item = row => {
  * @param {boolean} [options.inline=in_thread] - Mark read and Pin live outside the menu
  * @param {Function} [options.info] - Thread page: opens the thread info sheet
  * @param {Function} [options.where] - Thread page: opens the where-we're-at sheet (top, ungrouped)
- * @param {Function} [options.search] - Thread page: opens the thread search (a wide header has a pill for it too)
+ * @param {Function} [options.search] - Thread page: opens the thread search
  * @param {Function} [options.artifacts] - Thread page: opens the thread's artifacts list
  * @param {boolean} [options.terminal=true] - Offer Terminal…; the thread page has it as a header icon
  * @returns {Object[]} `{ id, label, icon, run, group, danger?, disabled?, hint? }`
@@ -95,6 +95,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         { id: `labels`, group: `Organise`, label: `Labels…`, icon: Tag, run: () => set_ui( { labels: row.thread_id } ) },
         { id: `note`, group: `Organise`, label: has_note ? `Edit note…` : `Add note…`, icon: StickyNote, run: edit_note },
         { id: `notify`, group: `Organise`, label: `Notify level…`, icon: Bell, run: () => set_ui( { notify: row.thread_id } ) },
+        // Cards show it
+        !in_thread && row.repo_key && can_change_logos() && { id: `logo`, group: `Organise`, label: `Project logo…`, icon: Image, run: () => set_ui( { logo: { repo_key: row.repo_key, repo: row.repo } } ) },
         info && { id: `info`, group: `Organise`, label: `Thread info…`, icon: Info, run: info },
         in_thread && { id: `rename`, group: `Organise`, label: `Rename`, icon: Pencil, run: () => set_ui( { rename: row.thread_id } ) },
         // Pull just this thread out of its group; the other agents stay together

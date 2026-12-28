@@ -114,6 +114,9 @@ const page_ref = {}
 
 const text_of = ( page, selector = `body` ) => page.$eval( selector, element => element.textContent )
 
+// How many elements keep sideways overscroll to themselves (should be none: see the callers)
+const contained_x = page => page.$$eval( `main, main *`, elements => elements.filter( element => getComputedStyle( element ).overscrollBehaviorX !== `auto` ).length )
+
 const click_text = async ( page, selector, text ) => {
     const handle = await page.waitForFunction( ( css, wanted ) => [ ...document.querySelectorAll( css ) ].find( element => element.textContent.trim().includes( wanted ) && !element.disabled ), {}, selector, text )
     await handle.click()
@@ -222,8 +225,7 @@ try {
         for( const expected of [ `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
 
         // An x-axis overscroll contain anywhere in the page blocks pinch-zoom panning and swipe-back
-        const contained_x = await page.$$eval( `main *`, elements => elements.filter( element => getComputedStyle( element ).overscrollBehaviorX !== `auto` ).length )
-        assert.equal( contained_x, 0, `overscroll-behavior-x must stay auto in the thread page` )
+        assert.equal( await contained_x( page ), 0, `overscroll-behavior-x must stay auto in the thread page` )
 
         // Header actions are fixed icon pills: no visible label, a native tooltip as the hint
         const pills = await page.$$eval( `header button[aria-label]`, buttons => buttons.map( button => ( { label: button.getAttribute( `aria-label` ), title: button.title, text: button.textContent.trim(), width: button.getBoundingClientRect().width } ) ) )
@@ -316,11 +318,11 @@ try {
         assert.ok( await page.$( `button::-p-text(Resend)` ) )
     } )
 
-    await step( `thread search: header pill, hits newest first, a pick opens the collapsed card and lands on the match`, async () => {
+    await step( `thread search: from ⋯, hits newest first, a pick opens the collapsed card and lands on the match`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
 
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `transitionEND` )
         const hit = await page.waitForSelector( `[aria-label="Search results"] button` )
@@ -344,7 +346,7 @@ try {
         }, { timeout: 3_000 } )
 
         // A folded event lands in the opened list, not on the folded line's label
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `trust folder` )
         await ( await page.waitForSelector( `[aria-label="Search results"] button` ) ).click()
@@ -359,7 +361,7 @@ try {
         }, { timeout: 3_000 } )
 
         // Enter takes the newest hit; nothing found says so
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `zzqq nothing` )
         await page.waitForFunction( () => /Nothing in this thread matches/.test( document.querySelector( `dialog[open]` )?.textContent ) )
@@ -1460,12 +1462,11 @@ try {
         await page.bringToFront()
     } )
 
-    await step( `artifacts: header pill + ⋯ list the thread's artifacts, newest first; Delete confirms and posts`, async () => {
+    await step( `artifacts: ⋯ lists the thread's artifacts, newest first; Delete confirms and posts`, async () => {
         await go( page, `/t/th-ask` )
-        await click_menu( page, `[aria-label="Thread actions"]` )
-        await page.waitForSelector( `[role="menu"] [data-item="artifacts"]` )
-        await page.keyboard.press( `Escape` )
-        await page.click( `[aria-label="Artifacts (3)"]` )
+        // Neither has an icon in the header: both live in ⋯
+        assert.equal( await page.$( `header [aria-label^="Artifacts"], header [aria-label^="Search thread"]` ), null )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="artifacts"]` )
         await page.waitForSelector( `dialog[open][aria-label="Artifacts"] li[data-artifact]` )
         const rows = await page.$$eval( `dialog[open][aria-label="Artifacts"] li[data-artifact]`, items => items.map( item => [ item.dataset.artifact, item.querySelector( `[data-status]` )?.textContent || `` ] ) )
         assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ], [ FOLDER, `` ] ] )
@@ -2177,6 +2178,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
         assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Pick a database/ )
@@ -2215,6 +2218,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `keep no conversation` ) )
         assert.equal( await page.$( `dialog[open] [aria-label="Switches"]` ), null )
@@ -2583,6 +2588,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         const sent = await posted( request => request.body?.kind === `restart` && !( `mode` in request.body ) )
         assert.equal( host_posts( `restart` ).length, before + 1 )
@@ -3320,6 +3327,7 @@ try {
         assert.equal( ( await close_button() ).color, await css( `--danger` ) )
         await page.click( `main header button[aria-label="Close"]` )
         await page.waitForSelector( `dialog[open] [data-close-check="unsafe"]` )
+        if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-unsafe.png` } )
         const box = await text_of( page, `dialog[open] [data-close-check]` )
         assert.match( box, /Would lose work3 files not committed2 commits not pushedArchive instead keeps the clone/ )
         await page.keyboard.press( `Escape` )
@@ -3360,6 +3368,46 @@ try {
         await open_close()
         assert.deepEqual( await buttons(), [ `Cancel`, `When safe`, `Close now` ] )
         await page.waitForFunction( () => document.activeElement?.hasAttribute( `data-confirm` ) )
+
+        // A dropdown at the button: the mouse barely moves, also after the window changes size
+        const travel = () => page.evaluate( () => {
+            const [ from, to ] = [ `main header button[aria-label="Close"]`, `dialog[open] [data-confirm]` ].map( selector => document.querySelector( selector ).getBoundingClientRect() )
+            const middle = box => [ box.left + box.width / 2, box.top + box.height / 2 ]
+            const [ [ x1, y1 ], [ x2, y2 ] ] = [ from, to ].map( middle )
+            return { below: to.top >= from.bottom, distance: Math.hypot( x2 - x1, y2 - y1 ) }
+        } )
+        const near = ( { below, distance } ) => assert.ok( below && distance < 100, `Close now is ${ Math.round( distance ) }px away` )
+        near( await travel() )
+        const viewport = page.viewport()
+        // The short one: it scrolls rather than cover the button, so a double click stays harmless
+        for( const size of [ { width: 900, height: 220 }, { width: 900, height: 700 } ] ) {
+            await page.setViewport( size )
+            await wait( 200 )
+            near( await travel() )
+        }
+        if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-narrow.png` } )
+        await page.setViewport( viewport )
+
+        // To the phone layout and back, which replaces the button: still up by the header
+        await page.setViewport( { width: 400, height: 700 } )
+        await page.waitForSelector( `dialog[open] header` )
+        await page.setViewport( viewport )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] header` ) )
+        near( await travel() )
+
+        // Leaving the page leaves the question too: it is about a thread you no longer see
+        await go( page, `/t/th-done` )
+        await closed()
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `main header button[aria-label="Close"]` )
+        await open_close()
+
+        // A click beside it closes it, and does nothing else
+        await page.mouse.click( 500, 600 )
+        await closed()
+        assert.equal( host_posts( `close` ).length, closes )
+        await open_close()
+        if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-desktop.png` } )
         await page.click( `dialog[open] [data-confirm-other]` )
         await closed()
         await page.waitForSelector( `main header [data-close-when-safe]` )
@@ -3522,7 +3570,7 @@ try {
         fixture.reset()
     } )
 
-    await step( `status icons carry the agent's logo on the board and in the thread list`, async () => {
+    await step( `a card shows its project's logo with the state on its corner; the thread list keeps its status icons`, async () => {
         await go( page, `/` )
         const all = `[data-thread="th-run"], [data-thread="th-stuck"], [data-thread="th-dry"], [data-thread="th-grp-agy"]`
         await page.waitForFunction( query => document.querySelectorAll( query ).length === 8, {}, all )
@@ -3535,12 +3583,40 @@ try {
         const card = `[data-columns] [data-thread="th-stuck"] a [data-state]`
         assert.deepEqual( await page.$eval( card, icon => [ icon.title, icon.textContent ] ), [ `Stuck · Codex`, `Stuck · Codex` ] )
 
-        // The logo sits on the icon's right corner, on a card as in the list
-        const boxes = selector => page.$eval( selector, frame => [ `svg[data-agent]`, `a [data-state]` ].map( query => frame.querySelector( query ).getBoundingClientRect().toJSON() ) )
-        for( const place of [ `[data-sidebar]`, `[data-columns]` ] ) {
-            const [ mark, state ] = await boxes( `${ place } [data-thread="th-stuck"]` )
-            assert.ok( mark.width === 13 && mark.left > state.left && mark.right > state.right && mark.bottom > state.bottom, `logo on the lower right corner of the status icon, ${ place }` )
-        }
+        // In the list the agent's logo sits on the icon's right corner
+        const boxes = ( place, ...queries ) => page.$eval( `${ place } [data-thread="th-stuck"]`, ( frame, queries ) => queries.map( query => frame.querySelector( query ).getBoundingClientRect().toJSON() ), queries )
+        const on_corner = ( mark, below ) => mark.left > below.left && mark.right > below.right && mark.bottom > below.bottom
+        const [ mark, icon ] = await boxes( `[data-sidebar]`, `svg[data-agent]`, `a [data-state]` )
+        assert.ok( mark.width === 13 && on_corner( mark, icon ), `agent on the lower right corner of the status icon` )
+        assert.equal( await page.$( `[data-sidebar] [data-logo]` ), null )
+
+        // On a card the state sits on the project's logo, and the agent before the project's name
+        await page.waitForSelector( `[data-columns] [data-thread="th-stuck"] [data-logo] img` )
+        const [ logo, state, agent, repo ] = await boxes( `[data-columns]`, `[data-logo]`, `[data-logo] [data-state]`, `svg[data-agent]`, `[data-repo-pill]` )
+        assert.ok( logo.width === 30 && logo.height === 30 && state.width === 16 && on_corner( state, logo ), JSON.stringify( { logo, state } ) )
+        assert.ok( agent.left > logo.right && agent.right < repo.left && Math.abs( agent.top + agent.height / 2 - repo.top - repo.height / 2 ) < 3, JSON.stringify( { agent, repo } ) )
+
+        // One that fills its square is shown as it is, a white one gets a dark tile, and a project without one its letter
+        const tile_of = id => page.$eval( `[data-columns] [data-thread="${ id }"] [data-logo]`, logo => [ logo.dataset.tile || null, Boolean( logo.querySelector( `img` )?.naturalWidth ), logo.querySelector( `:scope > span[aria-hidden]` )?.textContent || null ] )
+        await page.waitForSelector( `[data-columns] [data-thread="th-run"] [data-logo] img` )
+        assert.deepEqual( await tile_of( `th-run` ), [ null, true, null ] )
+        assert.deepEqual( await tile_of( `th-stuck` ), [ `dark`, true, null ] )
+        assert.deepEqual( await tile_of( `th-limit` ), [ `letter`, false, `D` ] )
+
+        // One that could not load is there once the connection is back
+        await page.setRequestInterception( true )
+        const cut_off = request => request.url().includes( `/api/logos/` ) ? request.abort() : request.continue()
+        page.on( `request`, cut_off )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await page.waitForFunction( () => document.querySelector( `[data-columns] [data-thread="th-run"] [data-logo]` )?.dataset.tile === `letter` )
+        page.off( `request`, cut_off )
+        await page.setRequestInterception( false )
+        await page.evaluate( () => window.dispatchEvent( new Event( `online` ) ) )
+        await page.waitForSelector( `[data-columns] [data-thread="th-run"] [data-logo] img` )
+
+        // A group: the logo once, on top
+        await page.waitForSelector( `[data-columns] [data-group] > header [data-logo] img` )
+        assert.equal( await page.$$eval( `[data-columns] [data-group] [data-logo]`, logos => logos.length ), 1 )
 
         // All of the card's head opens the thread, up to its edges: the icon, the gap beside it and above the title
         const dead = await page.$eval( `[data-columns] [data-thread="th-stuck"]`, card => {
@@ -3549,6 +3625,126 @@ try {
             return Object.keys( spots ).filter( spot => !document.elementFromPoint( left + spots[ spot ][ 0 ], top + spots[ spot ][ 1 ] )?.closest( `a[href="/t/th-stuck"]` ) )
         } )
         assert.deepEqual( dead, [] )
+    } )
+
+    await step( `Project logo…: not this image, the letter, an own image, found again; Settings turns them all off`, async () => {
+
+        fixture.reset()
+        await go( page, `/` )
+        const card = `[data-columns] [data-thread="th-stuck"]`
+        const open = async frame => {
+            await page.waitForSelector( `${ frame } [aria-haspopup="menu"]` )
+            await page.$eval( `${ frame } [aria-haspopup="menu"]`, button => button.click() )
+        }
+        const source = async words => page.waitForFunction( words => document.querySelector( `[data-logo-source]` )?.textContent.includes( words ), {}, words )
+        const press = async ( label, op ) => {
+            await click_text( page, `dialog button`, label )
+            return posted( request => request.body?.kind === `logo` && request.body.op === op )
+        }
+        const letter = () => page.waitForSelector( `${ card } [data-tile="letter"]` )
+        const image = () => page.waitForSelector( `${ card } [data-logo] img` )
+
+        await image()
+        await open( `${ card } [data-thread-menu]` )
+        await click_text( page, `[role="menuitem"]`, `Project logo…` )
+        await source( `Found in the repository` )
+        const { repo_key, logo } = ( await press( `Not this image`, `ignore` ) ).body
+        assert.deepEqual( [ repo_key, /^[a-f0-9]{12}$/.test( logo ) ], [ `couchcaster`, true ] )
+        await source( `No logo found` )
+        await letter()
+        await press( `Try all images again`, `find` )
+        await source( `Found in the repository` )
+        await image()
+        await press( `Use the letter`, `letter` )
+        await source( `The first letter` )
+        await letter()
+
+        // An SVG without a size, then plain noise: whatever it is, a small PNG goes to the host
+        const input = await page.$( `dialog input[type="file"]` )
+        const noise = Buffer.alloc( 54 + 200 * 200 * 3 )
+        noise.write( `BM` )
+        for( const [ at, value ] of [ [ 2, noise.length ], [ 10, 54 ], [ 14, 40 ], [ 18, 200 ], [ 22, 200 ], [ 34, noise.length - 54 ] ] ) noise.writeUInt32LE( value, at )
+        noise.writeUInt16LE( 1, 26 )
+        noise.writeUInt16LE( 24, 28 )
+        for( let at = 54; at < noise.length; at++ ) noise[ at ] = at * at * 31 % 251
+        const uploads = () => fixture.requests.filter( request => request.body?.kind === `logo` && request.body.op === `upload` ).map( request => request.body.png )
+        for( const [ name, bytes ] of [ [ `mine.svg`, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 30"><circle cx="45" cy="15" r="15" fill="#c33"/></svg>` ], [ `noise.bmp`, noise ] ] ) {
+            const before = uploads().length
+            const shown = await page.$eval( `${ card } [data-logo]`, logo => logo.dataset.logo )
+            await input.uploadFile( write_temp( name, bytes ) )
+            // The second takes the first one's place: asked
+            if( before ) await click_text( page, `dialog button`, `Replace` )
+            await source( `Your own image` )
+            await page.waitForFunction( ( css, shown ) => {
+                const logo = document.querySelector( `${ css } [data-logo]` )
+                return logo.querySelector( `img` )?.naturalWidth === 96 && logo.dataset.logo !== shown
+            }, {}, card, shown )
+            assert.equal( uploads().length, before + 1 )
+        }
+        assert.ok( uploads().every( png => png.startsWith( `iVBORw0KGgo` ) && png.length <= 28_000 ) )
+
+        // Babysit has the only copy: asked first
+        await click_text( page, `dialog button`, `Find in repository` )
+        await page.waitForFunction( () => document.body.textContent.includes( `Remove your image?` ) )
+        await click_text( page, `dialog button`, `Cancel` )
+        await source( `Your own image` )
+
+        // Not an image: said so, and what was there stays
+        await input.uploadFile( write_temp( `notes.png`, `just text` ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `this browser can't show that file` ) )
+        assert.equal( uploads().length, 2 )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // A group has it too
+        await open( `[data-columns] [data-group] > header` )
+        await click_text( page, `[role="menuitem"]`, `Project logo…` )
+        await page.waitForSelector( `[data-logo-source]` )
+        await page.keyboard.press( `Escape` )
+
+        // Off for everything: letters, and nothing left to change on a card
+        const toggle = async () => {
+            await page.click( `[aria-label="Settings"]` )
+            await page.waitForFunction( () => document.querySelector( `#settings` )?.open )
+            await page.click( `nav[aria-label="Settings sections"] ::-p-text(Lists)` )
+            await page.evaluate( () => [ ...document.querySelectorAll( `#settings label` ) ].find( row => row.textContent.startsWith( `Project logos` ) ).querySelector( `input` ).click() )
+        }
+        await toggle()
+        await posted( request => request.body?.kind === `logo` && request.body.op === `off` )
+        await letter()
+        await page.keyboard.press( `Escape` )
+        await open( `${ card } [data-thread-menu]` )
+        await page.waitForSelector( `[role="menuitem"][data-item="labels"]` )
+        assert.equal( await page.$( `[role="menuitem"][data-item="logo"]` ), null )
+        await page.keyboard.press( `Escape` )
+        await toggle()
+        await image()
+        await page.keyboard.press( `Escape` )
+
+        // The last page of an older version is still cached: menus and Settings open before its fleet is there
+        await page.waitForFunction( () => localStorage.getItem( `babysit-snapshot` ) )
+        const { identifier } = await page.evaluateOnNewDocument( () => {
+            const cached = JSON.parse( localStorage.getItem( `babysit-snapshot` ) )
+            delete cached.fleet.logo_control
+            localStorage.setItem( `babysit-snapshot`, JSON.stringify( cached ) )
+        } )
+        const failures = []
+        const failed = error => failures.push( error.message )
+        page.on( `pageerror`, failed )
+        await page.setRequestInterception( true )
+        const no_api = request => request.url().includes( `/api/fleet` ) ? request.abort() : request.continue()
+        page.on( `request`, no_api )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await page.waitForSelector( `[data-columns] [data-group]` )
+        page.off( `request`, no_api )
+        page.off( `pageerror`, failed )
+        await page.setRequestInterception( false )
+        assert.deepEqual( failures, [] )
+        await page.removeScriptToEvaluateOnNewDocument( identifier )
+        fixture.reset()
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await image()
+
     } )
 
     await step( `board: titles show in full, on as many lines as they need; the repo and time always start right under them`, async () => {
@@ -3646,6 +3842,8 @@ try {
             assert.equal( before.stacked, stacks, `stacked, ${ at }` )
             assert.equal( before.scrolls, scrolls, `sideways, ${ at }` )
             assert.equal( before.idle_shown, !scrolls, `Idle in view, ${ at }` )
+            // Containing it kills Mac swipe-back, also where the columns fit
+            assert.equal( await contained_x( tab ), 0, `overscroll-behavior-x must stay auto on the board, ${ at }` )
             if( !stacks ) assert.ok( before.narrowest >= 320, `column is ${ before.narrowest }px, ${ at }` )
 
             if( scrolls ) {
@@ -3956,6 +4154,8 @@ try {
 
         // A folded section stays folded after a reload
         await page.click( `#threads-heading` )
+        // <details> reports the fold a moment later: a reload before that would lose it
+        await page.waitForFunction( () => JSON.parse( localStorage.getItem( `babysit.sections` ) || `{}` ).threads === false )
         await go( page, `/` )
         await page.waitForSelector( `#threads-heading` )
         assert.equal( await page.$eval( `#threads-heading`, summary => summary.parentElement.open ), false )
@@ -4524,11 +4724,6 @@ try {
             await tab.mouse.wheel( { deltaY: -600 } )
             await wait( 150 )
 
-            // Whatever the narrow header drops, ⋯ has
-            const pills = await tab.$$eval( `main header [data-roomy]`, nodes => nodes.map( node => ( { name: node.ariaLabel, shown: node.checkVisibility() } ) ) )
-            if( wide ) assert.equal( pills.length, 2, `Search, Artifacts, ${ at }` )
-            if( width === 1280 && text_size === 100 ) assert.ok( pills.every( ( { shown } ) => shown ), `wide header, ${ at }` )
-            if( width === 768 ) assert.ok( pills.every( ( { shown } ) => !shown ), `narrow header, ${ at }` )
             // Close is pinned: out at every width and text size, the phone's one-line header included
             const pinned = await tab.$$eval( `main header [aria-label="Close"]`, nodes => nodes.filter( node => node.checkVisibility() ).map( node => node.getBoundingClientRect() ).map( ( { left, right } ) => left >= 0 && right <= innerWidth ) )
             assert.deepEqual( pinned, [ true ], `Close, ${ at }` )
@@ -4539,6 +4734,7 @@ try {
                 return { inside: left >= 0 && right <= innerWidth, items: [ ...node.querySelectorAll( `[data-item]` ) ].map( item => item.dataset.item ) }
             } )
             assert.equal( menu.inside, true, `⋯ menu on screen, ${ at }` )
+            // Search and Artifacts have no icon in the header, so ⋯ must have them
             assert.ok( [ `search`, `artifacts`, `close` ].every( item => menu.items.includes( item ) ), `⋯ has ${ menu.items }, ${ at }` )
             await tab.click( `[role="menu"] [data-item="search"]` )
             await tab.waitForSelector( `dialog[open] input`, { visible: true } )
@@ -5429,7 +5625,7 @@ try {
         // The fake dispatcher answers late: let it store the 3h snooze before time "passes"
         await wait_until( () => Date.parse( fixture.state.prefs.snooze?.[ `th-question` ]?.until ) > Date.now() + 2 * 3_600_000, `host stores the 3h snooze` )
 
-        // Time passes on the host: it wakes on top of Needs you as "Snooze ended"
+        // Time passes on the host: it wakes in Needs you as "Snooze ended", on top of its repo's cards
         fixture.remote_prefs( { snooze: { 'th-question': { until: new Date( Date.now() - 1_000 ).toISOString() } } } )
         await page.waitForFunction( () => document.querySelector( `[aria-label="Needs you"] [data-thread]` )?.dataset.thread === `th-question` && document.querySelector( `[aria-label="Needs you"] [data-thread] [data-state="woke"]` ) )
         assert.ok( !await page.$( `[aria-label="Idle"] [data-thread="th-question"]` ), `out of Idle once awake` )
@@ -5453,6 +5649,115 @@ try {
         await page.close()
     } )
 
+    await step( `usage and server share one card: pointing at a ring says its limits, Disk opens what fills it`, async () => {
+        const page = await open_page( { width: 1400 } )
+        await go( page, `/` )
+
+        await ( await page.waitForSelector( `[data-usage-line]` ) ).hover()
+        await page.waitForSelector( `[data-server-load-popover] [data-usage-rings]` )
+        assert.equal( ( await page.$$( `[data-server-load-popover] [data-usage-rings] > button` ) ).length, 3 )
+        const key = () => page.$eval( `[data-server-load-popover] [data-usage-key]`, el => el.textContent )
+        const height = () => page.$eval( `[data-server-load-popover]`, el => el.offsetHeight )
+        assert.match( await key(), /^Outer ring: week/ )
+        const before = await height()
+        await page.hover( `[data-usage-rings] > button[aria-label^="Claude work"]` )
+        await page.waitForFunction( () => document.querySelector( `[data-usage-key]` ).textContent.startsWith( `Claude work` ) )
+        assert.match( await key(), /^Claude work 5 hours 62%, resets in 1h \d+m · Week 41%, resets in \d+d/ )
+        assert.equal( await height(), before, `the card moved under the pointer` )
+
+        // Keyboard: Tab goes from the pill into the card, and the window replaces the card
+        await page.keyboard.press( `Escape` )
+        await page.mouse.move( 900, 400 )
+        await page.waitForFunction( () => !document.querySelector( `[data-server-load-popover]` ) )
+        await page.focus( `[data-usage-line]` )
+        await page.keyboard.press( `Tab` )
+        await page.waitForSelector( `[data-server-load-popover]` )
+        await page.keyboard.press( `Tab` )
+        const focused = () => page.evaluate( () => document.activeElement.getAttribute( `aria-label` ) )
+        assert.match( await focused(), /^Claude work/ )
+        for( let tabs = 0; tabs < 6 && !/^Disk/.test( await focused() ); tabs++ ) await page.keyboard.press( `Tab` )
+        assert.match( await focused(), /^Disk 51%/ )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog[open] [data-disk-block="docker"]` )
+        assert.equal( await page.$( `[data-server-load-popover]` ), null )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        assert.equal( await page.$( `[data-server-load-popover]` ), null )
+        await page.close()
+    } )
+
+    await step( `disk window: blocks by size, zoom in and back, what prune clears; an old map is measured again and follows along`, async () => {
+        const asked = () => fixture.requests.filter( ( { body } ) => body?.kind === `measure_disk` ).length
+        const calm = fixture.state.system
+        const full = { ...calm, disk: { ...calm.disk, percent: 84 } }
+        const seeded = fixture.state.disk_map
+        fixture.set_system( full )
+        const page = await open_page( { width: 1400 } )
+        await go( page, `/` )
+
+        // The pill warns about the disk: a click goes straight there
+        await page.waitForFunction( () => document.querySelector( `[data-server-load]` )?.textContent.trim() === `Disk 84%` )
+        await page.click( `[data-server-load]` )
+        await page.waitForSelector( `dialog[open] [data-disk-block="docker"]` )
+        const text = () => page.$eval( `dialog[open]`, el => el.innerText )
+        assert.match( await text(), /402 GB used[^]*78 GB free of 480 GB[^]*Measured 4m ago[^]*Up to 101 GB can go/ )
+        assert.equal( asked(), 0, `a fresh map was measured again` )
+
+        // Blocks fill the map: none overlap, none stick out, areas follow the sizes
+        const fits = () => page.$$eval( `[data-disk-map] > *`, blocks => {
+            const map = blocks[ 0 ].parentElement.getBoundingClientRect()
+            const boxes = blocks.map( block => block.getBoundingClientRect() )
+            const outside = boxes.filter( box => box.left < map.left - 1 || box.right > map.right + 1 || box.top < map.top - 1 || box.bottom > map.bottom + 1 ).length
+            const overlaps = boxes.filter( ( one, index ) => boxes.slice( index + 1 ).some( two => one.left < two.right - 1 && two.left < one.right - 1 && one.top < two.bottom - 1 && two.top < one.bottom - 1 ) ).length
+            return { outside, overlaps, count: boxes.length }
+        } )
+        assert.deepEqual( await fits(), { outside: 0, overlaps: 0, count: 7 } )
+        // A name stands above what is in its block, never across it
+        const covered = await page.$$eval( `[data-disk-label] + span`, inners => inners.filter( inner => inner.previousElementSibling.getBoundingClientRect().bottom > inner.getBoundingClientRect().top + 1 ).length )
+        assert.equal( covered, 0, `block names lie over their folders` )
+        assert.equal( await page.$eval( `[data-disk-small]`, el => el.textContent ), `Babysit data 9 GBNot measured 9 GB` )
+
+        // Two levels in, then back up by the trail; small ones have their names there
+        await page.click( `[data-disk-block="clones"]` )
+        await page.waitForSelector( `[data-disk-block="~/.babysit/clones/copy-1"]` )
+        assert.match( await text(), /Thread copies\s*96 GB[^]*copy-table-buttons\s*14 GB/ )
+        await page.click( `[data-disk-block="~/.babysit/clones/copy-1"]` )
+        await page.waitForSelector( `[data-disk-block="~/.babysit/clones/copy-1/node_modules"]` )
+        assert.deepEqual( await fits(), { outside: 0, overlaps: 0, count: 2 } )
+        await page.click( `nav[aria-label="Folder"] button:nth-of-type(1)` )
+        await page.waitForSelector( `[data-disk-block="docker"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Over an hour old: opening it measures, the old map stays, the new one lands by itself
+        fixture.state.disk_map = { ...seeded, measured_at: new Date( Date.now() - 2 * 3_600_000 ).toISOString() }
+        await page.click( `[data-server-load]` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.innerText.includes( `Measuring…` ) )
+        assert.equal( asked(), 1 )
+        assert.ok( await page.$( `[data-disk-block="docker"]` ) )
+        // The host takes the request a moment after it is sent
+        for( let tries = 0; !fixture.state.disk_map.measuring && tries < 40; tries++ ) await new Promise( resolve => setTimeout( resolve, 50 ) )
+        assert.ok( fixture.state.disk_map.measuring )
+        const [ disk ] = seeded.disks
+        fixture.state.disk_map = { ...seeded, measured_at: new Date().toISOString(), disks: [ { ...disk, used_bytes: 300 * 1024 ** 3 } ] }
+        await page.waitForFunction( () => /300 GB used[^]*Measured (just now|\d+s ago)/.test( document.querySelector( `dialog[open]` ).innerText ), { timeout: 8_000 } )
+        await page.close()
+
+        // Phone: from Settings, and it fits the screen
+        fixture.state.disk_map = seeded
+        const phone = await open_page( { width: 390, height: 844 } )
+        await go( phone, `/` )
+        await phone.click( `[aria-label^="Settings"]` )
+        await phone.waitForSelector( `dialog#settings[open]` )
+        await ( await phone.waitForSelector( `dialog#settings ::-p-text(System)` ) ).click()
+        await ( await phone.waitForSelector( `dialog#settings ::-p-text(What is using it?)` ) ).click()
+        await phone.waitForSelector( `[data-disk-map]` )
+        const sideways = await phone.$eval( `[data-disk-map]`, el => el.closest( `dialog` ).scrollWidth - el.closest( `dialog` ).clientWidth )
+        assert.ok( sideways <= 0, `the disk window scrolls sideways` )
+        await phone.close()
+        fixture.set_system( calm )
+    } )
+
     await step( `sidebar server load: quiet OK pill when calm, hover popover details, live hot pill, rail micro-bars, click to System`, async () => {
         const page = await open_page( { width: 1400 } )
         await go( page, `/` )
@@ -5466,7 +5771,7 @@ try {
         await page.hover( `[data-server-load]` )
         await page.waitForSelector( `[data-server-load-popover]` )
         const pop_text = await page.$eval( `[data-server-load-popover]`, el => el.textContent )
-        assert.ok( pop_text.includes( `chonki` ) && pop_text.includes( `load 1.4` ) && pop_text.includes( `Swap` ) && pop_text.includes( `free` ), `popover details: ${ pop_text }` )
+        assert.ok( pop_text.includes( `chonki` ) && pop_text.includes( `Swap` ) && pop_text.includes( `Disk` ) && pop_text.includes( `42%` ) && pop_text.includes( `62%` ), `popover details: ${ pop_text }` )
         // Fits without scrolling either way: the hover bridge outside the card must not add scroll room
         const overflow = await page.$$eval( `[data-server-load-popover], [data-server-load-popover] *`, nodes => nodes
             .filter( node => /auto|scroll/.test( getComputedStyle( node ).overflowX + getComputedStyle( node ).overflowY ) )
@@ -5498,7 +5803,7 @@ try {
         await page.waitForFunction( () => document.querySelector( `[data-sidebar]` ).parentElement.getAnimations().length === 0 )
         await page.hover( `[data-server-load]` )
         await page.waitForSelector( `[data-server-load-popover]` )
-        await page.click( `[data-server-load-popover] button` )
+        await page.click( `[data-server-load]` )
         await page.waitForSelector( `dialog#settings[open]` )
         const sys_text = await page.$eval( `dialog#settings`, el => el.textContent )
         assert.ok( sys_text.includes( `Host · chonki` ) && sys_text.includes( `94%` ) && sys_text.includes( `Disk` ) && sys_text.includes( `Swap` ) && sys_text.includes( `64%` ), `Settings → System shows whole-host stats: ${ sys_text }` )

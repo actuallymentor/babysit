@@ -58,6 +58,10 @@ export const KIND_POLICY = Object.freeze( {
     update: `admin`,
     // The Usage page's refresh button; everyone still sees only their own numbers
     count_usage: `self`,
+    // Folder names can say something about other people's work
+    measure_disk: `admin`,
+    // Everyone who has the repository sees it
+    logo: `admin`,
 
     // Monitor kinds (each launch's own consumer)
     text: `owner`,

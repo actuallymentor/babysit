@@ -117,30 +117,19 @@ export const docker_socket_path = ( { env = process.env, command_prefix = docker
     return host.startsWith( `unix://` ) ? host.slice( `unix://`.length ) : null
 }
 
-/**
- * Per-image bytes shared with other images, which the CLI cannot report
- * without `docker system df` (minutes on a busy daemon: it also sizes every
- * container). The Engine API answers the image part alone in well under a second.
- * @param {Object} [options]
- * @param {string|null} [options.socket_path] - Unix socket; null skips the query
- * @param {number} [options.timeout_ms]
- * @returns {Promise<Map<string, number>|null>} Image id → shared bytes, or null when unavailable
- */
-export const image_shared_sizes = ( { socket_path = docker_socket_path(), timeout_ms = 30_000 } = {} ) => {
+// One question to the Engine API; null when it cannot be asked or has no usable answer
+const ask_engine = ( path, { socket_path = docker_socket_path(), timeout_ms = 30_000 } = {} ) => {
 
     if( !socket_path ) return Promise.resolve( null )
 
     return new Promise( resolve => {
 
-        const req = request( { socketPath: socket_path, path: `/images/json?all=1&shared-size=1`, timeout: timeout_ms }, response => {
+        const req = request( { socketPath: socket_path, path, timeout: timeout_ms }, response => {
             let body = ``
             response.on( `data`, chunk => body += chunk )
             response.on( `end`, () => {
                 try {
-                    const images = JSON.parse( body )
-                    if( response.statusCode !== 200 || !Array.isArray( images ) ) return resolve( null )
-                    // -1 means the daemon did not compute it
-                    resolve( new Map( images.filter( ( { SharedSize } ) => SharedSize >= 0 ).map( ( { Id, SharedSize } ) => [ Id, SharedSize ] ) ) )
+                    resolve( response.statusCode === 200 ? JSON.parse( body ) : null )
                 } catch {
                     resolve( null )
                 }
@@ -153,4 +142,32 @@ export const image_shared_sizes = ( { socket_path = docker_socket_path(), timeou
 
     } )
 
+}
+
+/**
+ * Per-image bytes shared with other images, which the CLI cannot report
+ * without `docker system df` (minutes on a busy daemon: it also sizes every
+ * container). The Engine API answers the image part alone in well under a second.
+ * @param {Object} [options]
+ * @param {string|null} [options.socket_path] - Unix socket; null skips the query
+ * @param {number} [options.timeout_ms]
+ * @returns {Promise<Map<string, number>|null>} Image id → shared bytes, or null when unavailable
+ */
+export const image_shared_sizes = async options => {
+    const images = await ask_engine( `/images/json?all=1&shared-size=1`, options )
+    if( !Array.isArray( images ) ) return null
+    // -1 means the daemon did not compute it
+    return new Map( images.filter( ( { SharedSize } ) => SharedSize >= 0 ).map( ( { Id, SharedSize } ) => [ Id, SharedSize ] ) )
+}
+
+/**
+ * What all images take together, each shared layer counted once. Asks for images only:
+ * a plain `system df` also sizes every container, for minutes. The version is pinned
+ * because a daemon too old to know `type` would ignore it and size everything.
+ * @param {Object} [options] - As image_shared_sizes
+ * @returns {Promise<number|null>} Bytes, or null when unavailable
+ */
+export const image_total_bytes = async options => {
+    const usage = await ask_engine( `/v1.44/system/df?type=image`, options )
+    return Number.isFinite( usage?.LayersSize ) ? usage.LayersSize : null
 }
