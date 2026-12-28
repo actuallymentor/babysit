@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.83.1 — 2026-12-28
+
+Repositories line up across the board, and a calmer thread header. Web 0.108.1.
+
+### Changed
+- Web: all three board columns share one repository order, so a repository's cards form a block and the blocks come in the same order in each. Repositories in the most columns come first, and there is a little space between them. Needs you was ranked by urgency alone; it still is inside each repository
+- Web: Search and Artifacts left the thread header; both are in ⋯
+
 ## 2.83.0 — 2026-12-27
 
 Copy a table or quote from a reply with one tap. Web 0.108.0.

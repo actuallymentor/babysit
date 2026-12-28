@@ -316,11 +316,11 @@ try {
         assert.ok( await page.$( `button::-p-text(Resend)` ) )
     } )
 
-    await step( `thread search: header pill, hits newest first, a pick opens the collapsed card and lands on the match`, async () => {
+    await step( `thread search: from ⋯, hits newest first, a pick opens the collapsed card and lands on the match`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
 
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `transitionEND` )
         const hit = await page.waitForSelector( `[aria-label="Search results"] button` )
@@ -344,7 +344,7 @@ try {
         }, { timeout: 3_000 } )
 
         // A folded event lands in the opened list, not on the folded line's label
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `trust folder` )
         await ( await page.waitForSelector( `[aria-label="Search results"] button` ) ).click()
@@ -359,7 +359,7 @@ try {
         }, { timeout: 3_000 } )
 
         // Enter takes the newest hit; nothing found says so
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `zzqq nothing` )
         await page.waitForFunction( () => /Nothing in this thread matches/.test( document.querySelector( `dialog[open]` )?.textContent ) )
@@ -1460,12 +1460,11 @@ try {
         await page.bringToFront()
     } )
 
-    await step( `artifacts: header pill + ⋯ list the thread's artifacts, newest first; Delete confirms and posts`, async () => {
+    await step( `artifacts: ⋯ lists the thread's artifacts, newest first; Delete confirms and posts`, async () => {
         await go( page, `/t/th-ask` )
-        await click_menu( page, `[aria-label="Thread actions"]` )
-        await page.waitForSelector( `[role="menu"] [data-item="artifacts"]` )
-        await page.keyboard.press( `Escape` )
-        await page.click( `[aria-label="Artifacts (3)"]` )
+        // Neither has an icon in the header: both live in ⋯
+        assert.equal( await page.$( `header [aria-label^="Artifacts"], header [aria-label^="Search thread"]` ), null )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="artifacts"]` )
         await page.waitForSelector( `dialog[open][aria-label="Artifacts"] li[data-artifact]` )
         const rows = await page.$$eval( `dialog[open][aria-label="Artifacts"] li[data-artifact]`, items => items.map( item => [ item.dataset.artifact, item.querySelector( `[data-status]` )?.textContent || `` ] ) )
         assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ], [ FOLDER, `` ] ] )
@@ -4524,11 +4523,6 @@ try {
             await tab.mouse.wheel( { deltaY: -600 } )
             await wait( 150 )
 
-            // Whatever the narrow header drops, ⋯ has
-            const pills = await tab.$$eval( `main header [data-roomy]`, nodes => nodes.map( node => ( { name: node.ariaLabel, shown: node.checkVisibility() } ) ) )
-            if( wide ) assert.equal( pills.length, 2, `Search, Artifacts, ${ at }` )
-            if( width === 1280 && text_size === 100 ) assert.ok( pills.every( ( { shown } ) => shown ), `wide header, ${ at }` )
-            if( width === 768 ) assert.ok( pills.every( ( { shown } ) => !shown ), `narrow header, ${ at }` )
             // Close is pinned: out at every width and text size, the phone's one-line header included
             const pinned = await tab.$$eval( `main header [aria-label="Close"]`, nodes => nodes.filter( node => node.checkVisibility() ).map( node => node.getBoundingClientRect() ).map( ( { left, right } ) => left >= 0 && right <= innerWidth ) )
             assert.deepEqual( pinned, [ true ], `Close, ${ at }` )
@@ -4539,6 +4533,7 @@ try {
                 return { inside: left >= 0 && right <= innerWidth, items: [ ...node.querySelectorAll( `[data-item]` ) ].map( item => item.dataset.item ) }
             } )
             assert.equal( menu.inside, true, `⋯ menu on screen, ${ at }` )
+            // Search and Artifacts have no icon in the header, so ⋯ must have them
             assert.ok( [ `search`, `artifacts`, `close` ].every( item => menu.items.includes( item ) ), `⋯ has ${ menu.items }, ${ at }` )
             await tab.click( `[role="menu"] [data-item="search"]` )
             await tab.waitForSelector( `dialog[open] input`, { visible: true } )
@@ -5429,7 +5424,7 @@ try {
         // The fake dispatcher answers late: let it store the 3h snooze before time "passes"
         await wait_until( () => Date.parse( fixture.state.prefs.snooze?.[ `th-question` ]?.until ) > Date.now() + 2 * 3_600_000, `host stores the 3h snooze` )
 
-        // Time passes on the host: it wakes on top of Needs you as "Snooze ended"
+        // Time passes on the host: it wakes in Needs you as "Snooze ended", on top of its repo's cards
         fixture.remote_prefs( { snooze: { 'th-question': { until: new Date( Date.now() - 1_000 ).toISOString() } } } )
         await page.waitForFunction( () => document.querySelector( `[aria-label="Needs you"] [data-thread]` )?.dataset.thread === `th-question` && document.querySelector( `[aria-label="Needs you"] [data-thread] [data-state="woke"]` ) )
         assert.ok( !await page.$( `[aria-label="Idle"] [data-thread="th-question"]` ), `out of Idle once awake` )

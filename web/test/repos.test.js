@@ -19,19 +19,30 @@ test( `the palette spreads a handful of repos over several hues`, () => {
     assert.ok( hues.size >= 4 )
 } )
 
-test( `cards order by repo name, keeping the column's order inside a repo`, () => {
-    assert.deepEqual( ids( [ order_by_repo( rows( `z/1`, `b/2`, `m/3`, `b/4`, `z/5` ) ) ] ), [ [ `b/2`, `b/4`, `m/3`, `z/1`, `z/5` ] ] )
+test( `repos in the most columns come first, then the leftmost ones, then by name, in every column alike`, () => {
+    const columns = { needs: rows( `z/1`, `b/2`, `m/3` ), working: rows( `c/4`, `m/5`, `z/6` ), idle: rows( `z/7`, `a/8`, `m/9`, `z/10` ) }
+    assert.deepEqual( ids( Object.values( order_by_repo( columns ) ) ), [
+        [ `m/3`, `z/1`, `b/2` ],
+        [ `m/5`, `z/6`, `c/4` ],
+        [ `m/9`, `z/7`, `z/10`, `a/8` ],
+    ] )
+    // b is in Needs you + Working, a in Working + Idle: b leads both of its columns
+    assert.deepEqual( ids( Object.values( order_by_repo( { needs: rows( `b/1` ), working: rows( `a/2`, `b/3` ), idle: rows( `a/4` ) } ) ) ), [ [ `b/1` ], [ `b/3`, `a/2` ], [ `a/4` ] ] )
+} )
+
+test( `inside a repo, cards keep the column's order; more cards alone move no repo up`, () => {
+    assert.deepEqual( ids( Object.values( order_by_repo( { needs: rows( `z/1`, `b/2`, `z/3`, `b/4`, `z/5` ) } ) ) ), [ [ `b/2`, `b/4`, `z/1`, `z/3`, `z/5` ] ] )
 } )
 
 test( `two checkouts of one repo name share a block; a missing repo sorts first`, () => {
     const items = [ { repo: `api`, repo_key: `/w/two/api`, thread_id: 1 }, { repo: `web`, thread_id: 2 }, { repo: `api`, repo_key: `/w/one/api`, thread_id: 3 }, { thread_id: 4 } ]
-    assert.deepEqual( order_by_repo( items ).map( item => item.thread_id ), [ 4, 1, 3, 2 ] )
+    assert.deepEqual( order_by_repo( { idle: items } ).idle.map( item => item.thread_id ), [ 4, 1, 3, 2 ] )
 } )
 
 test( `a group card goes by its first member's repo; the input stays untouched`, () => {
     const group = { key: `group:g`, group: `g`, rows: rows( `a/1`, `a/2` ) }
     const working = [ ...rows( `b/4` ), group ]
-    assert.deepEqual( ids( [ order_by_repo( working ) ] ), [ [ `group:g`, `b/4` ] ] )
+    assert.deepEqual( ids( [ order_by_repo( { working } ).working ] ), [ [ `group:g`, `b/4` ] ] )
     assert.deepEqual( ids( [ working ] ), [ [ `b/4`, `group:g` ] ] )
 } )
 
