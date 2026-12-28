@@ -3372,11 +3372,21 @@ try {
         const near = ( { below, distance } ) => assert.ok( below && distance < 100, `Close now is ${ Math.round( distance ) }px away` )
         near( await travel() )
         const viewport = page.viewport()
-        await page.setViewport( { width: 900, height: 700 } )
-        await wait( 200 )
-        near( await travel() )
+        // The short one: it scrolls rather than cover the button, so a double click stays harmless
+        for( const size of [ { width: 900, height: 220 }, { width: 900, height: 700 } ] ) {
+            await page.setViewport( size )
+            await wait( 200 )
+            near( await travel() )
+        }
         if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-narrow.png` } )
         await page.setViewport( viewport )
+
+        // To the phone layout and back, which replaces the button: still up by the header
+        await page.setViewport( { width: 400, height: 700 } )
+        await page.waitForSelector( `dialog[open] header` )
+        await page.setViewport( viewport )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] header` ) )
+        near( await travel() )
 
         // A click beside it closes it, and does nothing else
         await page.mouse.click( 500, 600 )

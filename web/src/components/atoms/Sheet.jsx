@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
-import { place } from '../molecules/Popover.jsx'
 import { Button } from './Button.jsx'
 
 const rise = keyframes`
@@ -56,7 +55,7 @@ const Dialog = styled.dialog`
     /* Anchored: a dropdown at the button that opened it (use_anchor places it), nothing dimmed */
     ${ ( { $anchored } ) => $anchored && `
         box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
-        inset: auto;
+        inset: 3.5rem 1rem auto auto;
         margin: 0;
 
         &[open] { animation-duration: 160ms; }
@@ -123,30 +122,30 @@ const use_keyboard = ref => useEffect( () => {
 }, [] )
 
 /**
- * Keep the dialog at the button that opened it, as the window or its own content
- * changes size. A button that is gone leaves it where it was.
+ * Keep the dialog right under the button that opened it as the window changes size.
+ * Never over the button, unlike a menu: a double click must not land on what it opens.
+ * In a short window it scrolls instead.
  * @param {Object} ref - Dialog ref
  * @param {Element} [anchor] - The button; none leaves the dialog centered
  */
 const use_anchor = ( ref, anchor ) => useEffect( () => {
 
     if( !anchor ) return
-    const { current: dialog } = ref
+    const { style } = ref.current
 
     const measure = () => {
+        // The button is gone (another layout took over): stay put, or in the corner by the header
         if( !anchor.isConnected ) return
-        const { top, right } = place( anchor.getBoundingClientRect(), dialog.offsetHeight, dialog.offsetWidth )
-        Object.assign( dialog.style, { top: `${ top }px`, right: `${ right }px` } )
+        const { bottom, right } = anchor.getBoundingClientRect()
+        const top = bottom + 4
+        Object.assign( style, { top: `${ top }px`, right: `${ window.innerWidth - right }px`, maxHeight: `calc(100dvh - ${ top + 8 }px)` } )
     }
 
     measure()
-    const observer = new ResizeObserver( measure )
-    observer.observe( dialog )
     window.addEventListener( `resize`, measure )
     return () => {
-        observer.disconnect()
         window.removeEventListener( `resize`, measure )
-        Object.assign( dialog.style, { top: ``, right: `` } )
+        Object.assign( style, { top: ``, right: ``, maxHeight: `` } )
     }
 
 }, [ anchor ] )
@@ -154,7 +153,7 @@ const use_anchor = ( ref, anchor ) => useEffect( () => {
 /**
  * Modal sheet on the native <dialog>: focus trap, Escape and focus return.
  * A child marked `data-autofocus` gets focus on open (else the first control).
- * Centered on desktop, a bottom sheet on phones.
+ * Centered on desktop (unless anchored), a bottom sheet on phones.
  * @param {Object} props
  * @param {string} props.title - Heading and accessible name
  * @param {Function} props.close - Called on Escape, backdrop or ×
@@ -162,7 +161,7 @@ const use_anchor = ( ref, anchor ) => useEffect( () => {
  * @param {string} [props.max_height='52rem']
  * @param {boolean} [props.full=false] - Near-fullscreen (whole screen on phones); the body fills it
  * @param {boolean} [props.away=false] - Off the screen but kept, as it was left: what it asked for is on its way
- * @param {Element} [props.anchor] - Open as a dropdown at this button, without the header: the content brings its own way out
+ * @param {Element} [props.anchor] - Desktop only: open as a dropdown under this button, without the header: the content brings its own way out
  * @param {Object} [props.actions] - Extra header controls, left of ×
  */
 export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, full = false, away = false, anchor = null, actions = null, children } ) {
@@ -170,6 +169,7 @@ export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, fu
     const close_ref = useRef( close )
     close_ref.current = close
     use_keyboard( ref )
+    use_anchor( ref, anchor )
 
     useEffect( () => {
         const dialog = ref.current
@@ -196,9 +196,6 @@ export function Sheet( { title, close, width = `34rem`, max_height = `52rem`, fu
         if( away ) ref.current.close()
         else if( !ref.current.open ) ref.current.showModal()
     }, [ away ] )
-
-    // After the effects that open it: a closed dialog has no size to place
-    use_anchor( ref, anchor )
 
     // Backdrop clicks land on the dialog element itself, outside its box
     const on_backdrop = event => {

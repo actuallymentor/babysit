@@ -50,3 +50,4 @@ Tests: close_check unit (probe parse, verdict combine, prompt/parse, scheduler: 
 ## Dropdown at the button (2.83.1, voice request 2026-12-28)
 - Desktop: the header Close asks in a dropdown under the button (`confirm.anchor` → Sheet `anchor`), button row first so the mouse barely moves, verdict and text below. No title: the thread is right there. Still a native modal dialog, so Escape, focus and click-beside work as before.
 - Phones keep the bottom sheet. Every other entry (⋯ menus, card, group, palette) keeps the centered dialog: the clicked menu item is gone by then.
+- Always below the button, never over it (a double click must not hit Close now): short windows scroll. Council, six reviewers: 8.5; its two finds (short window, layout swap while open) fixed after.
