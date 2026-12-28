@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join, sep } from 'path'
 
@@ -25,8 +25,8 @@ import { read_json_store } from './json_store.js'
  * No rule on file names finds it reliably, so a model picks it: once, when a repository
  * has its first live thread, on that thread's own login, from the names of its images and
  * the start of its README. A pick stands for as long as its file is there. Without one it is
- * asked again when the images change, and a logo it had stays until there is a new one: the
- * repository may just be on another branch. A repository without images costs nothing.
+ * asked again when the images change. A repository without images costs nothing, and one that
+ * is on a branch without them keeps the logo it had.
  *
  *   ~/.babysit/logos.json            what was picked (this service is its only writer)
  *   web-bridge/state/logos/<id>      the logo itself
@@ -40,6 +40,8 @@ const MAX_IMAGES = 150
 // The board loads it: a logo larger than this is print material
 const MAX_BYTES = 512 * 1024
 const MAX_README_CHARS = 1_500
+// What Git LFS leaves in place of a file it did not download
+const LFS_POINTER = `version https://git-lfs`
 
 // A launch writes its record before its container can answer
 const SETTLE_MS = 20_000
@@ -52,11 +54,9 @@ const HOST_TIMEOUT_MS = 120_000
 
 // ── The repository ──────────────────────────────────────────────────
 
-const is_showable = stat => stat.isFile() && stat.size <= MAX_BYTES
-
-// A plain file inside the repository, or null. What is checked is the file that was opened,
-// so swapping it (or a folder above it) for a link meanwhile gets nobody a file from elsewhere
-const read_inside = ( path, name ) => {
+// The start of a plain file inside the repository, and its size; or null. What is checked is the
+// file that was opened, so swapping it (or a folder above it) for a link gets nobody a file from elsewhere
+const read_inside = ( path, name, limit = MAX_BYTES ) => {
     let fd = null
     try {
         fd = openSync( join( path, name ), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK )
@@ -64,7 +64,9 @@ const read_inside = ( path, name ) => {
         const real = realpathSync( join( path, name ) )
         const there = lstatSync( real )
         const same = there.ino === opened.ino && there.dev === opened.dev
-        return is_showable( opened ) && same && real.startsWith( `${ realpathSync( path ) }${ sep }` ) ? readFileSync( fd ) : null
+        if( !opened.isFile() || !same || !real.startsWith( `${ realpathSync( path ) }${ sep }` ) ) return null
+        const buffer = Buffer.alloc( Math.min( opened.size, limit ) )
+        return { size: opened.size, data: buffer.subarray( 0, readSync( fd, buffer, 0, buffer.length, 0 ) ) }
     } catch {
         return null
     } finally {
@@ -73,12 +75,12 @@ const read_inside = ( path, name ) => {
 }
 
 /**
- * What git knows of a repository: its README, and the images its logo could be. The likeliest
- * first: named like a logo, then in a folder named like one, then the least nested.
+ * What git knows of a repository: its files, its README, and up to 150 images its logo could be.
+ * The likeliest first: named like a logo, then in a folder named like one, then the least nested.
  * Only what is in git, so no build output, dependencies or private notes.
  * @param {string} path - Repository
  * @param {Object} [seams] - `{ run_command }`
- * @returns {Promise<{ readme: string, images: { name: string, bytes: number }[] }>} Empty when it is no git repository. Throws when git fails
+ * @returns {Promise<{ files: string[], readme: string, images: { name: string, bytes: number }[] }>} Empty when it is no git repository. Throws when git fails
  */
 export const read_repository = async ( path, { run_command = run } = {} ) => {
 
@@ -87,28 +89,26 @@ export const read_repository = async ( path, { run_command = run } = {} ) => {
         if( /not a git repository/i.test( error.message ) ) return ``
         throw error
     } )
-    const names = listed.split( `\0` )
+    const files = listed.split( `\0` )
 
-    const measured = name => {
-        try {
-            const stat = lstatSync( join( path, name ) )
-            return is_showable( stat ) ? [ { name, bytes: stat.size } ] : []
-        } catch {
-            // In git, but not here now
-            return []
-        }
-    }
     const rank = name => LIKELY.test( basename( name ) ) ? 0 : LIKELY.test( name ) ? 1 : 2
     const depth = name => name.split( `/` ).length
-    const images = names
+    const ranked = files
         .filter( name => IMAGE.test( name ) && !/(^|\/)node_modules\/|[\r\n]/.test( name ) )
-        .flatMap( measured )
-        .sort( ( { name }, { name: other } ) => rank( name ) - rank( other ) || depth( name ) - depth( other ) || name.localeCompare( other ) )
+        .sort( ( name, other ) => rank( name ) - rank( other ) || depth( name ) - depth( other ) || name.localeCompare( other ) )
 
-    const readme = names.find( name => /^readme(\.\w+)?$/i.test( name ) )
+    // Only as many as are asked about: a game has thousands
+    const images = []
+    for( const name of ranked ) {
+        if( images.length === MAX_IMAGES ) break
+        const { size, data } = read_inside( path, name, LFS_POINTER.length ) || {}
+        if( size && size <= MAX_BYTES && data.toString() !== LFS_POINTER ) images.push( { name, bytes: size } )
+    }
+
+    const readme = files.find( name => /^readme(\.(md|markdown|txt|rst|adoc|org))?$/i.test( name ) )
     // A NUL can't be in a command's argument
-    const text = readme && read_inside( path, readme )?.toString( `utf8` ).replaceAll( `\0`, `` ).slice( 0, MAX_README_CHARS )
-    return { readme: text || ``, images }
+    const text = readme && read_inside( path, readme )?.data.toString( `utf8` ).replaceAll( `\0`, `` ).slice( 0, MAX_README_CHARS )
+    return { files, readme: text || ``, images }
 
 }
 
@@ -221,7 +221,7 @@ const key_of = session => {
 
 /**
  * The dispatcher's logos: one repository at a time, never awaited by the publish loop.
- * @param {Object} [options] - `{ path, bridge_dir, now, enabled, ask, on_change }` seams; `on_change` runs once there is a new logo
+ * @param {Object} [options] - `{ path, bridge_dir, now, enabled, ask, on_change }` seams; `on_change` runs once a logo is new or gone
  * @returns {{ published: Function, look: Function, settled: Function, close: Function }}
  */
 export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, now = Date.now, enabled = logos_enabled, ask = ask_session, on_change = () => {} } = {} ) => {
@@ -252,27 +252,27 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
     const look_at = async ( key, workspace, session ) => {
 
         const { [ key ]: known } = repos
-        const { images, readme } = await read_repository( workspace )
+        const { files, images, readme } = await read_repository( workspace )
         const listed = hash( images.map( ( { name } ) => name ).join( `\n` ) )
 
         // Nothing to ask while the picked file is there, or there is nothing new to pick from
-        const here = images.some( ( { name } ) => name === known?.file )
-        const candidates = images.slice( 0, MAX_IMAGES )
-        const ask_for_it = async () => read_pick( await ask( session, build_logo_prompt( { name: basename( workspace ), images: candidates, readme } ), { signal: stopping.signal } ), candidates )
-        const picked = here ? known.file : images.length && known?.images !== listed ? await ask_for_it() : null
+        const here = files.includes( known?.file )
+        const asking = !here && images.length > 0 && known?.images !== listed
+        const picked = here ? known.file : asking ? read_pick( await ask( session, build_logo_prompt( { name: basename( workspace ), images, readme } ), { signal: stopping.signal } ), images ) : null
         stopping.signal.throwIfAborted()
 
         // The file may have been drawn anew, or its copy be gone from the web's folder
-        const bytes = picked && read_inside( workspace, picked )
-        if( picked && !bytes ) throw new Error( `could not read ${ picked }` )
+        const { size, data: bytes } = picked && read_inside( workspace, picked ) || {}
+        if( picked && !( size <= MAX_BYTES ) ) throw new Error( `could not read ${ picked }` )
         const was_shown = Boolean( known?.id ) && existsSync( join( folder, known.id ) )
-        const found = bytes ? { images: listed, file: picked, id: hash( bytes ) } : { file: null, id: null, ...known, images: listed }
+        const kept = asking ? null : known
+        const found = { images: listed, file: picked || kept?.file || null, id: bytes ? hash( bytes ) : kept?.id || null }
         if( bytes ) keep_file( found.id, bytes )
         write_atomic_json( path, { repos: { ...repos, [ key ]: found } } )
         repos[ key ] = found
 
-        if( bytes && !( was_shown && known.id === found.id ) ) {
-            log.info( `Logo of ${ basename( workspace ) }: ${ picked }` )
+        if( ( bytes || asking ) && found.id !== ( was_shown ? known.id : null ) ) {
+            log.info( `Logo of ${ basename( workspace ) }: ${ picked || `none` }` )
             // It is there now; a failing publish is the next pass's to repeat
             await Promise.resolve().then( on_change ).catch( error => log.debug( `Logo not published yet: ${ error.message }` ) )
         }
@@ -286,8 +286,9 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
         return now() - at >= ( tries ? Math.min( RETRY_MS * 2 ** ( tries - 1 ), MAX_RETRY_MS ) : CHECK_MS )
     }
 
-    // A sandbox thread was kept away from its repository on purpose: it sends nothing of it anywhere
-    const can_ask = ( session, live ) => session.thread_id && COMMANDS[ session.agent ] && live.has( session.tmux_session ) && !session.frozen_at && !session.modifiers?.includes( `sandbox` )
+    // A sandbox thread was kept away from its repository on purpose: it sends nothing of it anywhere.
+    // Options we don't repeat (a Codex profile, a local model) may be where its owner wants everything sent
+    const can_ask = ( session, live ) => session.thread_id && COMMANDS[ session.agent ] && live.has( session.tmux_session ) && !session.frozen_at && !session.modifiers?.includes( `sandbox` ) && !session.launch_spec?.unsupported
         && Boolean( is_host_session( session ) || session.container_id )
         && now() - Date.parse( session.started_at ) >= SETTLE_MS
 

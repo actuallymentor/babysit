@@ -30,8 +30,8 @@ const repository = ( name, files ) => {
 
 describe( `what is asked`, () => {
 
-    it( `lists the images in git, the likeliest names first, never what is too large to show`, async () => {
-        const path = repository( `app`, { 'README.md': `x`, 'docs/deep/logo.svg': SVG, 'photo.jpg': `x`, 'icon.png': `x`, 'icons/close.svg': SVG, 'huge-logo.svg': `x`.repeat( 600_000 ), 'node_modules/a/logo.svg': SVG } )
+    it( `lists the images in git, the likeliest names first, never what can't be shown`, async () => {
+        const path = repository( `app`, { 'README.md': `x`, 'docs/deep/logo.svg': SVG, 'photo.jpg': `x`, 'icon.png': `x`, 'icons/close.svg': SVG, 'huge-logo.svg': `x`.repeat( 600_000 ), 'lfs-logo.png': `version https://git-lfs.github.com/spec/v1\noid sha256:1`, 'node_modules/a/logo.svg': SVG } )
         writeFileSync( join( path, `untracked-logo.svg` ), SVG )
         expect( await names_in( path ) ).toEqual( [ `icon.png`, `docs/deep/logo.svg`, `icons/close.svg`, `photo.jpg` ] )
         expect( await names_in( repository( `plain`, { 'a.svg': SVG, 'b.txt': `x` } ) ) ).toEqual( [ `a.svg` ] )
@@ -202,6 +202,21 @@ describe( `the logos`, () => {
         expect( state.prompts[ 1 ].prompt ).toContain( `brand.svg` )
     } )
 
+    it( `go when the file is gone and none of the others is it`, async () => {
+        const path = repository( `app`, { 'logo.svg': SVG, 'chart.svg': SVG } )
+        const answers = { claude: `logo.svg` }
+        const { state, logos, later } = world( answers )
+        await later()
+        expect( Object.keys( logos.published() ) ).toEqual( [ key( `app` ) ] )
+        rmSync( join( path, `logo.svg` ) )
+        execFileSync( `git`, [ `add`, `--all` ], { cwd: path } )
+        answers.claude = `none`
+        expect( await later( 60 ) ).toBe( 2 )
+        expect( logos.published() ).toEqual( {} )
+        expect( state.changes ).toBe( 2 )
+        expect( await later( 60 ) ).toBe( 2 )
+    } )
+
     it( `remember that there is none, until there are other images to pick from`, async () => {
         const path = repository( `app`, { 'partner-logo.svg': SVG } )
         const { logos, later } = world( { claude: `none` } )
@@ -242,15 +257,14 @@ describe( `the logos`, () => {
         // Known to git as a folder, a link by now
         rmSync( join( path, `assets` ), { recursive: true } )
         symlinkSync( join( dir, `outside` ), join( path, `assets` ) )
-        expect( await names_in( path ) ).not.toContain( `logo.svg` )
         const { logos, later } = world( { claude: `assets/logo.svg` } )
-        await later()
+        expect( await later() ).toBe( 0 )
         expect( logos.published() ).toEqual( {} )
     } )
 
-    it( `need a thread that runs, has settled and is no sandbox`, async () => {
+    it( `need a thread that runs, has settled, is no sandbox and has no options of its own`, async () => {
         repository( `app`, { 'logo.svg': SVG } )
-        for( const extra of [ { modifiers: [ `sandbox` ] }, { tmux_session: `gone` }, { frozen_at: `2026-12-28T11:30:00Z` }, { container_id: null }, { started_at: `2026-12-28T11:59:50Z` } ] ) expect( await world( { claude: `logo.svg` }, [ thread( `app`, extra ) ] ).later() ).toBe( 0 )
+        for( const extra of [ { modifiers: [ `sandbox` ] }, { launch_spec: { args: [], unsupported: true } }, { tmux_session: `gone` }, { frozen_at: `2026-12-28T11:30:00Z` }, { container_id: null }, { started_at: `2026-12-28T11:59:50Z` } ] ) expect( await world( { claude: `logo.svg` }, [ thread( `app`, extra ) ] ).later() ).toBe( 0 )
     } )
 
     it( `can be turned off while the service runs; a config nobody can read counts as off`, async () => {

@@ -527,7 +527,7 @@ babysit web roots                  # list; remove with: babysit web roots remove
 
 A root that is not a repo but holds repos (e.g. `~/dev`) is also a **workspace**: pinned first in the repo search, one thread across all repos (no clone). Its agent sees every repo's files and secrets; on a Mac with Docker, sub-repos' `node_modules` are shared with the host.
 
-Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" / auto-titles (each agent's workhorse: Claude Opus, Codex/OpenCode `gpt-6.2-sol`; `web: { codex_summary_model: … }` overrides). Unnamed threads are titled from your first message, once. `web: { logos: false }` stops looking for project logos: a running thread's own agent, without tools, picks its repo's from the image paths and the start of the README, once, and again when that file is gone or, where there was none, when the images change (never through a sandbox thread).
+Stored as `web: roots:` in `~/.babysitrc.yaml` (comments kept). `web: { summaries: false }` there turns off TL;DRs / "where we're at" / auto-titles (each agent's workhorse: Claude Opus, Codex/OpenCode `gpt-6.2-sol`; `web: { codex_summary_model: … }` overrides). Unnamed threads are titled from your first message, once. `web: { logos: false }` stops looking for project logos: a running thread's own agent, without tools, picks its repo's from the image paths and the start of the README, once, and again when that file is gone or, where there was none, when the images change (never through a sandbox thread, or one with agent options of its own such as a Codex profile).
 
 **Colleagues** (trusted people, each with their own key and grants; guard rails against accidents, not a sandbox):
 
