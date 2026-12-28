@@ -45,7 +45,7 @@ test( `a logo reaches whoever sees its repository, and can run nothing`, async t
     } )
     const origin = `http://127.0.0.1:${ server.address().port }`
     const login = async token => ( await fetch( `${ origin }/api/login`, { body: JSON.stringify( { token } ), headers: { 'Content-Type': `application/json`, Origin: origin }, method: `POST` } ) ).headers.get( `set-cookie` )?.split( `;` )[ 0 ]
-    const get = ( id, Cookie, options = {} ) => fetch( `${ origin }/api/logos/${ id }`, { ...options, headers: { ...Cookie && { Cookie } } } )
+    const get = ( id, Cookie, options = {} ) => fetch( `${ origin }/api/logos/${ id }`, { ...options, headers: { ...Cookie && { Cookie }, ...options.headers } } )
     const [ admin, ada ] = [ await login( `admin-key` ), await login( `ada-key` ) ]
 
     // An SVG with a script in it stays an image: no script, no request, also opened by itself
@@ -53,8 +53,12 @@ test( `a logo reaches whoever sees its repository, and can run nothing`, async t
     assert.equal( svg.status, 200 )
     assert.equal( svg.headers.get( `content-type` ), `image/svg+xml` )
     assert.match( svg.headers.get( `content-security-policy` ), /^default-src 'none';.*sandbox$/ )
-    assert.match( svg.headers.get( `cache-control` ), /^private,.*immutable$/ )
+    assert.equal( svg.headers.get( `cache-control` ), `private, no-cache` )
     assert.equal( await svg.text(), SVG )
+
+    const again = { headers: { 'If-None-Match': svg.headers.get( `etag` ) } }
+    assert.equal( ( await get( HERS, admin, again ) ).status, 304 )
+    assert.equal( ( await get( OTHER, ada, again ) ).status, 404 )
 
     // The type is what the bytes say
     const png = await get( OTHER, admin, { method: `HEAD` } )
@@ -78,9 +82,9 @@ test( `the fleet's logos: only what can be a file's name; none on an older host`
 test( `a logo's empty border goes, and one that would vanish on its card gets a tile`, () => {
 
     // A 20 × 20 picture with a filled part, in one color
-    const picture = ( inside, [ red, green, blue ] ) => {
+    const picture = ( inside, [ red, green, blue, alpha = 255 ] ) => {
         const pixels = new Uint8ClampedArray( 20 * 20 * 4 )
-        for( let at = 0; at < 400; at++ ) if( inside( at % 20, Math.floor( at / 20 ) ) ) pixels.set( [ red, green, blue, 255 ], at * 4 )
+        for( let at = 0; at < 400; at++ ) if( inside( at % 20, Math.floor( at / 20 ) ) ) pixels.set( [ red, green, blue, alpha ], at * 4 )
         return measure_logo( pixels, 20 )
     }
     const [ white, black ] = [ [ 255, 255, 255 ], [ 0, 0, 0 ] ]
@@ -91,6 +95,7 @@ test( `a logo's empty border goes, and one that would vanish on its card gets a 
     // Wide: centered in a square, on a tile it shows on
     assert.deepEqual( picture( ( x, y ) => y >= 8 && y < 12, black ), { box: { left: 0, top: 0, side: 20 }, tile: `light` } )
     assert.equal( picture( ( x, y ) => y >= 8 && y < 12, white ).tile, `dark` )
+    assert.equal( picture( ( x, y ) => y >= 8 && y < 12, [ 255, 255, 255, 100 ] ).tile, `dark` )
     // Nothing on it
     assert.deepEqual( picture( () => false, black ), { box: null, tile: null } )
 

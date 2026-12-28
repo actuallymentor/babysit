@@ -3555,6 +3555,17 @@ try {
         assert.deepEqual( await tile_of( `th-stuck` ), [ `dark`, true, null ] )
         assert.deepEqual( await tile_of( `th-limit` ), [ `letter`, false, `D` ] )
 
+        // One that could not load is there once the connection is back
+        await page.setRequestInterception( true )
+        const cut_off = request => request.url().includes( `/api/logos/` ) ? request.abort() : request.continue()
+        page.on( `request`, cut_off )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await page.waitForFunction( () => document.querySelector( `[data-columns] [data-thread="th-run"] [data-logo]` )?.dataset.tile === `letter` )
+        page.off( `request`, cut_off )
+        await page.setRequestInterception( false )
+        await page.evaluate( () => window.dispatchEvent( new Event( `online` ) ) )
+        await page.waitForSelector( `[data-columns] [data-thread="th-run"] [data-logo] img` )
+
         // A group: the logo once, on top
         await page.waitForSelector( `[data-columns] [data-group] > header [data-logo] img` )
         assert.equal( await page.$$eval( `[data-columns] [data-group] [data-logo]`, logos => logos.length ), 1 )

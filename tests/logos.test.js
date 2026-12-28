@@ -5,10 +5,11 @@ import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 
 import { repo_key_for } from '../src/asks/store.js'
-import { ask_session, create_logos, find_images, logos_enabled, read_pick } from '../src/web_host/logos.js'
+import { ask_session, create_logos, logos_enabled, read_pick, read_repository } from '../src/web_host/logos.js'
 import { create_publisher } from '../src/web_host/publisher.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 
+const names_in = async ( ...args ) => ( await read_repository( ...args ) ).images.map( ( { name } ) => name )
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10z"/></svg>`
 
 let dir
@@ -32,17 +33,25 @@ describe( `what is asked`, () => {
     it( `lists the images in git, the likeliest names first, never what is too large to show`, async () => {
         const path = repository( `app`, { 'README.md': `x`, 'docs/deep/logo.svg': SVG, 'photo.jpg': `x`, 'icon.png': `x`, 'icons/close.svg': SVG, 'huge-logo.svg': `x`.repeat( 600_000 ), 'node_modules/a/logo.svg': SVG } )
         writeFileSync( join( path, `untracked-logo.svg` ), SVG )
-        expect( await find_images( path ) ).toEqual( [ `icon.png`, `docs/deep/logo.svg`, `icons/close.svg`, `photo.jpg` ] )
-        expect( await find_images( repository( `plain`, { 'a.svg': SVG, 'b.txt': `x` } ) ) ).toEqual( [ `a.svg` ] )
+        expect( await names_in( path ) ).toEqual( [ `icon.png`, `docs/deep/logo.svg`, `icons/close.svg`, `photo.jpg` ] )
+        expect( await names_in( repository( `plain`, { 'a.svg': SVG, 'b.txt': `x` } ) ) ).toEqual( [ `a.svg` ] )
         mkdirSync( join( dir, `no-git` ) )
-        expect( await find_images( join( dir, `no-git` ) ) ).toEqual( [] )
-        expect( find_images( path, { run_command: async () => {
+        expect( await names_in( join( dir, `no-git` ) ) ).toEqual( [] )
+        expect( read_repository( path, { run_command: async () => {
             throw new Error( `timed out` )
         } } ) ).rejects.toThrow( `timed out` )
     } )
 
+    it( `reads only a README that is in git`, async () => {
+        const path = repository( `app`, { 'logo.svg': SVG } )
+        writeFileSync( join( path, `README.md` ), `my own notes` )
+        expect( ( await read_repository( path ) ).readme ).toBe( `` )
+        execFileSync( `git`, [ `add`, `--all` ], { cwd: path } )
+        expect( ( await read_repository( path ) ).readme ).toBe( `my own notes` )
+    } )
+
     it( `takes a path from the list or "none", and nothing else`, () => {
-        const images = [ `web/icon.svg`, `logo.png` ]
+        const images = [ { name: `web/icon.svg` }, { name: `logo.png` } ]
         expect( read_pick( `\`web/icon.svg\`\n`, images ) ).toBe( `web/icon.svg` )
         expect( read_pick( `The square one:\nlogo.png`, images ) ).toBe( `logo.png` )
         expect( read_pick( `None.`, images ) ).toBe( null )
@@ -79,6 +88,13 @@ describe( `who is asked`, () => {
         const [ codex ] = await asked( { agent: `codex`, runtime: `host`, launch_spec: { environment: { CODEX_HOME: `/profiles/work` } } }, host )
         expect( codex.command ).toBe( `/bin/codex` )
         expect( codex.options.env.CODEX_HOME ).toBe( `/profiles/work` )
+        // Started with the default profile, while this service has one of its own
+        const [ plain ] = await asked( { agent: `codex`, runtime: `host`, claude_account: `old`, launch_spec: { environment: {} } }, { ...host, env: { PATH: `/bin`, CODEX_HOME: `/profiles/service` } } )
+        expect( plain.options.env.CODEX_HOME ).not.toBe( `/profiles/service` )
+        // A colleague's account is looked up among theirs
+        const owners = []
+        await asked( { agent: `claude`, runtime: `host`, claude_account: `work`, owner: `u_ada` }, { ...host, accounts: ( { owner } ) => owners.push( owner ) && [ { name: `work`, token: `t2` } ] } )
+        expect( owners ).toEqual( [ `u_ada` ] )
     } )
 
     it( `nobody when its account is gone or its CLI is not installed`, async () => {
@@ -170,6 +186,14 @@ describe( `the logos`, () => {
         expect( logos.published()[ key( `app` ) ] ).toBe( after )
         renameSync( join( path, `.git`, `kept` ), join( path, `.git`, `index` ) )
 
+        // Another branch, without it: nothing to ask, and it stays
+        renameSync( join( path, `icon.png` ), join( dir, `icon.png` ) )
+        renameSync( join( path, `logo.svg` ), join( dir, `logo.svg` ) )
+        expect( await later( 60 ) ).toBe( 1 )
+        expect( logos.published()[ key( `app` ) ] ).toBe( after )
+        renameSync( join( dir, `logo.svg` ), join( path, `logo.svg` ) )
+        expect( await later( 60 ) ).toBe( 1 )
+
         // Renamed: asked again. The old one stays until there is an answer
         renameSync( join( path, `logo.svg` ), join( path, `brand.svg` ) )
         execFileSync( `git`, [ `add`, `--all` ], { cwd: path } )
@@ -218,7 +242,7 @@ describe( `the logos`, () => {
         // Known to git as a folder, a link by now
         rmSync( join( path, `assets` ), { recursive: true } )
         symlinkSync( join( dir, `outside` ), join( path, `assets` ) )
-        expect( await find_images( path ) ).not.toContain( `logo.svg` )
+        expect( await names_in( path ) ).not.toContain( `logo.svg` )
         const { logos, later } = world( { claude: `assets/logo.svg` } )
         await later()
         expect( logos.published() ).toEqual( {} )

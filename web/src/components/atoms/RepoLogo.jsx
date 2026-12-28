@@ -63,9 +63,13 @@ export function RepoLogo( { repo, repo_key, children } ) {
     useEffect( () => {
         if( !id || ready_logo( id ) ) return
         let current = true
-        load_logo( id ).then( () => current && redraw( {} ) )
+        const load = () => ready_logo( id ) || load_logo( id ).then( () => current && redraw( {} ) )
+        load()
+        // It may have failed for want of a connection
+        window.addEventListener( `online`, load )
         return () => {
             current = false
+            window.removeEventListener( `online`, load )
         }
     }, [ id ] )
 

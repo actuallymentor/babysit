@@ -20,7 +20,7 @@ const NEAR_WHITE = 0.8
  */
 export const measure_logo = ( pixels, size ) => {
 
-    let [ left, top, right, bottom, solid, light ] = [ size, size, -1, -1, 0, 0 ]
+    let [ left, top, right, bottom, visible, solid, light ] = [ size, size, -1, -1, 0, 0, 0 ]
     for( let at = 0; at < size * size; at++ ) {
         const alpha = pixels[ at * 4 + 3 ]
         if( alpha < 16 ) continue
@@ -29,8 +29,8 @@ export const measure_logo = ( pixels, size ) => {
         right = Math.max( right, x )
         top = Math.min( top, y )
         bottom = Math.max( bottom, y )
-        if( alpha < 128 ) continue
-        solid += 1
+        visible += 1
+        if( alpha >= 128 ) solid += 1
         light += ( 0.2126 * pixels[ at * 4 ] + 0.7152 * pixels[ at * 4 + 1 ] + 0.0722 * pixels[ at * 4 + 2 ] ) / 255
     }
     if( right < 0 ) return { box: null, tile: null }
@@ -39,7 +39,7 @@ export const measure_logo = ( pixels, size ) => {
     const side = Math.max( right - left, bottom - top ) + 1
     const box = { left: ( left + right + 1 - side ) / 2, top: ( top + bottom + 1 - side ) / 2, side }
     if( 1 - solid / side ** 2 <= CLEAR ) return { box, tile: null }
-    return { box, tile: light / solid > NEAR_WHITE ? `dark` : `light` }
+    return { box, tile: light / visible > NEAR_WHITE ? `dark` : `light` }
 
 }
 
@@ -47,6 +47,7 @@ const draw = ( image, { left = 0, top = 0, side = SIZE } = {} ) => {
     const canvas = Object.assign( document.createElement( `canvas` ), { width: SIZE, height: SIZE } )
     const context = canvas.getContext( `2d`, { willReadFrequently: true } )
     const { naturalWidth: width, naturalHeight: height } = image
+    context.imageSmoothingQuality = `high`
     // The whole image in the square first; `box` then says which part of that fills it
     const zoom = SIZE / side
     const fit = SIZE / Math.max( width, height ) * zoom
@@ -95,7 +96,7 @@ export const ready_logo = id => ready.get( id )
  */
 export const load_logo = id => {
     if( !preparing.has( id ) ) preparing.set( id, prepare( id ).catch( () => {
-        // Offline, say: the next card that needs it tries again
+        // Offline, say: whoever asks next tries again
         preparing.delete( id )
         return null
     } ).then( logo => {

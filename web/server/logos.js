@@ -29,9 +29,13 @@ export const serve_logo = async ( request, response, { id, state_dir, logos } ) 
         const body = await handle.readFile()
         // The type comes from the bytes; what is no image we know can only be an SVG
         const mime = IMAGE_SIGNATURES.find( ( { matches } ) => matches( body ) )?.mime || `image/svg+xml`
-        // Its name is its hash: what is behind it never changes, so nobody asks twice
-        response.writeHead( 200, { ...security_headers, 'Content-Security-Policy': LOGO_POLICY, 'Cache-Control': `private, max-age=31536000, immutable`, 'Content-Type': mime, 'Content-Length': body.length } )
-        response.end( request.method === `HEAD` ? undefined : body )
+        // Kept by the browser, but asked for each time: another login must not see it.
+        // A proxy may have marked the tag weak
+        const etag = `"${ id }"`
+        const headers = { ...security_headers, 'Content-Security-Policy': LOGO_POLICY, 'Cache-Control': `private, no-cache`, ETag: etag, 'Content-Type': mime }
+        const known = request.headers[ `if-none-match` ]?.includes( etag )
+        response.writeHead( known ? 304 : 200, known ? headers : { ...headers, 'Content-Length': body.length } )
+        response.end( known || request.method === `HEAD` ? undefined : body )
         return true
     } finally {
         await handle.close()
