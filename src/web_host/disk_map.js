@@ -90,9 +90,10 @@ export const create_disk_map = ( { bridge_dir, argv, run = run_lines, publish = 
             await run( argv, line => {
                 // Debug logging writes there too
                 if( !line.startsWith( `{` ) ) return
-                last = JSON.parse( line )
-                if( last.error ) throw new Error( last.error )
-                if( last.disks && !last.done ) put_progress()
+                const message = JSON.parse( line )
+                if( message.error ) throw new Error( message.error )
+                last = message
+                if( !last.done ) put_progress()
             }, { signal: AbortSignal.any( [ stopping.signal, AbortSignal.timeout( max_ms ) ] ) } )
             if( !last?.done ) throw new Error( `The measurement stopped early` )
             put( { measuring: false, measured_at: new Date( now() ).toISOString(), disks: last.disks } )

@@ -171,11 +171,11 @@ const CardHead = styled.div`
 
 // Percentages only: sizes, load and the heaviest threads are in Settings → System
 const Server = styled.div`
-    border-top: 1px solid var(--line);
     display: grid;
     gap: 0.125rem 1.25rem;
     grid-template-columns: 1fr 1fr;
-    padding-top: 0.625rem;
+
+    &:not(:first-child) { border-top: 1px solid var(--line); padding-top: 0.625rem; }
 
     > ${ CardHead } { grid-column: 1 / -1; }
 `

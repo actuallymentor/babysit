@@ -91,6 +91,9 @@ describe( `measuring a real folder tree`, () => {
         expect( without.groups.map( ( { id } ) => id ) ).toEqual( [ `rest` ] )
         expect( without.groups[ 0 ].note ).toMatch( /Docker did not answer/ )
 
+        const [ silent ] = await measure( { find_docker: failing } )
+        expect( silent.groups[ 0 ].note ).toMatch( /Docker did not answer/ )
+
         // Docker on a mount of its own is still Docker
         const [ mounted ] = await measure( { mounts: [ join( dir, `docker` ) ], docker_parts: async () => [ { name: `Images`, bytes: huge } ] } )
         expect( mounted.groups.map( ( { id } ) => id ) ).toContain( `docker` )
@@ -129,6 +132,11 @@ describe( `measuring a real folder tree`, () => {
         const free = { [ join( dir, `a` ) ]: 60 * MB, [ join( dir, `b` ) ]: 60 * MB + 4_096 }
         const disks = find_disks( [ { kind: `home`, path: join( dir, `a` ) }, { kind: `projects`, path: join( dir, `b` ) } ], { filesystem: path => ( { dev: path, total_bytes: 100 * MB, free_bytes: free[ path ] } ), find_mount: path => path } )
         expect( disks.map( ( { mounts } ) => mounts.length ) ).toEqual( [ 2 ] )
+
+        // One device, however far its free space moved in between; a folder mounted again is no place of its own
+        const again = find_disks( [ { kind: `home`, path: join( dir, `a` ) }, { kind: `system`, path: join( dir, `b` ) } ], { filesystem: path => ( { dev: 1, total_bytes: 9e9, free_bytes: path.endsWith( `a` ) ? 1e9 : 5e9 } ), find_mount: () => dir } )
+        expect( again ).toHaveLength( 1 )
+        expect( [ ...again[ 0 ].places ] ).toEqual( [ [ join( dir, `a` ), `home` ], [ dir, `system` ] ] )
     } )
 
 } )
@@ -161,6 +169,11 @@ describe( `the measure_disk request`, () => {
             } )
         }
         const measure = lines => create_disk_map( { bridge_dir, argv: [], run: run( lines ) } ).start()
+
+        // Failing the first time keeps what it had found
+        await measure( [ { disks: [ 7 ], done: false }, { error: `no du` } ] )
+        expect( read() ).toMatchObject( { measuring: false, disks: [ 7 ], measured_at: null, error: `no du` } )
+        seen.length = 0
 
         await measure( [ { disks: [ 1 ], done: false }, { disks: [ 1, 2 ], done: true } ] )
         expect( seen.slice( 0, 2 ).map( ( { measuring, disks, measured_at } ) => [ measuring, disks, measured_at ] ) ).toEqual( [ [ true, [], null ], [ true, [ 1 ], null ] ] )

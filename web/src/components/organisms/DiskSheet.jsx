@@ -202,7 +202,7 @@ function Disk( { disk, named, aside } ) {
     const trail = follow( disk.groups, ids )
     const here = trail.at( -1 )
     const blocks = pack_blocks( here ? here.kids : disk.groups, ...box )
-    const small = blocks.filter( block => !has_room( block ) ).slice( 0, MAX_SMALL )
+    const small = blocks.filter( block => !has_room( block ) )
     const hue_of = part => HUES[ trail[ 0 ]?.id || part.id ]
 
     return <>
@@ -230,7 +230,8 @@ function Disk( { disk, named, aside } ) {
             /> ) }
         </Map>
         { small.length > 0 && <Small data-disk-small>
-            { small.map( ( { part } ) => <span key={ part.id }><i aria-hidden="true" data-hue={ hue_of( part ) } style={ { '--hue': hue_of( part ) } } />{ part.name } { disk_size( part.bytes ) }</span> ) }
+            { small.slice( 0, MAX_SMALL ).map( ( { part } ) => <span key={ part.id }><i aria-hidden="true" data-hue={ hue_of( part ) } style={ { '--hue': hue_of( part ) } } />{ part.name } { disk_size( part.bytes ) }</span> ) }
+            { small.length > MAX_SMALL && <span>+ { small.length - MAX_SMALL } smaller</span> }
         </Small> }
     </>
 

@@ -89,10 +89,11 @@ export const find_disks = ( places, { filesystem = filesystem_of, find_mount = m
         const found = filesystem( path )
         if( !found ) continue
 
-        let disk = disks.find( ( { total_bytes, free_bytes } ) => total_bytes === found.total_bytes && Math.abs( free_bytes - found.free_bytes ) < SAME_DISK_BYTES )
+        let disk = disks.find( ( { dev, total_bytes, free_bytes } ) => dev === found.dev || total_bytes === found.total_bytes && Math.abs( free_bytes - found.free_bytes ) < SAME_DISK_BYTES )
         if( !disk ) disks.push( disk = { ...found, mounts: [], places: new Map() } )
 
-        if( !disk.places.has( path ) ) disk.places.set( path, kind )
+        // A mount only leads to its disk: Docker and snap mount folders of one disk again and again
+        if( kind !== `system` && !disk.places.has( path ) ) disk.places.set( path, kind )
         const mount = find_mount( path )
         if( !disk.mounts.includes( mount ) ) disk.mounts.push( mount )
     }
@@ -138,7 +139,7 @@ export const walk_sizes = ( mounts, on_size ) => new Promise( ( resolve, reject 
  * @param {string} [options.rest_note] - Why some of it is not measured
  * @returns {Object} `{ path, total_bytes, free_bytes, used_bytes, groups }`; nodes are `{ name, bytes, note?, path?, can_bytes?, kids? }`
  */
-export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), artifact_bytes = 0, done = true, rest_note = `no permission, or kept free by the system` } ) => {
+export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), artifact_bytes = 0, done = true, rest_note = `Docker logs, no permission, or kept free by the system` } ) => {
 
     const { places, total_bytes, free_bytes } = disk
     const used_bytes = Math.max( 0, total_bytes - free_bytes )
@@ -202,7 +203,7 @@ export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), ar
             : with_rest( parts.filter( part => part.bytes >= min_bytes ).sort( ( one, two ) => two.bytes - one.bytes ), bytes )
         const can_bytes = kind === `clones`
             ? sum( [ ...labels ].filter( ( [ path, { can_go } ] ) => can_go && sizes.has( path ) && paths.includes( dirname( path ) ) ).map( ( [ path ] ) => own_bytes( path ) ) )
-            : kind === `babysit` ? artifact_bytes : 0
+            : kind === `babysit` ? Math.min( bytes, artifact_bytes ) : 0
 
         return { id: kind, note: paths.map( tilde ).join( `, ` ), ...GROUPS[ kind ], bytes, can_bytes, kids }
 
@@ -283,7 +284,8 @@ export const measure_disks = async ( {
     now = Date.now,
 } = {} ) => {
 
-    const docker_root = await quietly( find_docker )
+    // False: Docker is there but keeps silent, which is not the same as no Docker
+    const docker_root = await quietly( find_docker, false )
     // Newer Docker keeps its images with containerd
     const docker_places = docker_root ? [ docker_root, `/var/lib/containerd` ].map( path => ( { kind: `docker`, path } ) ) : []
     const disks = find_disks( [ ...places, ...docker_places, ...mounts.map( path => ( { kind: `system`, path } ) ) ] )
@@ -304,7 +306,7 @@ export const measure_disks = async ( {
         disk, sizes, labels,
         done: done && ( counted || disk !== docker_disk ),
         docker: disk === docker_disk ? docker : null,
-        ...disk === docker_disk && !docker && { rest_note: `Docker did not answer, so it is in here` },
+        ...( docker_root === false || disk === docker_disk ) && !docker && { rest_note: `Docker did not answer, so it is in here` },
         artifact_bytes: sum( artifacts.map( ( { bytes } ) => bytes || 0 ) ),
     } ) )
 

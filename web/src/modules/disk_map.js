@@ -53,8 +53,8 @@ export const normalize_disk_map = raw => {
 /** Whether the host is measuring right now; one that went quiet has stopped. */
 export const is_measuring = ( map, now = Date.now() ) => Boolean( map?.measuring ) && now - map.checked_at < STOPPED_MS
 
-/** Whether opening the window should measure: never done, or over an hour ago. */
-export const is_due = ( map, now = Date.now() ) => !is_measuring( map, now ) && !( map?.measured_at && now - map.measured_at < HOUR_MS )
+/** Whether opening the window should measure: never done, stopped halfway, or over an hour ago. */
+export const is_due = ( map, now = Date.now() ) => !is_measuring( map, now ) && !( map?.measured_at && !map.measuring && now - map.measured_at < HOUR_MS )
 
 /**
  * Follow a path of node ids as far as it still exists: a new measurement may lack a folder.

@@ -25,6 +25,8 @@ test( `a map is due after an hour, and one whose host went quiet is not being me
     assert.equal( is_due( map( { measuring: true } ), now ), false )
     assert.equal( is_measuring( map( { measuring: true, checked_at: ago( 5 ) } ), now ), false )
     assert.equal( is_due( map( { measuring: true, checked_at: ago( 5 ) } ), now ), true )
+    // Stopped halfway a refresh: the recent old map is no reason to wait
+    assert.equal( is_due( map( { measuring: true, checked_at: ago( 5 ), measured_at: ago( 30 ) } ), now ), true )
 } )
 
 test( `broken nodes are dropped; a zoom path stops where a folder is gone; colleagues get nothing`, () => {

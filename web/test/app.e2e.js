@@ -2176,6 +2176,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
         assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Pick a database/ )
@@ -2214,6 +2216,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `keep no conversation` ) )
         assert.equal( await page.$( `dialog[open] [aria-label="Switches"]` ), null )
@@ -2582,6 +2586,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         const sent = await posted( request => request.body?.kind === `restart` && !( `mode` in request.body ) )
         assert.equal( host_posts( `restart` ).length, before + 1 )
