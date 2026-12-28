@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.83.1 — 2026-12-28
+
+Swipe back works on the board again. Web 0.108.1.
+
+### Fixed
+- Web: a two-finger swipe on a Mac goes back in the browser with the pointer over the board, instead of bouncing the columns (broken since 2.77.0). Where the columns scroll sideways, the swipe goes back once they are at their start
+
 ## 2.83.0 — 2026-12-27
 
 Copy a table or quote from a reply with one tap. Web 0.108.0.

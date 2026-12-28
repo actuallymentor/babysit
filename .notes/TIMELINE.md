@@ -576,3 +576,4 @@
 - 2026-12-27: options page for Copy buttons on tables, quotes and replies (code blocks already have one). Nothing built. See COPY_BLOCKS.md
 - 2026-12-27: copy icons on tables and quotes built as picked, 2.83.0 / web 0.108.0 (#139)
 - 2026-12-27: monstermerge #139 (copy icon on tables and quotes) + #140 (flaky tests, tests only) as 2.83.0 / web 0.108.0. Only the timeline clashed, the code is exactly the two PRs, so no new council. No open issue was resolved by it.
+- 2026-12-28: 2.83.1 / web 0.108.1: Mac swipe-back over the board fixed again (voice request). 2.77.0 had re-added `overscroll-behavior-x: contain`; the browser test now guards the board too. One CSS line, so no council
