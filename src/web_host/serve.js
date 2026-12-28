@@ -13,6 +13,7 @@ import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
 import { published_settings } from '../settings/store.js'
 import { create_disk_map } from './disk_map.js'
+import { create_logos } from './logos.js'
 import { create_publisher, retire_brief, retire_pictures } from './publisher.js'
 import { collect_usage_stats } from '../usage_stats/collect.js'
 import { current_prices } from '../usage_stats/live_prices.js'
@@ -103,8 +104,9 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
 
     retire_brief( bridge_dir )
     retire_pictures( { bridge_dir } )
+    const logos = create_logos( { bridge_dir, on_change: () => publisher.publish_all() } )
     const publisher = create_publisher( {
-        bridge_dir, roots, sessions, live_tmux, catalog,
+        bridge_dir, roots, sessions, live_tmux, catalog, logos,
         // Named host mounts for the launch chips: name, container path, read-only; never host paths
         mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
@@ -140,6 +142,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         start_update: () => begin_update( { launch: run_update } ),
         recount_usage: () => publisher.recount_usage(),
         measure_disk: () => disk_map.start(),
+        change_logo: request => logos.change( request ),
         publish_results: body => publisher.publish_results( body ),
         publish_artifacts: () => publisher.publish_artifacts(),
         publish_fleet: () => publisher.publish_all(),
@@ -217,6 +220,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         dispatcher.close()
         publisher.close()
         disk_map.close()
+        logos.close()
     }
 
     print( `Babysit web dispatcher stopped; running operations continue on their own.` )

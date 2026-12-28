@@ -1,8 +1,9 @@
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ChevronDown, Layers } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import styled from 'styled-components'
 import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
+import { LOGO_INSET, RepoLogo } from '../atoms/RepoLogo.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -24,9 +25,7 @@ const Wrap = styled.div`
     transition: ${ FADE };
     ${ repo_card }
 
-    > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem 0.75rem; }
-    /* As wide as the glyphs below it, so titles and names line up */
-    > header > svg { color: var(--muted); flex-shrink: 0; height: 1rem; width: 1.5rem; }
+    > header { align-items: center; display: flex; gap: 0.5rem; min-height: 2.75rem; min-width: 0; padding: 0.3125rem 0.25rem 0.3125rem ${ LOGO_INSET }; }
     /* As on a thread's card: the whole title, the repo right under it */
     > header > [data-title] { flex: 1; min-width: 0; }
     > header > [data-title] > :is(strong, [data-repo-pill]) { display: block; }
@@ -46,7 +45,8 @@ const Member = styled.div`
     && > a:focus-visible { box-shadow: none; }
     &:has(> a:focus-visible) { box-shadow: inset 0 0 0 3px var(--halo); }
 
-    > a { align-items: center; color: inherit; display: grid; flex: 1; gap: 0.5rem; grid-template-columns: auto minmax(0, 1fr); min-width: 0; outline: none; padding: 0.375rem 0.25rem 0.375rem 0.75rem; text-decoration: none; }
+    /* Its state centered under the logo above, its text under the title */
+    > a { align-items: center; color: inherit; display: grid; flex: 1; gap: 0.6875rem; grid-template-columns: auto minmax(0, 1fr); min-width: 0; outline: none; padding: 0.375rem 0.25rem 0.375rem 0.6875rem; text-decoration: none; }
     p { -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; color: ${ ( { $asks } ) => $asks ? `var(--text)` : `var(--muted)` }; display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
     [data-summary] { color: var(--muted); margin-top: 0.25rem; }
     strong { color: var(--text); font-weight: 600; margin-right: 0.125rem; }
@@ -83,7 +83,7 @@ function MemberRow( { row, open } ) {
 }
 
 /**
- * A thread group on the board: one card in its repo's color, one row per agent (state, name, what it says).
+ * A thread group on the board: one card in its repo's color, with its logo, one row per agent (state, name, what it says).
  * ⌄ in its header unfolds what every agent says. The group ⋯ menu sits beside it;
  * each member keeps its own thread menu.
  * @param {Object} props
@@ -99,7 +99,7 @@ export function GroupCard( { group, rows } ) {
 
     return <Wrap aria-label={ `Group: ${ title }` } data-group={ group } role="group" { ...repo_color }>
         <header>
-            <Layers aria-hidden="true" strokeWidth={ 1.5 } />
+            <RepoLogo repo={ rows[ 0 ]?.repo } repo_key={ rows[ 0 ]?.repo_key } />
             <div data-title="">
                 <strong>{ title }</strong>
                 <RepoPill quiet row={ rows[ 0 ] } />

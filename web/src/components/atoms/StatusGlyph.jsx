@@ -74,6 +74,15 @@ const Glyph = styled.span`
         svg { animation: none; }
     ` }
 
+    /* On a logo's corner: filled with its color, a tint would get lost there */
+    ${ ( { $solid, $hollow, $text } ) => $solid && css`
+        background: ${ $hollow ? `var(--surface)` : $text };
+        color: ${ $hollow ? `var(--muted)` : `var(--surface)` };
+        height: 1rem;
+        width: 1rem;
+        svg { height: 0.75rem; width: 0.75rem; }
+    ` }
+
     /* Quiet label (board cards): no pill, plain words; the icon alone carries the color.
        Hollow (snoozed) keeps it all muted, and needs no outline ring */
     ${ ( { $quiet, $hollow, $text } ) => $quiet && css`
@@ -100,22 +109,23 @@ const Marked = styled.span`
  * @param {boolean} [props.labelled] - Show the words
  * @param {boolean} [props.hollow] - Inactive thread: outline ring instead of the tint
  * @param {boolean} [props.quiet] - With `labelled`: plain words, colored icon, no pill
+ * @param {boolean} [props.solid] - Small and filled, for the corner of a logo; the agent is only in the words
  * @param {number} [props.ring] - 0–1 of a countdown left, drawn as a ring (round glyph only)
  * @param {string} [props.agent] - Whose thread it is: its logo on the corner, its name in the words (round glyph only)
  */
-export function StatusGlyph( { state, labelled = false, hollow = false, quiet = false, ring, agent } ) {
+export function StatusGlyph( { state, labelled = false, hollow = false, quiet = false, solid = false, ring, agent } ) {
     const { icon: Icon, label, color, text } = GLYPHS[ state ] || GLYPHS.unknown
     const ringed = Number.isFinite( ring ) && !labelled
     const known = has_logo( agent ) && !labelled
     const words = known ? `${ label } · ${ AGENT_NAMES[ agent ] }` : label
 
-    const glyph = <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $quiet={ quiet && labelled } $ring={ ringed } $text={ text } data-hollow={ hollow || undefined } data-state={ state } title={ labelled ? undefined : words }>
-        <Icon aria-hidden="true" strokeWidth={ 1.75 } />
+    const glyph = <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $quiet={ quiet && labelled } $ring={ ringed } $solid={ solid } $text={ text } data-hollow={ hollow || undefined } data-state={ state } title={ labelled ? undefined : words }>
+        <Icon aria-hidden="true" strokeWidth={ solid ? 2.25 : 1.75 } />
         { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ words }</span> }
         { ringed && <Ring left={ ring } /> }
     </Glyph>
 
-    return known ? <Marked>{ glyph }<AgentMark agent={ agent } /></Marked> : glyph
+    return known && !solid ? <Marked>{ glyph }<AgentMark agent={ agent } /></Marked> : glyph
 }
 
 // r=13 in a 30 box: the glyph is 24, so the ring sits 3px outside it

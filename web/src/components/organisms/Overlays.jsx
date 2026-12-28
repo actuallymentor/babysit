@@ -12,6 +12,7 @@ import { NoteText } from '../molecules/NoteText.jsx'
 import { thread_menu } from '../molecules/thread_menu.js'
 import { Palette } from './Palette.jsx'
 import { SnoozeSheet } from './SnoozeSheet.jsx'
+import { LogoSheet } from './LogoSheet.jsx'
 import { LoopMoveSheet } from './LoopMove.jsx'
 import { later } from '../../later.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
@@ -616,6 +617,7 @@ export function Overlays() {
     const artifact_id = use_store( state => state.ui.artifact )
     const publicize_id = use_store( state => state.ui.publicize )
     const protect_id = use_store( state => state.ui.protect )
+    const logo = use_store( state => state.ui.logo )
     const confirm = use_store( state => state.ui.confirm )
     const image = use_store( state => state.ui.image )
     const disk = use_store( state => state.ui.disk )
@@ -635,6 +637,7 @@ export function Overlays() {
         { notify && <Notify thread_id={ notify } /> }
         { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } protect_id={ protect_id } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
         { disk && <DiskSheet /> }
+        { logo && <LogoSheet { ...logo } /> }
         { image && <ImageSheet image={ image } /> }
         { confirm && <Confirm confirm={ confirm } /> }
         <Toasts />

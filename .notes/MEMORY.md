@@ -68,3 +68,4 @@
 | [PUBLIC_BABYSIT.md](PUBLIC_BABYSIT.md) | Babysit for the public: relay design proven locally, must-dos before strangers, provider terms, decision page | Before building a relay, user addresses, passkeys, signed updates or a public launch |
 | [COPY_BLOCKS.md](COPY_BLOCKS.md) | Copy buttons on tables and quotes (2.83.0): options page id, picks, how it is built | Before changing MarkdownMessage or building copy buttons |
 | [USAGE_DISK.md](USAGE_DISK.md) | Account usage rings + disk window: picks, build facts, what is still unproven | Before changing account usage, the usage hover or building the disk window |
+| [PROJECT_LOGOS.md](PROJECT_LOGOS.md) | Project logos on board cards: picks, how it is built, which AI finds logos best | Before changing the card's left icon or building logo finding |

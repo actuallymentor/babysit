@@ -3527,7 +3527,7 @@ try {
         fixture.reset()
     } )
 
-    await step( `status icons carry the agent's logo on the board and in the thread list`, async () => {
+    await step( `a card shows its project's logo with the state on its corner; the thread list keeps its status icons`, async () => {
         await go( page, `/` )
         const all = `[data-thread="th-run"], [data-thread="th-stuck"], [data-thread="th-dry"], [data-thread="th-grp-agy"]`
         await page.waitForFunction( query => document.querySelectorAll( query ).length === 8, {}, all )
@@ -3540,12 +3540,40 @@ try {
         const card = `[data-columns] [data-thread="th-stuck"] a [data-state]`
         assert.deepEqual( await page.$eval( card, icon => [ icon.title, icon.textContent ] ), [ `Stuck · Codex`, `Stuck · Codex` ] )
 
-        // The logo sits on the icon's right corner, on a card as in the list
-        const boxes = selector => page.$eval( selector, frame => [ `svg[data-agent]`, `a [data-state]` ].map( query => frame.querySelector( query ).getBoundingClientRect().toJSON() ) )
-        for( const place of [ `[data-sidebar]`, `[data-columns]` ] ) {
-            const [ mark, state ] = await boxes( `${ place } [data-thread="th-stuck"]` )
-            assert.ok( mark.width === 13 && mark.left > state.left && mark.right > state.right && mark.bottom > state.bottom, `logo on the lower right corner of the status icon, ${ place }` )
-        }
+        // In the list the agent's logo sits on the icon's right corner
+        const boxes = ( place, ...queries ) => page.$eval( `${ place } [data-thread="th-stuck"]`, ( frame, queries ) => queries.map( query => frame.querySelector( query ).getBoundingClientRect().toJSON() ), queries )
+        const on_corner = ( mark, below ) => mark.left > below.left && mark.right > below.right && mark.bottom > below.bottom
+        const [ mark, icon ] = await boxes( `[data-sidebar]`, `svg[data-agent]`, `a [data-state]` )
+        assert.ok( mark.width === 13 && on_corner( mark, icon ), `agent on the lower right corner of the status icon` )
+        assert.equal( await page.$( `[data-sidebar] [data-logo]` ), null )
+
+        // On a card the state sits on the project's logo, and the agent before the project's name
+        await page.waitForSelector( `[data-columns] [data-thread="th-stuck"] [data-logo] img` )
+        const [ logo, state, agent, repo ] = await boxes( `[data-columns]`, `[data-logo]`, `[data-logo] [data-state]`, `svg[data-agent]`, `[data-repo-pill]` )
+        assert.ok( logo.width === 30 && logo.height === 30 && state.width === 16 && on_corner( state, logo ), JSON.stringify( { logo, state } ) )
+        assert.ok( agent.left > logo.right && agent.right < repo.left && Math.abs( agent.top + agent.height / 2 - repo.top - repo.height / 2 ) < 3, JSON.stringify( { agent, repo } ) )
+
+        // One that fills its square is shown as it is, a white one gets a dark tile, and a project without one its letter
+        const tile_of = id => page.$eval( `[data-columns] [data-thread="${ id }"] [data-logo]`, logo => [ logo.dataset.tile || null, Boolean( logo.querySelector( `img` )?.naturalWidth ), logo.querySelector( `:scope > span[aria-hidden]` )?.textContent || null ] )
+        await page.waitForSelector( `[data-columns] [data-thread="th-run"] [data-logo] img` )
+        assert.deepEqual( await tile_of( `th-run` ), [ null, true, null ] )
+        assert.deepEqual( await tile_of( `th-stuck` ), [ `dark`, true, null ] )
+        assert.deepEqual( await tile_of( `th-limit` ), [ `letter`, false, `D` ] )
+
+        // One that could not load is there once the connection is back
+        await page.setRequestInterception( true )
+        const cut_off = request => request.url().includes( `/api/logos/` ) ? request.abort() : request.continue()
+        page.on( `request`, cut_off )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await page.waitForFunction( () => document.querySelector( `[data-columns] [data-thread="th-run"] [data-logo]` )?.dataset.tile === `letter` )
+        page.off( `request`, cut_off )
+        await page.setRequestInterception( false )
+        await page.evaluate( () => window.dispatchEvent( new Event( `online` ) ) )
+        await page.waitForSelector( `[data-columns] [data-thread="th-run"] [data-logo] img` )
+
+        // A group: the logo once, on top
+        await page.waitForSelector( `[data-columns] [data-group] > header [data-logo] img` )
+        assert.equal( await page.$$eval( `[data-columns] [data-group] [data-logo]`, logos => logos.length ), 1 )
 
         // All of the card's head opens the thread, up to its edges: the icon, the gap beside it and above the title
         const dead = await page.$eval( `[data-columns] [data-thread="th-stuck"]`, card => {
@@ -3554,6 +3582,126 @@ try {
             return Object.keys( spots ).filter( spot => !document.elementFromPoint( left + spots[ spot ][ 0 ], top + spots[ spot ][ 1 ] )?.closest( `a[href="/t/th-stuck"]` ) )
         } )
         assert.deepEqual( dead, [] )
+    } )
+
+    await step( `Project logo…: not this image, the letter, an own image, found again; Settings turns them all off`, async () => {
+
+        fixture.reset()
+        await go( page, `/` )
+        const card = `[data-columns] [data-thread="th-stuck"]`
+        const open = async frame => {
+            await page.waitForSelector( `${ frame } [aria-haspopup="menu"]` )
+            await page.$eval( `${ frame } [aria-haspopup="menu"]`, button => button.click() )
+        }
+        const source = async words => page.waitForFunction( words => document.querySelector( `[data-logo-source]` )?.textContent.includes( words ), {}, words )
+        const press = async ( label, op ) => {
+            await click_text( page, `dialog button`, label )
+            return posted( request => request.body?.kind === `logo` && request.body.op === op )
+        }
+        const letter = () => page.waitForSelector( `${ card } [data-tile="letter"]` )
+        const image = () => page.waitForSelector( `${ card } [data-logo] img` )
+
+        await image()
+        await open( `${ card } [data-thread-menu]` )
+        await click_text( page, `[role="menuitem"]`, `Project logo…` )
+        await source( `Found in the repository` )
+        const { repo_key, logo } = ( await press( `Not this image`, `ignore` ) ).body
+        assert.deepEqual( [ repo_key, /^[a-f0-9]{12}$/.test( logo ) ], [ `couchcaster`, true ] )
+        await source( `No logo found` )
+        await letter()
+        await press( `Try all images again`, `find` )
+        await source( `Found in the repository` )
+        await image()
+        await press( `Use the letter`, `letter` )
+        await source( `The first letter` )
+        await letter()
+
+        // An SVG without a size, then plain noise: whatever it is, a small PNG goes to the host
+        const input = await page.$( `dialog input[type="file"]` )
+        const noise = Buffer.alloc( 54 + 200 * 200 * 3 )
+        noise.write( `BM` )
+        for( const [ at, value ] of [ [ 2, noise.length ], [ 10, 54 ], [ 14, 40 ], [ 18, 200 ], [ 22, 200 ], [ 34, noise.length - 54 ] ] ) noise.writeUInt32LE( value, at )
+        noise.writeUInt16LE( 1, 26 )
+        noise.writeUInt16LE( 24, 28 )
+        for( let at = 54; at < noise.length; at++ ) noise[ at ] = at * at * 31 % 251
+        const uploads = () => fixture.requests.filter( request => request.body?.kind === `logo` && request.body.op === `upload` ).map( request => request.body.png )
+        for( const [ name, bytes ] of [ [ `mine.svg`, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 30"><circle cx="45" cy="15" r="15" fill="#c33"/></svg>` ], [ `noise.bmp`, noise ] ] ) {
+            const before = uploads().length
+            const shown = await page.$eval( `${ card } [data-logo]`, logo => logo.dataset.logo )
+            await input.uploadFile( write_temp( name, bytes ) )
+            // The second takes the first one's place: asked
+            if( before ) await click_text( page, `dialog button`, `Replace` )
+            await source( `Your own image` )
+            await page.waitForFunction( ( css, shown ) => {
+                const logo = document.querySelector( `${ css } [data-logo]` )
+                return logo.querySelector( `img` )?.naturalWidth === 96 && logo.dataset.logo !== shown
+            }, {}, card, shown )
+            assert.equal( uploads().length, before + 1 )
+        }
+        assert.ok( uploads().every( png => png.startsWith( `iVBORw0KGgo` ) && png.length <= 28_000 ) )
+
+        // Babysit has the only copy: asked first
+        await click_text( page, `dialog button`, `Find in repository` )
+        await page.waitForFunction( () => document.body.textContent.includes( `Remove your image?` ) )
+        await click_text( page, `dialog button`, `Cancel` )
+        await source( `Your own image` )
+
+        // Not an image: said so, and what was there stays
+        await input.uploadFile( write_temp( `notes.png`, `just text` ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `this browser can't show that file` ) )
+        assert.equal( uploads().length, 2 )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // A group has it too
+        await open( `[data-columns] [data-group] > header` )
+        await click_text( page, `[role="menuitem"]`, `Project logo…` )
+        await page.waitForSelector( `[data-logo-source]` )
+        await page.keyboard.press( `Escape` )
+
+        // Off for everything: letters, and nothing left to change on a card
+        const toggle = async () => {
+            await page.click( `[aria-label="Settings"]` )
+            await page.waitForFunction( () => document.querySelector( `#settings` )?.open )
+            await page.click( `nav[aria-label="Settings sections"] ::-p-text(Lists)` )
+            await page.evaluate( () => [ ...document.querySelectorAll( `#settings label` ) ].find( row => row.textContent.startsWith( `Project logos` ) ).querySelector( `input` ).click() )
+        }
+        await toggle()
+        await posted( request => request.body?.kind === `logo` && request.body.op === `off` )
+        await letter()
+        await page.keyboard.press( `Escape` )
+        await open( `${ card } [data-thread-menu]` )
+        await page.waitForSelector( `[role="menuitem"][data-item="labels"]` )
+        assert.equal( await page.$( `[role="menuitem"][data-item="logo"]` ), null )
+        await page.keyboard.press( `Escape` )
+        await toggle()
+        await image()
+        await page.keyboard.press( `Escape` )
+
+        // The last page of an older version is still cached: menus and Settings open before its fleet is there
+        await page.waitForFunction( () => localStorage.getItem( `babysit-snapshot` ) )
+        const { identifier } = await page.evaluateOnNewDocument( () => {
+            const cached = JSON.parse( localStorage.getItem( `babysit-snapshot` ) )
+            delete cached.fleet.logo_control
+            localStorage.setItem( `babysit-snapshot`, JSON.stringify( cached ) )
+        } )
+        const failures = []
+        const failed = error => failures.push( error.message )
+        page.on( `pageerror`, failed )
+        await page.setRequestInterception( true )
+        const no_api = request => request.url().includes( `/api/fleet` ) ? request.abort() : request.continue()
+        page.on( `request`, no_api )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await page.waitForSelector( `[data-columns] [data-group]` )
+        page.off( `request`, no_api )
+        page.off( `pageerror`, failed )
+        await page.setRequestInterception( false )
+        assert.deepEqual( failures, [] )
+        await page.removeScriptToEvaluateOnNewDocument( identifier )
+        fixture.reset()
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await image()
+
     } )
 
     await step( `board: titles show in full, on as many lines as they need; the repo and time always start right under them`, async () => {

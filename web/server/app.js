@@ -14,6 +14,7 @@ import { scope } from './scope.js'
 import { newest } from './newest.js'
 import { StreamHub } from './stream.js'
 import { serve_image } from './images.js'
+import { serve_logo } from './logos.js'
 import { serve_recording } from './voice.js'
 import { security_headers } from './headers.js'
 
@@ -549,6 +550,13 @@ const api_route = async ( request, response, { pathname, searchParams: query }, 
     if( image ) {
         const found = await serve_image( request, response, { id: image[ 1 ], state_dir: bridge.state_dir, sees: view.sees } )
         return found || json( response, 404, { error: `This image is no longer stored` } )
+    }
+
+    // For whoever sees that repository
+    const logo = [ `GET`, `HEAD` ].includes( request.method ) && pathname.match( /^\/api\/logos\/([^/]+)$/ )
+    if( logo ) {
+        const found = await serve_logo( request, response, { id: logo[ 1 ], state_dir: bridge.state_dir, logos: view.host_file( `fleet` )?.logos } )
+        return found || json( response, 404, { error: `This logo was replaced` } )
     }
 
     if( request.method === `GET` ) {
