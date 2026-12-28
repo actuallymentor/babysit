@@ -59,7 +59,7 @@ if( stored && stored.app !== APP_VERSION ) delete stored.markers
 const cached = stored && { ...stored, prefs: { ...normalize_prefs( null ), ...stored.prefs } }
 
 // Overlays closed: the boot state, and what signing out returns to
-const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, sheets_away: [], restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, image: null, publicize: null, protect: null, group_message: null } )
+const ui_defaults = () => ( { palette: false, help: false, prompts: false, sheet: null, sheets_away: [], restart: null, confirm: null, terminal: null, typing: false, selection: [], artifacts: null, artifact: null, image: null, disk: false, publicize: null, protect: null, group_message: null } )
 
 let state = {
     snapshot: cached,

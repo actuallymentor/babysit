@@ -158,6 +158,13 @@ const main = async () => {
         return
     }
 
+    // Its look at what fills the disk
+    if( word === `__disk-map` ) {
+        const { cmd_disk_map } = await import( '../disk_map.js' )
+        process.exitCode = await cmd_disk_map()
+        return
+    }
+
     const { parse_args } = await import( './parse.js' )
     let cmd = parse_args( process.argv.slice( 2 ) )
 

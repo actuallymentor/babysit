@@ -61,6 +61,7 @@ const HOST_REQUIRED = {
     voice_clip: [ `id`, `op` ],
     voice_setup: [],
     count_usage: [],
+    measure_disk: [],
     update: [],
     queued_launch: [ `id`, `op`, `rev` ],
     pulls: [ `repo_key` ],
@@ -688,7 +689,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage`, `measure_disk` ],
             // The last `babysit update`; none yet
             update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
@@ -725,6 +726,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
             recover: [ { id: `bs-crashed`, name: `crashed-session`, blockers: [] }, { id: `bs-stale`, name: `stale-session`, status: `blocked`, blockers: [ `Docker daemon differs from the original launch` ] } ],
         },
         usage_stats: seed_usage_stats( now ),
+        disk_map: seed_disk_map( now ),
         recent_threads: {
             // Newest first, live and closed alike
             threads: [ ...sessions, ...history ].filter( ( { thread_id }, index, all ) => all.findIndex( other => other.thread_id === thread_id ) === index ).slice( 0, 30 ).map( ( thread, index ) => ( {
@@ -772,6 +774,36 @@ const seed_state = ( { no_roots = false } = {} ) => {
         },
     }
 }
+
+// ── Disk map ────────────────────────────────────────────────────────
+
+const GB = 1024 ** 3
+const folder = ( path, gb, more = {} ) => ( { name: path.split( `/` ).at( -1 ), path, bytes: gb * GB, ...more } )
+
+/** Made-up sizes on a 480 GB disk, the shape of state/host/disk_map.json. */
+export const seed_disk_map = now => ( {
+    protocol: 1, kind: `disk_map`, measuring: false, error: null, measured_at: iso( now, 4 ), checked_at: iso( now, 4 ),
+    disks: [ {
+        path: `/`, total_bytes: 480 * GB, free_bytes: 78 * GB, used_bytes: 402 * GB,
+        groups: [
+            { id: `docker`, name: `Docker`, note: `all projects`, bytes: 148 * GB, can_bytes: 62 * GB, kids: [
+                { name: `Build cache`, bytes: 61 * GB, can_bytes: 44 * GB }, { name: `Images`, bytes: 54 * GB, can_bytes: 18 * GB }, { name: `Containers`, bytes: 21 * GB }, { name: `Volumes`, bytes: 12 * GB },
+            ] },
+            { id: `clones`, name: `Thread copies`, note: `~/.babysit/clones`, bytes: 96 * GB, can_bytes: 37 * GB, kids: [
+                folder( `~/.babysit/clones/copy-1`, 14, { name: `copy-table-buttons`, note: `babysit · unused 41d`, can_bytes: 14 * GB, kids: [ folder( `~/.babysit/clones/copy-1/node_modules`, 9 ), folder( `~/.babysit/clones/copy-1/.git`, 4 ) ] } ),
+                folder( `~/.babysit/clones/copy-2`, 12, { name: `player-rewrite`, note: `dolist · unused 38d`, can_bytes: 12 * GB } ),
+                folder( `~/.babysit/clones/copy-3`, 11, { name: `web-notes-autosave`, note: `babysit · open` } ),
+                folder( `~/.babysit/clones/copy-4`, 11, { name: `login-jump`, note: `dolist · unused 33d`, can_bytes: 11 * GB } ),
+                { name: `Smaller folders and files`, bytes: 48 * GB },
+            ] },
+            { id: `projects`, name: `Projects`, note: `~/code`, bytes: 71 * GB, can_bytes: 0, kids: [ folder( `~/code/couchcaster`, 29 ), folder( `~/code/babysit`, 17 ), folder( `~/code/loopneus`, 14 ), { name: `Smaller folders and files`, bytes: 11 * GB } ] },
+            { id: `home`, name: `Home folder`, note: `the rest of ~`, bytes: 38 * GB, can_bytes: 0, kids: [ folder( `~/.cache`, 15 ), folder( `~/Downloads`, 13 ), folder( `~/.npm`, 6 ), { name: `Smaller folders and files`, bytes: 4 * GB } ] },
+            { id: `system`, name: `System`, note: `everything else`, bytes: 31 * GB, can_bytes: 0, kids: [ folder( `/var`, 17 ), folder( `/usr`, 14 ) ] },
+            { id: `babysit`, name: `Babysit data`, note: `~/.babysit`, bytes: 9 * GB, can_bytes: 2 * GB, kids: [ folder( `~/.babysit/transcripts`, 5 ), folder( `~/.babysit/web-bridge`, 4 ) ] },
+            { id: `rest`, name: `Not measured`, note: `no permission, or kept free by the system`, bytes: 9 * GB },
+        ],
+    } ],
+} )
 
 // ── Usage statistics ────────────────────────────────────────────────
 
@@ -1144,6 +1176,12 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             if( state.usage_error ) throw failure( 400, state.usage_error )
             Object.assign( state.usage_stats, { generated_at: new Date().toISOString() }, state.usage_recount )
             return { message: `Counted`, host: [ `usage_stats` ] }
+        }
+
+        // Under way until a test puts a finished `state.disk_map` there
+        if( body.kind === `measure_disk` ) {
+            state.disk_map = { ...state.disk_map, measuring: true, checked_at: new Date().toISOString() }
+            return { message: `Measuring…`, host: [] }
         }
 
         if( body.kind === `voice_setup` ) {
@@ -1570,6 +1608,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/launch-queue': () => ( { entries: judge_queue() } ),
         '/api/usage-stats': () => fixture.state.usage_stats,
         '/api/recent-threads': () => fixture.state.recent_threads,
+        '/api/disk-map': () => fixture.state.disk_map,
         '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
     }
 
@@ -1590,6 +1629,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         }
         if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
         if( pathname === `/api/usage-stats` && !fixture.state.usage_stats ) return json( response, 404, { error: `Not published yet` } )
+        if( pathname === `/api/disk-map` && ( !fixture.state.disk_map || fixture.me.user?.admin === false ) ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
 
         const session_match = pathname.match( /^\/api\/sessions\/([A-Za-z0-9-]+)$/ )

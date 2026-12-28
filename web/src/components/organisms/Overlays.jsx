@@ -26,7 +26,7 @@ import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
 
 const [ ArtifactViewer, ArtifactsSheet, LinkPasswordDialog, PublicDialog ] = [ `ArtifactViewer`, `ArtifactsSheet`, `LinkPasswordDialog`, `PublicDialog` ].map( name => later( `artifacts`, name ) )
-const [ ForkSheet, NewThreadSheet, GroupMessageSheet, PromptsSheet, RestartSheet ] = [ `ForkSheet`, `NewThreadSheet`, `GroupMessageSheet`, `PromptsSheet`, `RestartSheet` ].map( name => later( `sheets`, name ) )
+const [ DiskSheet, ForkSheet, NewThreadSheet, GroupMessageSheet, PromptsSheet, RestartSheet ] = [ `DiskSheet`, `ForkSheet`, `NewThreadSheet`, `GroupMessageSheet`, `PromptsSheet`, `RestartSheet` ].map( name => later( `sheets`, name ) )
 
 const sheet_keys = new WeakMap()
 let sheets_opened = 0
@@ -618,6 +618,7 @@ export function Overlays() {
     const protect_id = use_store( state => state.ui.protect )
     const confirm = use_store( state => state.ui.confirm )
     const image = use_store( state => state.ui.image )
+    const disk = use_store( state => state.ui.disk )
     use_artifact_links()
     use_voice_failures()
 
@@ -633,6 +634,7 @@ export function Overlays() {
         { labels && <Labels thread_id={ labels } /> }
         { notify && <Notify thread_id={ notify } /> }
         { has_model_overlay && <ActiveModelOverlays account={ account } artifact_id={ artifact_id } artifacts_id={ artifacts_id } loop_move={ loop_move } menu={ menu } protect_id={ protect_id } publicize_id={ publicize_id } restart={ restart } snooze={ snooze } terminal={ terminal } typing={ typing } /> }
+        { disk && <DiskSheet /> }
         { image && <ImageSheet image={ image } /> }
         { confirm && <Confirm confirm={ confirm } /> }
         <Toasts />

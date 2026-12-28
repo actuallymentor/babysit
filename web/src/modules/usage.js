@@ -20,6 +20,14 @@ export const container_label = container => container
     ? [ container.cpu_percent !== null && `${ format_percent( container.cpu_percent ) } CPU`, format_memory( container.memory_bytes ) ].filter( Boolean ).join( ` · ` )
     : `Container usage pending`
 
+/** Top 3 live threads with container stats, heaviest memory/CPU first. */
+export const heaviest_threads = rows => rows
+    .filter( row => row.session?.container )
+    .sort( ( first, second ) =>
+        ( second.session.container.memory_bytes || 0 ) - ( first.session.container.memory_bytes || 0 )
+        || ( second.session.container.cpu_percent || 0 ) - ( first.session.container.cpu_percent || 0 ) )
+    .slice( 0, 3 )
+
 /** Time until a reset as the two largest units: `2d 4h`, `3h 12m`, `45m`. */
 export const reset_label = ( resets_at, now=Date.now() ) => {
     const ms = Date.parse( resets_at ) - now
@@ -76,6 +84,11 @@ export const limit_name = ( name, agent ) => {
 
 }
 
+const STATUS_TEXT = {
+    error: `Could not read limits`,
+    unavailable: `Limits not exposed`,
+}
+
 const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
 
 /**
@@ -92,6 +105,94 @@ export const tightest_limit = usage => ( usage?.agents || [] )
     } ) ) )
     .filter( entry => Number.isFinite( entry.percent ) )
     .sort( ( first, second ) => second.percent - first.percent )[ 0 ] || null
+
+// Which of the two rings a limit is: every provider has its own word for the same window
+const RING_WINDOWS = [
+    [ `inner`, /\bfive[ _]hour\b|^session\b|\b5h\b|\b300 min\b/i ],
+    [ `outer`, /\bseven[ _]day|\bweekly|\b7d\b|\b10080 min\b/i ],
+]
+
+// What is left of a limit's name without its window: `weekly_scoped / Fable` → `Fable`
+const ring_scope = ( name, agent ) => String( name ).split( ` / ` )
+    .map( part => part.replace( /\b(five[ _]hour|seven[ _]day|weekly|session)(_all|_scoped)?/gi, `` ).replace( /\blimit( remaining)?\b|\b(5h|7d|300 min|10080 min)\b/gi, `` ).replace( /_/g, ` ` ).trim() )
+    .filter( part => part && ![ agent, `codex` ].includes( part.toLowerCase() ) )
+    .map( part => part.charAt( 0 ).toUpperCase() + part.slice( 1 ) )
+    .join( `, ` )
+
+const limits_of = agent => ( agent.limits || [] ).map( limit => ( { ...limit, percent: used_percent( limit ) } ) )
+
+// One login behind two agents gives the same answer twice: every number and reset time, to the second
+const login_key = agent => {
+    const limits = agent.limits || []
+    if( !agent.provider || !limits.some( limit => limit.resets_at ) ) return null
+    return JSON.stringify( [ agent.provider, limits.map( limit => [ limit.name, limit.resets_at, limit.remaining, limit.used, used_percent( limit ) ] ) ] )
+}
+
+/**
+ * Account usage as rings: one per account, one more per model with its own limit.
+ * @param {Object|null} usage - Snapshot usage
+ * @returns {{ rings: Object[], notes: string[] }} Rings `{ id, name, sub, outer, inner, percent, facts }`: `outer` and `inner`
+ *   are percentages or null, `percent` the fuller one, `facts` everything in words. Notes: accounts without a number
+ */
+export const usage_rings = usage => {
+
+    const signed_in = ( usage?.agents || [] ).filter( agent => agent.status !== `unauthenticated` )
+    const logins = signed_in.reduce( ( found, agent ) => {
+        const key = login_key( agent )
+        const same = key && found.find( login => login.key === key && !login.agents.some( other => other.agent === agent.agent ) )
+        if( same ) same.agents.push( agent )
+        else found.push( { key, agents: [ agent ] } )
+        return found
+    }, [] )
+
+    const notes = []
+    const rings = logins.flatMap( ( { agents } ) => {
+
+        const [ agent ] = agents
+        const name = [ ...new Set( agents.map( entry => AGENT_NAMES[ entry.agent ] || entry.agent ) ) ].join( `, ` )
+        const account = agents.find( entry => entry.account )?.account || ``
+        const found = []
+
+        for( const limit of limits_of( agent ).filter( entry => Number.isFinite( entry.percent ) ) ) {
+            const ring = RING_WINDOWS.find( ( [ , pattern ] ) => pattern.test( limit.name ) )?.[ 0 ]
+            const scope = ring ? ring_scope( limit.name, agent.agent ) : limit_name( limit.name, agent.agent )
+            // Two limits with one name (Antigravity's) are two pools: the second starts a ring of its own
+            let entry = found.find( other => other.scope === scope && !other[ ring || `outer` ] )
+            if( !entry ) found.push( entry = { scope } )
+            entry[ ring || `outer` ] = { ...limit, label: ring === `inner` ? `5 hours` : ring ? `Week` : scope }
+        }
+
+        // Credits and spending have no share to draw: they are words on the account's first ring
+        const amounts = limits_of( agent ).filter( entry => !Number.isFinite( entry.percent ) ).map( limit => limit.name === `credit balance` && limit.remaining !== null
+            ? `${ Math.floor( Number( limit.remaining ) ).toLocaleString( `en` ) } ${ limit.unit || `` } left`.replace( /  +/, ` ` )
+            : [ limit_name( limit.name, agent.agent ), amount_label( limit ) ].filter( Boolean ).join( `: ` ) )
+        if( !found.length ) {
+            const reason = amounts.join( ` · ` ) || [ STATUS_TEXT[ agent.status ] || `No limits reported`, agent.message ].filter( Boolean ).join( `: ` )
+            notes.push( `${ [ name, account ].filter( Boolean ).join( ` ` ) }: ${ reason }` )
+        }
+
+        return found.map( ( { scope, outer, inner }, index ) => {
+            const pools = found.filter( other => other.scope === scope )
+            const sub = [ account, scope, pools.length > 1 && `pool ${ pools.findIndex( other => other.outer === outer && other.inner === inner ) + 1 }` ].filter( Boolean ).join( `, ` )
+            const limits = [ inner, outer ].filter( Boolean )
+            return {
+                id: `${ agent.agent }-${ agent.provider }-${ agent.account }-${ index }`,
+                name, sub,
+                outer: outer?.percent ?? null,
+                inner: inner?.percent ?? null,
+                percent: Math.max( ...limits.map( limit => limit.percent ) ),
+                facts: [
+                    ...limits.map( limit => [ `${ limit.label } ${ format_percent( limit.percent ) }`, limit.resets_at && reset_label( limit.resets_at )?.replace( /^R/, `r` ) ].filter( Boolean ).join( `, ` ) ),
+                    ...index === 0 ? amounts : [],
+                ].join( ` · ` ),
+            }
+        } )
+
+    } )
+
+    return { rings, notes }
+
+}
 
 /** Meter color: brand, amber above 80%, red at the limit. */
 export const usage_tone = percent => percent >= 100 ? `var(--critical)` : percent > 80 ? `var(--warning)` : `var(--primary)`

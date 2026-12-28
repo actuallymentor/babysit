@@ -113,7 +113,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, `update`, `count_usage`, ...USER_KINDS ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, `update`, `count_usage`, `measure_disk`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -668,6 +668,8 @@ const HOST_SHAPES = {
     update: [ [], [] ],
     // Count usage again at newly fetched prices; `done` once `/api/usage-stats` has it
     count_usage: [ [], [] ],
+    // Look at what fills the disk; `/api/disk-map` follows it
+    measure_disk: [ [], [] ],
 }
 
 const is_lock = value => typeof value === `string` && LINK_LOCK.test( value )
