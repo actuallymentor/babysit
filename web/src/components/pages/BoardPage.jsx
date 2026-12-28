@@ -60,8 +60,8 @@ const Columns = styled.div`
     margin: 0 -1rem;
     min-height: 0;
     overflow-x: auto;
-    /* Swiping past the last column is not the browser's Back */
-    overscroll-behavior-x: contain;
+    /* No overscroll-behavior here: containing the x-axis kills Mac swipe-back over the whole
+       board, even where the columns fit and nothing scrolls */
     padding: 0 1rem;
     scroll-padding: 0 1rem;
 

@@ -114,6 +114,9 @@ const page_ref = {}
 
 const text_of = ( page, selector = `body` ) => page.$eval( selector, element => element.textContent )
 
+// How many elements keep sideways overscroll to themselves (should be none: see the callers)
+const contained_x = page => page.$$eval( `main, main *`, elements => elements.filter( element => getComputedStyle( element ).overscrollBehaviorX !== `auto` ).length )
+
 const click_text = async ( page, selector, text ) => {
     const handle = await page.waitForFunction( ( css, wanted ) => [ ...document.querySelectorAll( css ) ].find( element => element.textContent.trim().includes( wanted ) && !element.disabled ), {}, selector, text )
     await handle.click()
@@ -222,8 +225,7 @@ try {
         for( const expected of [ `Phone layout for thread view`, `Claude is working. Your message goes into this turn.` ] ) assert.match( body, new RegExp( expected ) )
 
         // An x-axis overscroll contain anywhere in the page blocks pinch-zoom panning and swipe-back
-        const contained_x = await page.$$eval( `main *`, elements => elements.filter( element => getComputedStyle( element ).overscrollBehaviorX !== `auto` ).length )
-        assert.equal( contained_x, 0, `overscroll-behavior-x must stay auto in the thread page` )
+        assert.equal( await contained_x( page ), 0, `overscroll-behavior-x must stay auto in the thread page` )
 
         // Header actions are fixed icon pills: no visible label, a native tooltip as the hint
         const pills = await page.$$eval( `header button[aria-label]`, buttons => buttons.map( button => ( { label: button.getAttribute( `aria-label` ), title: button.title, text: button.textContent.trim(), width: button.getBoundingClientRect().width } ) ) )
@@ -3799,6 +3801,8 @@ try {
             assert.equal( before.stacked, stacks, `stacked, ${ at }` )
             assert.equal( before.scrolls, scrolls, `sideways, ${ at }` )
             assert.equal( before.idle_shown, !scrolls, `Idle in view, ${ at }` )
+            // Containing it kills Mac swipe-back, also where the columns fit
+            assert.equal( await contained_x( tab ), 0, `overscroll-behavior-x must stay auto on the board, ${ at }` )
             if( !stacks ) assert.ok( before.narrowest >= 320, `column is ${ before.narrowest }px, ${ at }` )
 
             if( scrolls ) {
