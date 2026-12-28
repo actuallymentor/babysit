@@ -67,4 +67,4 @@
 | [AVATAR_STYLE.md](AVATAR_STYLE.md) | Repository colors: picks, how it is built, running app.e2e in parallel; and the dropped pictures | Before changing how a card, row or thread shows its repository, or to run the browser suite fast |
 | [PUBLIC_BABYSIT.md](PUBLIC_BABYSIT.md) | Babysit for the public: relay design proven locally, must-dos before strangers, provider terms, decision page | Before building a relay, user addresses, passkeys, signed updates or a public launch |
 | [COPY_BLOCKS.md](COPY_BLOCKS.md) | Copy buttons on tables and quotes (2.83.0): options page id, picks, how it is built | Before changing MarkdownMessage or building copy buttons |
-| [USAGE_DISK.md](USAGE_DISK.md) | Compact account usage + disk space window: options page, recs, promises, findings | Before changing account usage, the usage hover or building the disk window |
+| [USAGE_DISK.md](USAGE_DISK.md) | Account usage rings + disk window: picks, build facts, what is still unproven | Before changing account usage, the usage hover or building the disk window |
