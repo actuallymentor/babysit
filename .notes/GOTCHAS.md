@@ -632,3 +632,4 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **Image totals without `docker system df` (2.84.0):** Engine API `/v1.44/system/df?type=image`, version pinned: a daemon too old for `type` would ignore it and size every container. Containers and volumes stay in "Not measured" in the disk window.
 - `claude -p --allowedTools` wants one comma-separated value (`"Read,Grep,Bash(git diff:*)"`), or it eats the prompt.
 - Running `scripts/test-all.js` without `~/.local/bin` on PATH (to hide `agy`) also hides `claude`: run `claude-controls` with the normal PATH.
+- **PR merge stuck on 502, then "Merge already in progress" (2026-12-28, #146):** three tries in 6 minutes did not land. `git commit-tree <tree> -p origin/main -p <head>` plus a plain push to `main` did, and GitHub marked all PRs as merged.
