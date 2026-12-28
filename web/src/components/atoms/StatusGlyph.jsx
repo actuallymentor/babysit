@@ -80,7 +80,7 @@ const Glyph = styled.span`
         color: ${ $hollow ? `var(--muted)` : `var(--surface)` };
         height: 1rem;
         width: 1rem;
-        svg { height: 0.6875rem; width: 0.6875rem; }
+        svg { height: 0.75rem; width: 0.75rem; }
     ` }
 
     /* Quiet label (board cards): no pill, plain words; the icon alone carries the color.
@@ -120,7 +120,7 @@ export function StatusGlyph( { state, labelled = false, hollow = false, quiet = 
     const words = known ? `${ label } · ${ AGENT_NAMES[ agent ] }` : label
 
     const glyph = <Glyph $color={ color } $hollow={ hollow } $labelled={ labelled } $pulse={ [ `running`, `starting` ].includes( state ) && !hollow } $quiet={ quiet && labelled } $ring={ ringed } $solid={ solid } $text={ text } data-hollow={ hollow || undefined } data-state={ state } title={ labelled ? undefined : words }>
-        <Icon aria-hidden="true" strokeWidth={ solid ? 2.5 : 1.75 } />
+        <Icon aria-hidden="true" strokeWidth={ solid ? 2.25 : 1.75 } />
         { labelled ? <span>{ label }</span> : <span className="visually-hidden">{ words }</span> }
         { ringed && <Ring left={ ring } /> }
     </Glyph>

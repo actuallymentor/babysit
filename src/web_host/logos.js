@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join, sep } from 'path'
 
@@ -23,11 +23,12 @@ import { read_json_store } from './json_store.js'
  * A repository's own logo, for its cards on the web's board.
  *
  * No rule on file names finds it reliably, so a model picks it: once, when a repository
- * has its first live thread, from the names of its images and the start of its README.
- * It is asked again only when those images change. A repository without images costs nothing.
+ * has its first live thread, on that thread's own login, from the names of its images and
+ * the start of its README. A pick stands for as long as its file is there; where there was
+ * none, it is asked again when the images change. A repository without images costs nothing.
  *
- *   ~/.babysit/logos.json            what was picked, with a copy of it (this service is its only writer)
- *   web-bridge/state/logos/<id>      what the web shows
+ *   ~/.babysit/logos.json            what was picked (this service is its only writer)
+ *   web-bridge/state/logos/<id>      the logo itself
  *
  * Off with `web: { logos: false }` in ~/.babysitrc.yaml.
  */
@@ -43,45 +44,63 @@ const MAX_README_CHARS = 1_500
 const SETTLE_MS = 20_000
 // How often a repository's images are looked at again
 const CHECK_MS = 60 * 60_000
-// Every login failed: 10 minutes, then twice as long each time, up to a day
+// The login failed: 10 minutes, then twice as long each time, up to a day
 const RETRY_MS = 10 * 60_000
 const MAX_RETRY_MS = 24 * 60 * 60_000
 const HOST_TIMEOUT_MS = 120_000
 
 // ── The repository ──────────────────────────────────────────────────
 
-// Plain files only, and none that a link leads to outside the repository
+const is_showable = stat => stat.isFile() && stat.size <= MAX_BYTES
+
+// A plain file inside the repository, or null. What is checked is the file that was opened,
+// so swapping it (or a folder above it) for a link meanwhile gets nobody a file from elsewhere
 const read_inside = ( path, name ) => {
+    let fd = null
     try {
-        const file = join( path, name )
-        const stat = lstatSync( file )
-        if( !stat.isFile() || stat.size > MAX_BYTES || !realpathSync( file ).startsWith( `${ realpathSync( path ) }${ sep }` ) ) return null
-        return readFileSync( file )
+        fd = openSync( join( path, name ), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK )
+        const opened = fstatSync( fd )
+        const real = realpathSync( join( path, name ) )
+        const there = lstatSync( real )
+        const same = there.ino === opened.ino && there.dev === opened.dev
+        return is_showable( opened ) && same && real.startsWith( `${ realpathSync( path ) }${ sep }` ) ? readFileSync( fd ) : null
     } catch {
         return null
+    } finally {
+        if( fd !== null ) closeSync( fd )
     }
 }
 
 /**
- * The images a repository's logo could be: the ones named like a logo, or all when none is.
- * Only what is in git, so no build output or dependencies; the least nested first.
+ * The images a repository's logo could be, the likeliest first: named like a logo, then in a
+ * folder named like one, then the least nested. Only what is in git, so no build output or dependencies.
  * @param {string} path - Repository
  * @param {Object} [seams] - `{ run_command }`
- * @returns {Promise<string[]>} Paths inside it; none when it is not a git repository
+ * @returns {Promise<string[]>} Paths inside it; none when it is not a git repository. Throws when git fails
  */
 export const find_images = async ( path, { run_command = run } = {} ) => {
     // A repository's own settings could have git start a program
-    const listed = await run_command( `git`, [ `-C`, path, `-c`, `core.fsmonitor=false`, `ls-files`, `-z` ] ).catch( () => `` )
-    const images = listed.split( `\0` ).filter( name => IMAGE.test( name ) && !/(^|\/)node_modules\/|[\r\n]/.test( name ) )
-    const likely = images.filter( name => LIKELY.test( name ) )
-    const depth = name => name.split( `/` ).length
-    return ( likely.length ? likely : images ).sort( ( one, other ) => depth( one ) - depth( other ) || one.localeCompare( other ) ).slice( 0, MAX_IMAGES )
+    const listed = await run_command( `git`, [ `-C`, path, `-c`, `core.fsmonitor=false`, `ls-files`, `-z` ], { env: { ...process.env, LC_ALL: `C` } } ).catch( error => {
+        if( /not a git repository/i.test( error.message ) ) return ``
+        throw error
+    } )
+    const rank = name => [ LIKELY.test( basename( name ) ) ? 0 : LIKELY.test( name ) ? 1 : 2, name.split( `/` ).length ]
+    return listed.split( `\0` )
+        .filter( name => IMAGE.test( name ) && !/(^|\/)node_modules\/|[\r\n]/.test( name ) )
+        .filter( name => {
+            const stat = lstatSync( join( path, name ), { throwIfNoEntry: false } )
+            return stat && is_showable( stat )
+        } )
+        .map( name => ( { name, rank: rank( name ) } ) )
+        .sort( ( one, other ) => one.rank[ 0 ] - other.rank[ 0 ] || one.rank[ 1 ] - other.rank[ 1 ] || one.name.localeCompare( other.name ) )
+        .slice( 0, MAX_IMAGES )
+        .map( ( { name } ) => name )
 }
 
 const readme_of = path => {
     try {
         const name = readdirSync( path ).find( name => /^readme(\.\w+)?$/i.test( name ) )
-        return name ? read_inside( path, name )?.toString( `utf8` ).slice( 0, MAX_README_CHARS ) || `` : ``
+        return name ? read_inside( path, name )?.toString( `utf8` ).replaceAll( `\0`, `` ).slice( 0, MAX_README_CHARS ) || `` : ``
     } catch {
         return ``
     }
@@ -124,9 +143,10 @@ export const read_pick = ( answer, images ) => {
 
 // A README is anybody's text: whatever it talks a model into, there must be no tool to do it
 // with. Asking is not enough, so each CLI's own switches take them away (every one tried with
-// a planted secret: .notes/PROJECT_LOGOS.md). A CLI too old to know its switch fails, and the next one is asked
+// a planted secret: .notes/PROJECT_LOGOS.md). And read_pick lets nothing through but a path from the list
 const CODEX_TOOLS = [ `shell_tool`, `unified_exec`, `view_image`, `apps`, `image_generation`, `browser_use`, `computer_use` ]
 const AGY_SETTINGS = { permissions: { deny: [ `read_file`, `write_file`, `command`, `read_url`, `execute_url`, `mcp` ].map( tool => `${ tool }(*)` ) } }
+const OPENCODE_ENV = { OPENCODE_PERMISSION: `{"*":"deny"}` }
 
 // Sonnet, not the smallest: Haiku answered "none" for a third of the repositories that have a logo.
 // `--tools ''` stays last: it is variadic
@@ -134,42 +154,41 @@ const COMMANDS = {
     claude: prompt => [ `claude`, `-p`, prompt, `--model`, `sonnet`, `--no-session-persistence`, `--safe-mode`, `--strict-mcp-config`, `--tools`, `` ],
     codex: prompt => [ `codex`, `exec`, `--ephemeral`, `--skip-git-repo-check`, `--sandbox`, `read-only`, `--color`, `never`, `-c`, `mcp_servers={}`, `-c`, `web_search="disabled"`, ...CODEX_TOOLS.flatMap( tool => [ `-c`, `features.${ tool }=false` ] ), `-c`, `model_reasoning_effort=low`, prompt ],
     antigravity: prompt => [ `agy`, `--effort`, `low`, `--disable-slash-commands`, `--settings`, JSON.stringify( AGY_SETTINGS ), `--print`, prompt ],
-    opencode: ( prompt, model ) => [ `env`, `OPENCODE_PERMISSION={"*":"deny"}`, `opencode`, `run`, `--pure`, ...model ? [ `--model`, model ] : [], prompt ],
+    // Its default may not be a model this person can use: the launch's own is
+    opencode: ( prompt, model ) => [ `opencode`, `run`, `--pure`, ...model ? [ `--model`, model ] : [], prompt ],
 }
 
 /**
- * Every CLI that can be asked from a session, the session's own agent first: its login
- * works, and it is already reading this repository.
+ * Ask a session's own agent, on its own login. Nobody else is asked when that fails: which
+ * company sees something of a repository was decided when its thread was started.
  * @param {Object} session - Stored session
- * @param {Object} [seams] - `{ run_command, accounts, env, resolve_bin }`
- * @returns {{ name: string, ask: Function }[]} `ask( prompt, { signal } )` → the CLI's answer
+ * @param {string} prompt
+ * @param {Object} [options] - `{ signal }`, and `{ run_command, accounts, env, resolve_bin }` seams
+ * @returns {Promise<string>} The agent's answer
  */
-export const models_of = ( session, { run_command = run, accounts = list_claude_accounts, env = process.env, resolve_bin = resolve_host_bin } = {} ) => {
+export const ask_session = async ( session, prompt, { signal, run_command = run, accounts = list_claude_accounts, env = process.env, resolve_bin = resolve_host_bin } = {} ) => {
 
-    // OpenCode's default may not be the model this person can use: the launch's own is
-    const model = session.agent === `opencode` ? launch_flag( session.launch_spec?.args, `model` ) : null
+    const [ name, ...args ] = COMMANDS[ session.agent ]( prompt, launch_flag( session.launch_spec?.args, `model` ) )
 
-    const on_host = async ( [ name, ...args ], { signal } ) => {
-        const bin = name === `env` ? `/usr/bin/env` : resolve_bin( name, env.PATH || ``, { run_root: RUN_DIR } )
-        if( !bin ) throw new Error( `not installed` )
-        // Claude's login is nobody else's business
-        const account = name === `claude` && session.claude_account ? accounts( { env } ).find( account => account.name === session.claude_account ) || null : null
-        // A folder of its own keeps project settings and instructions out of the answer
-        const cwd = mkdtempSync( join( tmpdir(), `babysit-logo-` ) )
-        try {
-            return await run_command( bin, args, { env: build_host_env( { launch_env: env, claude_login: { account }, env_exclude: session.env_exclude || [] } ), cwd, detached: true, signal }, HOST_TIMEOUT_MS )
-        } finally {
-            rmSync( cwd, { recursive: true, force: true } )
-        }
+    if( !is_host_session( session ) ) {
+        const variables = Object.entries( OPENCODE_ENV ).map( pair => pair.join( `=` ) )
+        return run_in_container( session.container_id, [ `env`, ...variables, name, ...args ], { run_command, signal } )
     }
 
-    return [ ...new Set( [ session.agent, ...Object.keys( COMMANDS ) ] ) ].filter( name => COMMANDS[ name ] ).map( name => ( {
-        name,
-        ask: ( prompt, { signal } = {} ) => {
-            const argv = COMMANDS[ name ]( prompt, model )
-            return is_host_session( session ) ? on_host( argv, { signal } ) : run_in_container( session.container_id, argv, { run_command, signal } )
-        },
-    } ) )
+    const bin = resolve_bin( name, env.PATH || ``, { run_root: RUN_DIR } )
+    if( !bin ) throw new Error( `not installed` )
+    const account = session.claude_account ? accounts( { env } ).find( account => account.name === session.claude_account ) : null
+    if( session.claude_account && !account ) throw new Error( `its account is gone` )
+
+    // The profile folder the thread was started with; a working folder of its own keeps
+    // project settings and instructions out of the answer
+    const launch_env = { ...env, ...session.launch_spec?.environment }
+    const cwd = mkdtempSync( join( tmpdir(), `babysit-logo-` ) )
+    try {
+        return await run_command( bin, args, { env: { ...build_host_env( { launch_env, claude_login: { account }, env_exclude: session.env_exclude || [] } ), ...OPENCODE_ENV }, cwd, detached: true, signal }, HOST_TIMEOUT_MS )
+    } finally {
+        rmSync( cwd, { recursive: true, force: true } )
+    }
 
 }
 
@@ -193,69 +212,59 @@ const key_of = session => {
 
 /**
  * The dispatcher's logos: one repository at a time, never awaited by the publish loop.
- * @param {Object} [options] - `{ path, bridge_dir, now, enabled, models, on_change }` seams; `on_change` runs once a logo is there, new or gone
+ * @param {Object} [options] - `{ path, bridge_dir, now, enabled, ask, on_change }` seams; `on_change` runs once a logo is there, new or gone
  * @returns {{ published: Function, look: Function, settled: Function, close: Function }}
  */
-export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, now = Date.now, enabled = logos_enabled, models = models_of, on_change = () => {} } = {} ) => {
+export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, now = Date.now, enabled = logos_enabled, ask = ask_session, on_change = () => {} } = {} ) => {
 
-    // Repo key → { images: hash of the list, file, id, data (base64) }; `file` null: it has no logo
+    // Repo key → { images: hash of the list, file, id }; `file` null: it has no logo
     const { repos = {} } = read_json_store( path, () => ( {} ) )
-    // Repo key → { at, tries }: when it was last looked at, and how often every login failed. Not kept: a restart may look again
+    // Repo key → { at, tries }: when it was last looked at, and how often that failed in a row. Not kept: a restart may look again
     const looked = new Map()
     const stopping = new AbortController()
     let looking = null
 
-    // Files the web can fetch; put back when the bridge folder was made anew
-    const offer = () => {
-        const { logos } = web_bridge_paths( bridge_dir )
-        const wanted = new Map( Object.values( repos ).filter( ( { id } ) => id ).map( ( { id, data } ) => [ id, data ] ) )
-        mkdirSync( logos, { recursive: true, mode: 0o755 } )
-        for( const [ id, data ] of wanted ) {
-            const target = join( logos, id )
-            if( existsSync( target ) ) continue
-            writeFileSync( `${ target }.tmp`, Buffer.from( data, `base64` ), { mode: 0o644 } )
-            renameSync( `${ target }.tmp`, target )
-        }
-        readdirSync( logos ).filter( name => !wanted.has( name ) ).forEach( name => rmSync( join( logos, name ), { force: true } ) )
+    const { logos: folder } = web_bridge_paths( bridge_dir )
+
+    // Its name is its hash, so a file that is there is right
+    const keep_file = ( id, bytes ) => {
+        const target = join( folder, id )
+        if( existsSync( target ) ) return
+        mkdirSync( folder, { recursive: true, mode: 0o755 } )
+        writeFileSync( `${ target }.tmp`, bytes, { mode: 0o644 } )
+        renameSync( `${ target }.tmp`, target )
     }
 
-    // The first login that answers wins, also when it answers "none"
-    const pick = async ( workspace, session, images ) => {
-        const prompt = build_logo_prompt( { name: basename( workspace ), images, readme: readme_of( workspace ) } )
-        const problems = []
-        for( const { name, ask } of models( session ) ) {
-            // Turned off meanwhile: the README goes to nobody else
-            if( !enabled() ) throw new Error( `turned off` )
-            try {
-                return read_pick( await ask( prompt, { signal: stopping.signal } ), images )
-            } catch ( error ) {
-                if( stopping.signal.aborted ) throw error
-                // The end of what it printed says why; the start can be the whole prompt
-                problems.push( `${ name }: ${ error.message.trim().split( `\n` ).at( -1 ).slice( -160 ) }` )
-            }
-        }
-        throw new Error( problems.join( `; ` ) || `no login to ask` )
+    const drop_unused_files = () => {
+        const used = new Set( Object.values( repos ).map( ( { id } ) => id ) )
+        if( existsSync( folder ) ) readdirSync( folder ).filter( name => !used.has( name ) ).forEach( name => rmSync( join( folder, name ), { force: true } ) )
     }
 
     const look_at = async ( key, workspace, session ) => {
 
         const { [ key ]: known } = repos
-        const images = ( await find_images( workspace ) ).filter( name => read_inside( workspace, name ) )
+        const images = await find_images( workspace )
         const listed = hash( images.join( `\n` ) )
 
-        // Same images: the pick stands, though its file may have been drawn anew
-        const file = known?.images === listed ? known.file : images.length ? await pick( workspace, session, images ) : null
+        // The pick stands while its file is there; so does "none", while there is nothing new to pick
+        const stands = known && ( known.file ? images.includes( known.file ) : known.images === listed )
+        const pick = async () => read_pick( await ask( session, build_logo_prompt( { name: basename( workspace ), images, readme: readme_of( workspace ) } ), { signal: stopping.signal } ), images )
+        const file = stands ? known.file : images.length ? await pick() : null
         stopping.signal.throwIfAborted()
-        const bytes = file && read_inside( workspace, file )
-        const found = bytes ? { images: listed, file, id: hash( bytes ), data: bytes.toString( `base64` ) } : { images: listed, file: null, id: null }
-        if( known?.images === listed && known.id === found.id ) return
 
-        // Saved before it is shown: what the board has survives a restart
+        // The file may have been drawn anew, or be gone from the web's folder
+        const bytes = file && read_inside( workspace, file )
+        const found = { images: listed, file: bytes ? file : null, id: bytes ? hash( bytes ) : null }
+        const was_shown = Boolean( known?.id ) && existsSync( join( folder, known.id ) )
+        if( bytes ) keep_file( found.id, bytes )
         write_atomic_json( path, { repos: { ...repos, [ key ]: found } } )
         repos[ key ] = found
-        log.info( `Logo of ${ basename( workspace ) }: ${ file || `none` }` )
+        drop_unused_files()
+
+        if( found.id === ( was_shown ? known.id : null ) ) return
+        log.info( `Logo of ${ basename( workspace ) }: ${ found.file || `none` }` )
         // It is there now; a failing publish is the next pass's to repeat
-        if( ( known?.id ?? null ) !== found.id ) await Promise.resolve().then( on_change ).catch( error => log.debug( `Logo not published yet: ${ error.message }` ) )
+        await Promise.resolve().then( on_change ).catch( error => log.debug( `Logo not published yet: ${ error.message }` ) )
 
     }
 
@@ -265,20 +274,20 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
     }
 
     // A sandbox thread was kept away from its repository on purpose: it sends nothing of it anywhere
-    const can_ask = ( session, live ) => session.thread_id && live.has( session.tmux_session ) && !session.frozen_at && !session.modifiers?.includes( `sandbox` )
+    const can_ask = ( session, live ) => session.thread_id && COMMANDS[ session.agent ] && live.has( session.tmux_session ) && !session.frozen_at && !session.modifiers?.includes( `sandbox` )
         && Boolean( is_host_session( session ) || session.container_id )
         && now() - Date.parse( session.started_at ) >= SETTLE_MS
 
     return {
 
         /**
-         * What the web shows, by repo key; makes sure its files are there.
+         * What the web shows, by repo key.
          * @returns {Object} `{ [repo_key]: id }`
          */
         published() {
             if( !enabled() ) return {}
-            offer()
-            return Object.fromEntries( Object.entries( repos ).filter( ( [ , { id } ] ) => id ).map( ( [ key, { id } ] ) => [ key, id ] ) )
+            const shown = Object.entries( repos ).filter( ( [ , { id } ] ) => id && existsSync( join( folder, id ) ) )
+            return Object.fromEntries( shown.map( ( [ key, { id } ] ) => [ key, id ] ) )
         },
 
         /**
@@ -288,19 +297,23 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
          */
         look( records, live ) {
             if( looking || !enabled() ) return
-            // On the admin's login where there is one: everybody sees the logo
-            const [ session ] = records.filter( session => can_ask( session, live ) && key_of( session ) && is_due( key_of( session ) ) )
-                .sort( ( one, other ) => is_admin( other.owner ) - is_admin( one.owner ) )
-            if( !session ) return
+            const able = records.filter( session => can_ask( session, live ) && key_of( session ) )
+            const key = able.map( key_of ).find( is_due )
+            if( !key ) return
 
-            const key = key_of( session )
+            // On the admin's login where there is one: everybody sees the logo. After a failure the
+            // next thread's turn: one with a broken login must not keep the others from finding it
+            const threads = able.filter( session => key_of( session ) === key ).sort( ( one, other ) => is_admin( other.owner ) - is_admin( one.owner ) )
+            const { tries = 0 } = looked.get( key ) || {}
+            const session = threads[ tries % threads.length ]
             const workspace = session_original_workspace( session )
             looking = look_at( key, workspace, session )
                 .then( () => looked.set( key, { at: now(), tries: 0 } ) )
                 .catch( error => {
                     if( stopping.signal.aborted ) return
-                    looked.set( key, { at: now(), tries: ( looked.get( key )?.tries || 0 ) + 1 } )
-                    log.warn( `No logo for ${ basename( workspace ) } yet. ${ error.message }` )
+                    looked.set( key, { at: now(), tries: tries + 1 } )
+                    // The end of what it printed says why; the start can be the whole prompt
+                    log.warn( `No logo for ${ basename( workspace ) } yet. ${ session.agent }: ${ error.message.trim().split( `\n` ).at( -1 ).slice( -160 ) }` )
                 } )
                 .finally( () => looking = null )
         },

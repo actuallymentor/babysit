@@ -85,7 +85,7 @@ const Wrap = styled.div`
         &:not([data-state='failed']) [data-hold] { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     ` }
     ${ ( { $card } ) => $card && repo_card }
-    ${ ( { $card } ) => $card && `&&:hover { background: var(--tinted-hover, var(--hover)); }` }
+    ${ ( { $card } ) => $card && `&&:hover { --behind: var(--tinted-hover, var(--hover)); background: var(--behind); }` }
 `
 
 const queued_menu = entry => [

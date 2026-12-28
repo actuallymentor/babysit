@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import styled from 'styled-components'
-import { load_logo } from '../../modules/logos.js'
+import { load_logo, ready_logo } from '../../modules/logos.js'
 import { use_store } from '../../modules/store.js'
 import { select_model } from '../../modules/triage.js'
 
@@ -30,6 +30,8 @@ const Tile = styled.span`
         ${ ( { $tile } ) => $tile === `letter` && `background: oklch(var(--repo-fill) var(--hue)); color: oklch(var(--repo-ink) var(--hue));` }
     }
 
+    /* The state covers the lower right corner: the letter makes room */
+    > [aria-hidden]:not(:last-child) { transform: translate(-0.1875rem, -0.1875rem); }
     img { border-radius: inherit; display: block; height: 100%; object-fit: contain; width: 100%; }
     ${ ( { $tile } ) => [ `light`, `dark` ].includes( $tile ) && `img { border-radius: 0; height: calc(100% - 4px); width: calc(100% - 4px); }` }
 `
@@ -55,20 +57,25 @@ const Corner = styled.span`
 export function RepoLogo( { repo, repo_key, children } ) {
 
     const id = use_store( state => select_model( state ).fleet?.logos?.[ repo_key ] )
-    const [ logo, set_logo ] = useState( null )
+    const [ , redraw ] = useState()
+    const logo = id ? ready_logo( id ) : null
 
     useEffect( () => {
+        if( !id || ready_logo( id ) ) return
         let current = true
-        set_logo( null )
-        if( id ) load_logo( id ).then( loaded => current && set_logo( loaded ) )
+        load_logo( id ).then( () => current && redraw( {} ) )
         return () => {
             current = false
         }
     }, [ id ] )
 
+    // Nothing for the moment it takes to load: a letter would flash
+    const tile = logo ? logo.tile : logo === null ? `letter` : null
+
     // The repo's name is under the title: this only repeats it
-    return <Tile $tile={ logo ? logo.tile : `letter` } data-logo={ logo ? id : `` } data-tile={ logo ? logo.tile : `letter` }>
-        { logo ? <img alt="" draggable={ false } src={ logo.src } /> : <span aria-hidden="true">{ [ ...repo || `?` ][ 0 ].toUpperCase() }</span> }
+    return <Tile $tile={ tile } data-logo={ logo ? id : `` } data-tile={ tile }>
+        { logo && <img alt="" draggable={ false } src={ logo.src } /> }
+        { tile === `letter` && <span aria-hidden="true">{ [ ...repo || `?` ][ 0 ].toUpperCase() }</span> }
         { children && <Corner>{ children }</Corner> }
     </Tile>
 

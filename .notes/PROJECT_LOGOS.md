@@ -2,7 +2,10 @@
 
 - **Picked:** `corner`, `30`, `letter`, `ai`, and "perhaps reduce the padding?": card inset 0.75 → 0.5rem, logo fills its tile up to 2px.
 - Host `src/web_host/logos.js`, server `web/server/logos.js`, browser `web/src/modules/logos.js` (trims, picks the tile) and `RepoLogo.jsx`. The host has no image library, so all pixel work is in the browser.
-- The CLIs' no-tools flags were tried again with a planted secret in a hostile README (Claude, Codex, Antigravity kept it; OpenCode could not answer on this login). After changing a flag, plant one again.
+- **Only the thread's own agent and login is asked**, never the next provider: the owner picked that login, and a README is private. All six reviewers of round 1 flagged the fallback chain.
+- A pick stands while its file is there. Asking again whenever images change would cost a question per screenshot added, and could flip the logo.
+- All four CLIs kept a planted secret against a hostile README (OpenCode with `--model openai/gpt-5.6-luna`). After changing a flag, plant one again.
+- Left as is: a thread started in a subfolder counts as its own project, as everywhere on the board.
 - No `.ico`, nothing over 512 KB, only files in git.
 
 # How it got here

@@ -205,7 +205,7 @@ const REPOS = [
 // The other repositories have none
 const LOGOS = Object.fromEntries( Object.entries( {
     babysit: readFileSync( new URL( `../public/icon.svg`, import.meta.url ), `utf8` ),
-    couchcaster: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><path d="M35 25l40 25-40 25z" fill="#fff"/></svg>`,
+    couchcaster: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M35 25l40 25-40 25z" fill="#fff"/></svg>`,
 } ).map( ( [ key, svg ] ) => [ key, { id: createHash( `sha256` ).update( svg ).digest( `hex` ).slice( 0, 12 ), svg } ] ) )
 
 // The monitor's `directory` label: last two path levels

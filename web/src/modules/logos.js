@@ -9,7 +9,7 @@
 const SIZE = 96
 // Corners of an app icon are this empty at most (a circle: 0.21)
 const CLEAR = 0.12
-const NEAR_WHITE = 0.9
+const NEAR_WHITE = 0.8
 
 /**
  * What its pixels say about a logo.
@@ -54,30 +54,52 @@ const draw = ( image, { left = 0, top = 0, side = SIZE } = {} ) => {
     return { canvas, context }
 }
 
-const prepare = async id => {
+const show = async src => {
     const image = new Image()
-    image.src = `/api/logos/${ id }`
+    image.src = src
     await image.decode()
-    try {
-        const { box, tile } = measure_logo( draw( image ).context.getImageData( 0, 0, SIZE, SIZE ).data, SIZE )
-        if( box ) return { src: draw( image, box ).canvas.toDataURL( `image/png` ), tile }
-    } catch { /* A browser that lets nobody read a canvas, or draw an SVG without a size on it */ }
-    return { src: image.src, tile: `light` }
+    return image
+}
+
+// An SVG may leave its size out, and some browsers then have none to draw it at
+const show_logo = async src => {
+    const image = await show( src )
+    if( image.naturalWidth ) return image
+    const svg = await ( await fetch( src ) ).text()
+    const sized = svg.replace( /<svg\b[^>]*/, tag => `<svg width="${ SIZE }" height="${ SIZE }"${ tag.slice( 4 ).replace( /\s(width|height)\s*=\s*("[^"]*"|'[^']*')/g, `` ) }` )
+    return show( `data:image/svg+xml,${ encodeURIComponent( sized ) }` )
+}
+
+const prepare = async id => {
+    const image = await show_logo( `/api/logos/${ id }` )
+    const { box, tile } = measure_logo( draw( image ).context.getImageData( 0, 0, SIZE, SIZE ).data, SIZE )
+    return box && { src: draw( image, box ).canvas.toDataURL( `image/png` ), tile }
 }
 
 // Id → its promise: every card of a repository shares one, and an id's content never changes
-const prepared = new Map()
+const preparing = new Map()
+// Id → what came of it, so a card that comes back has its logo at once
+const ready = new Map()
 
 /**
- * A logo, ready to show at any size up to 32px.
+ * A logo that was loaded before.
  * @param {string} id - From `fleet.logos`
- * @returns {Promise<{ src: string, tile: 'light'|'dark'|null }|null>} Null when it can't be shown
+ * @returns {{ src: string, tile: 'light'|'dark'|null }|null|undefined} Null when it can't be shown, undefined while it was never loaded
+ */
+export const ready_logo = id => ready.get( id )
+
+/**
+ * Get a logo ready to show, at any size up to 32px.
+ * @param {string} id - From `fleet.logos`
+ * @returns {Promise<void>} Once ready_logo knows it
  */
 export const load_logo = id => {
-    if( !prepared.has( id ) ) prepared.set( id, prepare( id ).catch( () => {
+    if( !preparing.has( id ) ) preparing.set( id, prepare( id ).catch( () => {
         // Offline, say: the next card that needs it tries again
-        prepared.delete( id )
+        preparing.delete( id )
         return null
+    } ).then( logo => {
+        ready.set( id, logo )
     } ) )
-    return prepared.get( id )
+    return preparing.get( id )
 }
