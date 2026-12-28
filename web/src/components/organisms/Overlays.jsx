@@ -22,6 +22,7 @@ import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/s
 import { use_model } from '../../modules/triage.js'
 import { accepts_keys, key_of, text_batches } from '../../modules/terminal_keys.js'
 import { use_remembered_open } from '../../hooks/use_section_open.js'
+import { use_desktop } from '../../hooks/use_media.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { MAC } from '../../modules/format.js'
 
@@ -158,9 +159,12 @@ function CloseVerdict( { session_id } ) {
  * With `confirm.note` (a string, maybe empty) it also offers a
  * "Note to self" field and resolves `{ note }` on confirm instead of `true`.
  * `confirm.other` adds a second choice between Cancel and the action, resolving `other`.
+ * `confirm.anchor` (the button that asked) opens it there as a dropdown on desktop.
  * `confirm.prompts` (`[{ label, text }]`) shows what will be sent, verbatim.
  */
 function Confirm( { confirm } ) {
+    // Phones keep the bottom sheet: it is by the thumb already
+    const anchor = use_desktop() ? confirm.anchor : null
     const with_note = typeof confirm.note === `string`
     const [ note, set_note ] = useState( confirm.note || `` )
     // The host's cap: an existing longer note loads as is, a changed one over the cap can't archive yet
@@ -171,7 +175,15 @@ function Confirm( { confirm } ) {
         confirm.resolve( answer && with_note ? { note } : answer )
     }
     const Primary = confirm.danger ? DangerButton : Button
-    return <Sheet close={ () => finish( false ) } title={ confirm.title } width="26rem">
+    const buttons = <Actions>
+        <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
+        { confirm.other && <Button $quiet data-confirm-other onClick={ () => finish( `other` ) } type="button">{ confirm.other }</Button> }
+        <Primary data-autofocus data-confirm disabled={ too_long } onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
+    </Actions>
+
+    return <Sheet anchor={ anchor } close={ () => finish( false ) } title={ confirm.title } width="26rem">
+        { /* A dropdown leads with its buttons: right by the mouse that opened it */ }
+        { anchor && buttons }
         { confirm.close_check && <CloseVerdict session_id={ confirm.close_check } /> }
         { confirm.body && <p style={ { margin: 0 } }>{ confirm.body }</p> }
         { confirm.prompts?.length > 0 && <Prompts aria-label="Prompts to send">
@@ -188,11 +200,7 @@ function Confirm( { confirm } ) {
             } } placeholder="What still needs doing?" value={ note } />
             { too_long && <small role="alert">Notes on this host hold { cap } characters; shorten it to archive.</small> }
         </NoteField> }
-        <Actions>
-            <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>
-            { confirm.other && <Button $quiet data-confirm-other onClick={ () => finish( `other` ) } type="button">{ confirm.other }</Button> }
-            <Primary data-autofocus data-confirm disabled={ too_long } onClick={ () => finish( true ) } type="button">{ confirm.action }</Primary>
-        </Actions>
+        { !anchor && buttons }
     </Sheet>
 }
 

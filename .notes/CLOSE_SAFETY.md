@@ -46,3 +46,7 @@ Tests: close_check unit (probe parse, verdict combine, prompt/parse, scheduler: 
 - Code council, 4 rounds of 6 reviewers: avg 6.9 → 6.8 → 7.5 → 7.9; round 4 findings fixed without a fifth round.
 - Decided: follow-ups keep the mark; an attached terminal does not block (a typed draft already makes the thread not ready); the verdict box stays header-only (2026-12-18 pick).
 - Verified with the real dispatcher, op child, tmux and git clone, isolated home; monitor verdict written by hand. The Docker close path was not run live (no Docker socket in that session).
+
+## Dropdown at the button (2.83.1, voice request 2026-12-28)
+- Desktop: the header Close asks in a dropdown under the button (`confirm.anchor` → Sheet `anchor`), button row first so the mouse barely moves, verdict and text below. No title: the thread is right there. Still a native modal dialog, so Escape, focus and click-beside work as before.
+- Phones keep the bottom sheet. Every other entry (⋯ menus, card, group, palette) keeps the centered dialog: the clicked menu item is gone by then.

@@ -1001,7 +1001,7 @@ export function ThreadView( { thread_id } ) {
     const state = row ? glyph_state( row ) : closed?.archived ? `archived` : `closed`
     const menu = <Popover button={ { title: `Thread actions` } } items={ () => thread_menu( stand_in, { navigate, in_thread: true, inline: false, info: () => set_info( true ), artifacts: artifact_count > 0 ? open_artifacts : null, where: where_shown ? () => set_modal( `where` ) : null, search: () => set_modal( `search` ), terminal: false } ) } label="Thread actions" nested />
     // Pinned beside ⋯ in every header, at every width: it asks before it closes anything
-    const close_button = session?.live && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close data-close-check={ close_tone?.tone } onClick={ () => close( session, { verdict: true } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill>
+    const close_button = session?.live && <Pill $bare $danger={ !close_tone } $tone={ close_tone?.color } aria-label="Close" data-close data-close-check={ close_tone?.tone } onClick={ event => close( session, { verdict: true, anchor: event.currentTarget } ) } title={ close_title( close_tone ) } type="button"><Power aria-hidden="true" strokeWidth={ 1.5 } /></Pill>
 
     // A report being written is polled by this page: updates wait for it to land
     return <Page data-colored={ hue === null ? undefined : `` } data-unsaved={ report.status === `pending` || undefined } style={ { '--hue': hue } }>

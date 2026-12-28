@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.83.1 — 2026-12-28
+
+Confirm Close right where you clicked. Web 0.108.1.
+
+### Changed
+- Web: on a computer, a thread's Close button asks in a dropdown right under it, buttons first, instead of a dialog in the middle of the screen. Phones keep the sheet at the bottom
+
 ## 2.83.0 — 2026-12-27
 
 Copy a table or quote from a reply with one tap. Web 0.108.0.

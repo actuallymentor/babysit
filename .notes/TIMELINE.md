@@ -576,3 +576,4 @@
 - 2026-12-27: options page for Copy buttons on tables, quotes and replies (code blocks already have one). Nothing built. See COPY_BLOCKS.md
 - 2026-12-27: copy icons on tables and quotes built as picked, 2.83.0 / web 0.108.0 (#139)
 - 2026-12-27: monstermerge #139 (copy icon on tables and quotes) + #140 (flaky tests, tests only) as 2.83.0 / web 0.108.0. Only the timeline clashed, the code is exactly the two PRs, so no new council. No open issue was resolved by it.
+- 2026-12-28: thread Close asks in a dropdown at its button on desktop, 2.83.1 / web 0.108.1. See CLOSE_SAFETY.md

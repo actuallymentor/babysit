@@ -110,6 +110,7 @@ export const recount_usage = async () => {
  * @param {string} options.action - Confirm button label
  * @param {boolean} [options.danger=false] - Destructive styling
  * @param {string} [options.other] - Label of a second, quieter choice
+ * @param {Element} [options.anchor] - The button that asks: a dropdown there on desktop, not a centered dialog
  */
 export const confirm = options => new Promise( resolve => set_ui( { confirm: { ...options, resolve } } ) )
 
@@ -205,8 +206,9 @@ const set_close_when_safe = ( session, on ) => host( `close_when_safe`, { babysi
  * @param {Object|Object[]} sessions - Live session(s)
  * @param {Object} [options]
  * @param {boolean} [options.verdict=false] - Lead with the safe-to-close verdict (thread header and its ⋯ menu)
+ * @param {Element} [options.anchor] - The Close button, to ask right there
  */
-export const close = async ( sessions, { verdict = false } = {} ) => {
+export const close = async ( sessions, { verdict = false, anchor = null } = {} ) => {
     const list = [ sessions ].flat().filter( session => session?.live )
     if( !list.length ) return false
     const names = list.length === 1 ? list[ 0 ].name : `${ list.length } threads`
@@ -219,7 +221,7 @@ export const close = async ( sessions, { verdict = false } = {} ) => {
         `The agent stops and its container is removed. History stays and the thread can be resumed.`,
         waiting ? `Set to close by itself once nothing would be lost.` : can_wait && `“When safe” waits until the agent is done and nothing would be lost.`,
     ].filter( Boolean ).join( ` ` )
-    const answer = await confirm( { title: `Close ${ names }?`, body, action: can_wait ? `Close now` : `Close`, danger: true, close_check, ...can_wait && { other: waiting ? `Keep open` : `When safe` } } )
+    const answer = await confirm( { title: `Close ${ names }?`, body, action: can_wait ? `Close now` : `Close`, danger: true, close_check, anchor, ...can_wait && { other: waiting ? `Keep open` : `When safe` } } )
     if( !answer ) return false
     if( answer === `other` ) {
         list.filter( session => session.close_when_safe === waiting ).forEach( session => set_close_when_safe( session, !waiting ) )
