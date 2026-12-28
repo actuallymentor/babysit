@@ -3,6 +3,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdt
 import { tmpdir } from 'os'
 import { basename, join, sep } from 'path'
 
+import { get_agent } from '../agents/index.js'
 import { opencode_model_flag } from '../agents/opencode.js'
 import { repo_key_for } from '../asks/store.js'
 import { read_global_config } from '../babysit/yaml.js'
@@ -199,9 +200,10 @@ export const ask_session = async ( session, prompt, { signal, run_command = run,
     // project settings and instructions out of the answer
     const { CODEX_HOME, CLAUDE_CONFIG_DIR, OPENCODE_CONFIG_DIR, ...rest } = env
     const launch_env = { ...rest, ...session.launch_spec?.environment || { CODEX_HOME, CLAUDE_CONFIG_DIR, OPENCODE_CONFIG_DIR } }
+    // The agent's own settings too: a question in the background must not start an update of its CLI
     const cwd = mkdtempSync( join( tmpdir(), `babysit-logo-` ) )
     try {
-        return await run_command( bin, args, { env: { ...build_host_env( { launch_env, agent: { name: session.agent }, claude_login: { account }, env_exclude: session.env_exclude || [] } ), ...OPENCODE_ENV }, cwd, detached: true, signal }, HOST_TIMEOUT_MS )
+        return await run_command( bin, args, { env: { ...build_host_env( { launch_env, agent: get_agent( session.agent ), claude_login: { account }, env_exclude: session.env_exclude || [] } ), ...OPENCODE_ENV }, cwd, detached: true, signal }, HOST_TIMEOUT_MS )
     } finally {
         rmSync( cwd, { recursive: true, force: true } )
     }

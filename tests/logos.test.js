@@ -93,6 +93,8 @@ describe( `who is asked`, () => {
         const [ claude ] = await asked( { agent: `claude`, runtime: `host`, claude_account: `work` }, host )
         expect( claude.command ).toBe( `/bin/claude` )
         expect( claude.options.env.CLAUDE_CODE_OAUTH_TOKEN ).toBe( `t1` )
+        // A question in the background never updates the CLI
+        expect( claude.options.env.DISABLE_AUTOUPDATER ).toBe( `1` )
         expect( claude.options.cwd ).not.toBe( process.cwd() )
         const [ codex ] = await asked( { agent: `codex`, runtime: `host`, launch_spec: { environment: { CODEX_HOME: `/profiles/work` } } }, host )
         expect( codex.command ).toBe( `/bin/codex` )
