@@ -4147,6 +4147,8 @@ try {
 
         // A folded section stays folded after a reload
         await page.click( `#threads-heading` )
+        // <details> reports the fold a moment later: a reload before that would lose it
+        await page.waitForFunction( () => JSON.parse( localStorage.getItem( `babysit.sections` ) || `{}` ).threads === false )
         await go( page, `/` )
         await page.waitForSelector( `#threads-heading` )
         assert.equal( await page.$eval( `#threads-heading`, summary => summary.parentElement.open ), false )
