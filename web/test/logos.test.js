@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { create_app } from '../server/app.js'
 import { normalize_fleet } from '../src/modules/data.js'
+import { MAX_LOGO_CHARACTERS, MAX_REQUEST_BYTES } from '../server/protocol.js'
+import { scope_host_document } from '../server/scope.js'
 import { measure_logo } from '../src/modules/logos.js'
 
 const ADA = `u_aaaaaaaaaaaa`
@@ -29,6 +31,7 @@ test( `a logo reaches whoever sees its repository, and can run nothing`, async t
         protocol: 1, published_at: new Date().toISOString(),
         repos: [ { key: `hers`, name: `hers`, path: `/code/hers` }, { key: `other`, name: `other`, path: `/code/other` } ],
         logos: { hers: HERS, other: OTHER, link: LINK },
+        logo_control: { on: true, sources: { hers: { file: `logo.svg` }, other: { own: true } } },
     } ) )
     write( join( state_dir, `logos`, HERS ), SVG )
     write( join( state_dir, `logos`, OTHER ), PNG )
@@ -72,11 +75,27 @@ test( `a logo reaches whoever sees its repository, and can run nothing`, async t
     for( const id of [ LINK, UNLISTED, `..%2F..%2Fsecret`, `x` ] ) assert.equal( ( await get( id, admin ) ).status, 404, id )
     assert.equal( ( await get( HERS ) ).status, 401 )
 
+    // The largest upload there can be reaches the host whole
+    const upload = { protocol: 1, request_id: `00000000-0000-4000-8000-000000000001`, kind: `logo`, op: `upload`, repo_key: `hers`, png: `iVBORw0KGgo${ `A`.repeat( MAX_LOGO_CHARACTERS - 11 ) }` }
+    const sent = await fetch( `${ origin }/api/host`, { method: `POST`, body: JSON.stringify( upload ), headers: { 'Content-Type': `application/json`, Cookie: admin, Origin: origin } } )
+    assert.equal( sent.status, 202, await sent.text() )
+    const [ filed ] = readdirSync( request_dir, { recursive: true } ).filter( name => name.endsWith( `.json` ) )
+    const raw = readFileSync( join( request_dir, filed ) )
+    assert.ok( raw.length <= MAX_REQUEST_BYTES )
+    assert.equal( JSON.parse( raw ).png, upload.png )
+
 } )
 
 test( `the fleet's logos: only what can be a file's name; none on an older host`, () => {
     assert.deepEqual( normalize_fleet( { logos: { a: HERS, b: `../x`, c: null } } ).logos, { a: HERS } )
     assert.deepEqual( normalize_fleet( {} ).logos, {} )
+
+    // Whether they can be changed: not on an older host, not when its config file turned them off, never by a colleague
+    assert.deepEqual( normalize_fleet( {} ).logo_control, { on: null, sources: {} } )
+    assert.equal( normalize_fleet( { logo_control: {} } ).logo_control.on, null )
+    const logo_control = { on: false, sources: { a: { file: `logo.svg` } } }
+    assert.deepEqual( normalize_fleet( { logo_control } ).logo_control, logo_control )
+    assert.deepEqual( scope_host_document( `fleet`, { logo_control }, { user: ADA, grants: {} } ).logo_control, {} )
 } )
 
 test( `a logo's empty border goes, and one that would vanish on its card gets a tile`, () => {

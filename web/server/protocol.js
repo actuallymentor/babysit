@@ -113,7 +113,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, `update`, `count_usage`, ...USER_KINDS ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, `update`, `count_usage`, `logo`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
@@ -668,6 +668,24 @@ const HOST_SHAPES = {
     update: [ [], [] ],
     // Count usage again at newly fetched prices; `done` once `/api/usage-stats` has it
     count_usage: [ [], [] ],
+    // Admin: a project's logo. `ignore` the one shown, always the `letter`, `find` one in the
+    // repository again, or `upload` one (`png`: base64); without a project, all of them `on` or `off`
+    logo: [ [ `op` ], [ `repo_key`, `png` ] ],
+}
+
+// For one project, and for all of them
+const REPO_LOGO_OPS = [ `ignore`, `letter`, `find`, `upload` ]
+const LOGO_OPS = [ ...REPO_LOGO_OPS, `on`, `off` ]
+/** An uploaded logo travels in its request, which the web server takes up to 30,000 bytes of. */
+export const MAX_LOGO_CHARACTERS = 28_000
+// Base64 of a PNG: its first bytes are always these
+const LOGO_PNG = /^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/
+
+const validate_logo = ( { op, repo_key, png } ) => {
+    if( !is_one_of( op, LOGO_OPS ) ) fail( `Unsupported logo operation` )
+    if( REPO_LOGO_OPS.includes( op ) !== ( repo_key !== undefined ) ) fail( `Invalid repo key` )
+    const is_png = typeof png === `string` && png.length <= MAX_LOGO_CHARACTERS && LOGO_PNG.test( png )
+    if( op === `upload` ? !is_png : png !== undefined ) fail( `Invalid logo image` )
 }
 
 const is_lock = value => typeof value === `string` && LINK_LOCK.test( value )
@@ -903,6 +921,7 @@ export const validate_host_request = request => {
     if( kind === `voice` ) validate_voice( request )
     if( request.files !== undefined ) validate_files( request )
     if( kind === `voice_clip` && ( typeof request.id !== `string` || !VOICE_ID.test( request.id ) || !is_one_of( request.op, VOICE_CLIP_OPS ) ) ) fail( `Unsupported recording operation` )
+    if( kind === `logo` ) validate_logo( request )
     if( kind === `ready` && typeof request.ready !== `boolean` ) fail( `Invalid ready flag` )
     if( kind === `close_when_safe` && typeof request.on !== `boolean` ) fail( `Invalid close when safe flag` )
     if( kind === `login_add` ) {

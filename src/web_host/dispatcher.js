@@ -196,6 +196,8 @@ export const create_dispatcher = ( {
     start_update = async () => refuse( `Not available` ),
     // Counts usage again at new prices; resolves once the web can read it
     recount_usage = async () => refuse( `Not available` ),
+    // Applies what the admin wants with a project's logo (logos.js); returns what to say
+    change_logo = () => refuse( `Not available` ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -1318,6 +1320,13 @@ export const create_dispatcher = ( {
 
         case `count_usage`:
             return { message: `Counting…`, job: recount_usage().then( () => ( { message: `Counted` } ) ) }
+
+        case `logo`: {
+            const message = change_logo( request )
+            // Kept already: a failing publish is the next pass's to repeat
+            await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a logo change: ${ error.message }` ) )
+            return { message }
+        }
 
         default:
             return refuse( `Unsupported request kind` )

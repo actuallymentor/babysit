@@ -107,6 +107,7 @@ const make_world = ( { records = [], users = null } = {} ) => {
             if( world.update_problem ) throw new Error( world.update_problem )
             return `Updating…`
         },
+        change_logo: request => ( world.logo_changes ||= [] ).push( request ) && `Changed`,
         recount_usage: async () => world.recounts = ( world.recounts || 0 ) + 1,
         publish_fleet: async () => world.fleet_published = ( world.fleet_published || 0 ) + 1,
     } )
@@ -565,6 +566,17 @@ describe( `user kinds`, () => {
         await world.settle()
         for( const n of [ 1, 2 ] ) expect( world.receipt( n ) ).toMatchObject( { state: `done`, message: `Counted` } )
         expect( world.recounts ).toBe( 2 )
+    } )
+
+    it( `logo: only the admin changes a project's logo`, async () => {
+        const world = make_world()
+        world.send( { kind: `logo`, op: `letter`, repo_key: `app` }, 1 )
+        world.send( { kind: `logo`, op: `off`, user: ADA }, 2 )
+        await world.settle()
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `done`, message: `Changed` } )
+        expect( world.receipt( 2 ).message ).toBe( `Only the admin can do that` )
+        expect( world.logo_changes ).toMatchObject( [ { op: `letter`, repo_key: `app` } ] )
+        expect( world.fleet_published ).toBe( 1 )
     } )
 
     it( `setting: only the admin saves or clears a Babysit setting, never echoing the value`, async () => {

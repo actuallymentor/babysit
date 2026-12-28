@@ -87,6 +87,19 @@ export const update_host = async () => {
     if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
 }
 
+/** The admin can change logos here: not on an older host, nor once the config file or the switch turned them off. */
+export const can_change_logos = ( { me, fleet } ) => ( !me || me.admin ) && fleet?.logo_control.on === true
+
+/**
+ * Change one project's logo, or turn all of them on or off. Resolves once the host did, throws why not.
+ * @param {Object} fields - `{ op, repo_key?, png? }` (protocol `logo`)
+ */
+export const change_logo = async fields => {
+    const { request_id } = await host( `logo`, fields, `Project logo`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( result?.state !== `done` ) throw new Error( result?.message || `the host has not answered yet` )
+}
+
 // Seconds, usually; a big archive takes up to 2 minutes, behind a pass under way twice that. Longer means a first count of a big archive, or no host: the page follows by itself then
 const COUNT_MS = 4 * 60_000
 

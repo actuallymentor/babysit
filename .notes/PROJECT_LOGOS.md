@@ -8,7 +8,8 @@
 - On a branch without images a repository keeps its logo; with other images it is asked again, and "none" clears it.
 - A thread with options we don't replay (`launch_spec.unsupported`: Codex profile or provider, local model) is never used to ask.
 - Council on the build: 6.2 → 6.7 → 6.8 → 6.9 (fixes after each, the last ones not scored). Most lasting objection: Codex and Antigravity can only have tools switched off by name.
-- Left as is: a wrong pick has no override (stop the dispatcher, delete its entry in `~/.babysit/logos.json`); an API key set only in the launching shell is unknown to the service; a thread started in a subfolder counts as its own project, as everywhere on the board.
+- Overrides (asked for after the build): admin-only host kind `logo`, dialog `LogoSheet.jsx`. The browser draws an upload down to a 96 or 64 px PNG that fits in the request itself, so no upload spool, no SVG on the host, and the base64 lives in `logos.json`. Config file off beats the web's switch and hides it.
+- Left as is: an API key set only in the launching shell is unknown to the service; a thread started in a subfolder counts as its own project, as everywhere on the board.
 - No `.ico`, nothing over 512 KB, only files in git.
 
 # How it got here

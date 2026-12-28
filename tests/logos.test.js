@@ -7,6 +7,7 @@ import { dirname, join } from 'path'
 import { repo_key_for } from '../src/asks/store.js'
 import { ask_session, create_logos, logos_enabled, read_pick, read_repository } from '../src/web_host/logos.js'
 import { create_publisher } from '../src/web_host/publisher.js'
+import { validate_host_request } from '../src/web_bridge/protocol.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 
 const names_in = async ( ...args ) => ( await read_repository( ...args ) ).images.map( ( { name } ) => name )
@@ -292,6 +293,97 @@ describe( `the logos`, () => {
         }
     } )
 
+    it( `can be the wrong one: another is looked for at once, and that file never comes back by itself`, async () => {
+        repository( `app`, { 'partner.svg': SVG.replace( `M0 0`, `M1 1` ), 'logo.svg': SVG } )
+        const answers = { claude: `partner.svg` }
+        const { state, options, logos, later } = world( answers )
+        await later()
+        expect( logos.control() ).toEqual( { on: true, sources: { [ key( `app` ) ]: { file: `partner.svg` } } } )
+
+        logos.change( { op: `ignore`, repo_key: key( `app` ) } )
+        expect( logos.published() ).toEqual( {} )
+        answers.claude = `logo.svg`
+        expect( await later() ).toBe( 2 )
+        const { prompt } = state.prompts[ 1 ]
+        expect( prompt.split( `<files>` )[ 1 ].split( `</files>` )[ 0 ] ).not.toContain( `partner.svg` )
+        expect( prompt.split( `<not_these>` )[ 1 ] ).toContain( `partner.svg` )
+        expect( shown( logos.published()[ key( `app` ) ] ) ).toBe( SVG )
+
+        // Neither is that one: nothing is left to ask about, also after a restart
+        logos.change( { op: `ignore`, repo_key: key( `app` ) } )
+        expect( await later() ).toBe( 2 )
+        const restarted = create_logos( options )
+        restarted.look( [ thread( `app` ) ], live )
+        await restarted.settled()
+        expect( restarted.published() ).toEqual( {} )
+        expect( state.prompts ).toHaveLength( 2 )
+
+        // From the start: also what was ignored
+        logos.change( { op: `find`, repo_key: key( `app` ) } )
+        expect( await later() ).toBe( 3 )
+        expect( state.prompts[ 2 ].prompt ).not.toContain( `not_these` )
+        expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: { file: `logo.svg` } } )
+    } )
+
+    it( `can be the admin's own image, which outlives the web's folder and touches no repository; or always the letter`, async () => {
+        const path = repository( `app`, { 'logo.svg': SVG } )
+        const { options, logos, later } = world( { claude: `logo.svg` } )
+        const png = `iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==`
+        const upload = { op: `upload`, repo_key: key( `app` ), png }
+        expect( validate_host_request( { protocol: 1, request_id: `00000000-0000-4000-8000-000000000001`, kind: `logo`, ...upload } ) ).toMatchObject( upload )
+        logos.change( upload )
+        expect( await later( 60 ) ).toBe( 0 )
+        const { [ key( `app` ) ]: own } = logos.published()
+
+        rmSync( join( dir, `bridge` ), { recursive: true } )
+        const restarted = create_logos( options )
+        expect( restarted.published() ).toEqual( { [ key( `app` ) ]: own } )
+        expect( readFileSync( join( dir, `bridge`, `state`, `logos`, own ) ).toString( `base64` ) ).toBe( png )
+        expect( restarted.control().sources ).toEqual( { [ key( `app` ) ]: { own: true } } )
+        expect( execFileSync( `git`, [ `status`, `--porcelain` ], { cwd: path } ).toString() ).toBe( `A  logo.svg\n` )
+
+        logos.change( { op: `letter`, repo_key: key( `app` ) } )
+        expect( await later( 60 ) ).toBe( 0 )
+        expect( logos.published() ).toEqual( {} )
+    } )
+
+    it( `keep what the admin chose while an agent was still thinking`, async () => {
+        repository( `app`, { 'logo.svg': SVG } )
+        const { options } = world( {} )
+        let answer = null
+        const logos = create_logos( { ...options, ask: () => new Promise( resolve => answer = resolve ) } )
+        logos.look( [ thread( `app` ) ], live )
+        while( !answer ) await Bun.sleep( 5 )
+        logos.change( { op: `letter`, repo_key: key( `app` ) } )
+        answer( `logo.svg` )
+        await logos.settled()
+        expect( logos.published() ).toEqual( {} )
+        expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: { letter: true } } )
+    } )
+
+    it( `can be switched off and on from the web, unless the config file says off`, async () => {
+        repository( `app`, { 'logo.svg': SVG } )
+        const { state, options, logos, later } = world( { claude: `logo.svg` } )
+        logos.change( { op: `off` } )
+        expect( await later() ).toBe( 0 )
+        expect( create_logos( options ).control() ).toEqual( { on: false, sources: {} } )
+        logos.change( { op: `on` } )
+        expect( await later() ).toBe( 1 )
+        logos.change( { op: `off` } )
+        expect( logos.published() ).toEqual( {} )
+        logos.change( { op: `on` } )
+        expect( Object.keys( logos.published() ) ).toEqual( [ key( `app` ) ] )
+        state.on = false
+        expect( logos.control() ).toEqual( {} )
+    } )
+
+    it( `take no other request`, () => {
+        const check = fields => () => validate_host_request( { protocol: 1, request_id: `00000000-0000-4000-8000-000000000001`, kind: `logo`, ...fields } )
+        for( const op of [ `ignore`, `letter`, `find` ] ) expect( check( { op, repo_key: `app` } ) ).not.toThrow()
+        expect( check( { op: `off` } ) ).not.toThrow()
+        for( const bad of [ { op: `letter` }, { op: `off`, repo_key: `app` }, { op: `other`, repo_key: `app` }, { op: `upload`, repo_key: `app` }, { op: `letter`, repo_key: `app`, png: `iVBORw0KGgoAAAA` }, { op: `upload`, repo_key: `app`, png: Buffer.from( SVG ).toString( `base64` ) }, { op: `upload`, repo_key: `app`, png: `iVBORw0KGgo${ `A`.repeat( 28_000 ) }` } ] ) expect( check( bad ) ).toThrow()
+    } )
+
     it( `reach the web in the fleet, one pass after they are found`, async () => {
         repository( `app`, { 'logo.svg': SVG } )
         const { logos, options } = world( { claude: `logo.svg` } )
@@ -305,6 +397,7 @@ describe( `the logos`, () => {
         await logos.settled()
         await publisher.publish_all()
         expect( published.fleet.logos ).toEqual( { [ key( `app` ) ]: expect.stringMatching( /^[a-f0-9]{12}$/ ) } )
+        expect( published.fleet.logo_control ).toEqual( { on: true, sources: { [ key( `app` ) ]: { file: `logo.svg` } } } )
     } )
 
 } )

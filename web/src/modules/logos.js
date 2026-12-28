@@ -63,10 +63,10 @@ const show = async src => {
 }
 
 // An SVG may leave its size out, and some browsers then have none to draw it at
-const show_logo = async src => {
+const show_logo = async ( src, read = async () => ( await fetch( src ) ).text() ) => {
     const image = await show( src )
     if( image.naturalWidth ) return image
-    const svg = await ( await fetch( src ) ).text()
+    const svg = await read()
     const sized = svg.replace( /<svg\b[^>]*/, tag => `<svg width="${ SIZE }" height="${ SIZE }"${ tag.slice( 4 ).replace( /\s(width|height)\s*=\s*("[^"]*"|'[^']*')/g, `` ) }` )
     return show( `data:image/svg+xml,${ encodeURIComponent( sized ) }` )
 }
@@ -75,6 +75,37 @@ const prepare = async id => {
     const image = await show_logo( `/api/logos/${ id }` )
     const { box, tile } = measure_logo( draw( image ).context.getImageData( 0, 0, SIZE, SIZE ).data, SIZE )
     return box && { src: draw( image, box ).canvas.toDataURL( `image/png` ), tile }
+}
+
+// At the smaller size every image fits in a request (protocol MAX_LOGO_CHARACTERS)
+const UPLOAD_SIZES = [ SIZE, 64 ]
+const MAX_UPLOAD_CHARACTERS = 28_000
+
+/**
+ * Someone's own image as the small picture the host keeps: whatever it was, it is a PNG without empty borders now.
+ * @param {File} file - Any image this browser can show
+ * @returns {Promise<string>} Base64; throws when there is nothing to show
+ */
+export const picture_of = async file => {
+    const src = URL.createObjectURL( file )
+    try {
+        const image = await show_logo( src, () => file.text() ).catch( () => {
+            throw new Error( `this browser can't show that file` )
+        } )
+        const { box } = measure_logo( draw( image ).context.getImageData( 0, 0, SIZE, SIZE ).data, SIZE )
+        if( !box ) throw new Error( `the image is empty` )
+        const { canvas } = draw( image, box )
+        const pictures = UPLOAD_SIZES.map( size => {
+            const small = Object.assign( document.createElement( `canvas` ), { width: size, height: size } )
+            const context = small.getContext( `2d` )
+            context.imageSmoothingQuality = `high`
+            context.drawImage( canvas, 0, 0, size, size )
+            return small.toDataURL( `image/png` ).split( `,` )[ 1 ]
+        } )
+        return pictures.find( picture => picture.length <= MAX_UPLOAD_CHARACTERS )
+    } finally {
+        URL.revokeObjectURL( src )
+    }
 }
 
 // Id → its promise: every card of a repository shares one, and an id's content never changes

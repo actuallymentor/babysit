@@ -3579,6 +3579,94 @@ try {
         assert.deepEqual( dead, [] )
     } )
 
+    await step( `Project logo…: not this image, the letter, an own image, found again; Settings turns them all off`, async () => {
+
+        fixture.reset()
+        await go( page, `/` )
+        const card = `[data-columns] [data-thread="th-stuck"]`
+        const open = async frame => {
+            await page.waitForSelector( `${ frame } [aria-haspopup="menu"]` )
+            await page.$eval( `${ frame } [aria-haspopup="menu"]`, button => button.click() )
+        }
+        const source = async words => page.waitForFunction( words => document.querySelector( `[data-logo-source]` )?.textContent.includes( words ), {}, words )
+        const press = async ( label, op ) => {
+            await click_text( page, `dialog button`, label )
+            return posted( request => request.body?.kind === `logo` && request.body.op === op )
+        }
+        const letter = () => page.waitForSelector( `${ card } [data-tile="letter"]` )
+        const image = () => page.waitForSelector( `${ card } [data-logo] img` )
+
+        await image()
+        await open( `${ card } [data-thread-menu]` )
+        await click_text( page, `[role="menuitem"]`, `Project logo…` )
+        await source( `web/public/couchcaster.svg` )
+        assert.equal( ( await press( `Not this image`, `ignore` ) ).body.repo_key, `couchcaster` )
+        await source( `No logo yet` )
+        await letter()
+        await press( `Find in repository`, `find` )
+        await source( `Found in the repository` )
+        await image()
+        await press( `Use the letter`, `letter` )
+        await source( `The first letter` )
+        await letter()
+
+        // An SVG without a size, then plain noise: whatever it is, a small PNG goes to the host
+        const input = await page.$( `dialog input[type="file"]` )
+        const noise = Buffer.alloc( 54 + 200 * 200 * 3 )
+        noise.write( `BM` )
+        for( const [ at, value ] of [ [ 2, noise.length ], [ 10, 54 ], [ 14, 40 ], [ 18, 200 ], [ 22, 200 ], [ 34, noise.length - 54 ] ] ) noise.writeUInt32LE( value, at )
+        noise.writeUInt16LE( 1, 26 )
+        noise.writeUInt16LE( 24, 28 )
+        for( let at = 54; at < noise.length; at++ ) noise[ at ] = at * at * 31 % 251
+        const uploads = () => fixture.requests.filter( request => request.body?.kind === `logo` && request.body.op === `upload` ).map( request => request.body.png )
+        for( const [ name, bytes ] of [ [ `mine.svg`, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 30"><circle cx="45" cy="15" r="15" fill="#c33"/></svg>` ], [ `noise.bmp`, noise ] ] ) {
+            const before = uploads().length
+            const shown = await page.$eval( `${ card } [data-logo]`, logo => logo.dataset.logo )
+            await input.uploadFile( write_temp( name, bytes ) )
+            await source( `Your own image` )
+            await page.waitForFunction( ( css, shown ) => {
+                const logo = document.querySelector( `${ css } [data-logo]` )
+                return logo.querySelector( `img` )?.naturalWidth === 96 && logo.dataset.logo !== shown
+            }, {}, card, shown )
+            assert.equal( uploads().length, before + 1 )
+        }
+        assert.ok( uploads().every( png => png.startsWith( `iVBORw0KGgo` ) && png.length <= 28_000 ) )
+
+        // Not an image: said so, and what was there stays
+        await input.uploadFile( write_temp( `notes.png`, `just text` ) )
+        await page.waitForFunction( () => document.body.textContent.includes( `this browser can't show that file` ) )
+        assert.equal( uploads().length, 2 )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // A group has it too
+        await open( `[data-columns] [data-group] > header` )
+        await click_text( page, `[role="menuitem"]`, `Project logo…` )
+        await page.waitForSelector( `[data-logo-source]` )
+        await page.keyboard.press( `Escape` )
+
+        // Off for everything: letters, and nothing left to change on a card
+        const toggle = async () => {
+            await page.click( `[aria-label="Settings"]` )
+            await page.waitForFunction( () => document.querySelector( `#settings` )?.open )
+            await page.click( `nav[aria-label="Settings sections"] ::-p-text(Lists)` )
+            await page.evaluate( () => [ ...document.querySelectorAll( `#settings label` ) ].find( row => row.textContent.startsWith( `Project logos` ) ).querySelector( `input` ).click() )
+        }
+        await toggle()
+        await posted( request => request.body?.kind === `logo` && request.body.op === `off` )
+        await letter()
+        await page.keyboard.press( `Escape` )
+        await open( `${ card } [data-thread-menu]` )
+        await page.waitForSelector( `[role="menuitem"][data-item="labels"]` )
+        assert.equal( await page.$( `[role="menuitem"][data-item="logo"]` ), null )
+        await page.keyboard.press( `Escape` )
+        await toggle()
+        await image()
+        await page.keyboard.press( `Escape` )
+        fixture.reset()
+
+    } )
+
     await step( `board: titles show in full, on as many lines as they need; the repo and time always start right under them`, async () => {
 
         fixture.reset()

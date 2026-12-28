@@ -725,6 +725,8 @@ export const create_publisher = ( {
                 host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
                 // Repo key → its logo's file
                 logos: safely( () => logos?.published() ),
+                // Whether they are on, and where each came from, for the admin's Project logo dialog
+                logo_control: safely( () => logos?.control() ),
                 // ~/.babysitrc groups for the launch/restart env chips: variable names only, never values
                 env_groups: ( () => {
                     try {

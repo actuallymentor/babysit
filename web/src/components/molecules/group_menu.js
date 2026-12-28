@@ -1,5 +1,5 @@
-import { Layers2, MessagesSquare, Plus, Power } from 'lucide-react'
-import { close, ungroup_all } from '../../modules/actions.js'
+import { Image, Layers2, MessagesSquare, Plus, Power } from 'lucide-react'
+import { can_change_logos, close, ungroup_all } from '../../modules/actions.js'
 import { get_state, set_ui } from '../../modules/store.js'
 import { group_members, select_model } from '../../modules/triage.js'
 
@@ -13,7 +13,7 @@ import { group_members, select_model } from '../../modules/triage.js'
 export const group_menu = ( group, shown ) => {
 
     // Act on the whole group, never just what a search or section left in view
-    const { fleet, rows, history } = select_model( get_state() )
+    const { fleet, me, rows, history } = select_model( get_state() )
     const members = group_members( rows, group )
     if( !members.length ) members.push( ...shown )
     // A Starting… row has no thread yet: nothing to ungroup or close
@@ -33,6 +33,7 @@ export const group_menu = ( group, shown ) => {
         live.length > 0 && { id: `message-all`, group: `Group`, label: `Message all agents…`, icon: MessagesSquare, run: () => set_ui( { group_message: group } ) },
         // Same repo and prompt, one more agent: it joins this group
         can_group && first && { id: `add-agent`, group: `Group`, label: `Add an agent…`, icon: Plus, run: () => set_ui( { sheet: { repo_key: first.repo_key, group, message: prompt } } ) },
+        members[ 0 ]?.repo_key && can_change_logos( { me, fleet } ) && { id: `logo`, group: `Group`, label: `Project logo…`, icon: Image, run: () => set_ui( { logo: { repo_key: members[ 0 ].repo_key, repo: members[ 0 ].repo } } ) },
         can_group && settled && { id: `ungroup`, group: `Group`, label: `Ungroup`, icon: Layers2, run: () => ungroup_all( [ ...started, ...closed ] ) },
 
         settled && live.length > 0 && { id: `close-all`, group: `end`, label: `Close whole group…`, icon: Power, run: () => close( live.map( row => row.session ) ), danger: true },
