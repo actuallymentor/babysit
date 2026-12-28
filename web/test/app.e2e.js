@@ -3327,6 +3327,7 @@ try {
         assert.equal( ( await close_button() ).color, await css( `--danger` ) )
         await page.click( `main header button[aria-label="Close"]` )
         await page.waitForSelector( `dialog[open] [data-close-check="unsafe"]` )
+        if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-unsafe.png` } )
         const box = await text_of( page, `dialog[open] [data-close-check]` )
         assert.match( box, /Would lose work3 files not committed2 commits not pushedArchive instead keeps the clone/ )
         await page.keyboard.press( `Escape` )
@@ -3367,6 +3368,39 @@ try {
         await open_close()
         assert.deepEqual( await buttons(), [ `Cancel`, `When safe`, `Close now` ] )
         await page.waitForFunction( () => document.activeElement?.hasAttribute( `data-confirm` ) )
+
+        // A dropdown at the button: the mouse barely moves, also after the window changes size
+        const travel = () => page.evaluate( () => {
+            const [ from, to ] = [ `main header button[aria-label="Close"]`, `dialog[open] [data-confirm]` ].map( selector => document.querySelector( selector ).getBoundingClientRect() )
+            const middle = box => [ box.left + box.width / 2, box.top + box.height / 2 ]
+            const [ [ x1, y1 ], [ x2, y2 ] ] = [ from, to ].map( middle )
+            return { below: to.top >= from.bottom, distance: Math.hypot( x2 - x1, y2 - y1 ) }
+        } )
+        const near = ( { below, distance } ) => assert.ok( below && distance < 100, `Close now is ${ Math.round( distance ) }px away` )
+        near( await travel() )
+        const viewport = page.viewport()
+        // The short one: it scrolls rather than cover the button, so a double click stays harmless
+        for( const size of [ { width: 900, height: 220 }, { width: 900, height: 700 } ] ) {
+            await page.setViewport( size )
+            await wait( 200 )
+            near( await travel() )
+        }
+        if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-narrow.png` } )
+        await page.setViewport( viewport )
+
+        // To the phone layout and back, which replaces the button: still up by the header
+        await page.setViewport( { width: 400, height: 700 } )
+        await page.waitForSelector( `dialog[open] header` )
+        await page.setViewport( viewport )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open] header` ) )
+        near( await travel() )
+
+        // A click beside it closes it, and does nothing else
+        await page.mouse.click( 500, 600 )
+        await closed()
+        assert.equal( host_posts( `close` ).length, closes )
+        await open_close()
+        if( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/close-desktop.png` } )
         await page.click( `dialog[open] [data-confirm-other]` )
         await closed()
         await page.waitForSelector( `main header [data-close-when-safe]` )

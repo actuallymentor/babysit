@@ -582,3 +582,4 @@
 - 2026-12-28: project logos built as picked (`corner`, 30px, letter, AI, less padding), 2.84.0 / web 0.109.0
 - 2026-12-28: Project logo… added to the same PR (#142): ignore, letter, upload, find again, off switch in Settings
 - 2026-12-28: 2.83.1 / web 0.108.1: Mac swipe-back over the board fixed again (voice request). 2.77.0 had re-added `overscroll-behavior-x: contain`; the browser test now guards the board too. One CSS line, so no council
+- 2026-12-28: thread Close asks in a dropdown at its button on desktop, 2.83.1 / web 0.108.1. See CLOSE_SAFETY.md
