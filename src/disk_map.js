@@ -7,10 +7,9 @@ import { createInterface } from 'readline'
 import { closed_artifacts } from './artifacts/prune.js'
 import { DEFAULT_UNUSED_DAYS, inspect_clone_inventory, select_prune_candidates } from './cli/prune.js'
 import { filesystem_of, tilde } from './disk.js'
-import { docker_root_dir, parse_docker_size } from './docker/disk_usage.js'
+import { docker_root_dir, image_total_bytes } from './docker/disk_usage.js'
 import { plan_docker_prune } from './docker/prune.js'
-import { docker_command_prefix } from './docker/run.js'
-import { command_exists, run } from './utils/exec.js'
+import { command_exists } from './utils/exec.js'
 import { BABYSIT_DIR, CLONES_DIR } from './utils/paths.js'
 import { read_web_roots } from './web_host/authorize.js'
 
@@ -23,8 +22,6 @@ import { read_web_roots } from './web_host/authorize.js'
 
 const DAY_MS = 24 * 60 * 60_000
 const PROGRESS_MS = 3_000
-// `docker system df` sizes every container: minutes on a busy daemon
-const DOCKER_MS = 10 * 60_000
 
 // Smaller folders are added up as one. It also bounds the tree: at most 1,000 names per level
 const MIN_SHARE = 0.001
@@ -139,7 +136,7 @@ export const walk_sizes = ( mounts, on_size ) => new Promise( ( resolve, reject 
  * @param {string} [options.rest_note] - Why some of it is not measured
  * @returns {Object} `{ path, total_bytes, free_bytes, used_bytes, groups }`; nodes are `{ name, bytes, note?, path?, can_bytes?, kids? }`
  */
-export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), artifact_bytes = 0, done = true, rest_note = `Docker logs, no permission, or kept free by the system` } ) => {
+export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), artifact_bytes = 0, done = true, rest_note = `Docker containers and volumes, no permission, or kept free by the system` } ) => {
 
     const { places, total_bytes, free_bytes } = disk
     const used_bytes = Math.max( 0, total_bytes - free_bytes )
@@ -219,24 +216,26 @@ export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), ar
 
 }
 
-/** Docker's parts by its own count, with what `babysit prune` would clear of them. */
-const measure_docker = async ( { run_command = run, plan = plan_docker_prune } = {} ) => {
+/**
+ * Docker's images and build cache by its own count, with what `babysit prune` would clear of them.
+ * Never `docker system df`: it sizes every container, minutes of work for a busy daemon.
+ * Containers and volumes stay in "Not measured".
+ */
+export const measure_docker = async ( { image_bytes = image_total_bytes, plan = plan_docker_prune } = {} ) => {
 
-    const [ command, ...prefix ] = docker_command_prefix()
-    const [ output, prune ] = await Promise.all( [
-        run_command( command, [ ...prefix, `system`, `df`, `--format`, `{{json .}}` ], {}, DOCKER_MS ),
-        quietly( plan, {} ),
-    ] )
-    const can = { 'Build Cache': prune.build_cache_bytes, Images: prune.image_bytes }
-    const names = { 'Build Cache': `Build cache`, 'Local Volumes': `Volumes` }
+    const [ images, prune ] = await Promise.all( [ image_bytes(), quietly( plan, {} ) ] )
+    const parts = [
+        // Summed image sizes count shared layers again and again: what only these images hold is closer
+        { name: `Images`, bytes: images, can: prune.image_unique_bytes ?? prune.image_bytes },
+        { name: `Build cache`, bytes: prune.build_cache_total_bytes, can: prune.build_cache_bytes },
+    ].filter( ( { bytes } ) => bytes > 0 )
+    if( !parts.length ) return null
 
-    return output.split( `\n` ).filter( Boolean ).map( line => JSON.parse( line ) )
-        .map( ( { Type, Size } ) => {
-            const bytes = parse_docker_size( Size ) || 0
-            const can_bytes = Math.min( bytes, can[ Type ] || 0 )
-            return { name: names[ Type ] || Type, bytes, ...can_bytes && { can_bytes } }
+    return parts
+        .map( ( { name, bytes, can } ) => {
+            const can_bytes = Math.min( bytes, can || 0 )
+            return { name, bytes, ...can_bytes && { can_bytes } }
         } )
-        .filter( ( { bytes } ) => bytes > 0 )
         .sort( ( one, two ) => two.bytes - one.bytes )
 
 }

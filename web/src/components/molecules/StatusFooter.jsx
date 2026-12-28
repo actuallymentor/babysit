@@ -151,7 +151,8 @@ const CardBody = styled.div`
     border-radius: inherit;
     display: grid;
     gap: 0.625rem;
-    max-height: calc(100dvh - 1rem);
+    /* It starts above the footer (3.5rem): taller would run off the top, out of reach */
+    max-height: calc(100dvh - 5rem);
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-y: contain;

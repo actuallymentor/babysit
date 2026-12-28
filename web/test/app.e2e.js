@@ -3395,6 +3395,12 @@ try {
         await page.waitForFunction( () => !document.querySelector( `dialog[open] header` ) )
         near( await travel() )
 
+        // Leaving the page leaves the question too: it is about a thread you no longer see
+        await page.evaluate( () => window.history.pushState( {}, ``, window.location.pathname ) )
+        await page.goBack()
+        await closed()
+        await open_close()
+
         // A click beside it closes it, and does nothing else
         await page.mouse.click( 500, 600 )
         await closed()

@@ -175,6 +175,16 @@ function Confirm( { confirm } ) {
         set_ui( { confirm: null } )
         confirm.resolve( answer && with_note ? { note } : answer )
     }
+    // Back leaves the page the dropdown asks about, and it has no title to say so: never confirm from elsewhere
+    const finish_ref = useRef( finish )
+    finish_ref.current = finish
+    useEffect( () => {
+        if( !confirm.anchor ) return
+        const leave = () => finish_ref.current( false )
+        window.addEventListener( `popstate`, leave )
+        return () => window.removeEventListener( `popstate`, leave )
+    }, [ confirm ] )
+
     const Primary = confirm.danger ? DangerButton : Button
     const buttons = <Actions>
         <Button $quiet onClick={ () => finish( false ) } type="button">Cancel</Button>

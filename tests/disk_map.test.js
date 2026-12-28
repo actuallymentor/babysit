@@ -4,8 +4,10 @@ import { spawnSync } from 'child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
+import { createServer } from 'http'
 
-import { build_disk, find_disks, measure_disks, mounted_disks, walk_sizes } from '../src/disk_map.js'
+import { build_disk, find_disks, measure_disks, measure_docker, mounted_disks, walk_sizes } from '../src/disk_map.js'
+import { image_total_bytes } from '../src/docker/disk_usage.js'
 import { GrantError, assert_kind_allowed } from '../src/users/grants.js'
 import { validate_host_request } from '../src/web_bridge/protocol.js'
 import { create_disk_map } from '../src/web_host/disk_map.js'
@@ -216,5 +218,38 @@ describe( `the measure_disk request`, () => {
             throw new Error( `ENOSPC` )
         } } ).start()
     }, 5_000 )
+
+} )
+
+describe( `Docker's part of the disk map`, () => {
+
+    it( `counts images once and only promises what they alone hold`, async () => {
+        const plan = async () => ( { image_bytes: 900, image_unique_bytes: 100, build_cache_bytes: 30, build_cache_total_bytes: 50 } )
+        expect( await measure_docker( { image_bytes: async () => 400, plan } ) ).toEqual( [ { name: `Images`, bytes: 400, can_bytes: 100 }, { name: `Build cache`, bytes: 50, can_bytes: 30 } ] )
+        // Neither known: Docker kept silent, which is not the same as empty
+        expect( await measure_docker( { image_bytes: async () => null, plan: async () => {
+            throw new Error( `no docker` )
+        } } ) ).toBeNull()
+    } )
+
+    it( `asks the daemon for its images only, never for its containers`, async () => {
+        const asked = []
+        const socket_path = join( dir, `docker.sock` )
+        let status = 200
+        const server = createServer( ( request, response ) => {
+            asked.push( request.url )
+            response.writeHead( status ).end( JSON.stringify( { LayersSize: 107 } ) )
+        } )
+        await new Promise( done => server.listen( socket_path, done ) )
+        try {
+            expect( await image_total_bytes( { socket_path } ) ).toBe( 107 )
+            // A daemon that does not know this version
+            status = 400
+            expect( await image_total_bytes( { socket_path } ) ).toBeNull()
+            expect( new Set( asked ) ).toEqual( new Set( [ `/v1.44/system/df?type=image` ] ) )
+        } finally {
+            server.close()
+        }
+    } )
 
 } )
