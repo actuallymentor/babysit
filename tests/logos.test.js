@@ -332,13 +332,7 @@ describe( `the logos`, () => {
         expect( restarted.control().sources ).toEqual( { [ key( `app` ) ]: `none` } )
         expect( state.prompts ).toHaveLength( 2 )
 
-        // The letter and back: what was ignored stays out
-        logos.change( { op: `letter`, repo_key: key( `app` ) } )
-        logos.change( { op: `find`, repo_key: key( `app` ) } )
-        expect( await later() ).toBe( 2 )
-        expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: `none` } )
-
-        // None left to find: all of them again
+        // From the start, also what was ignored: one may have been a mistake
         logos.change( { op: `find`, repo_key: key( `app` ) } )
         expect( await later() ).toBe( 3 )
         expect( state.prompts[ 2 ].prompt ).not.toContain( `not_these` )
@@ -417,6 +411,18 @@ describe( `the logos`, () => {
         await logos.settled()
         expect( logos.control().sources ).toEqual( { [ key( `site` ) ]: `none` } )
         expect( answers ).toHaveLength( 1 )
+
+        // Also the first time, before anything is known of it
+        logos.look( [ thread( `app` ) ], live )
+        await asked( 2 )
+        expect( logos.control().sources[ key( `app` ) ] ).toBe( `looking` )
+        answers[ 1 ]( `logo.svg` )
+        await logos.settled()
+        expect( logos.control().sources[ key( `app` ) ] ).toBe( `found` )
+
+        // Its file is gone: there is nothing to say was found
+        rmSync( join( dir, `bridge` ), { recursive: true } )
+        expect( logos.control().sources[ key( `app` ) ] ).not.toBe( `found` )
     } )
 
     it( `can be switched off and on from the web, unless the config file says off`, async () => {

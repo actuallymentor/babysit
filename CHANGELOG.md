@@ -7,7 +7,7 @@ Every board card shows its project's logo. Web 0.109.0.
 ### Added
 - Web: board cards show their project's own logo, a bit larger than the old icon, with the thread's state on its corner. A project without one shows its first letter in its color. A group has the logo in its heading
 - An AI finds the logo among the images in the repository's git: once, with the running thread's own agent and login, and again only when that file is gone or, where there was none, when the images change. It gets the project's name, the image paths and sizes and the start of the README, and has no tools. Sandbox threads, and threads with agent options of their own such as a Codex profile, are never used. A redrawn logo shows up within the hour. `web: { logos: false }` in `~/.babysitrc.yaml` turns it off
-- Web, admin: **Project logo…** in a card's or group's ⋯ menu changes it: **Not this image** (another is looked for), **Upload image…**, **Use the letter**, or **Find in repository**. What you rejected stays out, until you choose **Try all images again**. An uploaded image is kept by Babysit, never put in the repository
+- Web, admin: **Project logo…** in a card's or group's ⋯ menu changes it: **Not this image** (another is looked for), **Upload image…**, **Use the letter**, or **Find in repository**. Finding it again starts over, so an image rejected by mistake can come back. An uploaded image is kept by Babysit, never put in the repository
 - Web, admin: Settings › Lists › **Project logos on the board** turns them off for everyone; no agent is asked then
 
 ### Changed

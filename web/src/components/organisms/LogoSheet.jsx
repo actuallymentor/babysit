@@ -34,26 +34,28 @@ const Actions = styled.div`
  */
 export function LogoSheet( { repo_key, repo } ) {
 
-    const source = use_store( state => select_model( state ).fleet?.logo_control?.sources[ repo_key ] )
+    const source = use_store( state => select_model( state ).fleet?.logo_control?.sources?.[ repo_key ] )
     const logo = use_store( state => select_model( state ).fleet?.logos?.[ repo_key ] )
     const can_change = use_store( can_change_logos )
-    const role = use_store( state => state.role )
+    const known = use_store( state => Boolean( state.role && select_model( state ).fleet?.logo_control ) )
     const [ busy, set_busy ] = useState( false )
     const input_ref = useRef( null )
     const repo_color = use_repo_color( repo )
 
     // Turned off meanwhile, here or on another device: closed, or it would be back once they are on
     useEffect( () => {
-        // After an update reload it is not known yet who this is
-        if( role && !can_change ) set_ui( { logo: null } )
-    }, [ role, can_change ] )
+        // Not right after an update reload: then neither the person nor the fleet is here yet
+        if( known && !can_change ) set_ui( { logo: null } )
+    }, [ known, can_change ] )
 
     const change = async ( op, picked = null ) => {
-        // Babysit has the only copy
-        if( source === `own` && !await confirm( { title: `Remove your image?`, body: `Babysit deletes its copy.`, action: `Remove`, danger: true } ) ) return
         set_busy( true )
         try {
-            await change_logo( { op, repo_key, ...logo && { logo }, ...picked && { png: await picture_of( picked ) } } )
+            const png = picked && await picture_of( picked )
+            // Babysit has the only copy
+            const action = picked ? `Replace` : `Remove`
+            if( source === `own` && !await confirm( { title: `${ action } your image?`, body: `Babysit deletes its copy.`, action, danger: true } ) ) return
+            await change_logo( { op, repo_key, ...logo && { logo }, ...png && { png } } )
         } catch ( error ) {
             toast( `Logo not changed: ${ error.message }`, { error: true } )
         } finally {

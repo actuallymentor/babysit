@@ -279,7 +279,8 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
         if( existsSync( folder ) ) readdirSync( folder ).filter( name => !used.has( name ) ).forEach( name => rmSync( join( folder, name ), { force: true } ) )
     }
 
-    const show_own = ( { id, png } ) => png && !existsSync( join( folder, id ) ) && keep_file( id, Buffer.from( png, `base64` ) )
+    const is_there = id => Boolean( id ) && existsSync( join( folder, id ) )
+    const show_own = ( { id, png } ) => png && !is_there( id ) && keep_file( id, Buffer.from( png, `base64` ) )
 
     const look_at = async ( key, workspace, session ) => {
 
@@ -303,7 +304,7 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
         const file = here ? known.file : picked
         const bytes = ( here || picked && read_image( workspace, picked ) )?.data
         if( file && !bytes ) throw new Error( `could not read ${ file }` )
-        const was_shown = Boolean( known?.id ) && existsSync( join( folder, known.id ) )
+        const was_shown = is_there( known?.id )
         const kept = asking ? null : known
         const found = { images: listed, file: file || kept?.file || null, id: bytes ? hash( bytes ) : kept?.id || null, ...ignored.length && { ignored } }
         if( bytes ) keep_file( found.id, bytes )
@@ -341,7 +342,7 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
             } catch ( error ) {
                 log.debug( `Uploaded logos not shown: ${ error.message }` )
             }
-            const shown = Object.entries( repos ).filter( ( [ , { id } ] ) => id && existsSync( join( folder, id ) ) )
+            const shown = Object.entries( repos ).filter( ( [ , { id } ] ) => is_there( id ) )
             return Object.fromEntries( shown.map( ( [ key, { id } ] ) => [ key, id ] ) )
         },
 
@@ -351,8 +352,8 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
          */
         control() {
             if( !can_change() ) return {}
-            const source_of = ( [ key, { png, letter, id, images } ] ) => png ? `own` : letter ? `letter` : id ? `found` : looking_at === key ? `looking` : images ? `none` : undefined
-            return { on: !stored.off, sources: Object.fromEntries( Object.entries( repos ).map( entry => [ entry[ 0 ], source_of( entry ) ] ) ) }
+            const source_of = ( [ key, { png, letter, id, images } ] ) => png ? `own` : letter ? `letter` : is_there( id ) ? `found` : looking_at === key ? `looking` : images ? `none` : undefined
+            return { on: !stored.off, sources: Object.fromEntries( Object.entries( { ...looking_at && { [ looking_at ]: {} }, ...repos } ).map( entry => [ entry[ 0 ], source_of( entry ) ] ) ) }
         },
 
         /**
@@ -373,19 +374,19 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
                 return `Project logos are ${ op }`
             }
 
-            const { id, file, images, png: own, ignored = [] } = repos[ key ] || {}
+            const { id, file, png: own, ignored = [] } = repos[ key ] || {}
             // From a page that shows an older one: it must not reject, or delete an upload, unseen
             if( op === `ignore` && !file || ( op === `ignore` || own ) && id !== logo ) throw new Error( `The logo has changed meanwhile` )
             // Being done: its answer is on the way
-            if( op === `find` && looking_at === key && !is_chosen( key ) && !id ) return `Looking for the logo`
+            if( op === `find` && looking_at === key && !is_chosen( key ) && !id && !ignored.length ) return `Looking for the logo`
 
             const next = {
                 // Asked again, now without this file
                 ignore: () => ( { images: null, file: null, id: null, ignored: [ ...ignored, file ] } ),
-                letter: () => ( { letter: true, ignored } ),
-                upload: () => ( { png, id: hash( Buffer.from( png, `base64` ) ), ignored } ),
-                // Those ignored stay out, unless that left none to find
-                find: () => ( { images: null, file: null, id: null, ignored: images && !id ? [] : ignored } ),
+                letter: () => ( { letter: true } ),
+                upload: () => ( { png, id: hash( Buffer.from( png, `base64` ) ) } ),
+                // From the start, also those ignored: one may have been a mistake
+                find: () => ( { images: null, file: null, id: null } ),
             }[ op ]()
             show_own( next )
             keep_repo( key, next )
