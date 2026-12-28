@@ -3599,9 +3599,10 @@ try {
         await image()
         await open( `${ card } [data-thread-menu]` )
         await click_text( page, `[role="menuitem"]`, `Project logo…` )
-        await source( `web/public/couchcaster.svg` )
-        assert.equal( ( await press( `Not this image`, `ignore` ) ).body.repo_key, `couchcaster` )
-        await source( `No logo yet` )
+        await source( `Found in the repository` )
+        const { repo_key, logo } = ( await press( `Not this image`, `ignore` ) ).body
+        assert.deepEqual( [ repo_key, /^[a-f0-9]{12}$/.test( logo ) ], [ `couchcaster`, true ] )
+        await source( `No logo found` )
         await letter()
         await press( `Find in repository`, `find` )
         await source( `Found in the repository` )
@@ -3663,7 +3664,30 @@ try {
         await toggle()
         await image()
         await page.keyboard.press( `Escape` )
+
+        // The last page of an older version is still cached: menus and Settings open before its fleet is there
+        await page.waitForFunction( () => localStorage.getItem( `babysit-snapshot` ) )
+        const { identifier } = await page.evaluateOnNewDocument( () => {
+            const cached = JSON.parse( localStorage.getItem( `babysit-snapshot` ) )
+            delete cached.fleet.logo_control
+            localStorage.setItem( `babysit-snapshot`, JSON.stringify( cached ) )
+        } )
+        const failures = []
+        const failed = error => failures.push( error.message )
+        page.on( `pageerror`, failed )
+        await page.setRequestInterception( true )
+        const no_api = request => request.url().includes( `/api/fleet` ) ? request.abort() : request.continue()
+        page.on( `request`, no_api )
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await page.waitForSelector( `[data-columns] [data-group]` )
+        page.off( `request`, no_api )
+        page.off( `pageerror`, failed )
+        await page.setRequestInterception( false )
+        assert.deepEqual( failures, [] )
+        await page.removeScriptToEvaluateOnNewDocument( identifier )
         fixture.reset()
+        await page.reload( { waitUntil: `domcontentloaded` } )
+        await image()
 
     } )
 

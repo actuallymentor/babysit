@@ -118,7 +118,7 @@ export const scope_host_document = ( name, document, identity ) => {
             // A 2.81 host still lists every repository's picture here; nothing shows them anymore
             pictures: undefined,
             logos: Object.fromEntries( Object.entries( document.logos || {} ).filter( ( [ key ] ) => keys.has( key ) ) ),
-            // Changing them is the admin's, and this names files
+            // Changing them is the admin's
             logo_control: {},
             history: ( document.history || [] ).filter( mine ),
             recover: ( document.recover || [] ).filter( mine ),

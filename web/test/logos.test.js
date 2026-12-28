@@ -31,7 +31,7 @@ test( `a logo reaches whoever sees its repository, and can run nothing`, async t
         protocol: 1, published_at: new Date().toISOString(),
         repos: [ { key: `hers`, name: `hers`, path: `/code/hers` }, { key: `other`, name: `other`, path: `/code/other` } ],
         logos: { hers: HERS, other: OTHER, link: LINK },
-        logo_control: { on: true, sources: { hers: { file: `logo.svg` }, other: { own: true } } },
+        logo_control: { on: true, sources: { hers: `found`, other: `own` } },
     } ) )
     write( join( state_dir, `logos`, HERS ), SVG )
     write( join( state_dir, `logos`, OTHER ), PNG )
@@ -93,7 +93,7 @@ test( `the fleet's logos: only what can be a file's name; none on an older host`
     // Whether they can be changed: not on an older host, not when its config file turned them off, never by a colleague
     assert.deepEqual( normalize_fleet( {} ).logo_control, { on: null, sources: {} } )
     assert.equal( normalize_fleet( { logo_control: {} } ).logo_control.on, null )
-    const logo_control = { on: false, sources: { a: { file: `logo.svg` } } }
+    const logo_control = { on: false, sources: { a: `found` } }
     assert.deepEqual( normalize_fleet( { logo_control } ).logo_control, logo_control )
     assert.deepEqual( scope_host_document( `fleet`, { logo_control }, { user: ADA, grants: {} } ).logo_control, {} )
 } )

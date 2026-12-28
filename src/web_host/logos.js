@@ -236,14 +236,23 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
     // Repo key → { images: hash of the list, file, id, ignored }; `file` null: it has no logo.
     // What the admin chose instead: { letter: true }, or { png, id }, their own image in base64.
     // It lives here and not in the repository; `off`: no logos at all
-    const stored = { off: false, repos: {}, ...read_json_store( path, () => ( {} ) ) }
+    const stored = { off: false, repos: {} }
+    // Uploads exist nowhere else: a store that can't be read stays as it is, without logos until the next start
+    let readable = true
+    try {
+        Object.assign( stored, read_json_store( path, () => ( {} ), { strict: true } ) )
+    } catch ( error ) {
+        readable = false
+        log.warn( `No project logos: ${ error.message }` )
+    }
     const { repos } = stored
     // Written first: what could not be kept does not count
     const keep_repo = ( key, repo ) => {
         write_atomic_json( path, { ...stored, repos: { ...repos, [ key ]: repo } } )
         repos[ key ] = repo
     }
-    const is_on = () => !stored.off && enabled()
+    const can_change = () => readable && enabled()
+    const is_on = () => !stored.off && can_change()
     const is_chosen = key => Boolean( repos[ key ]?.letter || repos[ key ]?.png )
     // Repo keys to look at right away, whenever that last was
     const wanted = new Set()
@@ -266,6 +275,14 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
     const drop_unused_files = () => {
         const used = new Set( Object.values( repos ).map( ( { id } ) => id ) )
         if( existsSync( folder ) ) readdirSync( folder ).filter( name => !used.has( name ) ).forEach( name => rmSync( join( folder, name ), { force: true } ) )
+    }
+
+    // The web's folder may be new. What was picked is found again; an own image is in no repository
+    const show_own = ( { id, png } ) => png && keep_file( id, Buffer.from( png, `base64` ) )
+    try {
+        Object.values( repos ).forEach( show_own )
+    } catch ( error ) {
+        log.warn( `Uploaded logos not shown: ${ error.message }` )
     }
 
     const look_at = async ( key, workspace, session ) => {
@@ -321,47 +338,52 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
          */
         published() {
             if( !is_on() ) return {}
-            // The web's folder may be new; an own image is in no repository to be found again
-            Object.values( repos ).forEach( ( { id, png } ) => png && keep_file( id, Buffer.from( png, `base64` ) ) )
             const shown = Object.entries( repos ).filter( ( [ , { id } ] ) => id && existsSync( join( folder, id ) ) )
             return Object.fromEntries( shown.map( ( [ key, { id } ] ) => [ key, id ] ) )
         },
 
         /**
          * What the admin can change about them. Nothing when the config file turned them off.
-         * @returns {Object} `{ on, sources: { [repo_key]: { own }|{ letter }|{ file } } }`; `file`: its path in the repository
+         * @returns {Object} `{ on, sources: { [repo_key]: 'own'|'letter'|'found'|'none' } }`; one still to be looked for is not in it
          */
         control() {
-            if( !enabled() ) return {}
-            const source_of = ( { png, letter, id, file } ) => png ? { own: true } : letter ? { letter: true } : id ? { file } : {}
+            if( !can_change() ) return {}
+            const source_of = ( { png, letter, id, images } ) => png ? `own` : letter ? `letter` : id ? `found` : images ? `none` : undefined
             return { on: !stored.off, sources: Object.fromEntries( Object.entries( repos ).map( ( [ key, repo ] ) => [ key, source_of( repo ) ] ) ) }
         },
 
         /**
          * Do what the admin wants with one project's logo, or with all of them.
-         * @param {Object} request - Host request `logo`: `{ op, repo_key?, png? }`
-         * @returns {string} What happened, for them to read
+         * @param {Object} request - Host request `logo`: `{ op, repo_key?, logo?, png? }`
+         * @returns {string} What happened, for them to read; throws why it can't be
          */
-        change( { op, repo_key: key, png } ) {
+        change( { op, repo_key: key, logo, png } ) {
+
+            if( !can_change() ) throw new Error( `Project logos are off on this host` )
 
             if( op === `on` || op === `off` ) {
                 const off = op === `off`
                 write_atomic_json( path, { ...stored, off } )
                 stored.off = off
                 // Back on: whatever was due meanwhile is looked at now
-                looked.clear()
+                if( !off ) looked.clear()
                 return `Project logos are ${ op }`
             }
 
-            const { file, ignored = [] } = repos[ key ] || {}
-            keep_repo( key, {
+            const { id, file, ignored = [] } = repos[ key ] || {}
+            // From a page that shows an older one: that is not what is there now
+            if( op === `ignore` && ( id !== logo || !file ) ) throw new Error( `The logo has changed meanwhile` )
+            const next = {
                 // Asked again, now without this file
-                ignore: () => ( { images: null, file: null, id: null, ignored: [ ...new Set( [ ...ignored, file ] ) ].filter( Boolean ) } ),
-                letter: () => ( { letter: true } ),
-                upload: () => ( { png, id: hash( Buffer.from( png, `base64` ) ) } ),
+                ignore: () => ( { images: null, file: null, id: null, ignored: [ ...ignored, file ] } ),
+                letter: () => ( { letter: true, ignored } ),
+                upload: () => ( { png, id: hash( Buffer.from( png, `base64` ) ), ignored } ),
                 // From the start: also those ignored before
                 find: () => ( { images: null, file: null, id: null } ),
-            }[ op ]() )
+            }[ op ]()
+            show_own( next )
+            keep_repo( key, next )
+            drop_unused_files()
             if( [ `ignore`, `find` ].includes( op ) ) wanted.add( key )
             return { ignore: `Looking for another logo`, letter: `Showing the letter`, upload: `Showing your image`, find: `Looking for the logo` }[ op ]
 

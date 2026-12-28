@@ -1322,7 +1322,12 @@ export const create_dispatcher = ( {
             return { message: `Counting…`, job: recount_usage().then( () => ( { message: `Counted` } ) ) }
 
         case `logo`: {
-            const message = change_logo( request )
+            let message
+            try {
+                message = change_logo( request )
+            } catch ( error ) {
+                refuse( error.message )
+            }
             // Kept already: a failing publish is the next pass's to repeat
             await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a logo change: ${ error.message }` ) )
             return { message }

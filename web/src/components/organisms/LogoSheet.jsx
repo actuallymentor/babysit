@@ -4,7 +4,7 @@ import { Sheet } from '../atoms/Sheet.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { use_repo_color } from '../atoms/RepoColor.jsx'
 import { RepoLogo } from '../atoms/RepoLogo.jsx'
-import { change_logo } from '../../modules/actions.js'
+import { can_change_logos, change_logo } from '../../modules/actions.js'
 import { picture_of } from '../../modules/logos.js'
 import { set_ui, toast, use_store } from '../../modules/store.js'
 import { select_model } from '../../modules/triage.js'
@@ -14,8 +14,7 @@ const Current = styled.div`
     display: flex;
     gap: 0.75rem;
 
-    /* A path in the repository can be long, and says the most at its end */
-    p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    p { margin: 0; min-width: 0; }
     small { color: var(--muted); display: block; font-size: 0.875rem; }
 `
 
@@ -35,7 +34,9 @@ const Actions = styled.div`
  */
 export function LogoSheet( { repo_key, repo } ) {
 
-    const { file, own, letter } = use_store( state => select_model( state ).fleet?.logo_control.sources[ repo_key ] ) || {}
+    const source = use_store( state => select_model( state ).fleet?.logo_control?.sources[ repo_key ] )
+    const logo = use_store( state => select_model( state ).fleet?.logos?.[ repo_key ] )
+    const can_change = use_store( can_change_logos )
     const [ busy, set_busy ] = useState( false )
     const input_ref = useRef( null )
     const repo_color = use_repo_color( repo )
@@ -43,7 +44,7 @@ export function LogoSheet( { repo_key, repo } ) {
     const change = async ( op, picked = null ) => {
         set_busy( true )
         try {
-            await change_logo( { op, repo_key, ...picked && { png: await picture_of( picked ) } } )
+            await change_logo( { op, repo_key, ...op === `ignore` && { logo }, ...picked && { png: await picture_of( picked ) } } )
         } catch ( error ) {
             toast( `Logo not changed: ${ error.message }`, { error: true } )
         } finally {
@@ -51,10 +52,15 @@ export function LogoSheet( { repo_key, repo } ) {
         }
     }
 
-    const [ title, detail ] = own ? [ `Your own image`, `Kept by Babysit, not in the repository` ]
-        : file ? [ `Found in the repository`, file ]
-            : letter ? [ `The first letter`, `No logo is looked for` ]
-                : [ `No logo yet`, `An agent looks for one while a thread runs in this project` ]
+    const [ title, detail ] = {
+        own: [ `Your own image`, `Kept by Babysit, not in the repository` ],
+        found: [ `Found in the repository`, `Picked by an agent` ],
+        letter: [ `The first letter`, `No logo is looked for` ],
+        none: [ `No logo found`, `An agent looks again when the repository's images change` ],
+    }[ source ] || [ `No logo yet`, `An agent looks for one while a thread runs in this project` ]
+
+    // Turned off meanwhile, here or on another device
+    if( !can_change ) return null
 
     return <Sheet close={ () => set_ui( { logo: null } ) } title={ `Logo of ${ repo }` } width="28rem">
         <Current data-logo-source { ...repo_color }>
@@ -64,9 +70,9 @@ export function LogoSheet( { repo_key, repo } ) {
         { /* data-unsaved: an update reload waits until the host has it */ }
         <Actions data-unsaved={ busy || undefined }>
             <Button disabled={ busy } onClick={ () => input_ref.current.click() } type="button">Upload image…</Button>
-            { file && <Button $quiet disabled={ busy } onClick={ () => change( `ignore` ) } type="button">Not this image</Button> }
-            { !letter && <Button $quiet disabled={ busy } onClick={ () => change( `letter` ) } type="button">Use the letter</Button> }
-            { !file && <Button $quiet disabled={ busy } onClick={ () => change( `find` ) } type="button">Find in repository</Button> }
+            { source === `found` && logo && <Button $quiet disabled={ busy } onClick={ () => change( `ignore` ) } type="button">Not this image</Button> }
+            { source !== `letter` && <Button $quiet disabled={ busy } onClick={ () => change( `letter` ) } type="button">Use the letter</Button> }
+            { [ `own`, `letter`, `none` ].includes( source ) && <Button $quiet disabled={ busy } onClick={ () => change( `find` ) } type="button">Find in repository</Button> }
         </Actions>
         <input accept="image/*" aria-label="Logo image" hidden onChange={ event => {
             const [ picked ] = event.target.files

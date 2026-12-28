@@ -77,8 +77,8 @@ const prepare = async id => {
     return box && { src: draw( image, box ).canvas.toDataURL( `image/png` ), tile }
 }
 
-// At the smaller size every image fits in a request (protocol MAX_LOGO_CHARACTERS)
-const UPLOAD_SIZES = [ SIZE, 64 ]
+// What fits in a request (protocol MAX_LOGO_CHARACTERS)
+const SMALL_SIZE = 64
 const MAX_UPLOAD_CHARACTERS = 28_000
 
 /**
@@ -95,14 +95,14 @@ export const picture_of = async file => {
         const { box } = measure_logo( draw( image ).context.getImageData( 0, 0, SIZE, SIZE ).data, SIZE )
         if( !box ) throw new Error( `the image is empty` )
         const { canvas } = draw( image, box )
-        const pictures = UPLOAD_SIZES.map( size => {
-            const small = Object.assign( document.createElement( `canvas` ), { width: size, height: size } )
-            const context = small.getContext( `2d` )
-            context.imageSmoothingQuality = `high`
-            context.drawImage( canvas, 0, 0, size, size )
-            return small.toDataURL( `image/png` ).split( `,` )[ 1 ]
-        } )
-        return pictures.find( picture => picture.length <= MAX_UPLOAD_CHARACTERS )
+        const base64 = drawn => drawn.toDataURL( `image/png` ).split( `,` )[ 1 ]
+        const picture = base64( canvas )
+        if( picture.length <= MAX_UPLOAD_CHARACTERS ) return picture
+
+        // A photo, mostly. At this size any image fits
+        const small = Object.assign( document.createElement( `canvas` ), { width: SMALL_SIZE, height: SMALL_SIZE } )
+        small.getContext( `2d` ).drawImage( canvas, 0, 0, SMALL_SIZE, SMALL_SIZE )
+        return base64( small )
     } finally {
         URL.revokeObjectURL( src )
     }

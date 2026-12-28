@@ -87,12 +87,15 @@ export const update_host = async () => {
     if( result?.state !== `done` ) throw new Error( result?.message || `The host has not answered yet` )
 }
 
-/** The admin can change logos here: not on an older host, nor once the config file or the switch turned them off. */
-export const can_change_logos = ( { me, fleet } ) => ( !me || me.admin ) && fleet?.logo_control.on === true
+/** Whether this person can turn logos on and off: not on an older host, nor when its config file has them off. A cached fleet can be older too. */
+export const can_switch_logos = ( { role, me } = get_state() ) => role === `write` && me?.admin !== false && typeof select_model( get_state() ).fleet?.logo_control?.on === `boolean`
+
+/** Whether they can change one project's. */
+export const can_change_logos = () => can_switch_logos() && select_model( get_state() ).fleet.logo_control.on
 
 /**
  * Change one project's logo, or turn all of them on or off. Resolves once the host did, throws why not.
- * @param {Object} fields - `{ op, repo_key?, png? }` (protocol `logo`)
+ * @param {Object} fields - `{ op, repo_key?, logo?, png? }` (protocol `logo`)
  */
 export const change_logo = async fields => {
     const { request_id } = await host( `logo`, fields, `Project logo`, { queue: false, follow: false } )

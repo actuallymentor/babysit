@@ -668,9 +668,9 @@ const HOST_SHAPES = {
     update: [ [], [] ],
     // Count usage again at newly fetched prices; `done` once `/api/usage-stats` has it
     count_usage: [ [], [] ],
-    // Admin: a project's logo. `ignore` the one shown, always the `letter`, `find` one in the
+    // Admin: a project's logo. `ignore` the one shown (`logo`: its id), always the `letter`, `find` one in the
     // repository again, or `upload` one (`png`: base64); without a project, all of them `on` or `off`
-    logo: [ [ `op` ], [ `repo_key`, `png` ] ],
+    logo: [ [ `op` ], [ `repo_key`, `logo`, `png` ] ],
 }
 
 // For one project, and for all of them
@@ -681,9 +681,11 @@ export const MAX_LOGO_CHARACTERS = 28_000
 // Base64 of a PNG: its first bytes are always these
 const LOGO_PNG = /^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/
 
-const validate_logo = ( { op, repo_key, png } ) => {
+const validate_logo = ( { op, repo_key, logo, png } ) => {
     if( !is_one_of( op, LOGO_OPS ) ) fail( `Unsupported logo operation` )
     if( REPO_LOGO_OPS.includes( op ) !== ( repo_key !== undefined ) ) fail( `Invalid repo key` )
+    const is_id = typeof logo === `string` && /^[a-f0-9]{12}$/.test( logo )
+    if( op === `ignore` ? !is_id : logo !== undefined ) fail( `Invalid logo` )
     const is_png = typeof png === `string` && png.length <= MAX_LOGO_CHARACTERS && LOGO_PNG.test( png )
     if( op === `upload` ? !is_png : png !== undefined ) fail( `Invalid logo image` )
 }

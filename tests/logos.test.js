@@ -298,9 +298,14 @@ describe( `the logos`, () => {
         const answers = { claude: `partner.svg` }
         const { state, options, logos, later } = world( answers )
         await later()
-        expect( logos.control() ).toEqual( { on: true, sources: { [ key( `app` ) ]: { file: `partner.svg` } } } )
+        expect( logos.control() ).toEqual( { on: true, sources: { [ key( `app` ) ]: `found` } } )
 
-        logos.change( { op: `ignore`, repo_key: key( `app` ) } )
+        // Only the one that was seen
+        const { [ key( `app` ) ]: partner } = logos.published()
+        const ignore = logo => logos.change( { op: `ignore`, repo_key: key( `app` ), logo } )
+        expect( () => ignore( `0`.repeat( 12 ) ) ).toThrow( `changed` )
+        ignore( partner )
+        expect( logos.control().sources ).toEqual( {} )
         expect( logos.published() ).toEqual( {} )
         answers.claude = `logo.svg`
         expect( await later() ).toBe( 2 )
@@ -310,19 +315,20 @@ describe( `the logos`, () => {
         expect( shown( logos.published()[ key( `app` ) ] ) ).toBe( SVG )
 
         // Neither is that one: nothing is left to ask about, also after a restart
-        logos.change( { op: `ignore`, repo_key: key( `app` ) } )
+        ignore( logos.published()[ key( `app` ) ] )
         expect( await later() ).toBe( 2 )
         const restarted = create_logos( options )
         restarted.look( [ thread( `app` ) ], live )
         await restarted.settled()
         expect( restarted.published() ).toEqual( {} )
+        expect( restarted.control().sources ).toEqual( { [ key( `app` ) ]: `none` } )
         expect( state.prompts ).toHaveLength( 2 )
 
         // From the start: also what was ignored
         logos.change( { op: `find`, repo_key: key( `app` ) } )
         expect( await later() ).toBe( 3 )
         expect( state.prompts[ 2 ].prompt ).not.toContain( `not_these` )
-        expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: { file: `logo.svg` } } )
+        expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: `found` } )
     } )
 
     it( `can be the admin's own image, which outlives the web's folder and touches no repository; or always the letter`, async () => {
@@ -339,12 +345,23 @@ describe( `the logos`, () => {
         const restarted = create_logos( options )
         expect( restarted.published() ).toEqual( { [ key( `app` ) ]: own } )
         expect( readFileSync( join( dir, `bridge`, `state`, `logos`, own ) ).toString( `base64` ) ).toBe( png )
-        expect( restarted.control().sources ).toEqual( { [ key( `app` ) ]: { own: true } } )
+        expect( restarted.control().sources ).toEqual( { [ key( `app` ) ]: `own` } )
         expect( execFileSync( `git`, [ `status`, `--porcelain` ], { cwd: path } ).toString() ).toBe( `A  logo.svg\n` )
 
         logos.change( { op: `letter`, repo_key: key( `app` ) } )
         expect( await later( 60 ) ).toBe( 0 )
         expect( logos.published() ).toEqual( {} )
+        expect( readdirSync( join( dir, `bridge`, `state`, `logos` ) ) ).toEqual( [] )
+    } )
+
+    it( `never overwrite a store that can't be read: it may hold uploads`, async () => {
+        repository( `app`, { 'logo.svg': SVG } )
+        writeFileSync( join( dir, `logos.json` ), `{ "repos": ` )
+        const { logos, later } = world( { claude: `logo.svg` } )
+        expect( await later() ).toBe( 0 )
+        expect( logos.control() ).toEqual( {} )
+        expect( () => logos.change( { op: `letter`, repo_key: key( `app` ) } ) ).toThrow( `off` )
+        expect( readFileSync( join( dir, `logos.json` ), `utf8` ) ).toBe( `{ "repos": ` )
     } )
 
     it( `keep what the admin chose while an agent was still thinking`, async () => {
@@ -353,12 +370,12 @@ describe( `the logos`, () => {
         let answer = null
         const logos = create_logos( { ...options, ask: () => new Promise( resolve => answer = resolve ) } )
         logos.look( [ thread( `app` ) ], live )
-        while( !answer ) await Bun.sleep( 5 )
+        while( !answer ) await new Promise( resolve => setTimeout( resolve, 5 ) )
         logos.change( { op: `letter`, repo_key: key( `app` ) } )
         answer( `logo.svg` )
         await logos.settled()
         expect( logos.published() ).toEqual( {} )
-        expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: { letter: true } } )
+        expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: `letter` } )
     } )
 
     it( `can be switched off and on from the web, unless the config file says off`, async () => {
@@ -379,9 +396,10 @@ describe( `the logos`, () => {
 
     it( `take no other request`, () => {
         const check = fields => () => validate_host_request( { protocol: 1, request_id: `00000000-0000-4000-8000-000000000001`, kind: `logo`, ...fields } )
-        for( const op of [ `ignore`, `letter`, `find` ] ) expect( check( { op, repo_key: `app` } ) ).not.toThrow()
+        expect( check( { op: `ignore`, repo_key: `app`, logo: `0`.repeat( 12 ) } ) ).not.toThrow()
+        for( const op of [ `letter`, `find` ] ) expect( check( { op, repo_key: `app` } ) ).not.toThrow()
         expect( check( { op: `off` } ) ).not.toThrow()
-        for( const bad of [ { op: `letter` }, { op: `off`, repo_key: `app` }, { op: `other`, repo_key: `app` }, { op: `upload`, repo_key: `app` }, { op: `letter`, repo_key: `app`, png: `iVBORw0KGgoAAAA` }, { op: `upload`, repo_key: `app`, png: Buffer.from( SVG ).toString( `base64` ) }, { op: `upload`, repo_key: `app`, png: `iVBORw0KGgo${ `A`.repeat( 28_000 ) }` } ] ) expect( check( bad ) ).toThrow()
+        for( const bad of [ { op: `letter` }, { op: `ignore`, repo_key: `app` }, { op: `off`, repo_key: `app` }, { op: `other`, repo_key: `app` }, { op: `upload`, repo_key: `app` }, { op: `letter`, repo_key: `app`, png: `iVBORw0KGgoAAAA` }, { op: `upload`, repo_key: `app`, png: Buffer.from( SVG ).toString( `base64` ) }, { op: `upload`, repo_key: `app`, png: `iVBORw0KGgo${ `A`.repeat( 28_000 ) }` } ] ) expect( check( bad ) ).toThrow()
     } )
 
     it( `reach the web in the fleet, one pass after they are found`, async () => {
@@ -397,7 +415,7 @@ describe( `the logos`, () => {
         await logos.settled()
         await publisher.publish_all()
         expect( published.fleet.logos ).toEqual( { [ key( `app` ) ]: expect.stringMatching( /^[a-f0-9]{12}$/ ) } )
-        expect( published.fleet.logo_control ).toEqual( { on: true, sources: { [ key( `app` ) ]: { file: `logo.svg` } } } )
+        expect( published.fleet.logo_control ).toEqual( { on: true, sources: { [ key( `app` ) ]: `found` } } )
     } )
 
 } )

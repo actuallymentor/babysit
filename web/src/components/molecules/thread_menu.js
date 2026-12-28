@@ -96,7 +96,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         { id: `note`, group: `Organise`, label: has_note ? `Edit note…` : `Add note…`, icon: StickyNote, run: edit_note },
         { id: `notify`, group: `Organise`, label: `Notify level…`, icon: Bell, run: () => set_ui( { notify: row.thread_id } ) },
         // Cards show it
-        !in_thread && row.repo_key && can_change_logos( { me, fleet } ) && { id: `logo`, group: `Organise`, label: `Project logo…`, icon: Image, run: () => set_ui( { logo: { repo_key: row.repo_key, repo: row.repo } } ) },
+        !in_thread && row.repo_key && can_change_logos() && { id: `logo`, group: `Organise`, label: `Project logo…`, icon: Image, run: () => set_ui( { logo: { repo_key: row.repo_key, repo: row.repo } } ) },
         info && { id: `info`, group: `Organise`, label: `Thread info…`, icon: Info, run: info },
         in_thread && { id: `rename`, group: `Organise`, label: `Rename`, icon: Pencil, run: () => set_ui( { rename: row.thread_id } ) },
         // Pull just this thread out of its group; the other agents stay together

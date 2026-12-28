@@ -13,7 +13,7 @@ import { LoginsPane } from '../molecules/LoginsPane.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
-import { change_logo } from '../../modules/actions.js'
+import { can_switch_logos, change_logo } from '../../modules/actions.js'
 import { artifacts_on } from '../../modules/artifacts.js'
 import { patch_prefs, set_ui, toast, use_store } from '../../modules/store.js'
 import { MAX_PATTERNS, MAX_REGEX_TEXT, clean_patterns, pattern_error, pattern_matcher } from '../../modules/muted.js'
@@ -395,8 +395,7 @@ function LogosSwitch( { on } ) {
 /** Thread list options, synced to every device through host prefs. */
 function ListsPane() {
     const { prefs, fleet } = use_model()
-    const admin = use_store( state => state.me?.admin !== false )
-    const role = use_store( state => state.role )
+    const can_switch = use_store( can_switch_logos )
     const { view } = prefs
     const set_view = patch => patch_prefs( { view: { ...view, ...patch } } )
     // An older host dispatcher would refuse the key (the countdown itself still shows)
@@ -409,7 +408,7 @@ function ListsPane() {
         </Row>
         <Switch change={ group_repo => set_view( { group_repo } ) } checked={ view.group_repo } label="Group threads by repo" />
         { can_toggle_countdown && <Switch change={ loop_countdown => set_view( { loop_countdown } ) } checked={ view.loop_countdown } label="Loop countdown" /> }
-        { admin && role === `write` && fleet?.logo_control.on !== null && fleet && <LogosSwitch on={ fleet.logo_control.on } /> }
+        { can_switch && <LogosSwitch on={ fleet.logo_control.on } /> }
         <Hint>Synced to every device.{ can_toggle_countdown && ` Loop countdown rings a loop's icon and shows the time to its next run.` }</Hint>
     </>
 }

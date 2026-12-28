@@ -701,7 +701,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
             update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
             logos: Object.fromEntries( Object.entries( LOGOS ).map( ( [ key, { id } ] ) => [ key, id ] ) ),
-            logo_control: { on: true, sources: Object.fromEntries( Object.keys( LOGOS ).map( key => [ key, { file: `web/public/${ key }.svg` } ] ) ) },
+            logo_control: { on: true, sources: Object.fromEntries( Object.keys( LOGOS ).map( key => [ key, `found` ] ) ) },
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -1164,10 +1164,9 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 // As the host: none are listed while they are off
                 if( op === `off` ) [ state.kept_logos, fleet.logos ] = [ fleet.logos, {} ]
                 else fleet.logos = state.kept_logos
-            }
-            else {
+            } else {
                 delete fleet.logos[ repo_key ]
-                fleet.logo_control.sources[ repo_key ] = op === `upload` ? { own: true } : op === `letter` ? { letter: true } : {}
+                fleet.logo_control.sources[ repo_key ] = { upload: `own`, letter: `letter`, ignore: `none`, find: `none` }[ op ]
                 if( op === `upload` ) {
                     const data = Buffer.from( png, `base64` )
                     const id = createHash( `sha256` ).update( data ).digest( `hex` ).slice( 0, 12 )
@@ -1177,7 +1176,7 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
                 // An agent finds it again in no time
                 if( op === `find` && LOGOS[ repo_key ] ) {
                     fleet.logos[ repo_key ] = LOGOS[ repo_key ].id
-                    fleet.logo_control.sources[ repo_key ] = { file: `web/public/${ repo_key }.svg` }
+                    fleet.logo_control.sources[ repo_key ] = `found`
                 }
             }
             return { message: `Done`, host: [ `fleet` ] }
