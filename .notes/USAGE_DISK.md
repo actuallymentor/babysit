@@ -24,3 +24,4 @@
 - btrfs subvolumes and APFS volumes have their own device number but the same totals: merged into one disk.
 - "Same login" = different agents, same provider, all numbers and resets equal. Never two accounts of one agent.
 - Not yet run on a real full host disk (no host access from the build session): check the time it takes and the size of "Not measured" after deploy.
+- Known limits, on purpose: ZFS datasets that hold no known folder are not walked; two different disks with equal size and nearly equal free space would merge; sizes here are 1024-based (`disk_size`), `babysit prune` prints 1000-based, so 101 GB here is 108 GB there; a refresh keeps the old map until done.

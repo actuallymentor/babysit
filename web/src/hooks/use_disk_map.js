@@ -69,6 +69,8 @@ export const use_disk_map = () => {
         return () => clearInterval( timer )
     }, [ following, attempt, load ] )
 
-    return { map, loading, measuring: measuring || asking, error: error || ( measuring ? null : map?.error ), measure }
+    const busy = measuring || asking
+    const stopped = following ? `the host stopped halfway` : map?.error
+    return { map, loading, measuring: busy, error: busy ? null : error || stopped, measure }
 
 }

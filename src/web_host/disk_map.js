@@ -31,7 +31,10 @@ const run_lines = ( argv, on_line, { signal } ) => new Promise( ( resolve, rejec
         }
         reject( reason )
     }
-    signal.addEventListener( `abort`, () => stop( signal.reason ), { once: true } )
+    const on_abort = () => stop( signal.reason )
+    signal.addEventListener( `abort`, on_abort, { once: true } )
+    // Once it is over its number can be somebody else's: never kill by it again
+    child.on( `close`, () => signal.removeEventListener( `abort`, on_abort ) )
 
     // A full disk refuses the map right here, in an event nobody else would catch
     createInterface( { input: child.stdout } ).on( `line`, line => {
@@ -85,10 +88,13 @@ export const create_disk_map = ( { bridge_dir, argv, run = run_lines, publish = 
         try {
             put_progress()
             await run( argv, line => {
+                // Debug logging writes there too
+                if( !line.startsWith( `{` ) ) return
                 last = JSON.parse( line )
+                if( last.error ) throw new Error( last.error )
                 if( last.disks && !last.done ) put_progress()
             }, { signal: AbortSignal.any( [ stopping.signal, AbortSignal.timeout( max_ms ) ] ) } )
-            if( !last?.done ) throw new Error( last?.error || `The measurement stopped early` )
+            if( !last?.done ) throw new Error( `The measurement stopped early` )
             put( { measuring: false, measured_at: new Date( now() ).toISOString(), disks: last.disks } )
         } catch ( error ) {
             if( stopping.signal.aborted ) return

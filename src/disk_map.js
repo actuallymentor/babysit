@@ -135,9 +135,10 @@ export const walk_sizes = ( mounts, on_size ) => new Promise( ( resolve, reject 
  * @param {Map<string, Object>} [options.labels] - Thread copy → `{ name, note, can_go }`
  * @param {number} [options.artifact_bytes=0] - What prune would delete of Babysit's data
  * @param {boolean} [options.done=true] - The walk is over
+ * @param {string} [options.rest_note] - Why some of it is not measured
  * @returns {Object} `{ path, total_bytes, free_bytes, used_bytes, groups }`; nodes are `{ name, bytes, note?, path?, can_bytes?, kids? }`
  */
-export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), artifact_bytes = 0, done = true } ) => {
+export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), artifact_bytes = 0, done = true, rest_note = `no permission, or kept free by the system` } ) => {
 
     const { places, total_bytes, free_bytes } = disk
     const used_bytes = Math.max( 0, total_bytes - free_bytes )
@@ -210,7 +211,7 @@ export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), ar
     const groups = Object.keys( GROUPS ).map( group_of ).filter( ( { bytes } ) => bytes > 0 && bytes >= min_bytes )
     const rest = used_bytes - sum( groups.map( ( { bytes } ) => bytes ) )
     if( rest >= min_bytes ) groups.push( done
-        ? { id: `rest`, name: `Not measured`, note: `no permission, or kept free by the system`, bytes: rest }
+        ? { id: `rest`, name: `Not measured`, note: rest_note, bytes: rest }
         : { id: `rest`, name: `Not measured yet`, bytes: rest } )
 
     return { path: disk.mounts.includes( `/` ) ? `/` : disk.mounts[ 0 ], total_bytes, free_bytes, used_bytes, groups: groups.sort( ( one, two ) => two.bytes - one.bytes ) }
@@ -271,9 +272,8 @@ export const measure_disks = async ( {
         { kind: `babysit`, path: BABYSIT_DIR },
         { kind: `home`, path: homedir() },
         ...read_web_roots().roots.map( path => ( { kind: `projects`, path } ) ),
-        { kind: `system`, path: `/` },
-        ...mounted_disks().map( path => ( { kind: `system`, path } ) ),
     ],
+    mounts = [ `/`, ...mounted_disks() ],
     find_docker = () => command_exists( `docker` ) ? docker_root_dir() : null,
     docker_parts = measure_docker,
     clone_labels = label_clones,
@@ -286,7 +286,7 @@ export const measure_disks = async ( {
     const docker_root = await quietly( find_docker )
     // Newer Docker keeps its images with containerd
     const docker_places = docker_root ? [ docker_root, `/var/lib/containerd` ].map( path => ( { kind: `docker`, path } ) ) : []
-    const disks = find_disks( [ ...places, ...docker_places ] )
+    const disks = find_disks( [ ...places, ...docker_places, ...mounts.map( path => ( { kind: `system`, path } ) ) ] )
     const docker_home = docker_root && await quietly( () => realpathSync( docker_root ) )
     const docker_disk = docker_home && disks.find( disk => disk.places.get( docker_home ) === `docker` )
 
@@ -304,6 +304,7 @@ export const measure_disks = async ( {
         disk, sizes, labels,
         done: done && ( counted || disk !== docker_disk ),
         docker: disk === docker_disk ? docker : null,
+        ...disk === docker_disk && !docker && { rest_note: `Docker did not answer, so it is in here` },
         artifact_bytes: sum( artifacts.map( ( { bytes } ) => bytes || 0 ) ),
     } ) )
 

@@ -5464,8 +5464,19 @@ try {
         assert.match( await key(), /^Claude work 5 hours 62%, resets in 1h \d+m · Week 41%, resets in \d+d/ )
         assert.equal( await height(), before, `the card moved under the pointer` )
 
-        // Keyboard: the card's Disk row is a button; the window replaces the card
-        await page.click( `[data-server-load-popover] button[aria-label^="Disk"]` )
+        // Keyboard: Tab goes from the pill into the card, and the window replaces the card
+        await page.keyboard.press( `Escape` )
+        await page.mouse.move( 900, 400 )
+        await page.waitForFunction( () => !document.querySelector( `[data-server-load-popover]` ) )
+        await page.focus( `[data-usage-line]` )
+        await page.keyboard.press( `Tab` )
+        await page.waitForSelector( `[data-server-load-popover]` )
+        await page.keyboard.press( `Tab` )
+        const focused = () => page.evaluate( () => document.activeElement.getAttribute( `aria-label` ) )
+        assert.match( await focused(), /^Claude work/ )
+        for( let tabs = 0; tabs < 6 && !/^Disk/.test( await focused() ); tabs++ ) await page.keyboard.press( `Tab` )
+        assert.match( await focused(), /^Disk 51%/ )
+        await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog[open] [data-disk-block="docker"]` )
         assert.equal( await page.$( `[data-server-load-popover]` ), null )
         await page.keyboard.press( `Escape` )

@@ -81,7 +81,7 @@ describe( `measuring a real folder tree`, () => {
         const failing = async () => {
             throw new Error( `no daemon` )
         }
-        const measure = extra => measure_disks( { places: [ { kind: `home`, path: dir } ], find_docker: () => join( dir, `docker` ), clone_labels: failing, old_artifacts: failing, walk: async () => {}, ...extra } )
+        const measure = extra => measure_disks( { places: [ { kind: `home`, path: dir } ], mounts: [], find_docker: () => join( dir, `docker` ), clone_labels: failing, old_artifacts: failing, walk: async () => {}, ...extra } )
 
         const huge = 1e15
         const [ disk ] = await measure( { docker_parts: async () => [ { name: `Images`, bytes: huge, can_bytes: 5 } ] } )
@@ -89,6 +89,11 @@ describe( `measuring a real folder tree`, () => {
 
         const [ without ] = await measure( { docker_parts: failing } )
         expect( without.groups.map( ( { id } ) => id ) ).toEqual( [ `rest` ] )
+        expect( without.groups[ 0 ].note ).toMatch( /Docker did not answer/ )
+
+        // Docker on a mount of its own is still Docker
+        const [ mounted ] = await measure( { mounts: [ join( dir, `docker` ) ], docker_parts: async () => [ { name: `Images`, bytes: huge } ] } )
+        expect( mounted.groups.map( ( { id } ) => id ) ).toContain( `docker` )
     } )
 
     it( `keeps two project roots apart by name, small folders included`, () => {

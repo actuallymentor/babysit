@@ -429,9 +429,10 @@ export function StatusFooter( { children } ) {
         <UsageFooter trigger={ pop.trigger( SYSTEM ) } />
         <FootTools>
             { summary && <LoadPill pop={ pop } see_disk={ see_disk } summary={ summary } /> }
+            { /* Right after what opens it: Tab goes from the pill into the card */ }
+            { pop.open && <StatusCard pop={ pop } system={ summary && system } /> }
             { children }
         </FootTools>
-        { pop.open && <StatusCard pop={ pop } system={ summary && system } /> }
     </>
 
 }
