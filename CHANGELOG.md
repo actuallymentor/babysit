@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.84.0 — 2026-12-28
+
+Every board card shows its project's logo. Web 0.109.0.
+
+### Added
+- Web: board cards show their project's own logo, a bit larger than the old icon, with the thread's state on its corner. A project without one shows its first letter in its color. A group has the logo in its heading
+- An AI finds the logo among the images in the repository's git: once, on the login of a running thread, and again only when those images change. It gets the project's name, the image paths and the start of the README, and has no tools. Sandbox threads are never used. A redrawn logo shows up within the hour. `web: { logos: false }` in `~/.babysitrc.yaml` turns it off
+
+### Changed
+- Web: on board cards the agent's logo moved to the line under the title, before the project's name. The thread list keeps its state icons
+
 ## 2.83.0 — 2026-12-27
 
 Copy a table or quote from a reply with one tap. Web 0.108.0.

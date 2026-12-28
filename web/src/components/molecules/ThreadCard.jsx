@@ -2,9 +2,11 @@ import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronDown, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
+import { AgentMark, has_logo } from '../atoms/AgentMark.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
+import { LOGO_INSET, LOGO_SIZE, RepoLogo } from '../atoms/RepoLogo.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
 import { StatusGlyph } from '../atoms/StatusGlyph.jsx'
 import { Popover } from './Popover.jsx'
@@ -77,7 +79,7 @@ const Line = styled( Link )`
     gap: 0.5rem;
     grid-template-columns: auto minmax(0, 1fr);
     min-width: 0;
-    padding: 0.3125rem 0 0.3125rem 0.75rem;
+    padding: 0.3125rem 0 0.3125rem ${ LOGO_INSET };
 
     /* The title is never cut. Everything else starts right under it, on every card, however short the title */
     > div { min-width: 0; }
@@ -118,7 +120,7 @@ const Details = styled( Link )`
     display: grid;
     gap: 0.375rem;
     grid-template-columns: minmax(0, 1fr);
-    padding: 0 0.75rem 0.75rem 2.75rem;
+    padding: 0 0.75rem 0.75rem calc(${ LOGO_INSET } + ${ LOGO_SIZE } + 0.5rem);
 
     > div { align-items: center; display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
     small { color: var(--muted); font-size: 0.8125rem; }
@@ -179,8 +181,8 @@ export const use_card = row => {
 }
 
 /**
- * A thread as a compact card (board columns), in its repo's color: the state glyph with the agent's logo on it,
- * the full title (the slug is the tooltip), and under it the repo and age, then rare marks. ⌄ unfolds the rest in
+ * A thread as a compact card (board columns), in its repo's color: the repo's logo with the state on its corner,
+ * the full title (the slug is the tooltip), and under it the agent's logo, the repo and age, then rare marks. ⌄ unfolds the rest in
  * place: state and agent in words, the open ask, the summary and the note to self.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, right-click, or a long-press on touch.
  * @param {Object} props
@@ -211,11 +213,12 @@ export function ThreadCard( { row, ...props } ) {
         <Head>
             <Line aria-disabled={ row.pending || undefined } to={ to } { ...props } onClick={ row.pending ? event => event.preventDefault() : props.onClick }>
                 { /* Snoozed: its real state, hollow, so it reads as resting rather than idle */ }
-                <StatusGlyph agent={ row.session?.agent } hollow={ Boolean( row.snoozed ) } state={ state } />
+                <RepoLogo repo={ row.repo } repo_key={ row.repo_key }><StatusGlyph agent={ row.session?.agent } hollow={ Boolean( row.snoozed ) } solid state={ state } /></RepoLogo>
                 <div>
                     <strong title={ row.title !== row.name ? row.name : undefined }>{ title }</strong>
                     <span data-meta="">
                         <span data-where="">
+                            { has_logo( row.session?.agent ) && <AgentMark agent={ row.session.agent } inline /> }
                             <RepoPill quiet row={ row } />
                             { !row.snoozed && <time>{ ago( row.recent_at ) }</time> }
                         </span>

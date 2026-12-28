@@ -201,6 +201,13 @@ const REPOS = [
     { key: `observability-pipeline`, path: `/home/me/work/clients/northwind-logistics/platform-observability-pipeline-multi-tenant-experiments`, name: `platform-observability-pipeline-multi-tenant-experiments` },
 ]
 
+// As the host keeps them, by repo key: one that fills its square, and a white one that needs a dark tile.
+// The other repositories have none
+const LOGOS = Object.fromEntries( Object.entries( {
+    babysit: readFileSync( new URL( `../public/icon.svg`, import.meta.url ), `utf8` ),
+    couchcaster: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><path d="M35 25l40 25-40 25z" fill="#fff"/></svg>`,
+} ).map( ( [ key, svg ] ) => [ key, { id: createHash( `sha256` ).update( svg ).digest( `hex` ).slice( 0, 12 ), svg } ] ) )
+
 // The monitor's `directory` label: last two path levels
 const compact_directory = path => path.split( `/` ).filter( Boolean ).slice( -2 ).join( `/` )
 
@@ -692,6 +699,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
             // The last `babysit update`; none yet
             update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
+            logos: Object.fromEntries( Object.entries( LOGOS ).map( ( [ key, { id } ] ) => [ key, id ] ) ),
             // The composer's / menu: the user's own skills, then one repo's
             skills: {
                 user: [
@@ -1849,6 +1857,8 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
                 if( pathname === `/api/me` ) return json( response, 200, fixture.me )
                 if( pathname === `/api/users` ) return fixture.me.user?.admin === false ? json( response, 403, { error: `Admin only` } ) : json( response, 200, { users: fixture.users } )
                 if( pathname === `/api/stream` ) return handle_stream( request, response )
+                const logo = Object.values( LOGOS ).find( ( { id } ) => pathname === `/api/logos/${ id }` )
+                if( logo ) return response.writeHead( 200, { 'Content-Type': `image/svg+xml`, 'Cache-Control': `private, max-age=31536000, immutable` } ).end( logo.svg )
                 if( request.method === `GET` ) return handle_get( pathname, response, request )
                 if( request.method === `POST` ) return await handle_post( pathname, request, response )
                 return json( response, 405, { error: `Method not allowed` } )

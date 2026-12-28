@@ -272,6 +272,8 @@ export const normalize_fleet = raw => raw ? {
     host_kinds: list( raw.host_kinds ).filter( kind => typeof kind === `string` ),
     // Prefs features (2.34+: `prompts`); older dispatchers reject unknown prefs keys
     host_features: list( raw.host_features ).filter( feature => typeof feature === `string` ),
+    // Repo key → its logo (modules/logos.js); absent before 2.84
+    logos: Object.fromEntries( Object.entries( raw.logos || {} ).filter( ( [ , id ] ) => /^[a-f0-9]{12}$/.test( id ) ) ),
     // ~/.babysitrc groups (names only) for the env chips; 2.38+ with `launch_options`
     env_groups: list( raw.env_groups ).filter( group => Array.isArray( group?.keys ) ).map( group => ( {
         title: text( group.title ) || null,

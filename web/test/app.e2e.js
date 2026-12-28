@@ -3522,7 +3522,7 @@ try {
         fixture.reset()
     } )
 
-    await step( `status icons carry the agent's logo on the board and in the thread list`, async () => {
+    await step( `a card shows its project's logo with the state on its corner; the thread list keeps its status icons`, async () => {
         await go( page, `/` )
         const all = `[data-thread="th-run"], [data-thread="th-stuck"], [data-thread="th-dry"], [data-thread="th-grp-agy"]`
         await page.waitForFunction( query => document.querySelectorAll( query ).length === 8, {}, all )
@@ -3535,12 +3535,29 @@ try {
         const card = `[data-columns] [data-thread="th-stuck"] a [data-state]`
         assert.deepEqual( await page.$eval( card, icon => [ icon.title, icon.textContent ] ), [ `Stuck · Codex`, `Stuck · Codex` ] )
 
-        // The logo sits on the icon's right corner, on a card as in the list
-        const boxes = selector => page.$eval( selector, frame => [ `svg[data-agent]`, `a [data-state]` ].map( query => frame.querySelector( query ).getBoundingClientRect().toJSON() ) )
-        for( const place of [ `[data-sidebar]`, `[data-columns]` ] ) {
-            const [ mark, state ] = await boxes( `${ place } [data-thread="th-stuck"]` )
-            assert.ok( mark.width === 13 && mark.left > state.left && mark.right > state.right && mark.bottom > state.bottom, `logo on the lower right corner of the status icon, ${ place }` )
-        }
+        // In the list the agent's logo sits on the icon's right corner
+        const boxes = ( place, ...queries ) => page.$eval( `${ place } [data-thread="th-stuck"]`, ( frame, queries ) => queries.map( query => frame.querySelector( query ).getBoundingClientRect().toJSON() ), queries )
+        const on_corner = ( mark, below ) => mark.left > below.left && mark.right > below.right && mark.bottom > below.bottom
+        const [ mark, icon ] = await boxes( `[data-sidebar]`, `svg[data-agent]`, `a [data-state]` )
+        assert.ok( mark.width === 13 && on_corner( mark, icon ), `agent on the lower right corner of the status icon` )
+        assert.equal( await page.$( `[data-sidebar] [data-logo]` ), null )
+
+        // On a card the state sits on the project's logo, and the agent before the project's name
+        await page.waitForSelector( `[data-columns] [data-thread="th-stuck"] [data-logo] img` )
+        const [ logo, state, agent, repo ] = await boxes( `[data-columns]`, `[data-logo]`, `[data-logo] [data-state]`, `svg[data-agent]`, `[data-repo-pill]` )
+        assert.ok( logo.width === 30 && logo.height === 30 && state.width === 16 && on_corner( state, logo ), JSON.stringify( { logo, state } ) )
+        assert.ok( agent.left > logo.right && agent.right < repo.left && Math.abs( agent.top + agent.height / 2 - repo.top - repo.height / 2 ) < 3, JSON.stringify( { agent, repo } ) )
+
+        // One that fills its square is shown as it is, a white one gets a dark tile, and a project without one its letter
+        const tile_of = id => page.$eval( `[data-columns] [data-thread="${ id }"] [data-logo]`, logo => [ logo.dataset.tile || null, Boolean( logo.querySelector( `img` )?.naturalWidth ), logo.querySelector( `:scope > span[aria-hidden]` )?.textContent || null ] )
+        await page.waitForSelector( `[data-columns] [data-thread="th-run"] [data-logo] img` )
+        assert.deepEqual( await tile_of( `th-run` ), [ null, true, null ] )
+        assert.deepEqual( await tile_of( `th-stuck` ), [ `dark`, true, null ] )
+        assert.deepEqual( await tile_of( `th-limit` ), [ `letter`, false, `D` ] )
+
+        // A group: the logo once, on top
+        await page.waitForSelector( `[data-columns] [data-group] > header [data-logo] img` )
+        assert.equal( await page.$$eval( `[data-columns] [data-group] [data-logo]`, logos => logos.length ), 1 )
 
         // All of the card's head opens the thread, up to its edges: the icon, the gap beside it and above the title
         const dead = await page.$eval( `[data-columns] [data-thread="th-stuck"]`, card => {

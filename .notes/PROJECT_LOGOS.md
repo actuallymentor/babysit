@@ -1,4 +1,12 @@
-# Project logos on board cards (2026-12-28): options page out, nothing built
+# Project logos on board cards (2.84.0 / web 0.109.0, 2026-12-28)
+
+- **Picked:** `corner`, `30`, `letter`, `ai`, and "perhaps reduce the padding?": card inset 0.75 → 0.5rem, logo fills its tile up to 2px.
+- Host `src/web_host/logos.js`, server `web/server/logos.js`, browser `web/src/modules/logos.js` (trims, picks the tile) and `RepoLogo.jsx`. The host has no image library, so all pixel work is in the browser.
+- The CLIs' no-tools flags were tried again with a planted secret in a hostile README (Claude, Codex, Antigravity kept it; OpenCode could not answer on this login). After changing a flag, plant one again.
+- No `.ico`, nothing over 512 KB, only files in git.
+
+# How it got here
+
 
 - Ask (voice): the project's own logo instead of the state icon on board cards, found by an AI once per repository; the 24px circle slightly bigger.
 - Page: https://babysit.mylentor.life/?artifact=ed951ac1f53258540ff423ed5e962057 → `babysit artifact answers ed951ac1f53258540ff423ed5e962057` (only from the thread that published it) → `{ picks: { state, size, missing, finder }, comments, general }`

@@ -117,6 +117,7 @@ export const scope_host_document = ( name, document, identity ) => {
             presets: ( document.presets || [] ).filter( preset => keys.has( preset.repo_key ) ),
             // A 2.81 host still lists every repository's picture here; nothing shows them anymore
             pictures: undefined,
+            logos: Object.fromEntries( Object.entries( document.logos || {} ).filter( ( [ key ] ) => keys.has( key ) ) ),
             history: ( document.history || [] ).filter( mine ),
             recover: ( document.recover || [] ).filter( mine ),
             mounts: ( document.mounts || [] ).filter( mount => mounts.has( typeof mount === `string` ? mount : mount?.name ) ),

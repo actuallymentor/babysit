@@ -577,3 +577,4 @@
 - 2026-12-27: copy icons on tables and quotes built as picked, 2.83.0 / web 0.108.0 (#139)
 - 2026-12-27: monstermerge #139 (copy icon on tables and quotes) + #140 (flaky tests, tests only) as 2.83.0 / web 0.108.0. Only the timeline clashed, the code is exactly the two PRs, so no new council. No open issue was resolved by it.
 - 2026-12-28: project logos on board cards explored: an AI finds them well; options page out, nothing built (PROJECT_LOGOS.md)
+- 2026-12-28: project logos built as picked (`corner`, 30px, letter, AI, less padding), 2.84.0 / web 0.109.0
