@@ -84,10 +84,10 @@ const read_image = ( path, name, limit ) => {
  * The likeliest first: named like a logo, then in a folder named like one, then the least nested.
  * Only what is in git, so no build output, dependencies or private notes.
  * @param {string} path - Repository
- * @param {Object} [seams] - `{ run_command }`
+ * @param {Object} [options] - `{ ignored }`: files its logo is not; `{ run_command }` seam
  * @returns {Promise<{ files: string[], readme: string, images: { name: string, bytes: number }[] }>} Empty when it is no git repository. Throws when git fails
  */
-export const read_repository = async ( path, { run_command = run } = {} ) => {
+export const read_repository = async ( path, { run_command = run, ignored = [] } = {} ) => {
 
     // A repository's own settings could have git start a program
     const listed = await run_command( `git`, [ `-C`, path, `-c`, `core.fsmonitor=false`, `ls-files`, `-z` ], { env: { ...process.env, LC_ALL: `C` } } ).catch( error => {
@@ -99,7 +99,7 @@ export const read_repository = async ( path, { run_command = run } = {} ) => {
     const rank = name => LIKELY.test( basename( name ) ) ? 0 : LIKELY.test( name ) ? 1 : 2
     const depth = name => name.split( `/` ).length
     const ranked = files
-        .filter( name => IMAGE.test( name ) && !/(^|\/)node_modules\/|[\r\n]/.test( name ) )
+        .filter( name => IMAGE.test( name ) && !ignored.includes( name ) && !/(^|\/)node_modules\/|[\r\n]/.test( name ) )
         .sort( ( name, other ) => rank( name ) - rank( other ) || depth( name ) - depth( other ) || name.localeCompare( other ) )
 
     // Only the first are opened: a game has thousands
@@ -260,6 +260,8 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
     const looked = new Map()
     const stopping = new AbortController()
     let looking = null
+    // The repo key it is about
+    let looking_at = null
 
     const { logos: folder } = web_bridge_paths( bridge_dir )
 
@@ -277,22 +279,15 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
         if( existsSync( folder ) ) readdirSync( folder ).filter( name => !used.has( name ) ).forEach( name => rmSync( join( folder, name ), { force: true } ) )
     }
 
-    // The web's folder may be new. What was picked is found again; an own image is in no repository
-    const show_own = ( { id, png } ) => png && keep_file( id, Buffer.from( png, `base64` ) )
-    try {
-        Object.values( repos ).forEach( show_own )
-    } catch ( error ) {
-        log.warn( `Uploaded logos not shown: ${ error.message }` )
-    }
+    const show_own = ( { id, png } ) => png && !existsSync( join( folder, id ) ) && keep_file( id, Buffer.from( png, `base64` ) )
 
     const look_at = async ( key, workspace, session ) => {
 
         const { [ key ]: known } = repos
-        const { files, readme, images: all } = await read_repository( workspace )
+        const { ignored = [] } = known || {}
+        const { files, readme, images } = await read_repository( workspace, { ignored } )
         // The admin chose something meanwhile: nobody needs to be asked
         if( repos[ key ] !== known ) return
-        const { ignored = [] } = known || {}
-        const images = all.filter( ( { name } ) => !ignored.includes( name ) )
         const listed = hash( images.map( ( { name } ) => name ).join( `\n` ) )
 
         // Nothing to ask while the picked file is there, or there is nothing new to pick from
@@ -340,18 +335,24 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
          */
         published() {
             if( !is_on() ) return {}
+            // The web's folder may be new. What was picked is found again; an own image is in no repository
+            try {
+                Object.values( repos ).forEach( show_own )
+            } catch ( error ) {
+                log.debug( `Uploaded logos not shown: ${ error.message }` )
+            }
             const shown = Object.entries( repos ).filter( ( [ , { id } ] ) => id && existsSync( join( folder, id ) ) )
             return Object.fromEntries( shown.map( ( [ key, { id } ] ) => [ key, id ] ) )
         },
 
         /**
          * What the admin can change about them. Nothing when the config file turned them off.
-         * @returns {Object} `{ on, sources: { [repo_key]: 'own'|'letter'|'found'|'none' } }`; one still to be looked for is not in it
+         * @returns {Object} `{ on, sources: { [repo_key]: 'own'|'letter'|'found'|'looking'|'none' } }`; one still to be looked for is not in it
          */
         control() {
             if( !can_change() ) return {}
-            const source_of = ( { png, letter, id, images } ) => png ? `own` : letter ? `letter` : id ? `found` : images ? `none` : undefined
-            return { on: !stored.off, sources: Object.fromEntries( Object.entries( repos ).map( ( [ key, repo ] ) => [ key, source_of( repo ) ] ) ) }
+            const source_of = ( [ key, { png, letter, id, images } ] ) => png ? `own` : letter ? `letter` : id ? `found` : looking_at === key ? `looking` : images ? `none` : undefined
+            return { on: !stored.off, sources: Object.fromEntries( Object.entries( repos ).map( entry => [ entry[ 0 ], source_of( entry ) ] ) ) }
         },
 
         /**
@@ -372,9 +373,12 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
                 return `Project logos are ${ op }`
             }
 
-            const { id, file, images, ignored = [] } = repos[ key ] || {}
-            // From a page that shows an older one: that is not what is there now
-            if( op === `ignore` && ( id !== logo || !file ) ) throw new Error( `The logo has changed meanwhile` )
+            const { id, file, images, png: own, ignored = [] } = repos[ key ] || {}
+            // From a page that shows an older one: it must not reject, or delete an upload, unseen
+            if( op === `ignore` && !file || ( op === `ignore` || own ) && id !== logo ) throw new Error( `The logo has changed meanwhile` )
+            // Being done: its answer is on the way
+            if( op === `find` && looking_at === key && !is_chosen( key ) && !id ) return `Looking for the logo`
+
             const next = {
                 // Asked again, now without this file
                 ignore: () => ( { images: null, file: null, id: null, ignored: [ ...ignored, file ] } ),
@@ -404,7 +408,9 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
         look( records, live ) {
             if( looking || !is_on() ) return
             const able = records.filter( session => can_ask( session, live ) && key_of( session ) )
-            const key = able.map( key_of ).find( is_due )
+            // Somebody waits for the wanted ones
+            const due = able.map( key_of ).filter( is_due )
+            const key = due.find( key => wanted.has( key ) ) || due[ 0 ]
             if( !key ) return
 
             // On the admin's login where there is one: everybody sees the logo. After a failure the
@@ -413,7 +419,8 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
             const { tries = 0 } = looked.get( key ) || {}
             const session = threads[ tries % threads.length ]
             const workspace = session_original_workspace( session )
-            wanted.delete( key )
+            const was_wanted = wanted.delete( key )
+            looking_at = key
             looking = look_at( key, workspace, session )
                 .then( () => looked.set( key, { at: now(), tries: 0 } ) )
                 .catch( error => {
@@ -422,7 +429,12 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
                     // The end of what it printed says why; the start can be the whole prompt
                     log.warn( `No logo for ${ basename( workspace ) } yet, tried ${ session.agent }: ${ error.message.trim().split( `\n` ).at( -1 ).slice( -160 ) }` )
                 } )
-                .finally( () => looking = null )
+                .finally( () => {
+                    looking = null
+                    looking_at = null
+                    // Whoever waits for it also hears that there is none
+                    if( was_wanted && !repos[ key ]?.id ) return Promise.resolve().then( on_change ).catch( error => log.debug( `Logo not published yet: ${ error.message }` ) )
+                } )
         },
 
         /** The look under way, if any (tests await it). */

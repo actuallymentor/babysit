@@ -3624,6 +3624,8 @@ try {
             const before = uploads().length
             const shown = await page.$eval( `${ card } [data-logo]`, logo => logo.dataset.logo )
             await input.uploadFile( write_temp( name, bytes ) )
+            // The second takes the first one's place: asked
+            if( before ) await click_text( page, `dialog button`, `Remove` )
             await source( `Your own image` )
             await page.waitForFunction( ( css, shown ) => {
                 const logo = document.querySelector( `${ css } [data-logo]` )
@@ -3641,6 +3643,7 @@ try {
 
         // Not an image: said so, and what was there stays
         await input.uploadFile( write_temp( `notes.png`, `just text` ) )
+        await click_text( page, `dialog button`, `Remove` )
         await page.waitForFunction( () => document.body.textContent.includes( `this browser can't show that file` ) )
         assert.equal( uploads().length, 2 )
         await page.keyboard.press( `Escape` )

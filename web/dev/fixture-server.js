@@ -1158,6 +1158,8 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
 
         if( body.kind === `logo` ) {
             const { op, repo_key, png } = body
+            // An own image is only replaced by who saw it
+            if( state.fleet.logo_control.sources[ repo_key ] === `own` && body.logo !== state.fleet.logos[ repo_key ] ) throw failure( 400, `The logo has changed meanwhile` )
             const { fleet } = state
             if( op === `on` || op === `off` ) {
                 fleet.logo_control.on = op === `on`

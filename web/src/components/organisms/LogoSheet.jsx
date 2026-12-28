@@ -37,21 +37,23 @@ export function LogoSheet( { repo_key, repo } ) {
     const source = use_store( state => select_model( state ).fleet?.logo_control?.sources[ repo_key ] )
     const logo = use_store( state => select_model( state ).fleet?.logos?.[ repo_key ] )
     const can_change = use_store( can_change_logos )
+    const role = use_store( state => state.role )
     const [ busy, set_busy ] = useState( false )
     const input_ref = useRef( null )
     const repo_color = use_repo_color( repo )
 
     // Turned off meanwhile, here or on another device: closed, or it would be back once they are on
     useEffect( () => {
-        if( !can_change ) set_ui( { logo: null } )
-    }, [ can_change ] )
+        // After an update reload it is not known yet who this is
+        if( role && !can_change ) set_ui( { logo: null } )
+    }, [ role, can_change ] )
 
     const change = async ( op, picked = null ) => {
         // Babysit has the only copy
-        if( source === `own` && !picked && !await confirm( { title: `Remove your image?`, body: `Babysit deletes its copy. You can upload it again.`, action: `Remove`, danger: true } ) ) return
+        if( source === `own` && !await confirm( { title: `Remove your image?`, body: `Babysit deletes its copy.`, action: `Remove`, danger: true } ) ) return
         set_busy( true )
         try {
-            await change_logo( { op, repo_key, ...op === `ignore` && { logo }, ...picked && { png: await picture_of( picked ) } } )
+            await change_logo( { op, repo_key, ...logo && { logo }, ...picked && { png: await picture_of( picked ) } } )
         } catch ( error ) {
             toast( `Logo not changed: ${ error.message }`, { error: true } )
         } finally {
@@ -62,6 +64,7 @@ export function LogoSheet( { repo_key, repo } ) {
     const [ title, detail ] = {
         own: [ `Your own image`, `Kept by Babysit, not in the repository` ],
         found: [ `Found in the repository`, `Picked by an agent` ],
+        looking: [ `Looking for a logo…`, `An agent goes through the repository's images` ],
         letter: [ `The first letter`, `No logo is looked for` ],
         none: [ `No logo found`, `An agent looks again when the repository's images change` ],
     }[ source ] || [ `No logo yet`, `An agent looks for one while a thread runs in this project` ]
@@ -78,7 +81,7 @@ export function LogoSheet( { repo_key, repo } ) {
             <Button disabled={ busy } onClick={ () => input_ref.current.click() } type="button">Upload image…</Button>
             { source === `found` && logo && <Button $quiet disabled={ busy } onClick={ () => change( `ignore` ) } type="button">Not this image</Button> }
             { source !== `letter` && <Button $quiet disabled={ busy } onClick={ () => change( `letter` ) } type="button">Use the letter</Button> }
-            { source !== `found` && <Button $quiet disabled={ busy } onClick={ () => change( `find` ) } type="button">{ source === `none` ? `Try all images again` : `Find in repository` }</Button> }
+            { source !== `found` && <Button $quiet disabled={ busy || source === `looking` } onClick={ () => change( `find` ) } type="button">{ source === `none` ? `Try all images again` : `Find in repository` }</Button> }
         </Actions>
         <input accept="image/*" aria-label="Logo image" hidden onChange={ event => {
             const [ picked ] = event.target.files

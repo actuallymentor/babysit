@@ -43,6 +43,14 @@ describe( `what is asked`, () => {
         } } ) ).rejects.toThrow( `timed out` )
     } )
 
+    it( `offers the next images in place of ignored ones`, async () => {
+        const path = repository( `many`, Object.fromEntries( Array.from( { length: 151 }, ( _, at ) => [ `${ 1000 + at }.svg`, SVG ] ) ) )
+        const names = await names_in( path )
+        const without = await names_in( path, { ignored: [ names[ 0 ] ] } )
+        expect( [ names.length, without.length ] ).toEqual( [ 150, 150 ] )
+        expect( without ).not.toContain( names[ 0 ] )
+    } )
+
     it( `reads only a README that is in git`, async () => {
         const path = repository( `app`, { 'logo.svg': SVG } )
         writeFileSync( join( path, `README.md` ), `my own notes` )
@@ -354,7 +362,13 @@ describe( `the logos`, () => {
         expect( restarted.control().sources ).toEqual( { [ key( `app` ) ]: `own` } )
         expect( execFileSync( `git`, [ `status`, `--porcelain` ], { cwd: path } ).toString() ).toBe( `A  logo.svg\n` )
 
-        logos.change( { op: `letter`, repo_key: key( `app` ) } )
+        // The web's folder goes while the service runs: back at the next pass
+        rmSync( join( dir, `bridge` ), { recursive: true } )
+        expect( restarted.published() ).toEqual( { [ key( `app` ) ]: own } )
+
+        // A page that never showed it can't delete it
+        expect( () => logos.change( { op: `letter`, repo_key: key( `app` ) } ) ).toThrow( `changed` )
+        logos.change( { op: `letter`, repo_key: key( `app` ), logo: own } )
         expect( await later( 60 ) ).toBe( 0 )
         expect( logos.published() ).toEqual( {} )
         expect( readdirSync( join( dir, `bridge`, `state`, `logos` ) ) ).toEqual( [] )
@@ -382,6 +396,27 @@ describe( `the logos`, () => {
         await logos.settled()
         expect( logos.published() ).toEqual( {} )
         expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: `letter` } )
+    } )
+
+    it( `say that they are looked for, first where somebody waits, and that a second click changes nothing`, async () => {
+        repository( `app`, { 'logo.svg': SVG } )
+        repository( `site`, { 'logo.svg': SVG } )
+        const { options } = world( {} )
+        const answers = []
+        const logos = create_logos( { ...options, ask: () => new Promise( resolve => answers.push( resolve ) ) } )
+        const asked = async count => {
+            while( answers.length < count ) await new Promise( resolve => setTimeout( resolve, 5 ) )
+        }
+        const find = { op: `find`, repo_key: key( `site` ) }
+        logos.change( find )
+        logos.look( [ thread( `app` ), thread( `site` ) ], live )
+        await asked( 1 )
+        expect( logos.control().sources ).toEqual( { [ key( `site` ) ]: `looking` } )
+        logos.change( find )
+        answers[ 0 ]( `none` )
+        await logos.settled()
+        expect( logos.control().sources ).toEqual( { [ key( `site` ) ]: `none` } )
+        expect( answers ).toHaveLength( 1 )
     } )
 
     it( `can be switched off and on from the web, unless the config file says off`, async () => {

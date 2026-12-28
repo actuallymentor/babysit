@@ -9,7 +9,7 @@
 - A thread with options we don't replay (`launch_spec.unsupported`: Codex profile or provider, local model) is never used to ask.
 - Council on the build: 6.2 → 6.7 → 6.8 → 6.9 (fixes after each, the last ones not scored). Most lasting objection: Codex and Antigravity can only have tools switched off by name.
 - Overrides (asked for after the build): admin-only host kind `logo`, dialog `LogoSheet.jsx`. The browser draws an upload down to a 96 or 64 px PNG that fits in the request itself, so no upload spool, no SVG on the host, and the base64 lives in `logos.json`. Config file off beats the web's switch and hides it.
-- Council on that (6.9, then fixed): fields new in the fleet are missing from a cached snapshot, so read them with `?.`; no file names in the fleet, an older web server passes unknown fields on to colleagues; `logos.json` holds uploads now, so an unreadable one is never overwritten.
+- Council on that (6.9 → 7.0 → 7.3, fixes after each): fields new in the fleet are missing from a cached snapshot, so read them with `?.`; no file names in the fleet, an older web server passes unknown fields on to colleagues; `logos.json` holds uploads now, so an unreadable one is never overwritten.
 - Left as is: an API key set only in the launching shell is unknown to the service; a thread started in a subfolder counts as its own project, as everywhere on the board.
 - No `.ico`, nothing over 512 KB, only files in git.
 
