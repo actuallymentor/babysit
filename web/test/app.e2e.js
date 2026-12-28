@@ -316,11 +316,11 @@ try {
         assert.ok( await page.$( `button::-p-text(Resend)` ) )
     } )
 
-    await step( `thread search: header pill, hits newest first, a pick opens the collapsed card and lands on the match`, async () => {
+    await step( `thread search: from ⋯, hits newest first, a pick opens the collapsed card and lands on the match`, async () => {
         await go( page, `/t/th-run` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
 
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `transitionEND` )
         const hit = await page.waitForSelector( `[aria-label="Search results"] button` )
@@ -344,7 +344,7 @@ try {
         }, { timeout: 3_000 } )
 
         // A folded event lands in the opened list, not on the folded line's label
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `trust folder` )
         await ( await page.waitForSelector( `[aria-label="Search results"] button` ) ).click()
@@ -359,7 +359,7 @@ try {
         }, { timeout: 3_000 } )
 
         // Enter takes the newest hit; nothing found says so
-        await page.click( `header button[aria-label="Search thread"]` )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="search"]` )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Search this thread` )
         await page.keyboard.type( `zzqq nothing` )
         await page.waitForFunction( () => /Nothing in this thread matches/.test( document.querySelector( `dialog[open]` )?.textContent ) )
@@ -1460,12 +1460,11 @@ try {
         await page.bringToFront()
     } )
 
-    await step( `artifacts: header pill + ⋯ list the thread's artifacts, newest first; Delete confirms and posts`, async () => {
+    await step( `artifacts: ⋯ lists the thread's artifacts, newest first; Delete confirms and posts`, async () => {
         await go( page, `/t/th-ask` )
-        await click_menu( page, `[aria-label="Thread actions"]` )
-        await page.waitForSelector( `[role="menu"] [data-item="artifacts"]` )
-        await page.keyboard.press( `Escape` )
-        await page.click( `[aria-label="Artifacts (3)"]` )
+        // Neither has an icon in the header: both live in ⋯
+        assert.equal( await page.$( `header [aria-label^="Artifacts"], header [aria-label^="Search thread"]` ), null )
+        await from_menu( page, () => click_menu( page, `[aria-label="Thread actions"]` ), `[data-item="artifacts"]` )
         await page.waitForSelector( `dialog[open][aria-label="Artifacts"] li[data-artifact]` )
         const rows = await page.$$eval( `dialog[open][aria-label="Artifacts"] li[data-artifact]`, items => items.map( item => [ item.dataset.artifact, item.querySelector( `[data-status]` )?.textContent || `` ] ) )
         assert.deepEqual( rows, [ [ PAGE, `Answers wanted` ], [ CSV, `Public` ], [ FOLDER, `` ] ] )
@@ -2177,6 +2176,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
         assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Pick a database/ )
@@ -2215,6 +2216,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.textContent.includes( `keep no conversation` ) )
         assert.equal( await page.$( `dialog[open] [aria-label="Switches"]` ), null )
@@ -2583,6 +2586,8 @@ try {
         await page.keyboard.press( `k` )
         await page.keyboard.up( COMMAND )
         await page.keyboard.type( `Restart` )
+        // Offered once the host's data is in, a moment after a fresh load
+        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
         await page.keyboard.press( `Enter` )
         const sent = await posted( request => request.body?.kind === `restart` && !( `mode` in request.body ) )
         assert.equal( host_posts( `restart` ).length, before + 1 )
@@ -4524,11 +4529,6 @@ try {
             await tab.mouse.wheel( { deltaY: -600 } )
             await wait( 150 )
 
-            // Whatever the narrow header drops, ⋯ has
-            const pills = await tab.$$eval( `main header [data-roomy]`, nodes => nodes.map( node => ( { name: node.ariaLabel, shown: node.checkVisibility() } ) ) )
-            if( wide ) assert.equal( pills.length, 2, `Search, Artifacts, ${ at }` )
-            if( width === 1280 && text_size === 100 ) assert.ok( pills.every( ( { shown } ) => shown ), `wide header, ${ at }` )
-            if( width === 768 ) assert.ok( pills.every( ( { shown } ) => !shown ), `narrow header, ${ at }` )
             // Close is pinned: out at every width and text size, the phone's one-line header included
             const pinned = await tab.$$eval( `main header [aria-label="Close"]`, nodes => nodes.filter( node => node.checkVisibility() ).map( node => node.getBoundingClientRect() ).map( ( { left, right } ) => left >= 0 && right <= innerWidth ) )
             assert.deepEqual( pinned, [ true ], `Close, ${ at }` )
@@ -4539,6 +4539,7 @@ try {
                 return { inside: left >= 0 && right <= innerWidth, items: [ ...node.querySelectorAll( `[data-item]` ) ].map( item => item.dataset.item ) }
             } )
             assert.equal( menu.inside, true, `⋯ menu on screen, ${ at }` )
+            // Search and Artifacts have no icon in the header, so ⋯ must have them
             assert.ok( [ `search`, `artifacts`, `close` ].every( item => menu.items.includes( item ) ), `⋯ has ${ menu.items }, ${ at }` )
             await tab.click( `[role="menu"] [data-item="search"]` )
             await tab.waitForSelector( `dialog[open] input`, { visible: true } )
@@ -5429,7 +5430,7 @@ try {
         // The fake dispatcher answers late: let it store the 3h snooze before time "passes"
         await wait_until( () => Date.parse( fixture.state.prefs.snooze?.[ `th-question` ]?.until ) > Date.now() + 2 * 3_600_000, `host stores the 3h snooze` )
 
-        // Time passes on the host: it wakes on top of Needs you as "Snooze ended"
+        // Time passes on the host: it wakes in Needs you as "Snooze ended", on top of its repo's cards
         fixture.remote_prefs( { snooze: { 'th-question': { until: new Date( Date.now() - 1_000 ).toISOString() } } } )
         await page.waitForFunction( () => document.querySelector( `[aria-label="Needs you"] [data-thread]` )?.dataset.thread === `th-question` && document.querySelector( `[aria-label="Needs you"] [data-thread] [data-state="woke"]` ) )
         assert.ok( !await page.$( `[aria-label="Idle"] [data-thread="th-question"]` ), `out of Idle once awake` )
@@ -5453,6 +5454,115 @@ try {
         await page.close()
     } )
 
+    await step( `usage and server share one card: pointing at a ring says its limits, Disk opens what fills it`, async () => {
+        const page = await open_page( { width: 1400 } )
+        await go( page, `/` )
+
+        await ( await page.waitForSelector( `[data-usage-line]` ) ).hover()
+        await page.waitForSelector( `[data-server-load-popover] [data-usage-rings]` )
+        assert.equal( ( await page.$$( `[data-server-load-popover] [data-usage-rings] > button` ) ).length, 3 )
+        const key = () => page.$eval( `[data-server-load-popover] [data-usage-key]`, el => el.textContent )
+        const height = () => page.$eval( `[data-server-load-popover]`, el => el.offsetHeight )
+        assert.match( await key(), /^Outer ring: week/ )
+        const before = await height()
+        await page.hover( `[data-usage-rings] > button[aria-label^="Claude work"]` )
+        await page.waitForFunction( () => document.querySelector( `[data-usage-key]` ).textContent.startsWith( `Claude work` ) )
+        assert.match( await key(), /^Claude work 5 hours 62%, resets in 1h \d+m · Week 41%, resets in \d+d/ )
+        assert.equal( await height(), before, `the card moved under the pointer` )
+
+        // Keyboard: Tab goes from the pill into the card, and the window replaces the card
+        await page.keyboard.press( `Escape` )
+        await page.mouse.move( 900, 400 )
+        await page.waitForFunction( () => !document.querySelector( `[data-server-load-popover]` ) )
+        await page.focus( `[data-usage-line]` )
+        await page.keyboard.press( `Tab` )
+        await page.waitForSelector( `[data-server-load-popover]` )
+        await page.keyboard.press( `Tab` )
+        const focused = () => page.evaluate( () => document.activeElement.getAttribute( `aria-label` ) )
+        assert.match( await focused(), /^Claude work/ )
+        for( let tabs = 0; tabs < 6 && !/^Disk/.test( await focused() ); tabs++ ) await page.keyboard.press( `Tab` )
+        assert.match( await focused(), /^Disk 51%/ )
+        await page.keyboard.press( `Enter` )
+        await page.waitForSelector( `dialog[open] [data-disk-block="docker"]` )
+        assert.equal( await page.$( `[data-server-load-popover]` ), null )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        assert.equal( await page.$( `[data-server-load-popover]` ), null )
+        await page.close()
+    } )
+
+    await step( `disk window: blocks by size, zoom in and back, what prune clears; an old map is measured again and follows along`, async () => {
+        const asked = () => fixture.requests.filter( ( { body } ) => body?.kind === `measure_disk` ).length
+        const calm = fixture.state.system
+        const full = { ...calm, disk: { ...calm.disk, percent: 84 } }
+        const seeded = fixture.state.disk_map
+        fixture.set_system( full )
+        const page = await open_page( { width: 1400 } )
+        await go( page, `/` )
+
+        // The pill warns about the disk: a click goes straight there
+        await page.waitForFunction( () => document.querySelector( `[data-server-load]` )?.textContent.trim() === `Disk 84%` )
+        await page.click( `[data-server-load]` )
+        await page.waitForSelector( `dialog[open] [data-disk-block="docker"]` )
+        const text = () => page.$eval( `dialog[open]`, el => el.innerText )
+        assert.match( await text(), /402 GB used[^]*78 GB free of 480 GB[^]*Measured 4m ago[^]*Up to 101 GB can go/ )
+        assert.equal( asked(), 0, `a fresh map was measured again` )
+
+        // Blocks fill the map: none overlap, none stick out, areas follow the sizes
+        const fits = () => page.$$eval( `[data-disk-map] > *`, blocks => {
+            const map = blocks[ 0 ].parentElement.getBoundingClientRect()
+            const boxes = blocks.map( block => block.getBoundingClientRect() )
+            const outside = boxes.filter( box => box.left < map.left - 1 || box.right > map.right + 1 || box.top < map.top - 1 || box.bottom > map.bottom + 1 ).length
+            const overlaps = boxes.filter( ( one, index ) => boxes.slice( index + 1 ).some( two => one.left < two.right - 1 && two.left < one.right - 1 && one.top < two.bottom - 1 && two.top < one.bottom - 1 ) ).length
+            return { outside, overlaps, count: boxes.length }
+        } )
+        assert.deepEqual( await fits(), { outside: 0, overlaps: 0, count: 7 } )
+        // A name stands above what is in its block, never across it
+        const covered = await page.$$eval( `[data-disk-label] + span`, inners => inners.filter( inner => inner.previousElementSibling.getBoundingClientRect().bottom > inner.getBoundingClientRect().top + 1 ).length )
+        assert.equal( covered, 0, `block names lie over their folders` )
+        assert.equal( await page.$eval( `[data-disk-small]`, el => el.textContent ), `Babysit data 9 GBNot measured 9 GB` )
+
+        // Two levels in, then back up by the trail; small ones have their names there
+        await page.click( `[data-disk-block="clones"]` )
+        await page.waitForSelector( `[data-disk-block="~/.babysit/clones/copy-1"]` )
+        assert.match( await text(), /Thread copies\s*96 GB[^]*copy-table-buttons\s*14 GB/ )
+        await page.click( `[data-disk-block="~/.babysit/clones/copy-1"]` )
+        await page.waitForSelector( `[data-disk-block="~/.babysit/clones/copy-1/node_modules"]` )
+        assert.deepEqual( await fits(), { outside: 0, overlaps: 0, count: 2 } )
+        await page.click( `nav[aria-label="Folder"] button:nth-of-type(1)` )
+        await page.waitForSelector( `[data-disk-block="docker"]` )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Over an hour old: opening it measures, the old map stays, the new one lands by itself
+        fixture.state.disk_map = { ...seeded, measured_at: new Date( Date.now() - 2 * 3_600_000 ).toISOString() }
+        await page.click( `[data-server-load]` )
+        await page.waitForFunction( () => document.querySelector( `dialog[open]` )?.innerText.includes( `Measuring…` ) )
+        assert.equal( asked(), 1 )
+        assert.ok( await page.$( `[data-disk-block="docker"]` ) )
+        // The host takes the request a moment after it is sent
+        for( let tries = 0; !fixture.state.disk_map.measuring && tries < 40; tries++ ) await new Promise( resolve => setTimeout( resolve, 50 ) )
+        assert.ok( fixture.state.disk_map.measuring )
+        const [ disk ] = seeded.disks
+        fixture.state.disk_map = { ...seeded, measured_at: new Date().toISOString(), disks: [ { ...disk, used_bytes: 300 * 1024 ** 3 } ] }
+        await page.waitForFunction( () => /300 GB used[^]*Measured (just now|\d+s ago)/.test( document.querySelector( `dialog[open]` ).innerText ), { timeout: 8_000 } )
+        await page.close()
+
+        // Phone: from Settings, and it fits the screen
+        fixture.state.disk_map = seeded
+        const phone = await open_page( { width: 390, height: 844 } )
+        await go( phone, `/` )
+        await phone.click( `[aria-label^="Settings"]` )
+        await phone.waitForSelector( `dialog#settings[open]` )
+        await ( await phone.waitForSelector( `dialog#settings ::-p-text(System)` ) ).click()
+        await ( await phone.waitForSelector( `dialog#settings ::-p-text(What is using it?)` ) ).click()
+        await phone.waitForSelector( `[data-disk-map]` )
+        const sideways = await phone.$eval( `[data-disk-map]`, el => el.closest( `dialog` ).scrollWidth - el.closest( `dialog` ).clientWidth )
+        assert.ok( sideways <= 0, `the disk window scrolls sideways` )
+        await phone.close()
+        fixture.set_system( calm )
+    } )
+
     await step( `sidebar server load: quiet OK pill when calm, hover popover details, live hot pill, rail micro-bars, click to System`, async () => {
         const page = await open_page( { width: 1400 } )
         await go( page, `/` )
@@ -5466,7 +5576,7 @@ try {
         await page.hover( `[data-server-load]` )
         await page.waitForSelector( `[data-server-load-popover]` )
         const pop_text = await page.$eval( `[data-server-load-popover]`, el => el.textContent )
-        assert.ok( pop_text.includes( `chonki` ) && pop_text.includes( `load 1.4` ) && pop_text.includes( `Swap` ) && pop_text.includes( `free` ), `popover details: ${ pop_text }` )
+        assert.ok( pop_text.includes( `chonki` ) && pop_text.includes( `Swap` ) && pop_text.includes( `Disk` ) && pop_text.includes( `42%` ) && pop_text.includes( `62%` ), `popover details: ${ pop_text }` )
         // Fits without scrolling either way: the hover bridge outside the card must not add scroll room
         const overflow = await page.$$eval( `[data-server-load-popover], [data-server-load-popover] *`, nodes => nodes
             .filter( node => /auto|scroll/.test( getComputedStyle( node ).overflowX + getComputedStyle( node ).overflowY ) )
@@ -5498,7 +5608,7 @@ try {
         await page.waitForFunction( () => document.querySelector( `[data-sidebar]` ).parentElement.getAnimations().length === 0 )
         await page.hover( `[data-server-load]` )
         await page.waitForSelector( `[data-server-load-popover]` )
-        await page.click( `[data-server-load-popover] button` )
+        await page.click( `[data-server-load]` )
         await page.waitForSelector( `dialog#settings[open]` )
         const sys_text = await page.$eval( `dialog#settings`, el => el.textContent )
         assert.ok( sys_text.includes( `Host · chonki` ) && sys_text.includes( `94%` ) && sys_text.includes( `Disk` ) && sys_text.includes( `Swap` ) && sys_text.includes( `64%` ), `Settings → System shows whole-host stats: ${ sys_text }` )

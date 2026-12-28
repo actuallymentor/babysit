@@ -90,6 +90,19 @@ export const update_host = async () => {
 // Seconds, usually; a big archive takes up to 2 minutes, behind a pass under way twice that. Longer means a first count of a big archive, or no host: the page follows by itself then
 const COUNT_MS = 4 * 60_000
 
+/** Whether this person may see what fills the disk: folder names are the admin's. The host has to know how, too. */
+export const can_see_disk = state => state.me?.admin !== false && Boolean( select_model( state ).fleet?.host_kinds?.includes( `measure_disk` ) )
+
+/** Whether they may also have the host measure it. */
+export const can_measure_disk = state => state.role === `write` && can_see_disk( state )
+
+/** Have the host measure the disk. Resolves once it is under way; the disk map tells the rest. */
+export const measure_disk = async () => {
+    const { request_id } = await host( `measure_disk`, {}, `Disk`, { queue: false, follow: false } )
+    const result = await wait_for_result( request_id )
+    if( result?.state !== `done` ) throw new Error( result?.message || `the host has not answered yet` )
+}
+
 /** Whether this person can have the host count usage now; older hosts only count every 10 minutes. */
 export const can_recount = state => state.role === `write` && Boolean( select_model( state ).fleet?.host_kinds?.includes( `count_usage` ) )
 

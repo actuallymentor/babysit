@@ -317,7 +317,7 @@ const serve_static = ( request, response, pathname, config ) => {
     response.end( payload )
 }
 
-const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system`, '/api/files': `files`, '/api/usage-stats': `usage_stats`, '/api/recent-threads': `recent_threads`, '/api/launch-queue': `launch_queue`, '/api/voice': `voice` }
+const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system`, '/api/files': `files`, '/api/usage-stats': `usage_stats`, '/api/disk-map': `disk_map`, '/api/recent-threads': `recent_threads`, '/api/launch-queue': `launch_queue`, '/api/voice': `voice` }
 const SESSION_ID = `([A-Za-z0-9-]+)`
 
 /**

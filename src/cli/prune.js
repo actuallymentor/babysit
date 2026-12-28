@@ -23,7 +23,7 @@ import { closed_artifacts, prune_closed_artifacts } from '../artifacts/prune.js'
 import { is_monitor_alive } from './monitor_process.js'
 import { format_table } from './list.js'
 
-const DEFAULT_UNUSED_DAYS = 30
+export const DEFAULT_UNUSED_DAYS = 30
 const DAY_MS = 24 * 60 * 60 * 1_000
 const ACTIVE_CONTAINER_STATES = new Set( [ `created`, `running`, `paused`, `restarting` ] )
 
@@ -180,6 +180,7 @@ const inspect_clone_size = clone => {
  * @param {Function} [options.monitor_alive] - Monitor liveness reader
  * @param {Function} [options.get_cwd] - Current directory reader
  * @param {string[]} [options.clone_ids] - Optional clone ids for focused revalidation
+ * @param {Function} [options.clone_size] - Clone → `{ size_bytes, size_error }`
  * @returns {Promise<Object>} Clone inventory and safety diagnostics
  */
 export const inspect_clone_inventory = async ( {
@@ -191,6 +192,7 @@ export const inspect_clone_inventory = async ( {
     get_cwd = process.cwd,
     inspect_locks = true,
     clone_ids = null,
+    clone_size = inspect_clone_size,
 } = {} ) => {
 
     const managed = list_managed_clones( { clones_dir } )
@@ -220,7 +222,7 @@ export const inspect_clone_inventory = async ( {
     const clones = await Promise.all( selected_clones.map( async clone => {
         const records = clone_session_records( clone, stored.records )
         const last_used_at = clone_last_used_at( clone, records )
-        const { size_bytes, size_error } = inspect_clone_size( clone )
+        const { size_bytes, size_error } = clone_size( clone )
         const protection = await inspect_clone_protection( clone, records, {
             live_tmux_names,
             current_workspace,

@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.84.0 — 2026-12-28
+
+See what fills the disk, and account limits at a glance. Web 0.109.0.
+
+### Added
+- Web: click Disk to see what fills it. Folders are blocks by size and a tap zooms in: thread copies by thread name, Docker, projects, home and system. It says how much `babysit prune` would clear. Admin only; needs a 2.84.0 host
+- `GET /api/disk-map`: the same as JSON
+
+### Changed
+- Web: account usage is one ring per account instead of a list. The outer ring is the week, the inner one 5 hours. Point at or tap a ring for exact numbers, reset times and credits
+- Web: the sidebar's usage line and server button open one card with accounts and server together. Load, sizes and the heaviest threads are in Settings › System
+- Web: usage in Settings turns amber above 80% and red at the limit, like the sidebar (was 50% and 70%)
+
+### Fixed
+- Web: agents on the same login (Codex and OpenCode) no longer show the same limits twice, and Antigravity's two pairs of limits with the same names are "pool 1" and "pool 2"
+
+## 2.83.1 — 2026-12-28
+
+Repositories line up across the board, and a calmer thread header. Web 0.108.1.
+
+### Changed
+- Web: all three board columns share one repository order, so a repository's cards form a block and the blocks come in the same order in each. Repositories in the most columns come first, and there is a little space between them. Needs you was ranked by urgency alone; it still is inside each repository
+- Web: Search and Artifacts left the thread header; both are in ⋯
+
 ## 2.83.0 — 2026-12-27
 
 Copy a table or quote from a reply with one tap. Web 0.108.0.

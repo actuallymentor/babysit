@@ -2,7 +2,10 @@ import { ChevronDown, Cpu, HardDrive, MemoryStick, Server } from 'lucide-react'
 import styled from 'styled-components'
 import { Meter } from '../atoms/Meter.jsx'
 import { Section, SectionHeading, Surface } from '../atoms/Layout.jsx'
-import { amount_label, format_memory, format_percent, is_system_stale, limit_name, reset_label, system_metric_level, used_percent } from '../../modules/usage.js'
+import { UsageRings } from './UsageRings.jsx'
+import { can_see_disk } from '../../modules/actions.js'
+import { set_ui, use_store } from '../../modules/store.js'
+import { container_label, format_memory, format_percent, heaviest_threads, is_system_stale, system_metric_level } from '../../modules/usage.js'
 import { disk_size } from '../../modules/format.js'
 import { age_label } from '../../modules/freshness.js'
 import { use_clock } from '../../hooks/use_clock.js'
@@ -37,36 +40,28 @@ const Collapsible = styled.details`
     &[open] > summary svg { transform: none; }
 `
 
-const Agents = styled( Surface )`
+const Accounts = styled( Surface )`
     display: grid;
-    gap: 0;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-    overflow: hidden;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
 `
 
-const Agent = styled.div`
-    align-content: start;
-    border-top: 1px solid var(--line);
-    display: grid;
-    gap: 0.75rem;
-    grid-template-columns: minmax(0, 1fr);
-    margin-top: -1px;
-    padding: 1rem;
+// Most of the disk tile is the button's to tap
+const DiskTile = styled.div`
+    position: relative;
 
-    h3 { font-size: 1rem; margin: 0; }
-    h3 small { color: var(--muted); font-family: 'Nunito Variable', system-ui, sans-serif; font-size: 0.875rem; }
+    button { background: none; border: 0; color: var(--primary); cursor: pointer; font: inherit; font-size: 0.8125rem; font-weight: 600; justify-self: start; padding: 0; }
+    button::after { border-radius: 0.5rem; content: ''; inset: -0.5rem; position: absolute; }
+    button:hover { text-decoration: underline; }
+    button:focus-visible { outline: none; }
+    button:focus-visible::after { box-shadow: 0 0 0 3px var(--halo); }
 `
 
-// Name | bar | percent on one line, reset and amount muted below
-const Limit = styled.div`
-    align-items: center;
-    display: grid;
-    font-size: 0.9375rem;
-    gap: 0.25rem 0.75rem;
-    grid-template-columns: minmax(0, 5.5rem) minmax(1rem, 1fr) minmax(2.5rem, auto);
-
-    > span:nth-child(3) { font-variant-numeric: tabular-nums; text-align: right; }
-    > small { color: var(--muted); font-size: 0.8125rem; grid-column: 1 / -1; }
+const Heaviest = styled.p`
+    color: var(--muted);
+    font-size: 0.8125rem;
+    margin: 0.5rem 0 0;
+    overflow-wrap: anywhere;
 `
 
 const Muted = styled.p`
@@ -75,18 +70,13 @@ const Muted = styled.p`
     margin: 0;
 `
 
-const STATUS_TEXT = {
-    error: `Could not read limits`,
-    unauthenticated: `Not signed in on the host`,
-    unavailable: `Limits not exposed`,
-}
-
-const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
-
 const host_cpu_label = cores => cores ? `of ${ cores } ${ cores === 1 ? `core` : `cores` }` : `of host`
 
 /** Whole-host CPU, memory, swap, disk and container totals. */
-function Host( { containers, system } ) {
+function Host( { containers, system, rows } ) {
+
+    const see_disk = use_store( can_see_disk )
+    const heaviest = heaviest_threads( rows )
 
     const age = use_clock( at => system?.sampled_at ? age_label( system.sampled_at, at ) : null )
     const stale = use_clock( at => is_system_stale( system, at ) )
@@ -130,18 +120,20 @@ function Host( { containers, system } ) {
                     <Meter label="Host swap" level={ system_metric_level( `swap`, system.swap.percent ) } percent={ system.swap.percent } />
                     <small>{ format_memory( system.swap.used_bytes ) } of { format_memory( system.swap.total_bytes ) }</small>
                 </div> }
-                { system.disk && Number.isFinite( system.disk.percent ) && <div>
+                { system.disk && Number.isFinite( system.disk.percent ) && <DiskTile>
                     <dt><HardDrive aria-hidden="true" strokeWidth={ 1.5 } />Disk</dt>
                     <dd>{ format_percent( system.disk.percent ) }</dd>
                     <Meter label="Host disk" level={ system_metric_level( `disk`, system.disk.percent ) } percent={ system.disk.percent } />
                     <small>{ disk_parts.join( ` · ` ) }</small>
-                </div> }
+                    { see_disk && <button onClick={ () => set_ui( { disk: true } ) } type="button">What is using it?</button> }
+                </DiskTile> }
                 { containers && <div>
                     <dt><Server aria-hidden="true" strokeWidth={ 1.5 } />Containers</dt>
                     <dd>{ containers.sessions }</dd>
                     <small>{ container_summary || ( containers.sampled === containers.sessions ? `All sampled` : `${ containers.sampled } sampled` ) }</small>
                 </div> }
             </Stats>
+            { heaviest.length > 0 && <Heaviest>Heaviest threads: { heaviest.map( row => `${ row.title || row.name } (${ container_label( row.session.container ) })` ).join( `, ` ) }</Heaviest> }
         </Section>
     }
 
@@ -172,20 +164,6 @@ function Host( { containers, system } ) {
     </Section>
 }
 
-/** One provider limit: name, bar and share used, then reset and any raw amount. */
-function LimitRow( { limit, agent } ) {
-    const percent = used_percent( limit )
-    const name = limit_name( limit.name, agent )
-    const details = [ limit.resets_at && reset_label( limit.resets_at ), amount_label( limit ) ].filter( Boolean )
-
-    return <Limit>
-        <span>{ name }</span>
-        { percent !== null ? <Meter label={ `${ name } used` } percent={ percent } /> : <span /> }
-        <span>{ percent === null ? `–` : format_percent( percent ) }</span>
-        { details.length > 0 && <small>{ details.join( ` · ` ) }</small> }
-    </Limit>
-}
-
 /** Account rate limits per authenticated agent, as last fetched by a host monitor. */
 function AccountUsage( { usage } ) {
     const agents = usage?.agents.filter( agent => agent.status !== `unauthenticated` ) || []
@@ -204,13 +182,7 @@ function AccountUsage( { usage } ) {
             { !usage && <Muted>Limits appear once a session monitor refreshes them, every 5 minutes.</Muted> }
             { usage && agents.length === 0 && <Muted>No signed-in agents on the host.</Muted> }
 
-            { agents.length > 0 && <Agents>
-                { agents.map( agent => <Agent key={ `${ agent.agent }-${ agent.provider }-${ agent.account }` }>
-                    <h3>{ AGENT_NAMES[ agent.agent ] || agent.agent } { agent.account && <small>· { agent.account } </small> }{ agent.provider && <small>· { agent.provider }</small> }</h3>
-                    { agent.limits.map( limit => <LimitRow agent={ agent.agent } key={ limit.name } limit={ limit } /> ) }
-                    { agent.limits.length === 0 && <Muted>{ STATUS_TEXT[ agent.status ] || `No limits reported` }{ agent.message ? ` — ${ agent.message }` : `` }</Muted> }
-                </Agent> ) }
-            </Agents> }
+            { agents.length > 0 && <Accounts><UsageRings usage={ usage } /></Accounts> }
         </Collapsible>
     </Section>
 }
@@ -218,7 +190,7 @@ function AccountUsage( { usage } ) {
 /** Host totals (whole-host system metrics or container totals) and account limits. */
 export function Overview( { status } ) {
     return <>
-        { ( status.system || status.containers ) && <Host containers={ status.containers } system={ status.system } /> }
+        { ( status.system || status.containers ) && <Host containers={ status.containers } rows={ status.rows || [] } system={ status.system } /> }
         <AccountUsage usage={ status.usage } />
     </>
 }

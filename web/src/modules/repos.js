@@ -1,6 +1,6 @@
 /**
  * Repo identity on cards: a stable tint per repo, and one repo order shared
- * by Working and Idle so a repo's cards come in the same relative order.
+ * by all board columns so a repo's cards form a block, in the same order everywhere.
  */
 
 /**
@@ -70,14 +70,31 @@ export const repo_of = item => {
 }
 
 /**
- * Order a column's cards by repo name, so Working and Idle share one steady
- * repo order (Needs you keeps its priority ranking and is never passed here).
- * Alphabetical on purpose: blocks only move when repos come or go, not when
- * another column changes. Inside a repo, cards keep the column's own order.
- * @param {Object[]} items - Rows or group items, already in the column's order
- * @returns {Object[]} A sorted copy
+ * Order every board column by one shared repo order: repos in the most columns
+ * first, then those furthest left, so shared repos sit side by side near
+ * the top; equals go by name. More cards in a column move nothing.
+ * Inside a repo, cards keep the column's own order (so Needs you still ranks a
+ * repo's cards by urgency).
+ * @param {Object<string, Object[]>} columns - Column → rows or group items, already in that column's order
+ * @returns {Object<string, Object[]>} Sorted copies, same keys
  */
-export const order_by_repo = items => [ ...items ].sort( ( first, second ) => repo_of( first ).localeCompare( repo_of( second ) ) )
+export const order_by_repo = columns => {
+
+    // The columns each repo shows up in, left to right: `012` is in all three, `12` misses the first
+    const spots = new Map()
+    Object.values( columns ).forEach( ( items, index ) => {
+        for( const repo of new Set( items.map( repo_of ) ) ) spots.set( repo, `${ spots.get( repo ) || `` }${ index }` )
+    } )
+
+    const by_repo = ( first, second ) => {
+        const [ one, two ] = [ repo_of( first ), repo_of( second ) ]
+        const [ here, there ] = [ spots.get( one ), spots.get( two ) ]
+        return there.length - here.length || here.localeCompare( there ) || one.localeCompare( two )
+    }
+
+    return Object.fromEntries( Object.entries( columns ).map( ( [ column, items ] ) => [ column, [ ...items ].sort( by_repo ) ] ) )
+
+}
 
 /**
  * What the New thread sheet says about a repo's default branch and its remote.

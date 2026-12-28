@@ -455,7 +455,7 @@ function SystemPane() {
     return <>
         { old.length > 0 && <Notice $warning>{ old.length } { old.length === 1 ? `thread runs` : `threads run` } older helpers; restart to update: { old.map( row => row.name ).join( `, ` ) }</Notice> }
         { model.system || model.containers || model.usage
-            ? <Overview status={ { containers: model.containers, system: model.system, usage: model.usage } } />
+            ? <Overview status={ { containers: model.containers, rows: model.rows, system: model.system, usage: model.usage } } />
             : <Hint>Host and account usage appear once a session monitor or dispatcher reports them.</Hint> }
         <h3 style={ { fontSize: `1rem`, margin: 0 } }>Versions</h3>
         <Hint>Babysit web { __APP_VERSION__ }{ model.fleet?.version ? ` · host ${ model.fleet.version }` : `` }</Hint>

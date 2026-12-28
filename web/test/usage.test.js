@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { is_system_stale, server_load_summary, system_metric_level, tightest_limit, usage_tone } from '../src/modules/usage.js'
+import { is_system_stale, server_load_summary, system_metric_level, tightest_limit, usage_rings, usage_tone } from '../src/modules/usage.js'
 import { normalize_system } from '../src/modules/data.js'
 import { model_label } from '../src/modules/format.js'
 
@@ -94,4 +94,44 @@ test( `normalize_system validates fields, clamps percents, and drops incomplete 
     assert.equal( clean.memory.percent, 100 )
     assert.equal( clean.disk.used_bytes, 750 )
     assert.equal( clean.disk.percent, 75 )
+} )
+
+test( `usage rings: one per login, model limits and unnamed pools apart, credits in words`, () => {
+
+    const at = new Date( Date.now() + 3 * 3_600_000 + 60_000 ).toISOString()
+    const window = ( name, used_percent, resets_at = at ) => ( { ...limit( name, used_percent ), resets_at } )
+    const credits = { ...limit( `credit balance`, null ), remaining: `1250.0000`, unit: `credits`, resets_at: null }
+    const codex = [ window( `codex / 10080 min`, 2 ), credits ]
+
+    const { rings, notes } = usage_rings( { agents: [
+        { agent: `claude`, account: `work`, provider: `anthropic`, status: `ok`, limits: [ window( `five_hour`, 62 ), window( `seven_day`, 84 ), window( `weekly_scoped / Fable`, 40 ) ] },
+        { agent: `claude`, account: `setup`, provider: `anthropic`, status: `ok`, limits: [ window( `session`, 10 ), window( `weekly_all`, 20 ) ] },
+        { agent: `codex`, account: null, provider: `openai`, status: `ok`, limits: codex },
+        { agent: `antigravity`, account: null, provider: `google`, status: `ok`, limits: [ window( `Weekly Limit Remaining / weekly`, 18 ), window( `Five Hour Limit Remaining / 5h`, 1.5 ), window( `Weekly Limit Remaining / weekly`, 0, null ), window( `Five Hour Limit Remaining / 5h`, 0, null ) ] },
+        { agent: `opencode`, account: null, provider: `openai`, status: `ok`, limits: codex },
+        { agent: `claude`, account: `broken`, provider: `anthropic`, status: `error`, message: `HTTP 500`, limits: [] },
+        { agent: `claude`, account: `out`, provider: `anthropic`, status: `unauthenticated`, limits: [] },
+    ] } )
+
+    assert.deepEqual( rings.map( ( { name, sub, outer, inner, percent } ) => [ name, sub, outer, inner, percent ] ), [
+        [ `Claude`, `work`, 84, 62, 84 ],
+        [ `Claude`, `work, Fable`, 40, null, 40 ],
+        [ `Claude`, `setup`, 20, 10, 20 ],
+        [ `Codex, OpenCode`, ``, 2, null, 2 ],
+        [ `Antigravity`, `pool 1`, 18, 1.5, 18 ],
+        [ `Antigravity`, `pool 2`, 0, 0, 0 ],
+    ] )
+    assert.equal( rings[ 0 ].facts, `5 hours 62%, resets in 3h · Week 84%, resets in 3h`.replaceAll( `3h`, rings[ 0 ].facts.match( /3h( 1m)?/ )[ 0 ] ) )
+    assert.match( rings[ 3 ].facts, /1,250 credits left$/ )
+    assert.equal( new Set( rings.map( ( { id } ) => id ) ).size, rings.length )
+    assert.deepEqual( notes, [ `Claude broken: Could not read limits: HTTP 500` ] )
+
+    // Same numbers from two logins that never reset: no proof they are one
+    const unsure = [ window( `codex / 10080 min`, 0, null ) ]
+    assert.equal( usage_rings( { agents: [ { agent: `codex`, provider: `openai`, status: `ok`, limits: unsure }, { agent: `opencode`, provider: `openai`, status: `ok`, limits: unsure } ] } ).rings.length, 2 )
+    // Two accounts of one agent are two, even when they happen to say the same
+    const twins = [ window( `five_hour`, 5 ) ]
+    assert.equal( usage_rings( { agents: [ `a`, `b` ].map( account => ( { agent: `claude`, account, provider: `anthropic`, status: `ok`, limits: twins } ) ) } ).rings.length, 2 )
+    assert.deepEqual( usage_rings( null ), { rings: [], notes: [] } )
+
 } )
