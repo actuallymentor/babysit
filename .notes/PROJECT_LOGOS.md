@@ -1,0 +1,25 @@
+# Project logos on board cards (2026-12-28): options page out, nothing built
+
+- Ask (voice): the project's own logo instead of the state icon on board cards, found by an AI once per repository; the 24px circle slightly bigger.
+- Page: https://babysit.mylentor.life/?artifact=ed951ac1f53258540ff423ed5e962057 → `babysit artifact answers ed951ac1f53258540ff423ed5e962057` (only from the thread that published it) → `{ picks: { state, size, missing, finder }, comments, general }`
+- **The page's source is not in git: this repository is public, and the page shows logos and thread titles of private projects.** The published artifact holds all its files. Same for any page made with real threads.
+- `artifacts/project-logos-find.mjs <out dir> <owner/repo…>` compares ways to find logos.
+
+| Decision | ★ | Others |
+| --- | --- | --- |
+| `state` | `line` (state + agent under the title) | `corner`, `none`, `today` (keep the board as it is) |
+| `size` | `30` | `36`, `44` |
+| `missing` | `letter` | `state` |
+| `finder` | `ai` | `rule` |
+
+## Findings
+- 6 of 10 running projects have a logo, 4 have no usable image at all.
+- 17 repos with images, one run each, judged by eye: Sonnet 17 usable (2–3.6 s), name rule 16, GPT-6 Luna 16 (3–4 s), Haiku 10 (answers "none" too often). Use Sonnet, not Haiku. Input: image paths + sizes, first 1500 characters of the README.
+- White or black logos on transparent vanish on tinted or dark cards: put a tile behind transparent ones. Trim transparent borders, or the logo looks small.
+- Card heights: 36px keeps them on desktop; on a phone 1 of 14 titles took an extra line. 44px makes one-line cards 5px taller.
+- A pale state tint disappears on the corner badge: fill it with the state's color.
+- Repository SVGs are untrusted: only through `<img>`, with the headers `serve_picture` had (commit `edbe9940`, `web/server/pictures.js`). The old host store and one-at-a-time queue there (`src/web_host/pictures.js`) fit this too.
+- `docker exec` as root makes git say "dubious ownership": use `-u node`.
+- One project's logo is a check mark, which reads as "finished": an argument against `none`.
+- Council, 3 rounds: 7.5 → 7.2 → 7.3; the last fixes were not scored. It moved the ★ from 36 to 30 ("slightly bigger"). About half would take the name rule over the AI.
+- A preview scaled to 80% on a phone makes 30px look like today's 24: size choices need real size.
