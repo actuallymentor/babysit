@@ -61,9 +61,10 @@ export function RepoLogo( { repo, repo_key, children } ) {
     const logo = id ? ready_logo( id ) : null
 
     useEffect( () => {
-        if( !id || ready_logo( id ) ) return
+        if( !id ) return
         let current = true
-        const load = () => ready_logo( id ) || load_logo( id ).then( () => current && redraw( {} ) )
+        // Also when another card just had it loaded, between this one's render and now
+        const load = () => load_logo( id ).then( () => current && redraw( {} ) )
         load()
         // It may have failed for want of a connection
         window.addEventListener( `online`, load )

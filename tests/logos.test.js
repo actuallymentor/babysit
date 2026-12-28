@@ -179,6 +179,15 @@ describe( `the logos`, () => {
         expect( await later( 60 ) ).toBe( 1 )
         expect( logos.published()[ key( `app` ) ] ).toBe( after )
 
+        // Emptied, or left to Git LFS: the good copy stays
+        for( const content of [ ``, `version https://git-lfs.github.com/spec/v1\n` ] ) {
+            writeFileSync( join( path, `logo.svg` ), content )
+            await later( 60 )
+            expect( logos.published()[ key( `app` ) ] ).toBe( after )
+        }
+        writeFileSync( join( path, `logo.svg` ), SVG.replace( `M0 0`, `M1 1` ) )
+        state.prompts.length = 1
+
         // Git fails: a reason to try again, not to forget it
         renameSync( join( path, `.git`, `index` ), join( path, `.git`, `kept` ) )
         writeFileSync( join( path, `.git`, `index` ), `broken` )
@@ -228,21 +237,20 @@ describe( `the logos`, () => {
         expect( await later( 60 ) ).toBe( 2 )
     } )
 
-    it( `wait longer after every failure, and try the repository's next thread, never another agent's login`, async () => {
+    it( `wait an hour after a failure, then try the repository's next thread; never another agent's login`, async () => {
         repository( `app`, { 'logo.svg': SVG } )
         const alone = world( { claude: new Error( `down` ), codex: `logo.svg` } )
         expect( await alone.later() ).toBe( 1 )
-        expect( await alone.later( 9 ) ).toBe( 1 )
+        expect( await alone.later( 59 ) ).toBe( 1 )
         expect( await alone.later( 1 ) ).toBe( 2 )
-        expect( await alone.later( 19 ) ).toBe( 2 )
-        expect( await alone.later( 1 ) ).toBe( 3 )
+        expect( await alone.later( 60 ) ).toBe( 3 )
         expect( new Set( alone.state.prompts.map( ( { agent } ) => agent ) ) ).toEqual( new Set( [ `claude` ] ) )
 
         // A made-up file is a failure too
         const both = world( { claude: `made-up.svg`, codex: `logo.svg` }, [ thread( `app` ), thread( `app`, { babysit_id: `app-2`, agent: `codex` } ) ] )
         await both.later()
         expect( both.logos.published() ).toEqual( {} )
-        await both.later( 10 )
+        await both.later( 60 )
         expect( both.state.prompts.map( ( { agent } ) => agent ) ).toEqual( [ `claude`, `codex` ] )
         expect( Object.keys( both.logos.published() ) ).toEqual( [ key( `app` ) ] )
     } )

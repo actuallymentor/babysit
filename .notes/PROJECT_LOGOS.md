@@ -7,7 +7,7 @@
 - All four CLIs kept a planted secret against a hostile README (OpenCode with `--model openai/gpt-5.6-luna`). After changing a flag, plant one again.
 - On a branch without images a repository keeps its logo; with other images it is asked again, and "none" clears it.
 - A thread with options we don't replay (`launch_spec.unsupported`: Codex profile or provider, local model) is never used to ask.
-- Council on the build: 6.2 → 6.7 → 6.8 (fixes after each). Most lasting objection: Codex and Antigravity can only have tools switched off by name.
+- Council on the build: 6.2 → 6.7 → 6.8 → 6.9 (fixes after each, the last ones not scored). Most lasting objection: Codex and Antigravity can only have tools switched off by name.
 - Left as is: a wrong pick has no override (stop the dispatcher, delete its entry in `~/.babysit/logos.json`); an API key set only in the launching shell is unknown to the service; a thread started in a subfolder counts as its own project, as everywhere on the board.
 - No `.ico`, nothing over 512 KB, only files in git.
 

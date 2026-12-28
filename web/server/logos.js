@@ -26,16 +26,20 @@ export const serve_logo = async ( request, response, { id, state_dir, logos } ) 
     const handle = await open( join( state_dir, `logos`, id ), constants.O_RDONLY | constants.O_NOFOLLOW ).catch( () => null )
     if( !handle ) return false
     try {
-        const body = await handle.readFile()
-        // The type comes from the bytes; what is no image we know can only be an SVG
-        const mime = IMAGE_SIGNATURES.find( ( { matches } ) => matches( body ) )?.mime || `image/svg+xml`
         // Kept by the browser, but asked for each time: another login must not see it.
         // A proxy may have marked the tag weak
         const etag = `"${ id }"`
-        const headers = { ...security_headers, 'Content-Security-Policy': LOGO_POLICY, 'Cache-Control': `private, no-cache`, ETag: etag, 'Content-Type': mime }
-        const known = request.headers[ `if-none-match` ]?.includes( etag )
-        response.writeHead( known ? 304 : 200, known ? headers : { ...headers, 'Content-Length': body.length } )
-        response.end( known || request.method === `HEAD` ? undefined : body )
+        const headers = { ...security_headers, 'Content-Security-Policy': LOGO_POLICY, 'Cache-Control': `private, no-cache`, ETag: etag }
+        if( request.headers[ `if-none-match` ]?.includes( etag ) ) {
+            response.writeHead( 304, headers ).end()
+            return true
+        }
+
+        const body = await handle.readFile()
+        // The type comes from the bytes; what is no image we know can only be an SVG
+        const mime = IMAGE_SIGNATURES.find( ( { matches } ) => matches( body ) )?.mime || `image/svg+xml`
+        response.writeHead( 200, { ...headers, 'Content-Type': mime, 'Content-Length': body.length } )
+        response.end( request.method === `HEAD` ? undefined : body )
         return true
     } finally {
         await handle.close()

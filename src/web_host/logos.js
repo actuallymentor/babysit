@@ -3,6 +3,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdt
 import { tmpdir } from 'os'
 import { basename, join, sep } from 'path'
 
+import { opencode_model_flag } from '../agents/opencode.js'
 import { repo_key_for } from '../asks/store.js'
 import { read_global_config } from '../babysit/yaml.js'
 import { list_claude_accounts } from '../cli/claude_accounts.js'
@@ -14,7 +15,6 @@ import { is_admin } from '../users/store.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
 import { LOGOS_PATH } from '../utils/paths.js'
-import { launch_flag } from '../web_bridge/bridge.js'
 import { write_atomic_json } from '../web_bridge/files.js'
 import { WEB_BRIDGE_DIR, web_bridge_paths } from '../web_bridge/paths.js'
 import { read_json_store } from './json_store.js'
@@ -45,11 +45,8 @@ const LFS_POINTER = `version https://git-lfs`
 
 // A launch writes its record before its container can answer
 const SETTLE_MS = 20_000
-// How often a repository's images are looked at again
+// How often a repository is looked at again, also after a failure
 const CHECK_MS = 60 * 60_000
-// The login failed: 10 minutes, then twice as long each time, up to a day
-const RETRY_MS = 10 * 60_000
-const MAX_RETRY_MS = 24 * 60 * 60_000
 const HOST_TIMEOUT_MS = 120_000
 
 // ── The repository ──────────────────────────────────────────────────
@@ -72,6 +69,12 @@ const read_inside = ( path, name, limit = MAX_BYTES ) => {
     } finally {
         if( fd !== null ) closeSync( fd )
     }
+}
+
+// An image a browser can show: not empty, not too large, and really here
+const read_image = ( path, name, limit ) => {
+    const { size, data } = read_inside( path, name, limit ) || {}
+    return size && size <= MAX_BYTES && !data.toString( `latin1`, 0, LFS_POINTER.length ).startsWith( LFS_POINTER ) ? { size, data } : null
 }
 
 /**
@@ -97,13 +100,11 @@ export const read_repository = async ( path, { run_command = run } = {} ) => {
         .filter( name => IMAGE.test( name ) && !/(^|\/)node_modules\/|[\r\n]/.test( name ) )
         .sort( ( name, other ) => rank( name ) - rank( other ) || depth( name ) - depth( other ) || name.localeCompare( other ) )
 
-    // Only as many as are asked about: a game has thousands
-    const images = []
-    for( const name of ranked ) {
-        if( images.length === MAX_IMAGES ) break
-        const { size, data } = read_inside( path, name, LFS_POINTER.length ) || {}
-        if( size && size <= MAX_BYTES && data.toString() !== LFS_POINTER ) images.push( { name, bytes: size } )
-    }
+    // Only the first are opened: a game has thousands
+    const images = ranked.slice( 0, MAX_IMAGES ).flatMap( name => {
+        const image = read_image( path, name, LFS_POINTER.length )
+        return image ? [ { name, bytes: image.size } ] : []
+    } )
 
     const readme = files.find( name => /^readme(\.(md|markdown|txt|rst|adoc|org))?$/i.test( name ) )
     // A NUL can't be in a command's argument
@@ -174,7 +175,7 @@ const COMMANDS = {
  */
 export const ask_session = async ( session, prompt, { signal, run_command = run, accounts = list_claude_accounts, env = process.env, resolve_bin = resolve_host_bin } = {} ) => {
 
-    const [ name, ...args ] = COMMANDS[ session.agent ]( prompt, launch_flag( session.launch_spec?.args, `model` ) )
+    const [ name, ...args ] = COMMANDS[ session.agent ]( prompt, opencode_model_flag( session.launch_spec?.args ) )
 
     if( !is_host_session( session ) ) {
         const variables = Object.entries( OPENCODE_ENV ).map( pair => pair.join( `=` ) )
@@ -228,7 +229,7 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
 
     // Repo key → { images: hash of the list, file, id }; `file` null: it has no logo
     const { repos = {} } = read_json_store( path, () => ( {} ) )
-    // Repo key → { at, tries }: when it was last looked at, and how often that failed in a row. Not kept: a restart may look again
+    // Repo key → { at, tries }: when it was last looked at, and how often that failed. Not kept: a restart looks again
     const looked = new Map()
     const stopping = new AbortController()
     let looking = null
@@ -256,23 +257,25 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
         const listed = hash( images.map( ( { name } ) => name ).join( `\n` ) )
 
         // Nothing to ask while the picked file is there, or there is nothing new to pick from
-        const here = files.includes( known?.file )
+        const here = files.includes( known?.file ) ? read_image( workspace, known.file ) : null
         const asking = !here && images.length > 0 && known?.images !== listed
-        const picked = here ? known.file : asking ? read_pick( await ask( session, build_logo_prompt( { name: basename( workspace ), images, readme } ), { signal: stopping.signal } ), images ) : null
+        if( asking && !enabled() ) return
+        const picked = asking ? read_pick( await ask( session, build_logo_prompt( { name: basename( workspace ), images, readme } ), { signal: stopping.signal } ), images ) : null
         stopping.signal.throwIfAborted()
 
-        // The file may have been drawn anew, or its copy be gone from the web's folder
-        const { size, data: bytes } = picked && read_inside( workspace, picked ) || {}
-        if( picked && !( size <= MAX_BYTES ) ) throw new Error( `could not read ${ picked }` )
+        // The same file may have been drawn anew, or its copy be gone from the web's folder
+        const file = here ? known.file : picked
+        const bytes = ( here || picked && read_image( workspace, picked ) )?.data
+        if( file && !bytes ) throw new Error( `could not read ${ file }` )
         const was_shown = Boolean( known?.id ) && existsSync( join( folder, known.id ) )
         const kept = asking ? null : known
-        const found = { images: listed, file: picked || kept?.file || null, id: bytes ? hash( bytes ) : kept?.id || null }
+        const found = { images: listed, file: file || kept?.file || null, id: bytes ? hash( bytes ) : kept?.id || null }
         if( bytes ) keep_file( found.id, bytes )
         write_atomic_json( path, { repos: { ...repos, [ key ]: found } } )
         repos[ key ] = found
 
         if( ( bytes || asking ) && found.id !== ( was_shown ? known.id : null ) ) {
-            log.info( `Logo of ${ basename( workspace ) }: ${ picked || `none` }` )
+            log.info( `Logo of ${ basename( workspace ) }: ${ file || `none` }` )
             // It is there now; a failing publish is the next pass's to repeat
             await Promise.resolve().then( on_change ).catch( error => log.debug( `Logo not published yet: ${ error.message }` ) )
         }
@@ -281,10 +284,7 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
 
     }
 
-    const is_due = key => {
-        const { at = -Infinity, tries = 0 } = looked.get( key ) || {}
-        return now() - at >= ( tries ? Math.min( RETRY_MS * 2 ** ( tries - 1 ), MAX_RETRY_MS ) : CHECK_MS )
-    }
+    const is_due = key => now() - ( looked.get( key )?.at ?? -Infinity ) >= CHECK_MS
 
     // A sandbox thread was kept away from its repository on purpose: it sends nothing of it anywhere.
     // Options we don't repeat (a Codex profile, a local model) may be where its owner wants everything sent
