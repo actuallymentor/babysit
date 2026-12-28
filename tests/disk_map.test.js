@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { randomBytes } from 'crypto'
+import { spawnSync } from 'child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 
-import { build_disk, find_disks, measure_disks, walk_sizes } from '../src/disk_map.js'
+import { build_disk, find_disks, measure_disks, mounted_disks, walk_sizes } from '../src/disk_map.js'
 import { GrantError, assert_kind_allowed } from '../src/users/grants.js'
 import { validate_host_request } from '../src/web_bridge/protocol.js'
 import { create_disk_map } from '../src/web_host/disk_map.js'
@@ -90,6 +91,33 @@ describe( `measuring a real folder tree`, () => {
         expect( without.groups.map( ( { id } ) => id ) ).toEqual( [ `rest` ] )
     } )
 
+    it( `keeps two project roots apart by name, small folders included`, () => {
+        const at = path => join( dir, path )
+        mkdirSync( at( `one/app` ), { recursive: true } )
+        mkdirSync( at( `two` ) )
+        const [ disk ] = disk_of( [ { kind: `projects`, path: at( `one` ) }, { kind: `projects`, path: at( `two` ) } ] )
+        const { groups } = build_disk( { disk, sizes: new Map( [ [ at( `one/app` ), 4 * MB ], [ at( `one` ), 5 * MB ], [ at( `two` ), 3 * MB ], [ dir, 8 * MB ] ] ) } )
+        const { kids, bytes } = groups.find( ( { id } ) => id === `projects` )
+        expect( kids.map( kid => [ kid.name, kid.bytes / MB ] ) ).toEqual( [ [ `one`, 5 ], [ `two`, 3 ] ] )
+        expect( kids[ 0 ].kids.map( ( { name } ) => name ) ).toEqual( [ `app`, `Smaller folders and files` ] )
+        expect( bytes ).toBe( 8 * MB )
+    } )
+
+    it( `does not take a place off the system it is mounted in: the walk never went there`, () => {
+        const home = join( dir, `home` )
+        mkdirSync( home )
+        const [ disk ] = find_disks( [ { kind: `home`, path: home }, { kind: `system`, path: dir } ], { filesystem: () => ( { dev: 1, total_bytes: 100 * MB, free_bytes: 60 * MB } ), find_mount: path => path } )
+        const { groups } = build_disk( { disk, sizes: new Map( [ [ home, 20 * MB ], [ dir, 5 * MB ] ] ) } )
+        expect( Object.fromEntries( groups.map( ( { id, bytes } ) => [ id, bytes / MB ] ) ) ).toEqual( { home: 20, rest: 15, system: 5 } )
+    } )
+
+    it( `finds other disks, not boot partitions, snaps or files`, () => {
+        mkdirSync( join( dir, `big data` ) )
+        mkdirSync( join( dir, `boot` ) )
+        const mounts = [ `/dev/sdb1 ${ dir }/big\\040data ext4 rw 0 0`, `/dev/sda1 ${ dir }/boot vfat rw 0 0`, `/dev/loop3 ${ dir } squashfs ro 0 0`, `tmpfs ${ dir } tmpfs rw 0 0`, `` ].join( `\n` )
+        expect( mounted_disks( { read: () => mounts, filesystem: path => ( { total_bytes: path.endsWith( `boot` ) ? 1e9 : 1e12 } ) } ) ).toEqual( [ join( dir, `big data` ) ] )
+    } )
+
     it( `treats mounts of one disk as one`, () => {
         put( `a/x`, 1 )
         put( `b/x`, 1 )
@@ -151,10 +179,24 @@ describe( `the measure_disk request`, () => {
         await first
         expect( read().disks ).toEqual( [ 19 ] )
 
-        await create_disk_map( { bridge_dir, argv: [ `sleep`, `20` ], max_ms: 100 } ).start()
+        // What it started stops with it
+        const mark = `20.${ process.pid }`
+        await create_disk_map( { bridge_dir, argv: [ `sh`, `-c`, `sleep ${ mark }; true` ], max_ms: 100 } ).start()
+        await new Promise( resolve => setTimeout( resolve, 50 ) )
+        expect( spawnSync( `pgrep`, [ `-f`, `^sleep ${ mark }` ] ).status ).toBe( 1 )
         expect( read() ).toMatchObject( { measuring: false, disks: [ 19 ] } )
-        expect( read().error ).toBeTruthy()
+        expect( read().error ).toMatch( /took longer/ )
 
+    }, 5_000 )
+
+    it( `outlives output it cannot read and a disk too full to write the map`, async () => {
+        const { bridge_dir, read } = bridge()
+        await create_disk_map( { bridge_dir, argv: [ `sh`, `-c`, `echo '{"disks":['; sleep 5` ] } ).start()
+        expect( read() ).toMatchObject( { measuring: false } )
+        expect( read().error ).toBeTruthy()
+        await create_disk_map( { bridge_dir, argv: [ `sh`, `-c`, `echo '{"disks":[],"done":false}'` ], publish: () => {
+            throw new Error( `ENOSPC` )
+        } } ).start()
     }, 5_000 )
 
 } )

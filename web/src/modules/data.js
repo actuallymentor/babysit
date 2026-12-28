@@ -610,8 +610,10 @@ export const load_host_files = async names => land_host_files( await fetch_host_
  */
 export const empty_host_files = names => land_host_files( { round: ++host_rounds, files: names.filter( name => HOST_FILES[ name ] ).map( name => [ name, HOST_FILES[ name ][ 1 ]( null ) ] ) } )
 
-/** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
+/** What fills the disk; null before the first measurement, on older hosts and for colleagues. */
 export const load_disk_map = () => optional( `/api/disk-map`, normalize_disk_map )
+
+/** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
 export const load_usage_stats = () => optional( `/api/usage-stats`, normalize_usage_stats )
 
 /** The newest threads and whose they are; null on hosts that don't publish them (before 2.66). */

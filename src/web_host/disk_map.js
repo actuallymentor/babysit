@@ -15,11 +15,34 @@ import { publish_host_file } from '../web_bridge/publish.js'
 
 const MAX_MEASURE_MS = 30 * 60_000
 
+// How often the document says it is still being worked on, also while Docker keeps the child waiting
+const HEARTBEAT_MS = 10_000
+
 const run_lines = ( argv, on_line, { signal } ) => new Promise( ( resolve, reject ) => {
-    // Threads go first: the walk gets the disk and the processor when nobody else wants them
-    const child = spawn( `nice`, [ `-n`, `19`, ...argv ], { stdio: [ `ignore`, `pipe`, `ignore` ], signal, killSignal: `SIGKILL` } )
-    createInterface( { input: child.stdout } ).on( `line`, on_line ).on( `close`, resolve )
+
+    // Threads go first: the walk gets the processor when nobody else wants it.
+    // A group of its own, so stopping it also stops the `du` and `docker` it started
+    const child = spawn( `nice`, [ `-n`, `19`, ...argv ], { stdio: [ `ignore`, `pipe`, `ignore` ], detached: true } )
+    const stop = reason => {
+        try {
+            process.kill( -child.pid, `SIGKILL` )
+        } catch {
+            // Already gone
+        }
+        reject( reason )
+    }
+    signal.addEventListener( `abort`, () => stop( signal.reason ), { once: true } )
+
+    // A full disk refuses the map right here, in an event nobody else would catch
+    createInterface( { input: child.stdout } ).on( `line`, line => {
+        try {
+            on_line( line )
+        } catch ( error ) {
+            stop( error )
+        }
+    } ).on( `close`, resolve )
     child.on( `error`, reject )
+
 } )
 
 // The map a previous dispatcher left; one it never finished is worth nothing
@@ -49,20 +72,31 @@ export const create_disk_map = ( { bridge_dir, argv, run = run_lines, publish = 
         let last = null
         const put = body => publish( `disk_map`, { measured_at: null, disks: [], ...kept, error: null, checked_at: new Date( now() ).toISOString(), ...body }, { directory: bridge_dir, now } )
 
+        // `checked_at` moves along, so the web can tell one that stopped
+        const put_progress = () => put( { measuring: true, ...!kept && last?.disks && { disks: last.disks } } )
+        const heartbeat = setInterval( () => {
+            try {
+                put_progress()
+            } catch ( error ) {
+                log.debug( `Disk map progress not published: ${ error.message }` )
+            }
+        }, HEARTBEAT_MS )
+
         try {
-            put( { measuring: true } )
+            put_progress()
             await run( argv, line => {
                 last = JSON.parse( line )
-                // `checked_at` moves along either way, so the web can tell a stopped one
-                if( last.disks && !last.done ) put( { measuring: true, ...!kept && { disks: last.disks } } )
+                if( last.disks && !last.done ) put_progress()
             }, { signal: AbortSignal.any( [ stopping.signal, AbortSignal.timeout( max_ms ) ] ) } )
             if( !last?.done ) throw new Error( last?.error || `The measurement stopped early` )
             put( { measuring: false, measured_at: new Date( now() ).toISOString(), disks: last.disks } )
         } catch ( error ) {
             if( stopping.signal.aborted ) return
-            const reason = error.name === `AbortError` ? `It took longer than ${ Math.round( max_ms / 60_000 ) } minutes` : error.message
+            const reason = error.name === `TimeoutError` ? `It took longer than ${ Math.round( max_ms / 60_000 ) } minutes` : error.message
             log.warn( `Disk not measured: ${ reason }` )
             put( { measuring: false, error: reason, ...!kept && last?.disks && { disks: last.disks } } )
+        } finally {
+            clearInterval( heartbeat )
         }
 
     }

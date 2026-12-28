@@ -45,22 +45,29 @@ export const use_disk_map = () => {
 
     useEffect( () => {
         gone.current = false
+        let found
         attempt( async () => {
-            const found = await load()
-            if( !gone.current ) set_loading( false )
-            if( !gone.current && is_due( found ) && can_measure_disk( get_state() ) ) await measure()
-        } ).then( () => gone.current || set_loading( false ) )
+            found = await load()
+        } ).then( () => {
+            if( gone.current ) return
+            set_loading( false )
+            // Undefined: it could not be read, and the error says so
+            if( found !== undefined && is_due( found ) && can_measure_disk( get_state() ) ) measure()
+        } )
         return () => {
             gone.current = true
         }
     }, [ attempt, load, measure ] )
 
+    // Followed for as long as the host says so, however old that is: a tab in the background
+    // skips turns and must not give up when it is back
+    const following = Boolean( map?.measuring )
     const measuring = is_measuring( map )
     useEffect( () => {
-        if( !measuring ) return
+        if( !following ) return
         const timer = setInterval( () => document.visibilityState === `visible` && attempt( load ), FOLLOW_MS )
         return () => clearInterval( timer )
-    }, [ measuring, attempt, load ] )
+    }, [ following, attempt, load ] )
 
     return { map, loading, measuring: measuring || asking, error: error || ( measuring ? null : map?.error ), measure }
 

@@ -111,6 +111,20 @@ const Inner = styled.span`
     > span { overflow: hidden; text-overflow: ellipsis; }
 `
 
+// Blocks too small for their name
+const Small = styled.p`
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    font-size: 0.8125rem;
+    gap: 0.125rem 0.875rem;
+    margin: 0;
+
+    span { align-items: center; display: inline-flex; gap: 0.375rem; min-width: 0; overflow-wrap: anywhere; }
+    i { background: var(--border); border-radius: 3px; flex-shrink: 0; height: 0.625rem; width: 0.625rem; }
+    @supports (color: oklch(50% 0.1 200)) { i[data-hue] { background: oklch(var(--repo-dot) var(--hue)); } }
+`
+
 const Hint = styled.div`
     align-items: center;
     background: var(--soft);
@@ -145,11 +159,16 @@ const can_text = part => part.can_bytes ? `up to ${ disk_size( part.can_bytes ) 
 // Everything about a folder in one line, for the pointer and screen readers
 const describe = part => [ part.name, disk_size( part.bytes ), can_text( part ), part.note, part.path ].filter( Boolean ).join( ` · ` )
 
+const has_room = ( { width, height } ) => width > 84 && height > 34
+
+// More than this is no longer read, only scrolled past
+const MAX_SMALL = 8
+
 /** One folder as a block with what is in it; a tap goes inside. */
 function FolderBlock( { block, box, hue, open } ) {
 
     const { part, width, height } = block
-    const roomy = width > 84 && height > 34
+    const roomy = has_room( block )
     const inner_box = [ width - 11, height - HEAD_PX - 7 ]
     const inner = roomy && part.kids.length ? pack_blocks( part.kids, ...inner_box ) : []
     const facts = [ disk_size( part.bytes ), width > 190 && ( can_text( part ) || part.note ) ].filter( Boolean ).join( ` · ` )
@@ -182,7 +201,9 @@ function Disk( { disk, named, aside } ) {
     const [ ids, set_ids ] = useState( [] )
     const trail = follow( disk.groups, ids )
     const here = trail.at( -1 )
-    const parts = here ? here.kids : disk.groups
+    const blocks = pack_blocks( here ? here.kids : disk.groups, ...box )
+    const small = blocks.filter( block => !has_room( block ) ).slice( 0, MAX_SMALL )
+    const hue_of = part => HUES[ trail[ 0 ]?.id || part.id ]
 
     return <>
         <Top>
@@ -200,14 +221,17 @@ function Disk( { disk, named, aside } ) {
             </span> ) }
         </Trail> }
         <Map $height={ box[ 1 ] } data-disk-map>
-            { pack_blocks( parts, ...box ).map( block => <FolderBlock
+            { blocks.map( block => <FolderBlock
                 block={ block }
                 box={ box }
-                hue={ HUES[ trail[ 0 ]?.id || block.part.id ] }
+                hue={ hue_of( block.part ) }
                 key={ block.part.id }
                 open={ () => set_ids( [ ...trail.map( ( { id } ) => id ), block.part.id ] ) }
             /> ) }
         </Map>
+        { small.length > 0 && <Small data-disk-small>
+            { small.map( ( { part } ) => <span key={ part.id }><i aria-hidden="true" data-hue={ hue_of( part ) } style={ { '--hue': hue_of( part ) } } />{ part.name } { disk_size( part.bytes ) }</span> ) }
+        </Small> }
     </>
 
 }

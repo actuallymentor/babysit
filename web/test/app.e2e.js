@@ -5503,6 +5503,7 @@ try {
         // A name stands above what is in its block, never across it
         const covered = await page.$$eval( `[data-disk-label] + span`, inners => inners.filter( inner => inner.previousElementSibling.getBoundingClientRect().bottom > inner.getBoundingClientRect().top + 1 ).length )
         assert.equal( covered, 0, `block names lie over their folders` )
+        assert.equal( await page.$eval( `[data-disk-small]`, el => el.textContent ), `Babysit data 9 GBNot measured 9 GB` )
 
         // Two levels in, then back up by the trail; small ones have their names there
         await page.click( `[data-disk-block="clones"]` )

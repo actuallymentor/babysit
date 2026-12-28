@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { realpathSync, statSync } from 'fs'
+import { readFileSync, realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname } from 'path'
 import { createInterface } from 'readline'
@@ -52,6 +52,23 @@ const mount_of = path => {
     return parent === path || statSync( parent ).dev !== dev ? path : mount_of( parent )
 }
 
+// A disk of its own is worth a list; a boot partition is not
+const MIN_DISK_BYTES = 10e9
+
+/** Folders where real disks are mounted (Linux), so a second one gets its own list. */
+export const mounted_disks = ( { read = () => readFileSync( `/proc/mounts`, `utf8` ), filesystem = filesystem_of } = {} ) => {
+    try {
+        return read().split( `\n` )
+            .map( line => line.split( ` ` ) )
+            // Loop devices are packaged apps (snap), not storage
+            .filter( ( [ source ] ) => source.startsWith( `/dev/` ) && !source.startsWith( `/dev/loop` ) )
+            .map( ( [ , path ] ) => path.replaceAll( `\\040`, ` ` ) )
+            .filter( path => statSync( path, { throwIfNoEntry: false } )?.isDirectory() && filesystem( path )?.total_bytes >= MIN_DISK_BYTES )
+    } catch {
+        return []
+    }
+}
+
 /**
  * Put the known places on the disks that hold them.
  * @param {Array<{ kind: string, path: string }>} places - Missing ones are left out; the first to claim a path keeps it
@@ -97,13 +114,15 @@ export const walk_sizes = ( mounts, on_size ) => new Promise( ( resolve, reject 
 
     const child = spawn( `du`, [ `-kx`, ...mounts ], { stdio: [ `ignore`, `pipe`, `ignore` ] } )
     const lines = createInterface( { input: child.stdout } )
+    const read = new Promise( done => lines.on( `close`, done ) )
 
     lines.on( `line`, line => {
         const [ , kilobytes, path ] = line.match( /^(\d+)\s+(\/.*)$/ ) || []
         if( path ) on_size( path, Number( kilobytes ) * 1_024 )
     } )
-    lines.on( `close`, resolve )
     child.on( `error`, reject )
+    // Closed folders make it exit with an error, which is fine; cut short is not
+    child.on( `close`, ( _code, signal ) => signal ? reject( new Error( `The folder walk was stopped (${ signal })` ) ) : read.then( resolve ) )
 
 } )
 
@@ -124,11 +143,12 @@ export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), ar
     const used_bytes = Math.max( 0, total_bytes - free_bytes )
     const min_bytes = used_bytes * MIN_SHARE
 
-    // A place counts once: every folder around it, up to the next place, goes without
+    // A place counts once: every folder around it, up to the next place, goes without.
+    // Above a mount nothing changes: `du` never crossed it
     const elsewhere = new Map()
     for( const place of places.keys() ) {
         let around = place
-        while( around !== dirname( around ) ) {
+        while( !disk.mounts.includes( around ) ) {
             around = dirname( around )
             elsewhere.set( around, ( elsewhere.get( around ) || 0 ) + ( sizes.get( place ) || 0 ) )
             if( places.has( around ) ) break
@@ -142,14 +162,18 @@ export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), ar
         if( path !== parent && !places.has( path ) ) inside.set( parent, [ ...inside.get( parent ) || [], path ] )
     }
 
+    const with_rest = ( kids, bytes ) => {
+        const rest = bytes - sum( kids.map( kid => kid.bytes ) )
+        return kids.length && rest >= min_bytes ? [ ...kids, { name: `Smaller folders and files`, bytes: rest } ] : kids
+    }
+
     // Largest first, then what is too small to name and the files right in the folder
     const kids_of = ( path, bytes ) => {
         const kids = ( inside.get( path ) || [] )
             .map( kid => node_of( kid ) )
             .filter( kid => kid.bytes >= min_bytes )
             .sort( ( one, two ) => two.bytes - one.bytes )
-        const rest = bytes - sum( kids.map( kid => kid.bytes ) )
-        return kids.length && rest >= min_bytes ? [ ...kids, { name: `Smaller folders and files`, bytes: rest } ] : kids
+        return with_rest( kids, bytes )
     }
 
     const node_of = path => {
@@ -168,14 +192,18 @@ export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), ar
         const parts = paths.map( path => {
             const known = sizes.has( path )
             const kids = kids_of( path, known ? own_bytes( path ) : 0 )
-            return { kids, bytes: known ? own_bytes( path ) : sum( kids.map( kid => kid.bytes ) ) }
+            return { name: basename( path ) || path, path: tilde( path ), bytes: known ? own_bytes( path ) : sum( kids.map( kid => kid.bytes ) ), ...kids.length && { kids } }
         } )
-        const kids = parts.flatMap( part => part.kids ).sort( ( one, two ) => two.bytes - one.bytes )
+        const bytes = sum( parts.map( part => part.bytes ) )
+        // Several folders in one group (two project roots) keep their own names
+        const kids = parts.length === 1
+            ? parts[ 0 ].kids || []
+            : with_rest( parts.filter( part => part.bytes >= min_bytes ).sort( ( one, two ) => two.bytes - one.bytes ), bytes )
         const can_bytes = kind === `clones`
             ? sum( [ ...labels ].filter( ( [ path, { can_go } ] ) => can_go && sizes.has( path ) && paths.includes( dirname( path ) ) ).map( ( [ path ] ) => own_bytes( path ) ) )
             : kind === `babysit` ? artifact_bytes : 0
 
-        return { id: kind, note: paths.map( tilde ).join( `, ` ), ...GROUPS[ kind ], bytes: sum( parts.map( part => part.bytes ) ), can_bytes, kids }
+        return { id: kind, note: paths.map( tilde ).join( `, ` ), ...GROUPS[ kind ], bytes, can_bytes, kids }
 
     }
 
@@ -244,6 +272,7 @@ export const measure_disks = async ( {
         { kind: `home`, path: homedir() },
         ...read_web_roots().roots.map( path => ( { kind: `projects`, path } ) ),
         { kind: `system`, path: `/` },
+        ...mounted_disks().map( path => ( { kind: `system`, path } ) ),
     ],
     find_docker = () => command_exists( `docker` ) ? docker_root_dir() : null,
     docker_parts = measure_docker,
@@ -258,16 +287,22 @@ export const measure_disks = async ( {
     // Newer Docker keeps its images with containerd
     const docker_places = docker_root ? [ docker_root, `/var/lib/containerd` ].map( path => ( { kind: `docker`, path } ) ) : []
     const disks = find_disks( [ ...places, ...docker_places ] )
-    const docker_disk = disks.find( disk => [ ...disk.places.values() ].includes( `docker` ) )
+    const docker_home = docker_root && await quietly( () => realpathSync( docker_root ) )
+    const docker_disk = docker_home && disks.find( disk => disk.places.get( docker_home ) === `docker` )
 
     // Docker answers at its own pace; the map shows it once it has
     let docker = null
+    let counted = !docker_disk
     const [ labels, artifacts ] = await Promise.all( [ quietly( () => clone_labels( { now: now() } ), new Map() ), quietly( old_artifacts, [] ) ] )
-    const asked = docker_disk && quietly( docker_parts ).then( parts => docker = parts )
+    const asked = docker_disk && quietly( docker_parts ).then( parts => {
+        docker = parts
+        counted = true
+    } )
 
     const walks = disks.map( disk => ( { disk, sizes: new Map(), done: false } ) )
     const build = () => walks.map( ( { disk, sizes, done } ) => build_disk( {
-        disk, sizes, labels, done,
+        disk, sizes, labels,
+        done: done && ( counted || disk !== docker_disk ),
         docker: disk === docker_disk ? docker : null,
         artifact_bytes: sum( artifacts.map( ( { bytes } ) => bytes || 0 ) ),
     } ) )
