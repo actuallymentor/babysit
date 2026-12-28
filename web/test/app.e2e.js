@@ -3604,7 +3604,7 @@ try {
         assert.deepEqual( [ repo_key, /^[a-f0-9]{12}$/.test( logo ) ], [ `couchcaster`, true ] )
         await source( `No logo found` )
         await letter()
-        await press( `Find in repository`, `find` )
+        await press( `Try all images again`, `find` )
         await source( `Found in the repository` )
         await image()
         await press( `Use the letter`, `letter` )
@@ -3632,6 +3632,12 @@ try {
             assert.equal( uploads().length, before + 1 )
         }
         assert.ok( uploads().every( png => png.startsWith( `iVBORw0KGgo` ) && png.length <= 28_000 ) )
+
+        // Babysit has the only copy: asked first
+        await click_text( page, `dialog button`, `Find in repository` )
+        await page.waitForFunction( () => document.body.textContent.includes( `Remove your image?` ) )
+        await click_text( page, `dialog button`, `Cancel` )
+        await source( `Your own image` )
 
         // Not an image: said so, and what was there stays
         await input.uploadFile( write_temp( `notes.png`, `just text` ) )

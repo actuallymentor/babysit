@@ -289,6 +289,8 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
 
         const { [ key ]: known } = repos
         const { files, readme, images: all } = await read_repository( workspace )
+        // The admin chose something meanwhile: nobody needs to be asked
+        if( repos[ key ] !== known ) return
         const { ignored = [] } = known || {}
         const images = all.filter( ( { name } ) => !ignored.includes( name ) )
         const listed = hash( images.map( ( { name } ) => name ).join( `\n` ) )
@@ -299,7 +301,7 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
         if( asking && !is_on() ) return
         const picked = asking ? read_pick( await ask( session, build_logo_prompt( { name: basename( workspace ), images, readme, ignored } ), { signal: stopping.signal } ), images ) : null
         stopping.signal.throwIfAborted()
-        // The admin chose something meanwhile: that stands
+        // Or while the agent was thinking: their choice stands
         if( repos[ key ] !== known ) return
 
         // The same file may have been drawn anew, or its copy be gone from the web's folder
@@ -370,7 +372,7 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
                 return `Project logos are ${ op }`
             }
 
-            const { id, file, ignored = [] } = repos[ key ] || {}
+            const { id, file, images, ignored = [] } = repos[ key ] || {}
             // From a page that shows an older one: that is not what is there now
             if( op === `ignore` && ( id !== logo || !file ) ) throw new Error( `The logo has changed meanwhile` )
             const next = {
@@ -378,12 +380,17 @@ export const create_logos = ( { path = LOGOS_PATH, bridge_dir = WEB_BRIDGE_DIR, 
                 ignore: () => ( { images: null, file: null, id: null, ignored: [ ...ignored, file ] } ),
                 letter: () => ( { letter: true, ignored } ),
                 upload: () => ( { png, id: hash( Buffer.from( png, `base64` ) ), ignored } ),
-                // From the start: also those ignored before
-                find: () => ( { images: null, file: null, id: null } ),
+                // Those ignored stay out, unless that left none to find
+                find: () => ( { images: null, file: null, id: null, ignored: images && !id ? [] : ignored } ),
             }[ op ]()
             show_own( next )
             keep_repo( key, next )
-            drop_unused_files()
+            // It is done: a file left behind changes nothing about that
+            try {
+                drop_unused_files()
+            } catch ( error ) {
+                log.debug( `Old logo not deleted: ${ error.message }` )
+            }
             if( [ `ignore`, `find` ].includes( op ) ) wanted.add( key )
             return { ignore: `Looking for another logo`, letter: `Showing the letter`, upload: `Showing your image`, find: `Looking for the logo` }[ op ]
 

@@ -324,7 +324,13 @@ describe( `the logos`, () => {
         expect( restarted.control().sources ).toEqual( { [ key( `app` ) ]: `none` } )
         expect( state.prompts ).toHaveLength( 2 )
 
-        // From the start: also what was ignored
+        // The letter and back: what was ignored stays out
+        logos.change( { op: `letter`, repo_key: key( `app` ) } )
+        logos.change( { op: `find`, repo_key: key( `app` ) } )
+        expect( await later() ).toBe( 2 )
+        expect( logos.control().sources ).toEqual( { [ key( `app` ) ]: `none` } )
+
+        // None left to find: all of them again
         logos.change( { op: `find`, repo_key: key( `app` ) } )
         expect( await later() ).toBe( 3 )
         expect( state.prompts[ 2 ].prompt ).not.toContain( `not_these` )

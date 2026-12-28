@@ -88,10 +88,10 @@ export const update_host = async () => {
 }
 
 /** Whether this person can turn logos on and off: not on an older host, nor when its config file has them off. A cached fleet can be older too. */
-export const can_switch_logos = ( { role, me } = get_state() ) => role === `write` && me?.admin !== false && typeof select_model( get_state() ).fleet?.logo_control?.on === `boolean`
+export const can_switch_logos = ( state = get_state() ) => state.role === `write` && state.me?.admin !== false && typeof select_model( state ).fleet?.logo_control?.on === `boolean`
 
 /** Whether they can change one project's. */
-export const can_change_logos = () => can_switch_logos() && select_model( get_state() ).fleet.logo_control.on
+export const can_change_logos = ( state = get_state() ) => can_switch_logos( state ) && select_model( state ).fleet.logo_control.on
 
 /**
  * Change one project's logo, or turn all of them on or off. Resolves once the host did, throws why not.

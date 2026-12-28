@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import styled from 'styled-components'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { use_repo_color } from '../atoms/RepoColor.jsx'
 import { RepoLogo } from '../atoms/RepoLogo.jsx'
-import { can_change_logos, change_logo } from '../../modules/actions.js'
+import { can_change_logos, change_logo, confirm } from '../../modules/actions.js'
 import { picture_of } from '../../modules/logos.js'
 import { set_ui, toast, use_store } from '../../modules/store.js'
 import { select_model } from '../../modules/triage.js'
@@ -41,7 +41,14 @@ export function LogoSheet( { repo_key, repo } ) {
     const input_ref = useRef( null )
     const repo_color = use_repo_color( repo )
 
+    // Turned off meanwhile, here or on another device: closed, or it would be back once they are on
+    useEffect( () => {
+        if( !can_change ) set_ui( { logo: null } )
+    }, [ can_change ] )
+
     const change = async ( op, picked = null ) => {
+        // Babysit has the only copy
+        if( source === `own` && !picked && !await confirm( { title: `Remove your image?`, body: `Babysit deletes its copy. You can upload it again.`, action: `Remove`, danger: true } ) ) return
         set_busy( true )
         try {
             await change_logo( { op, repo_key, ...op === `ignore` && { logo }, ...picked && { png: await picture_of( picked ) } } )
@@ -59,7 +66,6 @@ export function LogoSheet( { repo_key, repo } ) {
         none: [ `No logo found`, `An agent looks again when the repository's images change` ],
     }[ source ] || [ `No logo yet`, `An agent looks for one while a thread runs in this project` ]
 
-    // Turned off meanwhile, here or on another device
     if( !can_change ) return null
 
     return <Sheet close={ () => set_ui( { logo: null } ) } title={ `Logo of ${ repo }` } width="28rem">
@@ -72,7 +78,7 @@ export function LogoSheet( { repo_key, repo } ) {
             <Button disabled={ busy } onClick={ () => input_ref.current.click() } type="button">Upload image…</Button>
             { source === `found` && logo && <Button $quiet disabled={ busy } onClick={ () => change( `ignore` ) } type="button">Not this image</Button> }
             { source !== `letter` && <Button $quiet disabled={ busy } onClick={ () => change( `letter` ) } type="button">Use the letter</Button> }
-            { [ `own`, `letter`, `none` ].includes( source ) && <Button $quiet disabled={ busy } onClick={ () => change( `find` ) } type="button">Find in repository</Button> }
+            { source !== `found` && <Button $quiet disabled={ busy } onClick={ () => change( `find` ) } type="button">{ source === `none` ? `Try all images again` : `Find in repository` }</Button> }
         </Actions>
         <input accept="image/*" aria-label="Logo image" hidden onChange={ event => {
             const [ picked ] = event.target.files
