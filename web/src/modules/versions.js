@@ -7,9 +7,8 @@
  */
 export const is_older = ( version, than ) => {
 
-    if( !version || !than ) return false
+    if( ![ version, than ].every( text => /^\d+(\.\d+)*$/.test( text ) ) ) return false
     const [ ours, theirs ] = [ version, than ].map( text => text.split( `.` ).map( Number ) )
-    if( [ ...ours, ...theirs ].some( Number.isNaN ) ) return false
 
     // The first number that differs decides
     const place = theirs.findIndex( ( number, index ) => number !== ( ours[ index ] ?? 0 ) )

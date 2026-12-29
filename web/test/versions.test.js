@@ -25,6 +25,7 @@ test( `only a thread behind its host gets the marker`, () => {
     assert.equal( old_version_of( null, host ), null )
     assert.equal( old_version_of( runs( `2.82.0` ), null ), null )
     assert.equal( old_version_of( runs( `dev` ), host ), null )
+    assert.equal( old_version_of( runs( `2..9` ), host ), null )
 } )
 
 test( `the tooltip names both versions and the way out`, () => {

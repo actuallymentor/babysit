@@ -70,4 +70,4 @@
 | [USAGE_DISK.md](USAGE_DISK.md) | Account usage rings + disk window: picks, build facts, what is still unproven | Before changing account usage, the usage hover or building the disk window |
 | [PROJECT_LOGOS.md](PROJECT_LOGOS.md) | Project logos on board cards: picks, how it is built, which AI finds logos best | Before changing the card's left icon or building logo finding |
 | [BOARD_REPO_FILTER.md](BOARD_REPO_FILTER.md) | Filter the board by repository (built in 2.85.0): picks, promises, build notes | Before changing the board's repository filter |
-| [OUTDATED_MARKER.md](OUTDATED_MARKER.md) | Marker for threads on an old Babysit version: options page id, recs, promises, build notes | Before building or changing the old-version marker |
+| [OUTDATED_MARKER.md](OUTDATED_MARKER.md) | Marker for threads on an old Babysit version: picks, promises, build notes (built in 2.86.0) | Before changing the old-version marker |

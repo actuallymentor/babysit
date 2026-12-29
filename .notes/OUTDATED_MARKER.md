@@ -16,3 +16,4 @@ Promised whatever is picked: board, thread list and open thread; each group memb
 - `row.old_version` = `{ runs, host }` or null, from `modules/versions.js`; drawn only by `atoms/OldVersion.jsx`. A thread newer than its host (rollback) or without a version is never marked.
 - "Outdated" is taken in the thread header (side chat's report): the words here are "Old version".
 - Council on the page, 1 round before the wording fixes: 7, 7.5, 7. All pick `any`; 2 of 3 `icon` (one `version`), 2 of 3 `restart` (one `info`). Not scored again.
+- Council on the build, 1 round: 8, 7, 8.5. Fixed: heard twice in groups, loose version parsing, a click that restarted at once on hosts without the Restart window. Accepted: sandbox threads get the marker too (the Restart window says they cannot restart and offers a new thread).

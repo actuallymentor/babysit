@@ -1027,8 +1027,8 @@ export function ThreadView( { thread_id } ) {
                     { row?.owner_name && <span><OwnerPill name={ row.owner_name } style={ { maxWidth: `9rem` } } /></span> }
                     { session?.ready_to_merge && <span><ReadyBadge /></span> }
                     { session?.close_when_safe && <span><ClosingBadge /></span> }
-                    { /* The fix sits where the problem shows: the Restart window, which asks before anything stops */ }
-                    { row?.old_version && <span><OldVersion old={ row.old_version } onClick={ () => restart( session ) } /></span> }
+                    { /* The fix sits where the problem shows: the Restart window, which asks first. Hosts without that window get the words only */ }
+                    { row?.old_version && <span><OldVersion labelled old={ row.old_version } onClick={ model.fleet?.host_features?.includes( `launch_options` ) ? () => restart( session ) : undefined } /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />

@@ -75,7 +75,7 @@ function MemberRow( { row, open } ) {
         <Link aria-describedby={ said_id } aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label, row.old_version && `Old version` ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
             <StatusGlyph agent={ row.session?.agent } hollow={ Boolean( row.snoozed ) } state={ state } />
             <div id={ said_id }>
-                <p><strong title={ row.session?.model || undefined }>{ agent }</strong><OldVersion old={ row.old_version } />{ ` ` }{ ask || summary }</p>
+                <p><strong title={ row.session?.model || undefined }>{ agent }</strong><OldVersion aria-hidden="true" old={ row.old_version } />{ ` ` }{ ask || summary }</p>
                 { open && ask && summary && summary !== ask && <p data-summary="">{ summary }</p> }
             </div>
         </Link>
