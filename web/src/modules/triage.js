@@ -370,9 +370,10 @@ export const matches = ( row, query ) => row_matcher( query )( row )
  * offers no actions. It sorts as just now and sits in the Running column.
  * @param {Object[]} launches - Store entries `{ request_id, at, thread_id, fields, directory, title, repo_key?, forked_from? }`
  * @param {Object} prefs - Effective prefs
+ * @param {Object[]} [repos] - The fleet's repos: a folder of repos says so in its name
  * @returns {Object[]} Thread rows
  */
-const pending_rows = ( launches, prefs ) => launches.map( entry => {
+const pending_rows = ( launches, prefs, repos = [] ) => launches.map( entry => {
     const { fields } = entry
     const session = {
         ...normalize_session( {
@@ -383,6 +384,7 @@ const pending_rows = ( launches, prefs ) => launches.map( entry => {
             directory: entry.directory,
             // A fork names no repo: the placeholder carries its parent's, and nests under it
             repo_key: fields.repo_key || entry.repo_key,
+            workspace_kind: repos.find( repo => repo.key === ( fields.repo_key || entry.repo_key ) )?.kind,
             forked_from: entry.forked_from,
             // A group launch clusters with its siblings while still starting
             group: fields.group,
@@ -436,7 +438,7 @@ const select_model = state => {
             owner_name: owner_label( state.me, owner_of( row.session ), state.users ),
         } ) ),
         // Launches on their way show in place right away (the sheet never navigates)
-        ...pending_rows( state.launches || [], prefs ),
+        ...pending_rows( state.launches || [], prefs, fleet?.repos ),
     ]
     const next_row_cache = new Map()
     const rows = raw_rows.map( row => {

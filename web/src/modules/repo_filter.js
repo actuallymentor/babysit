@@ -16,7 +16,8 @@
  */
 export const filter_board = ( { columns, failed, queued }, ticked ) => {
 
-    const shows = name => !ticked.length || ticked.includes( name )
+    // A launch without a repository has nothing to tick: it always shows
+    const shows = name => !ticked.length || !name || ticked.includes( name )
     const rows = Object.values( columns ).flat()
 
     const threads = new Map( ticked.map( name => [ name, 0 ] ) )

@@ -9,7 +9,7 @@ import { empty_host_files, forget_thread, held_thread, host_op, load_host_files,
 import { drop_documents, forget_documents } from './held.js'
 import { clear_drafts_of_threads } from './drafts.js'
 import { read_last_read } from './last_read.js'
-import { merge_sections, repo_label } from './sections.js'
+import { merge_sections } from './sections.js'
 import { take_resume_ui } from './resume.js'
 
 const SNAPSHOT_KEY = `babysit-snapshot`
@@ -869,14 +869,6 @@ export const host = ( kind, fields, label, { queue = true, follow = true } = {} 
 // A launch nobody hears back about stops looking like it is starting
 const LAUNCH_PENDING_MS = 5 * 60_000
 
-// A launch into a repository the board's filter hides would look like it never started: tick that one too
-const add_launch = entry => {
-    set_state( { launches: [ ...state.launches, entry ] } )
-    const kind = state.snapshot?.fleet?.repos?.find( repo => repo.key === ( entry.fields.repo_key || entry.repo_key ) )?.kind
-    const name = repo_label( entry.directory, kind )
-    if( state.repo_filter.length && !state.repo_filter.includes( name ) ) set_repo_filter( [ ...state.repo_filter, name ] )
-}
-
 /**
  * Launch a thread without leaving the page: the new thread shows at once in
  * the sidebar and on the board as a "Starting…" row, until its session goes
@@ -890,7 +882,7 @@ const add_launch = entry => {
 export const launch = async ( fields, placeholder, label, kind = `launch` ) => {
     const operation = host_op( kind, fields )
     const { request_id } = operation.body
-    add_launch( { request_id, at: Date.now(), thread_id: null, fields, ...placeholder } )
+    set_state( { launches: [ ...state.launches, { request_id, at: Date.now(), thread_id: null, fields, ...placeholder } ] } )
     try {
         if( !fields.files ) return await submit( operation, { label, follow: true, keep: true } )
         // Uploads live an hour: never parked until the connection is back
@@ -919,7 +911,9 @@ const forget_launch = request_id => {
  * @param {Object} body - The `launch` request body
  * @param {Object} placeholder - As for launch(), with `message`: what was typed along
  */
-export const expect_launch = ( clip, { request_id, ...fields }, { message, ...placeholder } ) => add_launch( { request_id, clip, at: Date.now(), thread_id: null, fields: { ...fields, message }, ...placeholder } )
+export const expect_launch = ( clip, { request_id, ...fields }, { message, ...placeholder } ) => set_state( {
+    launches: [ ...state.launches, { request_id, clip, at: Date.now(), thread_id: null, fields: { ...fields, message }, ...placeholder } ],
+} )
 
 /** Its recording failed or was removed: nothing is starting. */
 export const forget_voice_launch = clip => {

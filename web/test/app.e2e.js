@@ -1695,8 +1695,6 @@ try {
     } )
 
     await step( `new thread sheet launches in place with the keyboard alone: Starting… row in sidebar and board, never navigates`, async () => {
-        // The board only shows dolist: a launch elsewhere must not vanish behind that
-        await page.evaluate( () => localStorage.setItem( `babysit-repo-filter`, `["dolist"]` ) )
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
         // The dispatcher takes a while: the thread must show before it answers
@@ -1771,11 +1769,6 @@ try {
         await wait( 800 )
         assert.equal( await page.evaluate( () => location.pathname ), `/` )
         assert.equal( await page.$$eval( `aside [data-thread="${ thread_id }"]`, nodes => nodes.length ), 1 )
-        // Its repository is ticked along with dolist, so the board has it too
-        assert.ok( await page.$( `main [data-thread="${ thread_id }"]` ) )
-        assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-repo-filter` ) ), `["dolist","couchcaster"]` )
-        await page.click( `[data-repo-filter]` )
-        await click_text( page, `[role="dialog"] button`, `Show all repositories` )
 
         // Opening it: no card yet, a small live card holds the first prompt and the terminal button
         await page.click( `aside [data-thread="${ thread_id }"] a` )
