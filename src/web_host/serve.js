@@ -12,7 +12,7 @@ import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
 import { published_settings } from '../settings/store.js'
-import { disk_health_due } from '../disk_health.js'
+import { DISK_HEALTH_LOG, disk_health_due } from '../disk_health.js'
 import { create_disk_map } from './disk_map.js'
 import { create_logos } from './logos.js'
 import { create_publisher, retire_brief, retire_pictures } from './publisher.js'
@@ -92,8 +92,8 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     // The clone and build cache sizes on the Machine card. A process of its own, after everyone
     // else: it can take minutes, and stopping this service must not wait for it
     let disk_check = null
-    const run_disk_check = () => disk_check ??= spawn_owned( [ `nice`, `-n`, `19`, ...command, `__disk-health` ], { scope, log_path: `/dev/null` } )
-        .then( code => code !== 0 && log.warn( `Measuring clones and build cache ended with ${ code ?? `no exit code (not started or killed)` }` ) )
+    const run_disk_check = () => disk_check ??= spawn_owned( [ `nice`, `-n`, `19`, ...command, `__disk-health` ], { scope, log_path: DISK_HEALTH_LOG } )
+        .then( code => code !== 0 && log.warn( `Measuring clones and build cache ended with ${ code ?? `no exit code (not started or killed)` }; see ${ DISK_HEALTH_LOG }` ) )
         .catch( error => log.warn( `Measuring clones and build cache did not start: ${ error.message }` ) )
         .finally( () => disk_check = null )
 

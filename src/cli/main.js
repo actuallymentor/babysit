@@ -167,8 +167,8 @@ const main = async () => {
 
     // Its hourly measurement of the clones and the build cache
     if( word === `__disk-health` ) {
-        const { refresh_disk_health } = await import( '../disk_health.js' )
-        await refresh_disk_health()
+        const { cmd_disk_health } = await import( '../disk_health.js' )
+        process.exitCode = await cmd_disk_health()
         return
     }
 

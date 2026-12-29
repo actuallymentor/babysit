@@ -14,6 +14,7 @@ import { write_atomic_json } from './web_bridge/files.js'
 // and they all share one answer.
 // Free space is cheap (statfs) and read live on every frame.
 export const DISK_HEALTH_PATH = join( BABYSIT_DIR, `disk-health.json` )
+export const DISK_HEALTH_LOG = join( BABYSIT_DIR, `disk-health.log` )
 
 const CHECK_INTERVAL_MS = 60 * 60_000
 
@@ -115,6 +116,26 @@ export const refresh_disk_health = async ( {
         // Without Docker sessions nobody measures it any more: an old size would look current
         build_cache_bytes: docker ? cache?.total_bytes ?? health.build_cache_bytes ?? null : null,
     } )
+
+}
+
+/**
+ * Hidden entry point: `babysit __disk-health`, the web dispatcher's child. The record keeps
+ * the last known cache size when Docker does not answer; this says so, for the log.
+ * @param {Object} [options] - As refresh_disk_health
+ * @returns {Promise<number>} Exit code, 1 when the build cache could not be measured
+ */
+export const cmd_disk_health = async ( { measure_cache = measure_build_cache, ...options } = {} ) => {
+
+    let code = 0
+    const noted = () => measure_cache().catch( error => {
+        code = 1
+        console.error( `${ new Date().toISOString() } Build cache not measured: ${ error.message }` )
+        throw error
+    } )
+
+    await refresh_disk_health( { ...options, measure_cache: noted } )
+    return code
 
 }
 

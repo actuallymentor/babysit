@@ -7,6 +7,7 @@ import { join } from 'path'
 import { directory_bytes, format_bytes, group_by_filesystem } from '../src/disk.js'
 import {
     BUILD_CACHE_WARN_BYTES,
+    cmd_disk_health,
     disk_health_due,
     disk_warnings,
     read_disk_health,
@@ -130,6 +131,29 @@ describe( `disk health`, () => {
         expect( disk_health_due( { checked_at: 0 }, minutes( 60 ) ) ).toBe( true )
         expect( disk_health_due( { checked_at: 0, claimed_at: minutes( 60 ) }, minutes( 61 ) ) ).toBe( false )
         expect( disk_health_due( { checked_at: 0, claimed_at: minutes( 60 ) }, minutes( 75 ) ) ).toBe( true )
+    } )
+
+    it( `fails out loud when Docker does not answer, and keeps the last size`, async () => {
+        const path = join( temp_dir(), `disk-health.json` )
+        writeFileSync( path, JSON.stringify( { checked_at: 0, build_cache_bytes: 52e9, docker_root_dir: `/docker` } ) )
+        const seams = { measure_directory: async () => 0, uses_docker: () => true, path }
+
+        const said = []
+        const { error } = console
+        console.error = line => said.push( line )
+        try {
+            expect( await cmd_disk_health( { ...seams, measure_cache: async () => {
+                throw new Error( `timed out` )
+            } } ) ).toBe( 1 )
+        } finally {
+            console.error = error
+        }
+        expect( said.join() ).toContain( `Build cache not measured: timed out` )
+        expect( read_disk_health( path ).build_cache_bytes ).toBe( 52e9 )
+
+        writeFileSync( path, `{}` )
+        expect( await cmd_disk_health( { ...seams, find_root_dir: async () => null, measure_cache: async () => ( { total_bytes: 550e9 } ) } ) ).toBe( 0 )
+        expect( read_disk_health( path ).build_cache_bytes ).toBe( 550e9 )
     } )
 
     it( `skips Docker on a machine without Docker sessions`, async () => {

@@ -45,7 +45,8 @@ export const parse_docker_age = text => {
  * Sizes from `docker buildx du`. Its `--filter until=` is silently ignored
  * (and drops the Total line), so prunable cache is summed from each row's
  * last access. Shared rows (`12GB*`) overlap, so that sum is an estimate.
- * So are the ages: Docker prints whole days from two days on (60 hours is `2 days ago`).
+ * So are the ages: Docker prints whole days from two days on (60 hours is `2 days ago`),
+ * then weeks and months, so a limit in between mostly counts too little.
  * @param {string} output - Default `docker buildx du` table
  * @param {number} [keep_hours] - Cache used more recently than this is kept
  * @returns {{ total_bytes: number|null, prunable_bytes: number, private_prunable_bytes: number }}

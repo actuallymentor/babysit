@@ -261,7 +261,7 @@ export const read_global_config = ( path = GLOBAL_CONFIG_PATH, { strict = false 
     if( !path || !existsSync( path ) ) return {}
     try {
         const parsed = parse( readFileSync( path, `utf-8` ) )
-        if( strict && parsed && !is_mapping( parsed ) ) throw new Error( `expected key: value pairs` )
+        if( strict && parsed !== null && !is_mapping( parsed ) ) throw new Error( `expected key: value pairs` )
         return is_mapping( parsed ) ? parsed : {}
     } catch ( error ) {
         if( strict ) throw error

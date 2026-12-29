@@ -190,7 +190,8 @@ describe( `Docker cleanup`, () => {
             for( const wrong of [ `168`, `168h`, `[ 168 ]`, `[ { build_cache_hours: 168 } ]`, `{ cache_hours: 168 }`, `{build_cache_hours:168}` ] ) {
                 expect( () => hours_of( `prune: ${ wrong }\n` ) ).toThrow( `takes only build_cache_hours` )
             }
-            expect( () => hours_of( `- prune\n` ) ).toThrow( `~/.babysitrc.yaml is unreadable` )
+            for( const wrong of [ `- prune`, `false`, `0` ] ) expect( () => hours_of( `${ wrong }\n` ) ).toThrow( `~/.babysitrc.yaml is unreadable` )
+            expect( hours_of( `# only comments\n` ) ).toBe( 72 )
             expect( () => hours_of( `prune: [` ) ).toThrow( `~/.babysitrc.yaml is unreadable` )
 
             // One that makes no sense stops the cleanup before Docker hears of it
