@@ -231,7 +231,8 @@ export const write_global_config = ( { path = GLOBAL_CONFIG_PATH, initial_prompt
     return path
 }
 
-const is_mapping = value => Boolean( value ) && typeof value === `object` && !Array.isArray( value )
+/** Whether a parsed yaml value is `key: value` pairs, not a list, text or number. */
+export const is_mapping = value => Boolean( value ) && typeof value === `object` && !Array.isArray( value )
 
 /**
  * Layer one yaml mapping over another: mappings merge key by key, anything
@@ -260,6 +261,7 @@ export const read_global_config = ( path = GLOBAL_CONFIG_PATH, { strict = false 
     if( !path || !existsSync( path ) ) return {}
     try {
         const parsed = parse( readFileSync( path, `utf-8` ) )
+        if( strict && parsed && !is_mapping( parsed ) ) throw new Error( `expected key: value pairs` )
         return is_mapping( parsed ) ? parsed : {}
     } catch ( error ) {
         if( strict ) throw error

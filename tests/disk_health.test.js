@@ -134,14 +134,17 @@ describe( `disk health`, () => {
 
     it( `skips Docker on a machine without Docker sessions`, async () => {
         let docker_calls = 0
+        // Left from when it still had some: an old size must not get a new date
+        const path = join( temp_dir(), `disk-health.json` )
+        writeFileSync( path, JSON.stringify( { checked_at: 0, build_cache_bytes: 52e9 } ) )
         const health = await refresh_disk_health( {
             measure_cache: async () => docker_calls++,
             find_root_dir: async () => docker_calls++,
             measure_directory: async () => 40e9,
             uses_docker: () => false,
             clones_dir: `/clones`,
-            now: () => 0,
-            path: join( temp_dir(), `disk-health.json` ),
+            now: () => 3_600_000,
+            path,
         } )
         expect( docker_calls ).toBe( 0 )
         expect( health ).toMatchObject( { clones_bytes: 40e9, docker_root_dir: null, build_cache_bytes: null } )

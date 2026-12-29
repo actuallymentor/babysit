@@ -229,7 +229,13 @@ describe( `Docker's part of the disk map`, () => {
         // Neither known: Docker kept silent, which is not the same as empty
         expect( await measure_docker( { image_bytes: async () => null, plan: async () => {
             throw new Error( `no docker` )
+        }, measure_cache: async () => {
+            throw new Error( `no docker` )
         } } ) ).toBeNull()
+        // A wrong prune: setting leaves the cache on the map, without a promise about it
+        expect( await measure_docker( { image_bytes: async () => 400, plan: async () => {
+            throw new Error( `takes only build_cache_hours` )
+        }, measure_cache: async () => ( { total_bytes: 50 } ) } ) ).toEqual( [ { name: `Images`, bytes: 400 }, { name: `Build cache`, bytes: 50 } ] )
     } )
 
     it( `asks the daemon for its images only, never for its containers`, async () => {

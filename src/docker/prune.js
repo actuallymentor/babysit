@@ -1,4 +1,4 @@
-import { read_global_config } from '../babysit/yaml.js'
+import { is_mapping, read_global_config } from '../babysit/yaml.js'
 import { inspect_stored_sessions } from '../sessions/store.js'
 import { run } from '../utils/exec.js'
 import { SESSIONS_DIR } from '../utils/paths.js'
@@ -35,7 +35,13 @@ export const build_cache_hours = ( { config_path } = {} ) => {
         }
     }
 
-    const { build_cache_hours: hours = DEFAULT_BUILD_CACHE_HOURS } = read_prune()
+    // `prune: 168` or a misspelled key must not quietly mean the default
+    const settings = read_prune()
+    if( !is_mapping( settings ) || Object.keys( settings ).some( key => key !== `build_cache_hours` ) ) {
+        throw new Error( `prune: in ~/.babysitrc.yaml takes only build_cache_hours: HOURS.` )
+    }
+
+    const { build_cache_hours: hours = DEFAULT_BUILD_CACHE_HOURS } = settings
     if( !Number.isSafeInteger( hours ) || hours < 1 ) {
         throw new Error( `prune.build_cache_hours in ~/.babysitrc.yaml must be a positive whole number of hours, not ${ JSON.stringify( hours ) }.` )
     }

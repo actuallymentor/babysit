@@ -7,7 +7,7 @@ import { createInterface } from 'readline'
 import { closed_artifacts } from './artifacts/prune.js'
 import { DEFAULT_UNUSED_DAYS, inspect_clone_inventory, select_prune_candidates } from './cli/prune.js'
 import { filesystem_of, tilde } from './disk.js'
-import { docker_root_dir, image_total_bytes } from './docker/disk_usage.js'
+import { docker_root_dir, image_total_bytes, measure_build_cache } from './docker/disk_usage.js'
 import { plan_docker_prune } from './docker/prune.js'
 import { read_disk_health } from './disk_health.js'
 import { command_exists } from './utils/exec.js'
@@ -222,9 +222,11 @@ export const build_disk = ( { disk, sizes, docker = null, labels = new Map(), ar
  * Never `docker system df`: it sizes every container, minutes of work for a busy daemon.
  * Containers and volumes stay in "Not measured".
  */
-export const measure_docker = async ( { image_bytes = image_total_bytes, plan = plan_docker_prune } = {} ) => {
+export const measure_docker = async ( { image_bytes = image_total_bytes, plan = plan_docker_prune, measure_cache = measure_build_cache } = {} ) => {
 
-    const [ images, prune ] = await Promise.all( [ image_bytes(), quietly( plan, {} ) ] )
+    // No plan (say, a wrong prune: setting): the cache is still there, only what can go is unknown
+    const cache_only = async () => ( { build_cache_total_bytes: ( await measure_cache() ).total_bytes } )
+    const [ images, prune ] = await Promise.all( [ image_bytes(), quietly( plan, null ).then( planned => planned ?? quietly( cache_only, {} ) ) ] )
     if( !images && !prune.build_cache_total_bytes ) return null
 
     const parts = [

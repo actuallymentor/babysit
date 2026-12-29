@@ -689,6 +689,7 @@ To stop it growing between prunes, set a limit in Docker itself (`/etc/docker/da
 { "builder": { "gc": { "enabled": true, "defaultMaxUsedSpace": "150GB" } } }
 ```
 
+- Only for Docker's own builder, which cleans up now and then: the cache can grow past it for a while
 - Applies after a Docker restart, which stops running containers unless `live-restore` is on
 - Stay under 180GB: `babysit watch` warns above 200 GB, and Docker counts in 1024s, so its `200GB` is really 215 GB
 

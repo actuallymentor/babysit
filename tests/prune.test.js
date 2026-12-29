@@ -149,6 +149,7 @@ describe( `Docker cleanup`, () => {
                     return `x  true  3GB  9 days ago\ny  true  1GB*  9 days ago\nTotal: 5GB`
                 },
                 shared_sizes: async () => new Map( [ [ `sha256:free`, 1.5e9 ], [ `sha256:busy`, 1.5e9 ] ] ),
+                cache_hours: () => 72,
             } )
 
             expect( plan ).toEqual( {
@@ -186,6 +187,10 @@ describe( `Docker cleanup`, () => {
             for( const wrong of [ `0`, `-24`, `1.5`, `72h`, `"72"`, `true`, `` ] ) {
                 expect( () => hours_of( `prune:\n  build_cache_hours: ${ wrong }\n` ) ).toThrow( `must be a positive whole number of hours` )
             }
+            for( const wrong of [ `168`, `168h`, `[ 168 ]`, `[ { build_cache_hours: 168 } ]`, `{ cache_hours: 168 }`, `{build_cache_hours:168}` ] ) {
+                expect( () => hours_of( `prune: ${ wrong }\n` ) ).toThrow( `takes only build_cache_hours` )
+            }
+            expect( () => hours_of( `- prune\n` ) ).toThrow( `~/.babysitrc.yaml is unreadable` )
             expect( () => hours_of( `prune: [` ) ).toThrow( `~/.babysitrc.yaml is unreadable` )
 
             // One that makes no sense stops the cleanup before Docker hears of it

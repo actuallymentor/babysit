@@ -112,7 +112,8 @@ export const refresh_disk_health = async ( {
         clones_dir,
         clones_bytes: clones_bytes ?? health.clones_bytes ?? null,
         docker_root_dir: root_dir ?? health.docker_root_dir ?? null,
-        build_cache_bytes: cache?.total_bytes ?? health.build_cache_bytes ?? null,
+        // Without Docker sessions nobody measures it any more: an old size would look current
+        build_cache_bytes: docker ? cache?.total_bytes ?? health.build_cache_bytes ?? null : null,
     } )
 
 }

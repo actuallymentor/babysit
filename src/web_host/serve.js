@@ -91,7 +91,11 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
 
     // The clone and build cache sizes on the Machine card. A process of its own, after everyone
     // else: it can take minutes, and stopping this service must not wait for it
-    const run_disk_check = () => spawn_owned( [ `nice`, `-n`, `19`, ...command, `__disk-health` ], { scope, log_path: `/dev/null` } )
+    let disk_check = null
+    const run_disk_check = () => disk_check ??= spawn_owned( [ `nice`, `-n`, `19`, ...command, `__disk-health` ], { scope, log_path: `/dev/null` } )
+        .then( code => code !== 0 && log.warn( `Measuring clones and build cache ended with ${ code ?? `no exit code (not started or killed)` }` ) )
+        .catch( error => log.warn( `Measuring clones and build cache did not start: ${ error.message }` ) )
+        .finally( () => disk_check = null )
 
     // The roots file is read at most every few seconds, so edits apply quickly
     let roots_cache = { at: -Infinity, value: [] }

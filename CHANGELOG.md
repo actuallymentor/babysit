@@ -5,7 +5,7 @@
 `babysit prune` clears far more build cache, and the sizes on the web's Machine card stay current.
 
 ### Added
-- `prune: { build_cache_hours: 72 }` in `~/.babysitrc.yaml`: how long unused Docker build cache is kept. Only this global file counts, since every project on the host shares the cache. A value that is not a positive whole number skips the Docker cleanup
+- `prune: { build_cache_hours: 72 }` in `~/.babysitrc.yaml`: how long unused Docker build cache is kept. Only this global file counts, since every project on the host shares the cache. Anything but a positive whole number skips the Docker cleanup
 - README: a size limit for the build cache in Docker's own settings
 
 ### Changed
