@@ -31,14 +31,14 @@ const Row = styled.label`
     font-size: 0.9375rem;
     gap: 0.625rem;
     min-height: 2.75rem;
-    padding: 0 0.5rem;
+    padding: 0.25rem 0.5rem;
 
     &:hover { background: var(--hover); }
     &:has(:focus-visible) { box-shadow: 0 0 0 3px var(--halo); }
     input { accent-color: var(--primary); flex-shrink: 0; height: 1.125rem; margin: 0; outline: none; width: 1.125rem; }
     i { background: var(--border); border-radius: 999px; flex-shrink: 0; height: 0.5rem; width: 0.5rem; }
     @supports (color: oklch(50% 0.1 200)) { i { background: oklch(var(--repo-dot) var(--hue)); } }
-    span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    span { flex: 1; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
     small { color: var(--muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 `
 
@@ -61,7 +61,7 @@ const All = styled.button`
 
 const Repo = ( { repo: { name, threads }, on, first, toggle } ) => {
     const hue = use_repo_hue( name )
-    return <Row style={ { '--hue': hue } } title={ name }>
+    return <Row style={ { '--hue': hue } }>
         <input checked={ on } data-autofocus={ first ? `` : undefined } onChange={ toggle } type="checkbox" />
         <i aria-hidden="true" />
         <span>{ name }</span>

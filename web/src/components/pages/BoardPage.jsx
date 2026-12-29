@@ -35,6 +35,7 @@ const Page = styled.div`
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
     > header p { color: var(--muted); margin: 0.125rem 0 0; }
+    > header > .actions:empty { display: none; }
     > header > .actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
     /* Stacked: slim margins, and the heading shares one line with its counts */
@@ -123,9 +124,11 @@ const Column = styled.section`
     ` ) }
 `
 
-// Under the cards in Needs you: what the repository filter keeps out of sight
+// Under the cards in Needs you: what the repository filter keeps out of sight.
+// It stays at the foot of the column while a long list scrolls behind it
 const Missed = styled.button`
-    background: none;
+    background: var(--soft);
+    bottom: 0;
     border: 1px dashed var(--border);
     border-radius: 0.5rem;
     color: var(--muted);
@@ -134,7 +137,10 @@ const Missed = styled.button`
     font-size: 0.875rem;
     min-height: 2.75rem;
     padding: 0.375rem 0.75rem;
+    position: sticky;
     text-align: left;
+    z-index: 2;
+    ${ stacked( `background: var(--background); position: static;` ) }
 
     b { color: var(--primary); font-weight: 600; white-space: nowrap; }
     &:hover { background: var(--hover); }
@@ -280,7 +286,7 @@ export function BoardColumns( { board } ) {
                     </Fragment>
                 } ) }
                 { column === `idle` && queued_cards }
-                { column === `needs` && missed > 0 && <Missed data-missed="" onClick={ () => set_repo_filter( [] ) } type="button">{ missed } more { missed === 1 ? `needs` : `need` } you in other repositories. <b>Show all</b></Missed> }
+                { column === `needs` && missed > 0 && <Missed data-missed="" onClick={ () => set_repo_filter( [] ) } type="button">{ missed }{ board.needs ? ` more` : `` } { missed === 1 ? `needs` : `need` } you in other repositories. <b>Show all</b></Missed> }
             </Column>
         } ) }
     </Columns>

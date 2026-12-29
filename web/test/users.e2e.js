@@ -396,11 +396,12 @@ try {
 
         // Log out: the cache goes with them
         await page.waitForFunction( () => localStorage.getItem( `babysit-snapshot` ), { timeout: 6_000 } )
+        await page.evaluate( () => localStorage.setItem( `babysit-repo-filter`, `["dolist"]` ) )
         await page.click( `[aria-label="Settings"]` )
         await click_text( page, `dialog#settings nav button`, `Account` )
         await click_text( page, `dialog#settings button`, `Log out` )
         await page.waitForSelector( `input[name="access-key"]` )
-        assert.deepEqual( await page.evaluate( () => [ `babysit-snapshot`, `babysit-outbox`, `babysit-identity` ].map( key => localStorage.getItem( key ) ) ), [ null, null, null ] )
+        assert.deepEqual( await page.evaluate( () => [ `babysit-snapshot`, `babysit-outbox`, `babysit-identity`, `babysit-repo-filter` ].map( key => localStorage.getItem( key ) ) ), [ null, null, null, null ] )
         await page.close()
     } )
 

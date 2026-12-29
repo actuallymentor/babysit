@@ -16,4 +16,6 @@ Page council: 6.7, then 7.7 (wording fixed after). All preferred `icon` and `lin
 
 ## Build
 - Logic: `web/src/modules/repo_filter.js` (pure). Matches on the repo's display name, as colors and the board's order do.
-- Not on the page, decided in the build: no funnel with one repository on the board; loops count only with + Loops on; queued launches are filtered too; another person signing in on the device clears it.
+- Not on the page, decided in the build: no funnel with one repository on the board; loops count only with + Loops on; queued launches are filtered too; signing out clears it; launching into an unticked repository ticks it (else the launch seems to vanish; the page said such threads stay hidden, still true for threads started elsewhere).
+- Accepted: repositories with the same folder name share one checkbox, as they share color and place on the board.
+- Code council, 1 round before fixes: Sonnet 8, Opus 8, Astra 7, Neon 7, Sol 6, Helium 4 (the sign-out leak, fixed).

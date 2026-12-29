@@ -1695,6 +1695,8 @@ try {
     } )
 
     await step( `new thread sheet launches in place with the keyboard alone: Starting… row in sidebar and board, never navigates`, async () => {
+        // The board only shows dolist: a launch elsewhere must not vanish behind that
+        await page.evaluate( () => localStorage.setItem( `babysit-repo-filter`, `["dolist"]` ) )
         await go( page, `/` )
         await page.waitForSelector( `#needs-heading` )
         // The dispatcher takes a while: the thread must show before it answers
@@ -1769,6 +1771,11 @@ try {
         await wait( 800 )
         assert.equal( await page.evaluate( () => location.pathname ), `/` )
         assert.equal( await page.$$eval( `aside [data-thread="${ thread_id }"]`, nodes => nodes.length ), 1 )
+        // Its repository is ticked along with dolist, so the board has it too
+        assert.ok( await page.$( `main [data-thread="${ thread_id }"]` ) )
+        assert.equal( await page.evaluate( () => localStorage.getItem( `babysit-repo-filter` ) ), `["dolist","couchcaster"]` )
+        await page.click( `[data-repo-filter]` )
+        await click_text( page, `[role="dialog"] button`, `Show all repositories` )
 
         // Opening it: no card yet, a small live card holds the first prompt and the terminal button
         await page.click( `aside [data-thread="${ thread_id }"] a` )
@@ -4010,6 +4017,19 @@ try {
             await wait_cards( [ `couchcaster` ] )
             assert.match( await tab.$eval( `[data-missed]`, node => node.textContent ), /^\d+ more need you in other repositories/ )
             if( !phone ) assert.ok( await tab.$( `aside [data-thread="th-question"]` ) )
+
+            // A long list scrolls behind the line, which stays in view
+            const in_view = () => tab.$eval( `[data-missed]`, node => {
+                const { bottom } = node.getBoundingClientRect()
+                return bottom <= node.closest( `section` ).getBoundingClientRect().bottom + 1
+            } )
+            if( !phone ) {
+                await tab.setViewport( { width: 1280, height: 280 } )
+                assert.ok( await tab.$eval( `[data-missed]`, node => node.closest( `section` ).scrollHeight > node.closest( `section` ).clientHeight ), `the column scrolls` )
+                assert.ok( await in_view(), `the line stays in view` )
+                await tab.setViewport( { width: 1280, height: 820 } )
+            }
+
             await tab.click( `[data-missed]` )
             await wait_cards( everything )
             assert.equal( await tab.$( `[data-missed]` ), null )
