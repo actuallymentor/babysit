@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filter the board by repository: 3 choices</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+    <header class="intro">
+        <h1>Filter the board by repository</h1>
+        <p>The board shows threads from every repository. You asked for a small filter button next to All users and New thread, with a list of repositories to tick. These are three ways it could work.</p>
+        <p><b>The filter works in the previews below, so try it.</b> Everything else in them is a frozen copy of the real board with sample threads. ★ marks what I recommend. The filter is not built yet.</p>
+        <div class="tools"><button class="btn quiet" id="theme" type="button"></button></div>
+    </header>
+
+    <div id="decisions"></div>
+
+    <section class="decision">
+        <h2>What I will do whatever you pick</h2>
+        <p>Write a comment below if you want any of this differently.</p>
+        <ul>
+            <li><b>Only the board is filtered.</b> The thread list on the left keeps showing everything.</li>
+            <li><b>The filter stays on</b> when you leave the board or reload, until you change it. Your phone and your computer each remember their own, like All users.</li>
+            <li><b>Phones get it too</b>, on the line with the board's title.</li>
+            <li><b>The list holds repositories that have a thread on the board now</b>, and any you ticked earlier.</li>
+            <li><b>Notifications do not change.</b> You still hear from a thread the filter hides.</li>
+        </ul>
+    </section>
+
+    <section class="decision" id="finish">
+        <h2>Your choices</h2>
+        <ul id="summary"></ul>
+        <label class="field">Anything else?<textarea id="general" rows="3"></textarea></label>
+        <div class="tools">
+            <button class="btn" id="stars" type="button">Use ★ for the rest</button>
+            <button class="btn quiet" id="copy" type="button">Copy all decisions</button>
+        </div>
+        <p class="mut" id="status" role="status">Press Submit in Babysit before you close this page, or your choices are lost.</p>
+    </section>
+</main>
+<script src="snapshots.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

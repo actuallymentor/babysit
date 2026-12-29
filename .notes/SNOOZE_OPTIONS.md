@@ -16,3 +16,8 @@
 ## Council of models (2026-12-10)
 - Fixed: right-click on snoozed card hit the chip (menus now query `[data-thread-menu]`); snooze live-only; archive clear moved host-side (op.js success path + `babysit archive`, `drop_snooze`); unsnooze only after sends/answers land, incl. quick-send, resend, queue Send now, not `at`-scheduled; woke cleared only while visible; wake timer armed from model rows, monotonic tick, re-derive on visibilitychange; unranked local needs sort after server order; Recent keeps woke first; `tonight 8` → 20:00
 - Skipped: server republish at wake (badge/API lag till next event), cross-device stale-ack, per-entry optimistic confirm, unsnooze → brief need gap until host republishes
+
+## Kept in Idle (2026-12-29, 2.85.0 / web 0.110.0)
+- Ask (voice): a card dragged to Idle "stays in idle forever, no popping it back", not a 24h snooze. Built as a snooze with `until: null`, host feature `snooze_open`.
+- My choices, not asked: messaging or answering still ends it (as with any snooze); no chip, the card keeps its age; "Take out of Idle" in ⋯.
+- Client row: `snoozed: 'kept'`, never `Infinity`: `row_signature` is JSON, where Infinity is null, so the card did not move.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.85.0 — 2026-12-29
+
+A card you drag onto Idle stays there. Web 0.110.0.
+
+### Changed
+- Web: a board card dropped on Idle stays in Idle, whatever its agent does. It used to come back after 24 hours. It leaves when you message the thread or answer its question, or with **Take out of Idle** in its ⋯ menu. **Snooze…** in that menu still brings a thread back at a time you choose. Needs a 2.85.0 host; with an older one, cards cannot be dragged onto Idle
+- `prefs` requests: a snooze takes `until: null` for no end (host feature `snooze_open`)
+
 ## 2.84.0 — 2026-12-28
 
 Every board card shows its project's logo, a window shows what fills the disk, and account limits are rings. Web 0.109.0.
