@@ -151,8 +151,8 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null, now = Da
         repo: repo_name( session ),
         needs,
         notify: prefs.notify[ session.thread_id ] || `needs`,
-        // Snoozed: when it wakes (ms); null when not snoozed or already woken
-        snoozed: snooze === `snoozed` ? prefs.snooze[ session.thread_id ].until : null,
+        // Snoozed: when it wakes (ms), or `kept` in Idle with no end (a string: row_signature is JSON, which has no Infinity); null when not snoozed or already woken
+        snoozed: snooze === `snoozed` ? prefs.snooze[ session.thread_id ].until ?? `kept` : null,
         // What it would need without the snooze: shown muted while snoozed, in the tooltip once woken
         held: snooze ? derived : null,
         pinned: prefs.pins.includes( session.thread_id ),

@@ -3876,7 +3876,7 @@ try {
         }
     } )
 
-    await step( `board: drag a card onto Idle snoozes it for 24 hours`, async () => {
+    await step( `board: a card dragged onto Idle stays there until you take it out`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `main section[aria-label="Needs you"] [data-thread="th-question"]` )
 
@@ -3911,7 +3911,7 @@ try {
         // Picked up, Idle says what a drop does; over it, it accepts the card
         await drag( `th-question`, [ `dragstart` ] )
         await page.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop === `ready` )
-        assert.match( await idle_heading(), /Idle · drop to snooze 24h/i )
+        assert.match( await idle_heading(), /Idle · drop to keep here/i )
         assert.deepEqual( await drag( `th-question`, [ `dragover` ] ), [ true ] )
         await page.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop === `over` )
 
@@ -3925,18 +3925,22 @@ try {
         await drag( `th-question`, [ `dragstart` ] )
         assert.deepEqual( await drag( `th-question`, [ `dragover`, `drop`, `dragend` ], `th-ask` ), [ true, true, false ] )
 
-        // Dropped: 24 hours out, and the card rests in Idle (the only snooze: the refused one sent nothing)
-        const before = Date.now()
+        // Dropped: no end time, and the card rests in Idle (the only snooze: the refused one sent nothing)
         await drag( `th-question`, [ `dragstart` ] )
         assert.deepEqual( await drag( `th-question`, [ `dragover`, `drop` ] ), [ true, true ] )
         const saved = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
-        const until = Date.parse( saved.body.patch.snooze[ `th-question` ].until )
-        assert.ok( Math.abs( until - before - 24 * 60 * 60_000 ) < 60_000, `snoozed ~24h out, got ${ new Date( until ).toISOString() }` )
+        assert.deepEqual( saved.body.patch.snooze[ `th-question` ], { until: null } )
         await page.waitForSelector( `main section[aria-label="Idle"] [data-thread="th-question"]` )
         assert.equal( await page.$( `main section[aria-label="Needs you"] [data-thread="th-question"]` ), null )
         // The card moved columns mid-gesture: its dragend is lost, yet Idle disarms
         await page.waitForFunction( () => !document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop )
         assert.equal( snoozes().length, 1 )
+
+        // The host's copy says so too: still there after a reload, with its age instead of a wake time
+        await go( page, `/` )
+        const kept = await page.waitForSelector( `main section[aria-label="Idle"] [data-thread="th-question"]` )
+        assert.equal( await kept.$( `[data-snooze]` ), null )
+        assert.ok( await kept.$( `time` ) )
 
         // A card that changes column mid-drag (Working → Needs you as its agent asks)
         // fires its dragend on a detached node: Idle disarms anyway
@@ -3954,6 +3958,13 @@ try {
         assert.deepEqual( await drag( `th-run`, [ `dragover`, `drop` ] ), [ true, true ] )
         await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-run` ] )
         await page.waitForSelector( `main section[aria-label="Idle"] [data-thread="th-run"]` )
+
+        // Its menu takes it out again
+        await page.hover( `main [data-thread="th-run"]` )
+        await click_menu( page, `main [data-thread="th-run"] [data-thread-menu] button` )
+        await click_menu( page, `[role="menu"] [data-item="unkeep"]` )
+        await page.waitForSelector( `main section[aria-label="Working"] [data-thread="th-run"]` )
+        assert.equal( snoozes().at( -1 ).body.patch.snooze[ `th-run` ], null )
     } )
 
     await step( `prefs: view toggles are host requests`, async () => {

@@ -31,7 +31,10 @@ export const notify_level = ( prefs, thread_id ) => {
  * @returns {string|null} `snoozed` | `woke` | null
  */
 export const snooze_state = ( prefs, thread_id, now = Date.now() ) => {
-    const until = Date.parse( prefs?.snooze?.[ thread_id ]?.until )
+    const entry = prefs?.snooze?.[ thread_id ]
+    // `until: null`: kept in Idle, with no end
+    if( entry?.until === null ) return `snoozed`
+    const until = Date.parse( entry?.until )
     if( Number.isNaN( until ) ) return null
     return until > now ? `snoozed` : `woke`
 }

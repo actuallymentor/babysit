@@ -21,7 +21,7 @@ export const default_prefs = () => ( {
     view: { sort: `recent`, group_repo: true, rail: false, board: false, where_rail: true, include_loops: false, include_quiet: false, loop_countdown: true },
     sections: {},
     notify: {},
-    // thread_id → { until (ISO), at (ISO) }; past `until` = woken, kept until the thread is opened
+    // thread_id → { until (ISO, null = no end), at (ISO) }; past `until` = woken, kept until the thread is opened
     snooze: {},
     // Custom status report instructions; null = the default (protocol DEFAULT_REPORT_PROMPT)
     report_prompt: null,
@@ -61,15 +61,18 @@ const known_muted = muted => Array.isArray( muted )
 // The furthest a snooze reaches; mirrors MAX_SNOOZE_MS in web/src/modules/snooze.js
 const MAX_SNOOZE_MS = 366 * 24 * 3_600_000
 
+// When a snooze ends (epoch ms): `until: null` never does, NaN is junk
+const snooze_end = entry => entry?.until === null ? Infinity : Date.parse( entry?.until )
+
 /**
- * Stored snoozes, cleaned: plain entries with a parseable `until` only. The
+ * Stored snoozes, cleaned: plain entries with a parseable (or null) `until` only. The
  * store never trusts itself (hand edits, older writers), so one bad entry
  * can't wedge every later snooze write.
  * @param {*} snooze - Stored value
  * @returns {Object} thread_id → { until, at }
  */
 export const clean_snooze = snooze => is_plain( snooze )
-    ? Object.fromEntries( Object.entries( snooze ).filter( ( [ , entry ] ) => is_plain( entry ) && Number.isFinite( Date.parse( entry.until ) ) ) )
+    ? Object.fromEntries( Object.entries( snooze ).filter( ( [ , entry ] ) => is_plain( entry ) && !Number.isNaN( snooze_end( entry ) ) ) )
     : {}
 
 /**
@@ -119,7 +122,7 @@ export const merge_notes = ( notes = {}, changes = {}, now = Date.now() ) => {
 }
 
 /**
- * Merge per-thread snooze changes: `{ until }` sets, `null` clears. The host
+ * Merge per-thread snooze changes: `{ until }` sets (`until: null` = no end), `null` clears. The host
  * stamps `at` and clamps `until` to a year out. Past the cap, woken entries
  * go first (longest awake first), then the oldest snoozes; entries written by
  * this patch never do. Dropping an unseen woken reminder at 200 is accepted.
@@ -132,13 +135,14 @@ export const merge_snooze = ( snooze = {}, changes = {}, now = Date.now() ) => {
     const merged = clean_snooze( snooze )
     const at = new Date( now ).toISOString()
     for( const [ thread_id, entry ] of Object.entries( changes ) ) {
-        const until = Date.parse( entry?.until )
-        if( Number.isFinite( until ) ) merged[ thread_id ] = { until: new Date( Math.min( until, now + MAX_SNOOZE_MS ) ).toISOString(), at }
+        const until = snooze_end( entry )
+        if( until === Infinity ) merged[ thread_id ] = { until: null, at }
+        else if( Number.isFinite( until ) ) merged[ thread_id ] = { until: new Date( Math.min( until, now + MAX_SNOOZE_MS ) ).toISOString(), at }
         else delete merged[ thread_id ]
     }
     // Lower keeps: this patch, then running snoozes (newest first), then woken ones (latest wake first)
     const keep = ( [ thread_id, entry ] ) => thread_id in changes ? [ 0, 0 ]
-        : Date.parse( entry.until ) > now ? [ 1, -Date.parse( entry.at ) || 0 ]
+        : snooze_end( entry ) > now ? [ 1, -Date.parse( entry.at ) || 0 ]
             : [ 2, -Date.parse( entry.until ) ]
     const ranked = Object.entries( merged ).sort( ( first, second ) => {
         const [ tier_a, age_a ] = keep( first )

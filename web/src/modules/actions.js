@@ -170,6 +170,17 @@ export const snooze = ( thread_id, at ) => {
         .then( ok => ok && toast( `Snoozed until ${ until_label( at ) }` ) )
 }
 
+/** Whether the host stores a snooze with no end (2.85+). */
+export const can_keep_idle = () => can_snooze() && select_model( get_state() ).fleet.host_features.includes( `snooze_open` )
+
+/**
+ * Keep a thread in Idle, whatever its agent does: no end time, no reminder.
+ * Messaging it, or Take out of Idle in its menu, ends it.
+ * @param {string} thread_id - Thread
+ */
+export const keep_idle = thread_id => patch_prefs( { snooze: { [ thread_id ]: { until: null } } } )
+    .then( ok => ok && toast( `Stays in Idle until you message it` ) )
+
 /**
  * End a snooze (or clear a woken one). No-op when the thread has none, so
  * opening or messaging any thread can call it freely.

@@ -169,3 +169,21 @@ test( `prefs patch: snooze takes { until } or null per thread`, () => {
     assert.throws( () => validate_prefs_patch( { snooze: { t1: 5 } } ), /Invalid snooze/ )
     assert.throws( () => validate_prefs_patch( { snooze: [] } ), /Invalid snooze/ )
 } )
+
+// ── Kept in Idle: no end time ───────────────────────────────────────
+
+test( `until: null keeps a thread in Idle for good, on the server and here`, () => {
+    const wire = { snooze: { t1: { until: null } } }
+    assert.doesNotThrow( () => validate_prefs_patch( wire ) )
+
+    const later = NOW + 5 * 366 * DAY
+    assert.equal( need_for( { thread_id: `t1`, needs: `question` }, wire, later ), null )
+
+    // Normalizing twice (the local patch goes over the host's copy) keeps it
+    const prefs = normalize_prefs( normalize_prefs( wire ) )
+    const session = normalize_session( { session_id: `s1`, thread_id: `t1`, name: `one`, live: true, activity: `running`, needs: `question` } )
+    const [ row ] = build_rows( [ session ], prefs, [], null, later )
+    assert.equal( row.snoozed, `kept` )
+    assert.equal( column_of( row ), `idle` )
+    assert.deepEqual( rank_needs( [ row ] ), [] )
+} )

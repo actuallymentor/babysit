@@ -6,6 +6,9 @@
  * `until` the thread is `snoozed` (Idle column, out of Needs you); after it,
  * `woke` (top of Needs you, "Snooze ended") until the thread is opened or you
  * message it, which clears the entry.
+ *
+ * `until: null` is a card you dropped on Idle: it stays
+ * there with no end, until you message it or take it out.
  */
 
 const MINUTE = 60_000
@@ -24,13 +27,14 @@ const WEEKDAYS = [ `sunday`, `monday`, `tuesday`, `wednesday`, `thursday`, `frid
 
 /**
  * Snooze state of one thread.
- * @param {Object} [prefs] - Normalized prefs (`snooze: { thread_id: { until (ms) } }`)
+ * @param {Object} [prefs] - Normalized prefs (`snooze: { thread_id: { until (ms, null = no end) } }`)
  * @param {string} thread_id - Thread
  * @param {number} [now=Date.now()] - Epoch ms
  * @returns {string|null} `snoozed` | `woke` | null
  */
 export const snooze_state = ( prefs, thread_id, now = Date.now() ) => {
     const until = prefs?.snooze?.[ thread_id ]?.until
+    if( until === null ) return `snoozed`
     if( !Number.isFinite( until ) ) return null
     return until > now ? `snoozed` : `woke`
 }

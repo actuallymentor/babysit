@@ -47,7 +47,7 @@ export function SnoozeSheet( { row } ) {
         >
             <WhenField id="snooze-when" set_read={ set_read } verb="Until" />
             <Footer>
-                { row.snoozed && <Button $quiet onClick={ () => {
+                { Number.isFinite( row.snoozed ) && <Button $quiet onClick={ () => {
                     unsnooze( row.thread_id )
                     close()
                 } } type="button"

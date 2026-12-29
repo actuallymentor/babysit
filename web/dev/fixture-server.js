@@ -700,7 +700,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
             host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage`, `measure_disk`, `logo` ],
             // The last `babysit update`; none yet
             update: null,
-            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
+            host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `snooze_open`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
             logos: Object.fromEntries( Object.entries( LOGOS ).map( ( [ key, { id } ] ) => [ key, id ] ) ),
             logo_control: { on: true, sources: Object.fromEntries( Object.keys( LOGOS ).map( key => [ key, `found` ] ) ) },
             // The composer's / menu: the user's own skills, then one repo's

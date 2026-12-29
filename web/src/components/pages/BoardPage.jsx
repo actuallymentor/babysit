@@ -6,7 +6,7 @@ import { Chip } from '../atoms/Chip.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
 import { QueuedThread } from '../molecules/QueuedThread.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
-import { can_snooze, snooze } from '../../modules/actions.js'
+import { can_keep_idle, keep_idle } from '../../modules/actions.js'
 import { order_by_repo, repo_of } from '../../modules/repos.js'
 import { set_all_users, set_ui, use_store } from '../../modules/store.js'
 import { board_items, column_of, needs_count, use_model } from '../../modules/triage.js'
@@ -132,9 +132,6 @@ export const board_column = row => {
     return column === `running` || column === `waiting` ? `working` : column
 }
 
-// Dropping a card on Idle snoozes it this long
-const IDLE_SNOOZE_MS = 24 * 60 * 60_000
-
 // The drag payload: a thread id under our own type, so links and files dragged in are ignored
 const DRAG_TYPE = `application/x-babysit-thread`
 
@@ -142,8 +139,9 @@ const DRAG_TYPE = `application/x-babysit-thread`
  * The status columns: needs / working / idle. Loops join only when toggled
  * in (+ Loops). An empty column stays empty.
  * Thread groups show as one card holding their agents' cards.
- * Drag a Needs you or Working thread card onto Idle to snooze it for 24 hours
- * (not on phones; when the host stores snoozes); its ⋯ menu offers the same and more.
+ * Drag a Needs you or Working thread card onto Idle and it stays there, whatever
+ * its agent does, until you message it or take it out in its ⋯ menu
+ * (not on phones; when the host stores that). Snooze in that menu sets a time instead.
  */
 export function BoardColumns() {
     const model = use_model()
@@ -160,7 +158,7 @@ export function BoardColumns() {
     // Keyed by column too: a card that changes column mid-drag is a new card
     const on_board = new Set( model.board.map( row => row.thread_id ) )
     const spot = ( column, thread_id ) => `${ column }:${ thread_id }`
-    const movable = new Set( !desktop || !can_snooze() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
+    const movable = new Set( !desktop || !can_keep_idle() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
         .filter( item => !item.group && !item.pending && on_board.has( item.thread_id ) )
         .map( item => spot( column, item.thread_id ) ) ) )
 
@@ -226,9 +224,9 @@ export function BoardColumns() {
             if( !event.dataTransfer.types.includes( DRAG_TYPE ) ) return
             // Ours either way: a refused card link must not navigate (Firefox opens dropped links)
             event.preventDefault()
-            // Another tab's card, or one that changed under the pointer: not ours to snooze
+            // Another tab's card, or one that changed under the pointer: not ours to move
             const thread_id = event.dataTransfer.getData( DRAG_TYPE )
-            if( armed && dragged.endsWith( `:${ thread_id }` ) ) snooze( thread_id, Date.now() + IDLE_SNOOZE_MS )
+            if( armed && dragged.endsWith( `:${ thread_id }` ) ) keep_idle( thread_id )
         },
     }
 
@@ -245,7 +243,7 @@ export function BoardColumns() {
                 { ...column === `idle` && drop_zone }
             >
                 { /* Needs you counts what needs you; the others count the threads they show (a group's siblings sit with it). Armed, Idle says what a drop does */ }
-                <h2>{ COLUMN_TITLES[ column ] } · { target ? `drop to snooze 24h` : column === `needs` ? columns.needs.length + queued.length : queued.length + items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
+                <h2>{ COLUMN_TITLES[ column ] } · { target ? `drop to keep here` : column === `needs` ? columns.needs.length + queued.length : queued.length + items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
                 { column === `needs` && queued_cards }
                 { items[ column ].map( ( item, index, all ) => {
                     // An empty row doubles the gap where the next repo starts

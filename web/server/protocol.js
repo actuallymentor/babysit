@@ -475,7 +475,7 @@ export const validate_prefs_patch = patch => {
             if( note.at !== undefined ) checked_time( note.at )
         }
     }
-    // Snooze: thread_id → { until } snoozes (or moves) it, null clears it; merged per id by the host
+    // Snooze: thread_id → { until } snoozes (or moves) it, `until: null` keeps it in Idle with no end, null clears it; merged per id by the host
     if( patch.snooze !== undefined ) {
         if( !is_object( patch.snooze ) || Object.keys( patch.snooze ).length > MAX_SNOOZES_PER_PATCH ) fail( `Invalid snooze` )
         for( const [ thread_id, entry ] of Object.entries( patch.snooze ) ) {
@@ -483,7 +483,7 @@ export const validate_prefs_patch = patch => {
             if( entry === null ) continue
             if( !is_object( entry ) ) fail( `Invalid snooze` )
             exact_keys( entry, [ `until` ], [], `snooze` )
-            checked_time( entry.until )
+            if( entry.until !== null ) checked_time( entry.until )
         }
     }
     if( patch.view !== undefined ) {

@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, GitMerge, Image, Info, Layers2, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
+import { AlarmClock, Archive, Bell, CalendarClock, ExternalLink, Files, GitFork, GitMerge, Image, Info, Layers2, ListRestart, MailOpen, Pencil, Pin, PinOff, Power, RotateCcw, Route, Search, Snowflake, SquareTerminal, StickyNote, Sun, Tag, UserRound } from 'lucide-react'
 import { close_look } from '../../modules/close_check.js'
 import { archive, can_change_logos, can_snooze, close, mark_read, merge_branch, restart, set_group, set_ready, toggle_freeze, toggle_pin, unsnooze } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
@@ -22,11 +22,12 @@ export const snooze_choices = ( row, now = Date.now() ) => [
  * Snooze…: the typed field (no presets) in a sheet. While snoozed, Snooze ▸
  * holds Unsnooze and Change time… (as the chip's menu does).
  * @param {Object} row - Thread row
+ * A thread kept in Idle has no time to change: it gets Snooze… like any other.
  * @returns {Object} Menu item, with `items` while snoozed
  */
 export const snooze_item = row => {
     if( !can_snooze() ) return { id: `snooze`, group: `Organise`, label: `Snooze`, icon: AlarmClock, run: () => {}, disabled: true, hint: `Needs a newer babysit on the host` }
-    if( row.snoozed ) return { id: `snooze`, group: `Organise`, label: `Snooze`, icon: AlarmClock, items: snooze_choices( row ) }
+    if( Number.isFinite( row.snoozed ) ) return { id: `snooze`, group: `Organise`, label: `Snooze`, icon: AlarmClock, items: snooze_choices( row ) }
     return { id: `snooze`, group: `Organise`, label: `Snooze…`, icon: AlarmClock, run: () => set_ui( { snooze: row.thread_id } ) }
 }
 
@@ -89,6 +90,7 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         !inline && live && ( session.unread || row.needs ) && { id: `read`, group: `Organise`, label: `Mark read`, icon: MailOpen, run: () => mark_read( session ) },
         !inline && { id: `pin`, group: `Organise`, label: row.pinned ? `Unpin` : `Pin`, icon: row.pinned ? PinOff : Pin, run: () => toggle_pin( row.thread_id ) },
         // Only live threads are rows on the board and in Needs you: a closed one has nowhere to rest or wake
+        live && row.snoozed === `kept` && { id: `unkeep`, group: `Organise`, label: `Take out of Idle`, icon: ListRestart, run: () => unsnooze( row.thread_id ) },
         live && snooze_item( row ),
         // A --loop thread: its next run at a time of your choosing (the queue badge has the same)
         live && session.queue?.repeat && can( session, `loop_move` ) && { id: `loop-move`, group: `Organise`, label: `Move next loop run…`, icon: CalendarClock, run: () => set_ui( { loop_move: row.thread_id } ) },
