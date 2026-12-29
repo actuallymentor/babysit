@@ -588,3 +588,4 @@
 - 2026-12-29: 2.86.0 / web 0.111.0: an arrow marks threads on an older Babysit than their host; options page and build the same day, see OUTDATED_MARKER.md
 - 2026-12-29: monstermerge of #147 (2.85.0) and of #148 (2.86.0), which opened during the run; no clashes, no open issue resolved by either
 - 2026-12-29: 2.87.0: `babysit prune` clears build cache unused for 72 hours (was 7 days), configurable; web service refreshes the disk record hourly (handover from a disk audit)
+- 2026-12-29: 2.87.0 council, 3 rounds of six: 7.3, 7.5, 7.7; stopped there, what was left were rare cases. Known limits: the cache estimate is in whole days; Docker Desktop or a custom `BUILDX_BUILDER` can measure another builder than prune clears (older than this change)

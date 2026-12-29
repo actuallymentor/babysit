@@ -683,6 +683,8 @@ prune:
     build_cache_hours: 168
 ```
 
+Use multiples of 24: Docker reports ages in whole days, so in between the estimate shows less than what is cleared.
+
 To stop it growing between prunes, set a limit in Docker itself (`/etc/docker/daemon.json`; Docker before 28 calls it `defaultKeepStorage`):
 
 ```json

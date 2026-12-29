@@ -34,6 +34,7 @@ const GLOBAL_HEADER = `# ~/.babysitrc.yaml
 // Host-wide, so only the global file has it
 const GLOBAL_PRUNE = `# prune:
 #     # babysit prune clears Docker build cache no build has used for this many hours.
+#     # The whole host shares it, so a workspace babysit.yaml cannot set this.
 #     build_cache_hours: 72
 `
 

@@ -221,6 +221,7 @@ describe( `Docker cleanup`, () => {
                 command_prefix: [ `docker` ],
                 measure_cache: async () => null,
                 shared_sizes: async () => null,
+                cache_hours: () => 72,
                 run_command: async ( command, args ) => {
                     if( args[0] === `container` ) return ``
                     return [
