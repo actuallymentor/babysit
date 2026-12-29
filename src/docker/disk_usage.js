@@ -3,8 +3,9 @@ import { request } from 'http'
 import { run } from '../utils/exec.js'
 import { docker_command_prefix } from './run.js'
 
-// Must match the `until=` filter `babysit prune` passes to `docker builder prune`
-export const BUILD_CACHE_KEEP_MS = 7 * 24 * 60 * 60_000
+// Build cache used more recently than this survives `babysit prune`, unless
+// `prune: build_cache_hours:` in ~/.babysitrc.yaml says otherwise
+export const DEFAULT_BUILD_CACHE_HOURS = 72
 
 const UNITS = { B: 1, kB: 1e3, KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12, PB: 1e15 }
 
@@ -44,12 +45,15 @@ export const parse_docker_age = text => {
  * Sizes from `docker buildx du`. Its `--filter until=` is silently ignored
  * (and drops the Total line), so prunable cache is summed from each row's
  * last access. Shared rows (`12GB*`) overlap, so that sum is an estimate.
+ * Docker rounds ages down (71 hours prints as `2 days ago`), so a limit between
+ * whole days counts too little, never too much.
  * @param {string} output - Default `docker buildx du` table
- * @param {number} [keep_ms] - Cache used more recently than this is kept
+ * @param {number} [keep_hours] - Cache used more recently than this is kept
  * @returns {{ total_bytes: number|null, prunable_bytes: number, private_prunable_bytes: number }}
  */
-export const parse_build_cache = ( output, keep_ms = BUILD_CACHE_KEEP_MS ) => {
+export const parse_build_cache = ( output, keep_hours = DEFAULT_BUILD_CACHE_HOURS ) => {
 
+    const keep_ms = keep_hours * AGE_UNITS.hour
     const text = String( output )
     const [ , total ] = text.match( /^Total:\s*(\S+)\s*$/m ) || []
     let prunable_bytes = 0
@@ -78,15 +82,17 @@ export const parse_build_cache = ( output, keep_ms = BUILD_CACHE_KEEP_MS ) => {
 /**
  * Measure the daemon's own build cache, the one `babysit prune` clears.
  * @param {Object} [options] - Seams
+ * @param {number} [options.keep_hours] - Cache used more recently than this is not prunable
  * @returns {Promise<{ total_bytes: number|null, prunable_bytes: number, private_prunable_bytes: number }>}
  */
 export const measure_build_cache = async ( {
     run_command = run,
     command_prefix = docker_command_prefix(),
     timeout_ms = 2 * 60_000,
+    keep_hours = DEFAULT_BUILD_CACHE_HOURS,
 } = {} ) => {
     const [ command, ...prefix_args ] = command_prefix
-    return parse_build_cache( await run_command( command, [ ...prefix_args, `buildx`, `du`, `--builder`, `default` ], {}, timeout_ms ) )
+    return parse_build_cache( await run_command( command, [ ...prefix_args, `buildx`, `du`, `--builder`, `default` ], {}, timeout_ms ), keep_hours )
 }
 
 /**

@@ -31,9 +31,15 @@ const GLOBAL_HEADER = `# ~/.babysitrc.yaml
 # config: and prompts: merge key by key; a workspace babysit: list replaces this one.
 # launch: is per workspace and stays in babysit.yaml.`
 
+// Host-wide, so only the global file has it
+const GLOBAL_PRUNE = `# prune:
+#     # babysit prune clears Docker build cache no build has used for this many hours.
+#     build_cache_hours: 72
+`
+
 const build_default_yaml = ( { initial_prompt = build_system_prompt( {} ), launch = default_launch(), global = false } = {} ) => `${ global ? GLOBAL_HEADER : LOCAL_HEADER }
 
-${ global ? `` : build_launch_yaml( launch ) }
+${ global ? GLOBAL_PRUNE : build_launch_yaml( launch ) }
 # config:
 #     # Prompt typed into the agent once it is ready. null or "" sends nothing.
 #     initial_prompt: |-

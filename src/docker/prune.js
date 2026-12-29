@@ -1,10 +1,11 @@
+import { read_global_config } from '../babysit/yaml.js'
 import { inspect_stored_sessions } from '../sessions/store.js'
 import { run } from '../utils/exec.js'
 import { SESSIONS_DIR } from '../utils/paths.js'
 import { basename, dirname } from 'path'
 import { docker_command_prefix, resolve_workspace_mount_source } from './run.js'
 import { get_image_name } from './update.js'
-import { image_shared_sizes, measure_build_cache, parse_docker_size } from './disk_usage.js'
+import { DEFAULT_BUILD_CACHE_HOURS, image_shared_sizes, measure_build_cache, parse_docker_size } from './disk_usage.js'
 
 const lines = value => value.split( `\n` ).filter( Boolean )
 
@@ -15,6 +16,32 @@ const repository_of = reference => String( reference ).replace( /:[^:/]*$/, `` )
 export const babysit_repositories = () => new Set( [
     `actuallymentor/babysit`, `actuallymentor/babysit-web`, `babysit`, repository_of( get_image_name() ),
 ] )
+
+/**
+ * Hours build cache must go unused before prune clears it: `prune: { build_cache_hours: 72 }`
+ * in ~/.babysitrc.yaml. Never a repository's babysit.yaml, the cache belongs to the whole host.
+ * Whatever cannot be read throws: guessing could delete cache someone meant to keep.
+ * @param {Object} [options]
+ * @param {string} [options.config_path] - Global config, ~/.babysitrc.yaml by default
+ * @returns {number} Positive whole hours
+ */
+export const build_cache_hours = ( { config_path } = {} ) => {
+
+    const read_prune = () => {
+        try {
+            return read_global_config( config_path, { strict: true } ).prune ?? {}
+        } catch ( error ) {
+            throw new Error( `~/.babysitrc.yaml is unreadable: ${ error.message }` )
+        }
+    }
+
+    const { build_cache_hours: hours = DEFAULT_BUILD_CACHE_HOURS } = read_prune()
+    if( !Number.isSafeInteger( hours ) || hours < 1 ) {
+        throw new Error( `prune.build_cache_hours in ~/.babysitrc.yaml must be a positive whole number of hours, not ${ JSON.stringify( hours ) }.` )
+    }
+    return hours
+
+}
 
 const docker_runner = ( run_command, command_prefix ) => {
     const [ command, ...prefix_args ] = command_prefix
@@ -61,7 +88,8 @@ const saved_resources = sessions_dir => {
  * @param {string[]} [options.command_prefix] - Docker executable and optional sudo prefix
  * @param {Function} [options.measure_cache] - Build cache measurement
  * @param {Function} [options.shared_sizes] - Per-image shared bytes, or null when unavailable
- * @returns {Promise<Object>} `{ containers, images, image_bytes, image_unique_bytes, build_cache_bytes, build_cache_private_bytes, build_cache_total_bytes }`
+ * @param {Function} [options.cache_hours] - Reads how long unused build cache is kept
+ * @returns {Promise<Object>} `{ containers, images, image_bytes, image_unique_bytes, build_cache_hours, build_cache_bytes, build_cache_private_bytes, build_cache_total_bytes }`
  */
 export const plan_docker_prune = async ( {
     sessions_dir = SESSIONS_DIR,
@@ -69,7 +97,11 @@ export const plan_docker_prune = async ( {
     command_prefix = docker_command_prefix(),
     measure_cache = options => measure_build_cache( options ),
     shared_sizes = () => image_shared_sizes( { command_prefix } ),
+    cache_hours = build_cache_hours,
 } = {} ) => {
+
+    // First: a setting that makes no sense stops the cleanup before Docker is asked anything
+    const keep_hours = cache_hours()
 
     const { containers: saved_containers, images: saved_images } = saved_resources( sessions_dir )
     const docker = docker_runner( run_command, command_prefix )
@@ -116,7 +148,7 @@ export const plan_docker_prune = async ( {
 
     // Unmeasurable sizes only cost the estimate, never the cleanup
     const [ cache, shared ] = await Promise.all( [
-        measure_cache( { run_command, command_prefix } ).catch( () => null ),
+        measure_cache( { run_command, command_prefix, keep_hours } ).catch( () => null ),
         shared_sizes().catch( () => null ),
     ] )
 
@@ -131,6 +163,7 @@ export const plan_docker_prune = async ( {
         images,
         image_bytes: images.reduce( ( sum, { bytes } ) => sum + bytes, 0 ),
         image_unique_bytes: unique_bytes,
+        build_cache_hours: keep_hours,
         build_cache_bytes: cache?.prunable_bytes ?? null,
         build_cache_private_bytes: cache?.private_prunable_bytes ?? null,
         build_cache_total_bytes: cache?.total_bytes ?? null,
@@ -198,11 +231,11 @@ export const prune_unused_docker = async ( {
     // No network prune: Babysit creates no networks, so any unused one belongs
     // to another project. The build cache is the one host-wide part (BuildKit
     // keeps no per-project cache). Without --all only dangling cache goes, and old-but-referenced cache grew
-    // to 425 GB on one host. Seven days keeps recent builds warm; deleting
-    // hundreds of GB on ZFS took 30 min, so the deadline is generous.
-    await docker( [ `builder`, `prune`, `--force`, `--all`, `--filter`, `until=168h` ], 60 * 60_000 )
+    // to 425 GB on one host. The plan's age, not the config's: that is what was
+    // confirmed. Deleting hundreds of GB on ZFS took 30 min, so the deadline is generous.
+    await docker( [ `builder`, `prune`, `--force`, `--all`, `--filter`, `until=${ planned.build_cache_hours }h` ], 60 * 60_000 )
 
-    return `Docker: removed ${ removed_containers } stopped Babysit containers and ${ removed_images } Babysit images; pruned build cache older than 7 days (shared by all projects). Other images, containers, networks and volumes untouched.`
+    return `Docker: removed ${ removed_containers } stopped Babysit containers and ${ removed_images } Babysit images; pruned build cache unused for ${ planned.build_cache_hours } hours (shared by all projects). Other images, containers, networks and volumes untouched.`
 
 }
 

@@ -7,6 +7,7 @@ import { join } from 'path'
 import { directory_bytes, format_bytes, group_by_filesystem } from '../src/disk.js'
 import {
     BUILD_CACHE_WARN_BYTES,
+    disk_health_due,
     disk_warnings,
     read_disk_health,
     refresh_disk_health,
@@ -49,8 +50,13 @@ describe( `disk usage parsing`, () => {
         expect( parse_docker_age( `soon` ) ).toBeNull()
     } )
 
-    it( `sums reclaimable build cache unused for seven days`, () => {
-        expect( parse_build_cache( BUILDX_DU ) ).toEqual( { total_bytes: 120_600_000_000, prunable_bytes: 15_659_000_000, private_prunable_bytes: 7_829_000_000 } )
+    it( `sums reclaimable build cache unused for 72 hours, or as long as asked`, () => {
+        // The rows of 13 days, 2 weeks and 4 days; the hour-old one stays
+        expect( parse_build_cache( BUILDX_DU ) ).toEqual( { total_bytes: 120_600_000_000, prunable_bytes: 27_439_000_000, private_prunable_bytes: 19_609_000_000 } )
+        expect( parse_build_cache( BUILDX_DU, 168 ) ).toEqual( { total_bytes: 120_600_000_000, prunable_bytes: 15_659_000_000, private_prunable_bytes: 7_829_000_000 } )
+        // Docker prints 72 to 96 hours as "3 days ago"
+        const row = age => parse_build_cache( `x  true  1GB  ${ age }` ).prunable_bytes
+        expect( [ row( `2 days ago` ), row( `3 days ago` ) ] ).toEqual( [ 0, 1e9 ] )
         expect( parse_build_cache( `` ) ).toEqual( { total_bytes: null, prunable_bytes: 0, private_prunable_bytes: 0 } )
     } )
 
@@ -115,6 +121,15 @@ describe( `disk health`, () => {
         expect( ( await check() ).build_cache_bytes ).toBe( 120e9 )
         expect( calls ).toBe( 2 )
         expect( read_disk_health( path ).checked_at ).toBe( clock )
+    } )
+
+    it( `is due without an answer or after an hour, never while someone measures`, () => {
+        const minutes = count => count * 60_000
+        expect( disk_health_due( {}, 0 ) ).toBe( true )
+        expect( disk_health_due( { checked_at: 0 }, minutes( 59 ) ) ).toBe( false )
+        expect( disk_health_due( { checked_at: 0 }, minutes( 60 ) ) ).toBe( true )
+        expect( disk_health_due( { checked_at: 0, claimed_at: minutes( 60 ) }, minutes( 61 ) ) ).toBe( false )
+        expect( disk_health_due( { checked_at: 0, claimed_at: minutes( 60 ) }, minutes( 75 ) ) ).toBe( true )
     } )
 
     it( `skips Docker on a machine without Docker sessions`, async () => {
