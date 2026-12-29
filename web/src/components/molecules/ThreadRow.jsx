@@ -295,7 +295,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     { row.owner_name && <OwnerPill aria-hidden="true" name={ row.owner_name } style={ { marginLeft: row.note ? 0 : `auto` } } /> }
                     { show_repo && <Repo style={ row.owner_name ? { marginLeft: 0 } : undefined }>{ row.repo }</Repo> }
                     { /* Snoozed: the wake chip is the one clock; the ring keeps the loop's */ }
-                    { counting && !row.snoozed && <LoopChip session={ session } /> }
+                    { counting && !Number.isFinite( row.snoozed ) && <LoopChip session={ session } /> }
                 </Top>
             </Row>
             { Number.isFinite( row.snoozed ) && !selecting && <SnoozeChip row={ row } /> }

@@ -98,3 +98,4 @@ main { max-width: 78rem; }
 /* One stage per question, its options in a row under it */
 .options { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); margin: 1.25rem 0; }
 .stage .box { overflow: hidden; }
+h3 { font-size: 1.0625rem; font-weight: 600; margin: 1.5rem 0 -.5rem; }

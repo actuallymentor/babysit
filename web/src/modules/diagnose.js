@@ -14,7 +14,7 @@ export const needs_verdict = ( session, need ) => {
     if( session.activity !== `idle` ) return `Not in Needs you: the agent is ${ session.activity }, not idle.`
     if( !session.unread ) return `Not in Needs you: no unread turn. It was marked read, or no finished turn was seen since.`
     if( !session.ready ) return `Not in Needs you: finished and unread, but the monitor doesn't call it ready (${ session.blocked || `composer not recognised` }). Finished needs a ready composer.`
-    return `Not in Needs you, though idle, unread and ready: likely muted, or the monitor predates needs.`
+    return `Not in Needs you, though idle, unread and ready: likely muted, snoozed or kept in Idle, or the monitor predates needs.`
 }
 
 /**

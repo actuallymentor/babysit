@@ -21,3 +21,6 @@
 - Ask (voice): a card dragged to Idle "stays in idle forever, no popping it back", not a 24h snooze. Built as a snooze with `until: null`, host feature `snooze_open`.
 - My choices, not asked: messaging or answering still ends it (as with any snooze); no chip, the card keeps its age; "Take out of Idle" in ⋯.
 - Client row: `snoozed: 'kept'`, never `Infinity`: `row_signature` is JSON, where Infinity is null, so the card did not move.
+- Resuming a closed one, and Message all agents, end it too.
+- Accepted limits: kept cards share the 200 snoozes, so after 200 newer ones the oldest comes back; typing in Terminal… or messaging outside the web app does not end it; resuming from the CLI neither.
+- Code council: 6.3, then 7. Left: no label on the card itself, only the hollow icon and the list's tooltip.

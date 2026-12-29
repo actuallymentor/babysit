@@ -3965,6 +3965,17 @@ try {
         await click_menu( page, `[role="menu"] [data-item="unkeep"]` )
         await page.waitForSelector( `main section[aria-label="Working"] [data-thread="th-run"]` )
         assert.equal( snoozes().at( -1 ).body.patch.snooze[ `th-run` ], null )
+
+        // Kept in Idle, then closed: resuming it takes it out
+        fixture.remote_prefs( { snooze: { 'th-closed-1': { until: null } } } )
+        await go( page, `/t/th-closed-1` )
+        // The drop's toast lies over the button
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await clear_toasts( page )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Dismiss"]` ) )
+        await click_text( page, `main button`, `Resume` )
+        const resumed = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze && `th-closed-1` in request.body.patch.snooze )
+        assert.equal( resumed.body.patch.snooze[ `th-closed-1` ], null )
     } )
 
     await step( `prefs: view toggles are host requests`, async () => {

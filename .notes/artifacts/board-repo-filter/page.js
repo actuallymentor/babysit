@@ -6,33 +6,33 @@ const DECISIONS = [
     {
         id: `control`, title: `1. What do you click to filter?`, today: true, look: {}, open: true,
         text: `The first two open the same list. The third has no list: the repositories are always on the page.`,
-        why: `★ is what you described. It takes the least room, and turns blue with a number when a filter is on, so you can see that cards are hidden.`,
+        why: `★ is what you described. It takes the least room, and shows a number when a filter is on, so you can see that cards are hidden.`,
         more: `The number on the icon is how many repositories you see. On a phone, the icon and the button sit beside the board's title, and the row of repositories scrolls sideways.`,
         options: [
             { id: `icon`, star: true, name: `Small filter icon`, pro: `Takes almost no room, right where you suggested`, con: `Shows how many repositories are on, not which`, info: `A round button with a funnel. Click it for the list, and click outside the list to close it.` },
             { id: `words`, name: `Button with words`, pro: `Says what you are looking at, such as “babysit + 1”`, con: `Wider, so the header gets busier even when you do not filter`, info: `It reads “All repositories” until you filter. Then it names the first one, and how many more.` },
-            { id: `chips`, name: `Row of repositories`, pro: `One click to filter, with nothing to open`, con: `Always takes a line above the board, and more lines when you have many repositories`, info: `Every repository on the board is a button in a row above the columns. Click one to switch it on or off.` },
+            { id: `chips`, name: `Row of repositories`, pro: `One click to filter, with nothing to open`, con: `Always takes a line above the board, and more lines when you have many repositories`, info: `Every repository on the board is a button in a row above the columns. What a click does is question 2.` },
         ],
     },
     {
-        id: `meaning`, title: `2. What does a check mark do?`, look: {}, open: true,
-        text: `Say you only want to see babysit. Try that in both previews.`,
-        why: `★ takes one click to focus on one repository. With the other you untick all the rest first.`,
+        id: `meaning`, title: `2. What does clicking a repository do?`, look: {}, open: true,
+        text: `Say you only want to see babysit. Try that under both tabs.`,
+        why: `★ takes one click to focus on one repository. With the other you untick all the rest first. In the row of repositories, a colored button counts as ticked.`,
         more: `They also differ when a thread starts in a repository that was not on the board before. With “Show only what I tick”, that thread stays hidden while your filter is on. With “Hide what I untick”, it appears.`,
         options: [
-            { id: `only`, star: true, name: `Show only what I tick`, pro: `One click to focus on one repository`, con: `To hide one noisy repository, you tick all the others. And an empty list means you see everything, which may look odd at first`, info: `The list starts with nothing ticked, and you see everything. Tick babysit, and only babysit stays. Untick it, and everything is back.` },
+            { id: `only`, star: true, name: `Show only what I tick`, pro: `One click to focus on one repository`, con: `To hide one noisy repository, you tick all the others. And nothing ticked means you see everything, which may look odd at first`, info: `The list starts with nothing ticked, and you see everything. Tick babysit, and only babysit stays. Untick it, and everything is back.` },
             { id: `hide`, name: `Hide what I untick`, pro: `One click to hide a noisy repository, and new repositories always show up`, con: `To focus on one of six, you untick five`, info: `The list starts with everything ticked. Untick a repository to hide its cards.` },
         ],
     },
     {
         id: `hidden`, title: `3. What if a hidden thread needs you?`, look: { focus: true },
-        text: `You filter on couchcaster and mentie. Meanwhile, a babysit thread asks you a question. The preview starts there.`,
-        why: `★ keeps the board filtered, but you never miss that someone waits for you.`,
-        more: `The thread list on the left always shows what needs you, whatever you pick. This is about the board only, which is the whole screen on a phone.`,
+        text: `You filter on couchcaster and mentie. Meanwhile, five threads in other repositories need you. The preview shows that moment. On a computer the thread list on the left still shows them; on a phone the board is all you see.`,
+        why: `★ keeps the board filtered, and still tells you that other threads wait.`,
+        more: `The thread list shows everything that needs you, whatever you pick. With “Needs you is never filtered”, that column on the board also shows repositories you did not tick.`,
         options: [
-            { id: `line`, star: true, name: `One line that says so`, pro: `You know how many wait, without their cards in your way`, con: `Adds a line under Needs you while something is hidden there`, info: `The line sits under the cards in Needs you: “5 more need you in other repositories”. Click it to turn the filter off.` },
+            { id: `line`, star: true, name: `One line that says so`, pro: `You know how many wait, without their cards in your way`, con: `Adds a line under Needs you. Clicking it turns the filter off, so you tick again afterwards`, info: `The line sits under the cards in Needs you: “5 more need you in other repositories”. Click it to turn the filter off.` },
             { id: `always`, name: `Needs you is never filtered`, pro: `Every question stays on the board`, con: `You keep seeing cards from repositories you filtered out`, info: `The filter only works on Working and Idle.` },
-            { id: `silent`, name: `Hide it`, pro: `The calmest board, with only what you picked`, con: `You can miss a question while the filter is on`, info: `The colored filter button is the only sign that something is hidden.` },
+            { id: `silent`, name: `Hide it`, pro: `The calmest board, with only what you picked`, con: `You can miss a question while the filter is on`, info: `The board only shows that a filter is on, not that a thread waits.` },
         ],
     },
 ]
@@ -120,12 +120,14 @@ $( `#decisions` ).innerHTML = DECISIONS.map( decision => `<section class="decisi
     <p>${ decision.why }</p>
     <div class="stage" data-stage="${ decision.id }">
         <div class="bar">
+            <b>Preview</b>
             ${ seg( `show`, `Version`, [ ...decision.today ? [ [ `today`, `Today` ] ] : [], ...decision.options.map( option => [ option.id, `${ option.star ? `★ ` : `` }${ option.name }` ] ) ] ) }
             ${ seg( `device`, `Device`, Object.entries( DEVICES ).map( ( [ key, { label } ] ) => [ key, label ] ) ) }
         </div>
         <div class="shots"><div class="box"><div class="device"><iframe title="Preview: ${ decision.title }"></iframe></div></div></div>
         <p class="mut" data-scale></p>
     </div>
+    <h3>Your choice</h3>
     <div class="options">${ decision.options.map( option_html ).join( `` ) }</div>
     <details class="more"><summary>More background</summary><p>${ decision.more }</p></details>
     <label class="field">Comment<textarea data-comment="${ decision.id }" rows="2"></textarea></label>
