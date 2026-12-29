@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ChevronDown } from 'lucide-react'
 import styled from 'styled-components'
+import { OldVersion } from '../atoms/OldVersion.jsx'
 import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
 import { LOGO_INSET, RepoLogo } from '../atoms/RepoLogo.jsx'
 import { RepoPill } from '../atoms/RepoPill.jsx'
@@ -50,6 +51,7 @@ const Member = styled.div`
     p { -webkit-box-orient: vertical; -webkit-line-clamp: ${ ( { $lines } ) => $lines }; color: ${ ( { $asks } ) => $asks ? `var(--text)` : `var(--muted)` }; display: -webkit-box; font-size: 0.875rem; margin: 0; overflow: hidden; overflow-wrap: anywhere; }
     [data-summary] { color: var(--muted); margin-top: 0.25rem; }
     strong { color: var(--text); font-weight: 600; margin-right: 0.125rem; }
+    [data-old-version] { margin: 0 0.125rem 0 0.25rem; vertical-align: -0.125em; }
 
     /* ⋯ shows on hover, keyboard focus and while its menu is open; always on touch */
     > [data-thread-menu] { opacity: 0; transition: opacity 160ms ease; }
@@ -70,10 +72,10 @@ function MemberRow( { row, open } ) {
     const asks = Boolean( ask ) && !row.snoozed
 
     return <Member $asks={ asks } $lines={ open ? LINES.open : asks ? LINES.asks : LINES.rest } data-leaving={ row.session?.leaving || undefined } data-member="" data-thread={ row.thread_id } onContextMenu={ context_menu }>
-        <Link aria-describedby={ said_id } aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
+        <Link aria-describedby={ said_id } aria-disabled={ row.pending || undefined } aria-label={ [ `${ agent }: ${ row.title || row.name }`, GLYPHS[ state ]?.label, row.old_version && `Old version` ].filter( Boolean ).join( `, ` ) } onClick={ event => row.pending && event.preventDefault() } to={ `/t/${ row.thread_id }` }>
             <StatusGlyph agent={ row.session?.agent } hollow={ Boolean( row.snoozed ) } state={ state } />
             <div id={ said_id }>
-                <p><strong title={ row.session?.model || undefined }>{ agent }</strong>{ ` ` }{ ask || summary }</p>
+                <p><strong title={ row.session?.model || undefined }>{ agent }</strong><OldVersion aria-hidden="true" old={ row.old_version } />{ ` ` }{ ask || summary }</p>
                 { open && ask && summary && summary !== ask && <p data-summary="">{ summary }</p> }
             </div>
         </Link>

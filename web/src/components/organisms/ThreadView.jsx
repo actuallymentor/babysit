@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Power, RotateCcw, Settings, SquareTerminal, StickyNote, Tags, TriangleAlert, UserRound, X } from 'lucide-react'
+import { AppWindow, ArrowRight, BellOff, Bot, BotMessageSquare, Check, ChevronDown, ChevronLeft, Clock, Folder, Gauge, GitMerge, Hash, ListChecks, MailOpen, MessageCircleQuestion, Power, RotateCcw, Settings, SquareTerminal, StickyNote, Tags, UserRound, X } from 'lucide-react'
 import styled from 'styled-components'
 import { Badge } from '../atoms/Badge.jsx'
+import { OldVersion } from '../atoms/OldVersion.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { edge_to_edge } from '../atoms/Layout.jsx'
@@ -31,7 +32,7 @@ import { remember_scroll, take_resume_scroll } from '../../modules/resume.js'
 import { drop_send, forget_send, get_state, host, load_older, recent_sends, refresh_detail, remember_send, sent_send, set_ui, submit, unheard_sends, use_store, watch_session, watch_thread, toast } from '../../modules/store.js'
 import { snooze_state } from '../../modules/snooze.js'
 import { close_look, close_title } from '../../modules/close_check.js'
-import { answer_question, clear_woke, close, mark_read, merge_branch, rename, resume, set_ready, unsnooze } from '../../modules/actions.js'
+import { answer_question, clear_woke, close, mark_read, merge_branch, rename, restart, resume, set_ready, unsnooze } from '../../modules/actions.js'
 import { skills_for } from '../../modules/skills.js'
 import { merge_powers } from '../../modules/users.js'
 import { note_of } from '../../modules/notes.js'
@@ -1026,6 +1027,8 @@ export function ThreadView( { thread_id } ) {
                     { row?.owner_name && <span><OwnerPill name={ row.owner_name } style={ { maxWidth: `9rem` } } /></span> }
                     { session?.ready_to_merge && <span><ReadyBadge /></span> }
                     { session?.close_when_safe && <span><ClosingBadge /></span> }
+                    { /* The fix sits where the problem shows: the Restart window, which asks first. Hosts without that window get the words only */ }
+                    { row?.old_version && <span><OldVersion labelled old={ row.old_version } onClick={ model.fleet?.host_features?.includes( `launch_options` ) ? () => restart( session ) : undefined } /></span> }
                 </Meta>
                 { /* Note to self: a post-it only you see, never sent to the agent */ }
                 <NoteSticky key={ thread_id } thread_id={ thread_id } />
@@ -1045,10 +1048,10 @@ export function ThreadView( { thread_id } ) {
                     { cost?.tokens > 0 && <><dt><Gauge aria-hidden="true" strokeWidth={ 1.5 } />Tokens</dt><dd>{ compact_number( cost.tokens ) }{ cost.percent !== null && cost.percent !== undefined ? ` · ${ cost.percent.toFixed( 1 ) }% of window` : `` }</dd></> }
                     { session?.effort && <><dt><Bot aria-hidden="true" strokeWidth={ 1.5 } />Effort</dt><dd>{ session.effort }</dd></> }
                     { closed && <><dt><Bot aria-hidden="true" strokeWidth={ 1.5 } />Closed</dt><dd>{ ago( closed.closed_at ) } ago</dd></> }
-                    { ( modes.length > 0 || stand_in.labels.length > 0 || row?.old_helpers ) && <><dt><Tags aria-hidden="true" strokeWidth={ 1.5 } />Tags</dt><dd>
+                    { ( modes.length > 0 || stand_in.labels.length > 0 || row?.old_version ) && <><dt><Tags aria-hidden="true" strokeWidth={ 1.5 } />Tags</dt><dd>
                         { stand_in.labels.map( label => <Badge $color={ model.prefs.label_colors[ label ] || `var(--accent)` } key={ label }>{ label }</Badge> ) }
                         { modes.map( mode => <Badge key={ mode }>{ mode }</Badge> ) }
-                        { row?.old_helpers && <Badge title="Restart to update helpers"><TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } />old helpers</Badge> }
+                        <OldVersion labelled old={ row?.old_version } />
                     </dd></> }
                 </Facts>
                 { /* Diagnostics, moved here from the terminal: Needs-you verdict, then tool calls */ }

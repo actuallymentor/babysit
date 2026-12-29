@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marker for an old Babysit version: 3 choices</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+    <header class="intro">
+        <h1>Mark threads that run an old Babysit version</h1>
+        <p>When you update Babysit, threads that are already open keep running the old version until you restart them. Today you only see that in Settings, in Thread info, or by pointing at a thread in the list. You asked for a small marker on the board and on the threads.</p>
+        <p><b>Three questions decide how it works.</b> The previews are frozen copies of the real app with sample threads. ★ marks what I recommend. Nothing is built yet: I start when you submit.</p>
+        <div class="tools"><button class="btn quiet" id="theme" type="button"></button></div>
+    </header>
+
+    <div id="decisions"></div>
+
+    <section class="decision">
+        <h2>What I will do whatever you pick</h2>
+        <p>Write a comment below if you want any of this differently.</p>
+        <ul>
+            <li><b>The marker goes away by itself</b> once the thread runs the newest version.</li>
+            <li><b>Nothing restarts by itself.</b> A restart is always your click.</li>
+            <li><b>In a group, each agent has its own marker</b>, because each one restarts on its own.</li>
+            <li><b>On a phone, the open thread shows it after you tap the thread's name.</b> The one-line header has no room for it. The board shows it right away.</li>
+            <li><b>Settings and Thread info use the same words.</b> They say “old” and “old helpers” with a warning sign today. That becomes “Old version”, with the marker you pick.</li>
+            <li><b>Closed threads get no marker.</b> They start on the newest version when you resume them.</li>
+        </ul>
+    </section>
+
+    <section class="decision" id="finish">
+        <h2>Your choices</h2>
+        <ul id="summary"></ul>
+        <label class="field">Anything else?<textarea id="general" rows="3"></textarea></label>
+        <div class="tools">
+            <button class="btn" id="stars" type="button">Use ★ for the rest</button>
+            <button class="btn quiet" id="copy" type="button">Copy all decisions</button>
+        </div>
+        <p class="mut" id="status" role="status">Press Submit in Babysit before you close this page, or your choices are lost.</p>
+    </section>
+</main>
+<script src="snapshots.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

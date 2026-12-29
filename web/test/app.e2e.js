@@ -4605,6 +4605,34 @@ try {
         await page.keyboard.press( `Escape` )
     } )
 
+    await step( `old version: an arrow on cards, rows and group members; in the thread it opens Restart`, async () => {
+        const session_of = id => fixture.state.sessions.find( ( { thread_id } ) => thread_id === id )
+        session_of( `th-grp-codex` ).versions.babysit = `2.8.1`
+        fixture.touch_sessions()
+        await go( page, `/` )
+        await page.waitForSelector( `[data-columns] [data-thread="th-parked"] [data-old-version]` )
+
+        // Only the threads behind the host, in the list and on the board; one mark each
+        const marked = await page.$$eval( `[data-thread]:has([data-old-version])`, nodes => nodes.map( node => `${ node.dataset.thread } ${ node.querySelectorAll( `[data-old-version]` ).length }` ).sort() )
+        assert.deepEqual( marked, [ `th-grp-codex 1`, `th-grp-codex 1`, `th-parked 1`, `th-parked 1` ] )
+        assert.match( await page.$eval( `[data-columns] [data-thread="th-parked"] [data-old-version]`, node => node.title ), /runs Babysit 2\.7\.3, the server has 2\.9\.0/ )
+        assert.match( await page.$eval( `li[data-thread="th-parked"] a`, node => node.getAttribute( `aria-label` ) ), /Old version: runs Babysit 2\.7\.3/ )
+
+        // In the thread it is a button: the Restart window, and nothing restarts until you say so
+        await go( page, `/t/th-parked` )
+        await page.waitForSelector( `main header button[data-old-version]` )
+        await page.click( `main header button[data-old-version]` )
+        await page.waitForSelector( `dialog[open]` )
+        assert.match( await text_of( page, `dialog[open] h2` ), /Restart · Host mode spike/ )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+
+        // Up to date: no marker
+        await go( page, `/t/th-run` )
+        await page.waitForSelector( `main header [data-agent]` )
+        assert.equal( await page.$( `main header [data-old-version]` ), null )
+    } )
+
     await step( `capability gating: old monitor shows restart notices`, async () => {
         await go( page, `/t/th-parked` )
         await page.waitForSelector( `[aria-label="Timeline"]` )

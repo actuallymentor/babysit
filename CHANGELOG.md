@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.86.0 — 2026-12-29
+
+Threads that run an old Babysit show it. Web 0.111.0.
+
+### Added
+- Web: a small arrow marks a thread that runs an older Babysit than its host: on board cards, on each agent of a group and in the thread list. Point at it for both versions. It goes away once the thread is restarted
+- Web: in the open thread it says **Old version**; a click opens the Restart window. On a phone, tap the thread's name first
+
+### Changed
+- Web: Thread info and Settings › System say "Old version" with the same arrow, in place of "old helpers" and "old". A thread newer than its host is no longer called old
+
 ## 2.85.0 — 2026-12-29
 
 A card you drag onto Idle stays there, and the board filters by repository. Web 0.110.0.
