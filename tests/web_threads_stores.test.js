@@ -297,6 +297,16 @@ describe( `receipts and prefs`, () => {
         expect( Date.parse( far.t2.until ) ).toBe( Date.UTC( 2026, 11, 10 ) + 366 * 86_400_000 )
     } )
 
+    it( `a snooze with no end is stored as null, never wakes and survives the cap`, () => {
+        const path = join( make_directory(), `prefs.json` )
+        patch_prefs( { snooze: { t1: { until: null } } }, { path } )
+        expect( read_prefs( { path } ).snooze.t1.until ).toBe( null )
+        const woken = Object.fromEntries( Array.from( { length: 250 }, ( _, index ) => [ `w${ index }`, { until: `2026-12-01T09:00:00.000Z`, at: `2026-11-30T09:00:00.000Z` } ] ) )
+        const merged = merge_snooze( { ...woken, kept: { until: null, at: `2026-01-01T09:00:00.000Z` } }, { fresh: { until: null } }, Date.UTC( 2026, 11, 10 ) )
+        expect( [ merged.kept?.until, merged.fresh?.until ] ).toEqual( [ null, null ] )
+        expect( drop_snooze( `t1`, { path } ) ).toBe( true )
+    } )
+
     it( `drop_snooze clears one thread's snooze, and never writes a store without one`, () => {
         const path = join( make_directory(), `prefs.json` )
         expect( drop_snooze( `t1`, { path } ) ).toBe( false )

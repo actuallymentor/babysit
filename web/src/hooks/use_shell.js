@@ -155,7 +155,8 @@ const select_next_snooze = state => {
     const { rows } = select_model( state )
     let soonest = null
     for( const row of rows ) {
-        if( row.snoozed && ( soonest === null || row.snoozed < soonest ) ) soonest = row.snoozed
+        // Kept in Idle with no end: nothing to wait for
+        if( Number.isFinite( row.snoozed ) && ( soonest === null || row.snoozed < soonest ) ) soonest = row.snoozed
     }
     return soonest
 }

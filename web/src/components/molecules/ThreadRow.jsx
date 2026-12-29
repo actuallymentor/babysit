@@ -195,7 +195,7 @@ const row_facts = ( row, { title, word } ) => {
         AGENT_NAMES[ session?.agent ] || session?.agent,
         ...row.labels,
         row.pinned && `Pinned`,
-        row.snoozed && `Snoozed until ${ day_time( row.snoozed ) }`,
+        row.snoozed && ( row.snoozed === `kept` ? `Kept in Idle` : `Snoozed until ${ day_time( row.snoozed ) }` ),
         // The start only: a 2000-char note would drown the row's name
         row.note && `Note: ${ row.note.length > 80 ? `${ row.note.slice( 0, 80 ).trimEnd() }…` : row.note }`,
         next && `Next loop ${ countdown( next ) }`,
@@ -295,10 +295,10 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                     { row.owner_name && <OwnerPill aria-hidden="true" name={ row.owner_name } style={ { marginLeft: row.note ? 0 : `auto` } } /> }
                     { show_repo && <Repo style={ row.owner_name ? { marginLeft: 0 } : undefined }>{ row.repo }</Repo> }
                     { /* Snoozed: the wake chip is the one clock; the ring keeps the loop's */ }
-                    { counting && !row.snoozed && <LoopChip session={ session } /> }
+                    { counting && !Number.isFinite( row.snoozed ) && <LoopChip session={ session } /> }
                 </Top>
             </Row>
-            { row.snoozed && !selecting && <SnoozeChip row={ row } /> }
+            { Number.isFinite( row.snoozed ) && !selecting && <SnoozeChip row={ row } /> }
             { !row.pending && <div data-thread-menu=""><Popover items={ () => thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } nested /></div> }
         </Line>
         { peek }

@@ -37,7 +37,7 @@
 | [LOOP_COUNTDOWN.md](LOOP_COUNTDOWN.md) | Sidebar loop countdown: decision page URL, recs, missing loop_at plumbing | Before building the loop countdown |
 | [WORKING_TIMELINE.md](WORKING_TIMELINE.md) | Working-card expanded plan timeline: options artifact URL, where picks live, data limits | Before implementing the running-turn timeline |
 | [NOTE_VISIBILITY.md](NOTE_VISIBILITY.md) | Note-to-self visibility: findings, options artifact, picks location (picks/v2), recs | Before changing web notes UI |
-| [SNOOZE_OPTIONS.md](SNOOZE_OPTIONS.md) | Snooze picks, data shape (prefs snooze, woke derived at read time), what clears it | Before changing snooze |
+| [SNOOZE_OPTIONS.md](SNOOZE_OPTIONS.md) | Snooze picks, data shape (prefs snooze, woke derived at read time), what clears it, cards kept in Idle with no end (2.85.0) | Before changing snooze or dragging to Idle |
 | [WORKSPACE_SESSIONS_PLAN.md](WORKSPACE_SESSIONS_PLAN.md) | Workspace (parent-folder) sessions + `babysit threads` list/read/send: decisions, lanes, tests | Before building or changing workspace sessions or the threads helper |
 | [LOOP_RESCHEDULE.md](LOOP_RESCHEDULE.md) | Move-a-loop's-next-run options round: artifact URL, picks location, recs | Before building loop rescheduling |
 | [NEW_THREAD_SHEET.md](NEW_THREAD_SHEET.md) | New-thread sheet saved-prompts + simplification options round; artifact URL, db doc, source in artifacts/new-thread-options/ | Before implementing new-thread sheet picks |
@@ -69,3 +69,4 @@
 | [COPY_BLOCKS.md](COPY_BLOCKS.md) | Copy buttons on tables and quotes (2.83.0): options page id, picks, how it is built | Before changing MarkdownMessage or building copy buttons |
 | [USAGE_DISK.md](USAGE_DISK.md) | Account usage rings + disk window: picks, build facts, what is still unproven | Before changing account usage, the usage hover or building the disk window |
 | [PROJECT_LOGOS.md](PROJECT_LOGOS.md) | Project logos on board cards: picks, how it is built, which AI finds logos best | Before changing the card's left icon or building logo finding |
+| [BOARD_REPO_FILTER.md](BOARD_REPO_FILTER.md) | Filter the board by repository (built in 2.85.0): picks, promises, build notes | Before changing the board's repository filter |

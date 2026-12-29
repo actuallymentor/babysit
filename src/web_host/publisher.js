@@ -722,8 +722,9 @@ export const create_publisher = ( {
                 // `groups`: launch `group` + the `group` op; `launch_model`: launch `model`/`effort`
                 // `public_passwords`: a `lock` on publicize, and the public_link `protect` op
                 // `message_files`: `files` on every request that carries a message
+                // `snooze_open`: a snooze with `until: null`, which never ends by itself
                 // `users`: per-user prefs files, owners on every published record, and the USER_KINDS
-                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
+                host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `snooze_open`, `groups`, `new_project`, `mounts`, `users`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
                 // Repo key → its logo's file
                 logos: safely( () => logos?.published() ),
                 // Whether they are on, and where each came from, for the admin's Project logo dialog

@@ -220,7 +220,8 @@ export function ThreadCard( { row, ...props } ) {
                         <span data-where="">
                             { has_logo( row.session?.agent ) && <AgentMark agent={ row.session.agent } inline /> }
                             <RepoPill quiet row={ row } />
-                            { !row.snoozed && <time>{ ago( row.recent_at ) }</time> }
+                            { /* A snoozed card's chip says when it wakes instead; one kept in Idle has no such time */ }
+                            { !Number.isFinite( row.snoozed ) && <time>{ ago( row.recent_at ) }</time> }
                         </span>
                         { note && <NoteMark data-note-mark="" title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.75 } /></NoteMark> }
                         { /* The admin's view of a colleague's thread: whose, and whether its branch waits to merge */ }
@@ -231,7 +232,7 @@ export function ThreadCard( { row, ...props } ) {
                 </div>
             </Line>
             { live && <div data-thread-menu=""><Popover items={ () => thread_menu( row, { navigate } ) } label={ `Actions for ${ row.name }` } /></div> }
-            { live && row.snoozed && <span data-snooze=""><SnoozeChip row={ row } /></span> }
+            { live && Number.isFinite( row.snoozed ) && <span data-snooze=""><SnoozeChip row={ row } /></span> }
             { live && <FoldButton aria-controls={ open ? details_id : undefined } aria-expanded={ open } aria-label={ `Details of ${ title }` } onClick={ () => set_open( !open ) }><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></FoldButton> }
         </Head>
         { /* Opens the thread and drags like the line; the keyboard already has that one */ }

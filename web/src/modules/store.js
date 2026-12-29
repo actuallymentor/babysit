@@ -15,6 +15,7 @@ import { take_resume_ui } from './resume.js'
 const SNAPSHOT_KEY = `babysit-snapshot`
 const OUTBOX_KEY = `babysit-outbox`
 const ALL_USERS_KEY = `babysit-all-users`
+const REPO_FILTER_KEY = `babysit-repo-filter`
 // Who the cached snapshot and outbox belong to (missing: the admin, caches from before multi-user)
 const IDENTITY_KEY = `babysit-identity`
 // The last `/api/me`: the app opens as that person, and corrects itself if the server disagrees
@@ -94,6 +95,8 @@ let state = {
     users: [],
     // The admin's "All users" toggle (per device): off shows only the admin's own threads
     all_users: read_storage( ALL_USERS_KEY, true ) !== false,
+    // Repositories ticked in the board's filter, by display name (per device); none shows all
+    repo_filter: [ read_storage( REPO_FILTER_KEY, [] ) ].flat().filter( name => typeof name === `string` && name ),
     // An update reload puts back the overlays that were open (see resume.js)
     ui: { ...ui_defaults(), ...take_resume_ui() },
 }
@@ -156,7 +159,8 @@ export const forget_identity_data = () => {
     clear_drafts_of_threads()
     clearTimeout( save_timer )
     stop_live()
-    for( const key of [ SNAPSHOT_KEY, OUTBOX_KEY, IDENTITY_KEY, ME_KEY ] ) {
+    // The board's filter too: it names their repositories
+    for( const key of [ SNAPSHOT_KEY, OUTBOX_KEY, IDENTITY_KEY, ME_KEY, REPO_FILTER_KEY ] ) {
         try {
             localStorage.removeItem( key )
         } catch { /* Private mode: nothing was stored */ }
@@ -166,7 +170,7 @@ export const forget_identity_data = () => {
     sent_previews.clear()
     whole_threads.clear()
     thread_lru.length = 0
-    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [], toasts: [] } )
+    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [], toasts: [], repo_filter: [] } )
 }
 
 // Older than this, the server is asked first
@@ -230,6 +234,12 @@ export const sign_out_live = () => {
 export const set_all_users = on => {
     write_storage( ALL_USERS_KEY, on )
     set_state( { all_users: on } )
+}
+
+/** The board's repository filter: kept per device. */
+export const set_repo_filter = names => {
+    write_storage( REPO_FILTER_KEY, names )
+    set_state( { repo_filter: names } )
 }
 
 /** Merge into the UI slice (dialogs, palette, selection). */

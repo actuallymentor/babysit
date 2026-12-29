@@ -6,6 +6,7 @@ import { Chip } from '../atoms/Chip.jsx'
 import { Monogram } from '../atoms/Monogram.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, message_op, new_request_id, queue_op } from '../../modules/data.js'
+import { unsnooze } from '../../modules/actions.js'
 import { set_ui, submit, toast } from '../../modules/store.js'
 import { group_members, group_title, use_model } from '../../modules/triage.js'
 import { AGENT_NAMES, shortcut_hint } from '../../modules/format.js'
@@ -77,6 +78,8 @@ export function GroupMessageSheet( { group } ) {
                     : message_op( session, text, [] )
             return submit( operation, { label: `Message ${ AGENT_NAMES[ session.agent ] || session.agent }` } )
         } ) )
+        // As with any message: it ends a snooze
+        targets.forEach( ( { thread_id }, index ) => results[ index ].status === `fulfilled` && unsnooze( thread_id ) )
         const failed = results.filter( result => result.status === `rejected` )
         // Offline: the outbox holds them until the connection is back
         const queued = results.filter( result => result.value?.queued ).length

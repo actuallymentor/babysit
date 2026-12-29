@@ -4,12 +4,14 @@ import styled, { css } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Chip } from '../atoms/Chip.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
+import { RepoFilter } from '../molecules/RepoFilter.jsx'
 import { QueuedThread } from '../molecules/QueuedThread.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
-import { can_snooze, snooze } from '../../modules/actions.js'
+import { can_keep_idle, keep_idle } from '../../modules/actions.js'
 import { order_by_repo, repo_of } from '../../modules/repos.js'
-import { set_all_users, set_ui, use_store } from '../../modules/store.js'
-import { board_items, column_of, needs_count, use_model } from '../../modules/triage.js'
+import { filter_board } from '../../modules/repo_filter.js'
+import { set_all_users, set_repo_filter, set_ui, use_store } from '../../modules/store.js'
+import { board_items, column_of, use_model } from '../../modules/triage.js'
 import { use_desktop } from '../../hooks/use_media.js'
 
 // Phones, upright and sideways: the columns stack and the page scrolls
@@ -33,6 +35,7 @@ const Page = styled.div`
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
     > header p { color: var(--muted); margin: 0.125rem 0 0; }
+    > header > .actions:empty { display: none; }
     > header > .actions { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
     /* Stacked: slim margins, and the heading shares one line with its counts */
@@ -42,6 +45,8 @@ const Page = styled.div`
         grid-template-rows: none;
         height: auto;
         padding: 0.5rem 0.75rem 1rem;
+        /* The filter stays on this line; the counts wrap under the title instead */
+        > header { flex-wrap: nowrap; }
         > header > div:first-child { align-items: baseline; display: flex; flex-wrap: wrap; gap: 0 0.625rem; }
         > header h1 { font-size: 1.25rem; }
         > header p { font-size: 0.875rem; margin: 0; }
@@ -119,6 +124,29 @@ const Column = styled.section`
     ` ) }
 `
 
+// Under the cards in Needs you: what the repository filter keeps out of sight.
+// It stays at the foot of the column while a long list scrolls behind it
+const Missed = styled.button`
+    background: var(--soft);
+    bottom: 0;
+    border: 1px dashed var(--border);
+    border-radius: 0.5rem;
+    color: var(--muted);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.875rem;
+    min-height: 2.75rem;
+    padding: 0.375rem 0.75rem;
+    position: sticky;
+    text-align: left;
+    z-index: 2;
+    ${ stacked( `background: var(--background); position: static;` ) }
+
+    b { color: var(--primary); font-weight: 600; white-space: nowrap; }
+    &:hover { background: var(--hover); }
+    &:focus-visible { box-shadow: 0 0 0 3px var(--halo); outline: none; }
+`
+
 /** Board columns, left to right; running and waiting share Working (each card keeps its own glyph). */
 export const BOARD_COLUMNS = [ `needs`, `working`, `idle` ]
 
@@ -132,9 +160,6 @@ export const board_column = row => {
     return column === `running` || column === `waiting` ? `working` : column
 }
 
-// Dropping a card on Idle snoozes it this long
-const IDLE_SNOOZE_MS = 24 * 60 * 60_000
-
 // The drag payload: a thread id under our own type, so links and files dragged in are ignored
 const DRAG_TYPE = `application/x-babysit-thread`
 
@@ -142,13 +167,16 @@ const DRAG_TYPE = `application/x-babysit-thread`
  * The status columns: needs / working / idle. Loops join only when toggled
  * in (+ Loops). An empty column stays empty.
  * Thread groups show as one card holding their agents' cards.
- * Drag a Needs you or Working thread card onto Idle to snooze it for 24 hours
- * (not on phones; when the host stores snoozes); its ⋯ menu offers the same and more.
+ * Drag a Needs you or Working thread card onto Idle and it stays there, whatever
+ * its agent does, until you message it or take it out in its ⋯ menu
+ * (not on phones; when the host stores that). Snooze in that menu sets a time instead.
+ * @param {Object} props
+ * @param {Object} props.board - What the repository filter lets through (repo_filter.js)
  */
-export function BoardColumns() {
+export function BoardColumns( { board } ) {
     const model = use_model()
     const desktop = use_desktop()
-    const columns = Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) )
+    const { columns, missed } = board
 
     // Thread groups become one card, then all columns share one repo order.
     // Needs you keeps its priority ranking inside each repo
@@ -160,7 +188,7 @@ export function BoardColumns() {
     // Keyed by column too: a card that changes column mid-drag is a new card
     const on_board = new Set( model.board.map( row => row.thread_id ) )
     const spot = ( column, thread_id ) => `${ column }:${ thread_id }`
-    const movable = new Set( !desktop || !can_snooze() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
+    const movable = new Set( !desktop || !can_keep_idle() ? [] : [ `needs`, `working` ].flatMap( column => items[ column ]
         .filter( item => !item.group && !item.pending && on_board.has( item.thread_id ) )
         .map( item => spot( column, item.thread_id ) ) ) )
 
@@ -226,9 +254,9 @@ export function BoardColumns() {
             if( !event.dataTransfer.types.includes( DRAG_TYPE ) ) return
             // Ours either way: a refused card link must not navigate (Firefox opens dropped links)
             event.preventDefault()
-            // Another tab's card, or one that changed under the pointer: not ours to snooze
+            // Another tab's card, or one that changed under the pointer: not ours to move
             const thread_id = event.dataTransfer.getData( DRAG_TYPE )
-            if( armed && dragged.endsWith( `:${ thread_id }` ) ) snooze( thread_id, Date.now() + IDLE_SNOOZE_MS )
+            if( armed && dragged.endsWith( `:${ thread_id }` ) ) keep_idle( thread_id )
         },
     }
 
@@ -236,7 +264,7 @@ export function BoardColumns() {
         { BOARD_COLUMNS.map( column => {
             const target = column === `idle` && armed
             // Queued launches rest at the end of Idle; one that could not start leads Needs you
-            const queued = column === `needs` ? model.queued_failed : column === `idle` ? model.queued.filter( entry => entry.state !== `failed` ) : []
+            const queued = column === `needs` ? board.failed : column === `idle` ? board.queued : []
             const queued_cards = queued.map( entry => <QueuedThread card entry={ entry } key={ entry.id } /> )
             return <Column
                 aria-label={ COLUMN_TITLES[ column ] }
@@ -245,7 +273,7 @@ export function BoardColumns() {
                 { ...column === `idle` && drop_zone }
             >
                 { /* Needs you counts what needs you; the others count the threads they show (a group's siblings sit with it). Armed, Idle says what a drop does */ }
-                <h2>{ COLUMN_TITLES[ column ] } · { target ? `drop to snooze 24h` : column === `needs` ? columns.needs.length + queued.length : queued.length + items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
+                <h2>{ COLUMN_TITLES[ column ] } · { target ? `drop to keep here` : column === `needs` ? columns.needs.length + queued.length : queued.length + items[ column ].reduce( ( total, item ) => total + ( item.group ? item.rows.length : 1 ), 0 ) }</h2>
                 { column === `needs` && queued_cards }
                 { items[ column ].map( ( item, index, all ) => {
                     // An empty row doubles the gap where the next repo starts
@@ -258,6 +286,7 @@ export function BoardColumns() {
                     </Fragment>
                 } ) }
                 { column === `idle` && queued_cards }
+                { column === `needs` && missed > 0 && <Missed data-missed="" onClick={ () => set_repo_filter( [] ) } type="button">{ missed }{ board.needs ? ` more` : `` } { missed === 1 ? `needs` : `need` } you in other repositories. <b>Show all</b></Missed> }
             </Column>
         } ) }
     </Columns>
@@ -271,26 +300,36 @@ export function BoardColumns() {
 export function BoardPage() {
     const model = use_model()
     const desktop = use_desktop()
-    const count = needs_count( model )
+    const ticked = use_store( state => state.repo_filter )
     const loops = model.loops.length
     const all_users_shown = use_store( state => Boolean( state.me?.admin && state.users.length ) )
     const all_users = use_store( state => state.all_users )
     const live = `${ model.rows.length } live${ loops ? ` · ${ loops } ${ loops === 1 ? `loop` : `loops` }` : `` }`
 
+    const board = filter_board( {
+        columns: Object.fromEntries( BOARD_COLUMNS.map( column => [ column, column === `needs` ? model.needs : model.board.filter( row => board_column( row ) === column ) ] ) ),
+        failed: model.queued_failed,
+        queued: model.queued.filter( entry => entry.state !== `failed` ),
+    }, ticked )
+    const count = board.needs
+    // Filtered: what shows here. "Nothing waiting" would be a lie then
+    const status = ticked.length ? `${ board.shown } shown` : count ? live : `${ live }, nothing waiting`
+
     return <Page>
         <header>
             <div>
                 <h1>Board</h1>
-                <p>{ count ? `${ count } ${ count === 1 ? `needs` : `need` } you · ${ live }` : `${ live }, nothing waiting` }</p>
+                <p>{ count ? `${ count } ${ count === 1 ? `needs` : `need` } you · ` : `` }{ status }</p>
             </div>
-            { /* Phones have New in the tab bar, All users on the Threads page */ }
-            { desktop && <div className="actions">
+            <div className="actions">
+                <RepoFilter repos={ board.repos } />
                 { /* Admin, once colleagues exist: everyone's threads (default) or only yours */ }
-                { all_users_shown && <Chip icon={ Users } label="All users" on={ all_users } title={ all_users ? `Showing every user's threads: show only yours` : `Showing only your threads: show every user's` } toggle={ () => set_all_users( !all_users ) } /> }
-                <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button>
-            </div> }
+                { /* Phones have New in the tab bar, All users on the Threads page */ }
+                { desktop && all_users_shown && <Chip icon={ Users } label="All users" on={ all_users } title={ all_users ? `Showing every user's threads: show only yours` : `Showing only your threads: show every user's` } toggle={ () => set_all_users( !all_users ) } /> }
+                { desktop && <Button onClick={ () => set_ui( { sheet: {} } ) } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />New thread</Button> }
+            </div>
         </header>
 
-        <BoardColumns />
+        <BoardColumns board={ board } />
     </Page>
 }

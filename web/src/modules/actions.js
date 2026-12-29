@@ -170,6 +170,17 @@ export const snooze = ( thread_id, at ) => {
         .then( ok => ok && toast( `Snoozed until ${ until_label( at ) }` ) )
 }
 
+/** Whether the host stores a snooze with no end (2.85+). */
+export const can_keep_idle = () => can_snooze() && select_model( get_state() ).fleet.host_features.includes( `snooze_open` )
+
+/**
+ * Keep a thread in Idle, whatever its agent does: no end time, no reminder.
+ * Messaging it, or Take out of Idle in its menu, ends it.
+ * @param {string} thread_id - Thread
+ */
+export const keep_idle = thread_id => patch_prefs( { snooze: { [ thread_id ]: { until: null } } } )
+    .then( ok => ok && toast( `Stays in Idle until you message it, even when it needs you` ) )
+
 /**
  * End a snooze (or clear a woken one). No-op when the thread has none, so
  * opening or messaging any thread can call it freely.
@@ -321,7 +332,11 @@ export const dismiss = candidate => host( `dismiss`, { babysit_id: candidate.id 
 
 export const recover = candidate => host( `recover`, { babysit_id: candidate.id }, `Recover ${ candidate.name || `session` }` ).catch( report )
 
-export const resume = thread => host( `resume`, { thread_id: thread.thread_id }, `Resume ${ thread.name || `thread` }` ).catch( report )
+export const resume = thread => {
+    // Back to work on it: one kept in Idle before it closed would hide its questions
+    if( select_model( get_state() ).prefs.snooze?.[ thread.thread_id ]?.until === null ) unsnooze( thread.thread_id )
+    return host( `resume`, { thread_id: thread.thread_id }, `Resume ${ thread.name || `thread` }` ).catch( report )
+}
 
 export const set_notify = ( thread_id, level ) => host( `notify`, { thread_id, level }, `Notify level` ).catch( report )
 

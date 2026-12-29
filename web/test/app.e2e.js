@@ -3876,7 +3876,7 @@ try {
         }
     } )
 
-    await step( `board: drag a card onto Idle snoozes it for 24 hours`, async () => {
+    await step( `board: a card dragged onto Idle stays there until you take it out`, async () => {
         await go( page, `/` )
         await page.waitForSelector( `main section[aria-label="Needs you"] [data-thread="th-question"]` )
 
@@ -3911,7 +3911,7 @@ try {
         // Picked up, Idle says what a drop does; over it, it accepts the card
         await drag( `th-question`, [ `dragstart` ] )
         await page.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop === `ready` )
-        assert.match( await idle_heading(), /Idle · drop to snooze 24h/i )
+        assert.match( await idle_heading(), /Idle · drop to keep here/i )
         assert.deepEqual( await drag( `th-question`, [ `dragover` ] ), [ true ] )
         await page.waitForFunction( () => document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop === `over` )
 
@@ -3925,18 +3925,22 @@ try {
         await drag( `th-question`, [ `dragstart` ] )
         assert.deepEqual( await drag( `th-question`, [ `dragover`, `drop`, `dragend` ], `th-ask` ), [ true, true, false ] )
 
-        // Dropped: 24 hours out, and the card rests in Idle (the only snooze: the refused one sent nothing)
-        const before = Date.now()
+        // Dropped: no end time, and the card rests in Idle (the only snooze: the refused one sent nothing)
         await drag( `th-question`, [ `dragstart` ] )
         assert.deepEqual( await drag( `th-question`, [ `dragover`, `drop` ] ), [ true, true ] )
         const saved = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-question` ] )
-        const until = Date.parse( saved.body.patch.snooze[ `th-question` ].until )
-        assert.ok( Math.abs( until - before - 24 * 60 * 60_000 ) < 60_000, `snoozed ~24h out, got ${ new Date( until ).toISOString() }` )
+        assert.deepEqual( saved.body.patch.snooze[ `th-question` ], { until: null } )
         await page.waitForSelector( `main section[aria-label="Idle"] [data-thread="th-question"]` )
         assert.equal( await page.$( `main section[aria-label="Needs you"] [data-thread="th-question"]` ), null )
         // The card moved columns mid-gesture: its dragend is lost, yet Idle disarms
         await page.waitForFunction( () => !document.querySelector( `main section[aria-label="Idle"]` ).dataset.drop )
         assert.equal( snoozes().length, 1 )
+
+        // The host's copy says so too: still there after a reload, with its age instead of a wake time
+        await go( page, `/` )
+        const kept = await page.waitForSelector( `main section[aria-label="Idle"] [data-thread="th-question"]` )
+        assert.equal( await kept.$( `[data-snooze]` ), null )
+        assert.ok( await kept.$( `time` ) )
 
         // A card that changes column mid-drag (Working → Needs you as its agent asks)
         // fires its dragend on a detached node: Idle disarms anyway
@@ -3954,6 +3958,78 @@ try {
         assert.deepEqual( await drag( `th-run`, [ `dragover`, `drop` ] ), [ true, true ] )
         await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze?.[ `th-run` ] )
         await page.waitForSelector( `main section[aria-label="Idle"] [data-thread="th-run"]` )
+
+        // Its menu takes it out again
+        await page.hover( `main [data-thread="th-run"]` )
+        await click_menu( page, `main [data-thread="th-run"] [data-thread-menu] button` )
+        await click_menu( page, `[role="menu"] [data-item="unkeep"]` )
+        await page.waitForSelector( `main section[aria-label="Working"] [data-thread="th-run"]` )
+        assert.equal( snoozes().at( -1 ).body.patch.snooze[ `th-run` ], null )
+
+        // Kept in Idle, then closed: resuming it takes it out
+        fixture.remote_prefs( { snooze: { 'th-closed-1': { until: null } } } )
+        await go( page, `/t/th-closed-1` )
+        // The drop's toast lies over the button
+        await page.waitForSelector( `[aria-label="Timeline"]` )
+        await clear_toasts( page )
+        await page.waitForFunction( () => !document.querySelector( `[aria-label="Dismiss"]` ) )
+        await click_text( page, `main button`, `Resume` )
+        const resumed = await posted( request => request.body?.kind === `prefs` && request.body.patch?.snooze && `th-closed-1` in request.body.patch.snooze )
+        assert.equal( resumed.body.patch.snooze[ `th-closed-1` ], null )
+    } )
+
+    await step( `board: the funnel shows only ticked repositories, says what needs you elsewhere, and is remembered (desktop and phone)`, async () => {
+        for( const phone of [ false, true ] ) {
+
+            const tab = await open_page( phone ? { width: 390, height: 844, mobile: true } : {} )
+            const cards = () => tab.$$eval( `[data-columns] [data-repo-name]`, nodes => [ ...new Set( nodes.map( node => node.dataset.repoName ) ) ].sort() )
+            const wait_cards = names => tab.waitForFunction( wanted => [ ...new Set( [ ...document.querySelectorAll( `[data-columns] [data-repo-name]` ) ].map( node => node.dataset.repoName ) ) ].sort().join() === wanted, {}, names.join() )
+            await go( tab, `/` )
+            await tab.waitForSelector( `[data-columns] [data-thread]` )
+            const everything = await cards()
+            assert.ok( everything.length >= 3, `the fixture has several repositories: ${ everything }` )
+            const total = await tab.$eval( `main header p`, node => node.textContent )
+
+            // The list stays open while you tick
+            await tab.click( `[data-repo-filter]` )
+            await tab.waitForSelector( `[role="dialog"][aria-label^="Filter by repository"]`, { visible: true } )
+            const tick = name => click_text( tab, `[role="dialog"] label`, name )
+            await tick( `couchcaster` )
+            await wait_cards( [ `couchcaster` ] )
+            await tick( `dolist` )
+            await wait_cards( [ `couchcaster`, `dolist` ] )
+            assert.equal( await tab.$eval( `[data-repo-filter]`, node => node.textContent ), `2` )
+            await tick( `dolist` )
+            await wait_cards( [ `couchcaster` ] )
+            assert.match( await tab.$eval( `main header p`, node => node.textContent ), /^2 need you · \d+ shown$/ )
+            assert.equal( await tab.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
+
+            // Kept after a reload; the line counts the rest and clears the filter. The list on the left stays whole
+            await tab.keyboard.press( `Escape` )
+            await go( tab, `/` )
+            await wait_cards( [ `couchcaster` ] )
+            assert.match( await tab.$eval( `[data-missed]`, node => node.textContent ), /^\d+ more need you in other repositories/ )
+            if( !phone ) assert.ok( await tab.$( `aside [data-thread="th-question"]` ) )
+
+            // A long list scrolls behind the line, which stays in view
+            const in_view = () => tab.$eval( `[data-missed]`, node => {
+                const { bottom } = node.getBoundingClientRect()
+                return bottom <= node.closest( `section` ).getBoundingClientRect().bottom + 1
+            } )
+            if( !phone ) {
+                await tab.setViewport( { width: 1280, height: 280 } )
+                assert.ok( await tab.$eval( `[data-missed]`, node => node.closest( `section` ).scrollHeight > node.closest( `section` ).clientHeight ), `the column scrolls` )
+                assert.ok( await in_view(), `the line stays in view` )
+                await tab.setViewport( { width: 1280, height: 820 } )
+            }
+
+            await tab.click( `[data-missed]` )
+            await wait_cards( everything )
+            assert.equal( await tab.$( `[data-missed]` ), null )
+            assert.equal( await tab.$eval( `main header p`, node => node.textContent ), total )
+            await tab.close()
+
+        }
     } )
 
     await step( `prefs: view toggles are host requests`, async () => {
