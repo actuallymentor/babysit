@@ -69,4 +69,4 @@
 | [COPY_BLOCKS.md](COPY_BLOCKS.md) | Copy buttons on tables and quotes (2.83.0): options page id, picks, how it is built | Before changing MarkdownMessage or building copy buttons |
 | [USAGE_DISK.md](USAGE_DISK.md) | Account usage rings + disk window: picks, build facts, what is still unproven | Before changing account usage, the usage hover or building the disk window |
 | [PROJECT_LOGOS.md](PROJECT_LOGOS.md) | Project logos on board cards: picks, how it is built, which AI finds logos best | Before changing the card's left icon or building logo finding |
-| [BOARD_REPO_FILTER.md](BOARD_REPO_FILTER.md) | Filter the board by repository: options page, recs, promises | Before building the board's repository filter |
+| [BOARD_REPO_FILTER.md](BOARD_REPO_FILTER.md) | Filter the board by repository (built in 2.85.0): picks, promises, build notes | Before changing the board's repository filter |

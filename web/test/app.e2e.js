@@ -3978,6 +3978,47 @@ try {
         assert.equal( resumed.body.patch.snooze[ `th-closed-1` ], null )
     } )
 
+    await step( `board: the funnel shows only ticked repositories, says what needs you elsewhere, and is remembered (desktop and phone)`, async () => {
+        for( const phone of [ false, true ] ) {
+
+            const tab = await open_page( phone ? { width: 390, height: 844, mobile: true } : {} )
+            const cards = () => tab.$$eval( `[data-columns] [data-repo-name]`, nodes => [ ...new Set( nodes.map( node => node.dataset.repoName ) ) ].sort() )
+            const wait_cards = names => tab.waitForFunction( wanted => [ ...new Set( [ ...document.querySelectorAll( `[data-columns] [data-repo-name]` ) ].map( node => node.dataset.repoName ) ) ].sort().join() === wanted, {}, names.join() )
+            await go( tab, `/` )
+            await tab.waitForSelector( `[data-columns] [data-thread]` )
+            const everything = await cards()
+            assert.ok( everything.length >= 3, `the fixture has several repositories: ${ everything }` )
+            const total = await tab.$eval( `main header p`, node => node.textContent )
+
+            // The list stays open while you tick
+            await tab.click( `[data-repo-filter]` )
+            await tab.waitForSelector( `[role="dialog"][aria-label^="Filter by repository"]`, { visible: true } )
+            const tick = name => click_text( tab, `[role="dialog"] label`, name )
+            await tick( `couchcaster` )
+            await wait_cards( [ `couchcaster` ] )
+            await tick( `dolist` )
+            await wait_cards( [ `couchcaster`, `dolist` ] )
+            assert.equal( await tab.$eval( `[data-repo-filter]`, node => node.textContent ), `2` )
+            await tick( `dolist` )
+            await wait_cards( [ `couchcaster` ] )
+            assert.match( await tab.$eval( `main header p`, node => node.textContent ), /^2 need you · \d+ shown$/ )
+            assert.equal( await tab.evaluate( () => document.documentElement.scrollWidth <= innerWidth ), true )
+
+            // Kept after a reload; the line counts the rest and clears the filter. The list on the left stays whole
+            await tab.keyboard.press( `Escape` )
+            await go( tab, `/` )
+            await wait_cards( [ `couchcaster` ] )
+            assert.match( await tab.$eval( `[data-missed]`, node => node.textContent ), /^\d+ more need you in other repositories/ )
+            if( !phone ) assert.ok( await tab.$( `aside [data-thread="th-question"]` ) )
+            await tab.click( `[data-missed]` )
+            await wait_cards( everything )
+            assert.equal( await tab.$( `[data-missed]` ), null )
+            assert.equal( await tab.$eval( `main header p`, node => node.textContent ), total )
+            await tab.close()
+
+        }
+    } )
+
     await step( `prefs: view toggles are host requests`, async () => {
         await go( page, `/` )
         // Grouped by default; the toggle lives in the View options popover

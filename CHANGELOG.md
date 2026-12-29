@@ -2,7 +2,10 @@
 
 ## 2.85.0 — 2026-12-29
 
-A card you drag onto Idle stays there. Web 0.110.0.
+A card you drag onto Idle stays there, and the board filters by repository. Web 0.110.0.
+
+### Added
+- Web: a funnel at the top of the board lists its repositories; tick the ones you want to see. The number on it is how many are ticked. While threads elsewhere need you, a line under Needs you says how many; a click on it shows everything again. Only the board is filtered, and each device remembers its own
 
 ### Changed
 - Web: a board card dropped on Idle stays in Idle, whatever its agent does. It used to come back after 24 hours. It leaves when you message the thread or answer its question, when you resume it after closing, or with **Take out of Idle** in its ⋯ menu. **Snooze…** in that menu still brings a thread back at a time you choose. Needs a 2.85.0 host; with an older one, cards cannot be dragged onto Idle
