@@ -10,6 +10,7 @@ import { repo_label } from './sections.js'
 import { compile_query, live_facts } from './query.js'
 import { snooze_state } from './snooze.js'
 import { owner_label, owner_of, visible_to } from './users.js'
+import { old_version_of } from './versions.js'
 
 // ── Vocabulary ──────────────────────────────────────────────────────
 
@@ -159,7 +160,8 @@ export const build_rows = ( sessions, prefs, asks, server_needs = null, now = Da
         labels: prefs.labels[ session.thread_id ] || [],
         recent_at: session.last_activity_at || ( session.last_opened || 0 ) * 1_000,
         open_asks: asks.filter( ask => ask.status === `open` && ask.thread_id === session.thread_id ),
-        old_helpers: false,
+        // Runs an older Babysit than the host: `{ runs, host }`, filled in where the host's version is known
+        old_version: null,
         // Parked = idle a day or shelved: shown in place, muted (the Quiet drawer is gone)
         inactive: Boolean( session.parked ),
         // Note to self: host prefs only, never sent to the agent
@@ -433,7 +435,7 @@ const select_model = state => {
     const raw_rows = [
         ...build_rows( sessions, prefs, asks, needs_map ).map( row => ( {
             ...row,
-            old_helpers: Boolean( fleet?.version && row.session.versions.babysit && row.session.versions.babysit !== fleet.version ),
+            old_version: old_version_of( row.session, fleet ),
             // The admin's view of a colleague's thread: their name on a pill (null = yours)
             owner_name: owner_label( state.me, owner_of( row.session ), state.users ),
         } ) ),

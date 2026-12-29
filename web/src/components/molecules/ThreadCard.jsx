@@ -4,6 +4,7 @@ import { ChevronDown, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { AgentMark, has_logo } from '../atoms/AgentMark.jsx'
 import { Button } from '../atoms/Button.jsx'
+import { OldVersion } from '../atoms/OldVersion.jsx'
 import { ClosingBadge, OwnerPill, ReadyBadge } from '../atoms/OwnerPill.jsx'
 import { FADE, repo_card, use_repo_color } from '../atoms/RepoColor.jsx'
 import { LOGO_INSET, LOGO_SIZE, RepoLogo } from '../atoms/RepoLogo.jsx'
@@ -182,7 +183,7 @@ export const use_card = row => {
 
 /**
  * A thread as a compact card (board columns), in its repo's color: the repo's logo with the state on its corner,
- * the full title (the slug is the tooltip), and under it the agent's logo, the repo and age, then rare marks. ⌄ unfolds the rest in
+ * the full title (the slug is the tooltip), and under it the agent's logo, the repo and age, an arrow when it runs an old Babysit, then rare marks. ⌄ unfolds the rest in
  * place: state and agent in words, the open ask, the summary and the note to self.
  * Like a sidebar row it has the thread's ⋯ menu: on hover, right-click, or a long-press on touch.
  * @param {Object} props
@@ -222,6 +223,7 @@ export function ThreadCard( { row, ...props } ) {
                             <RepoPill quiet row={ row } />
                             { /* A snoozed card's chip says when it wakes instead; one kept in Idle has no such time */ }
                             { !Number.isFinite( row.snoozed ) && <time>{ ago( row.recent_at ) }</time> }
+                            <OldVersion old={ row.old_version } />
                         </span>
                         { note && <NoteMark data-note-mark="" title={ note }><StickyNote aria-label="Note to self" strokeWidth={ 1.75 } /></NoteMark> }
                         { /* The admin's view of a colleague's thread: whose, and whether its branch waits to merge */ }

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, EyeOff, Gauge, KeyRound, Keyboard, LayoutList, Link2, LogOut, Minus, Paperclip, Palette as PaletteIcon, Plus, RefreshCw, SlidersHorizontal, TriangleAlert, UserRound, Users, X } from 'lucide-react'
+import { BookOpen, Download, EyeOff, Gauge, KeyRound, Keyboard, LayoutList, Link2, LogOut, Minus, Paperclip, Palette as PaletteIcon, Plus, RefreshCw, SlidersHorizontal, UserRound, Users, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
-import { Badge } from '../atoms/Badge.jsx'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
+import { OldVersion } from '../atoms/OldVersion.jsx'
 import { Segmented } from '../atoms/Segmented.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { BabysitSettingsPane } from '../molecules/BabysitSettingsPane.jsx'
@@ -463,11 +463,11 @@ function FilesPane() {
 /** Usage and host (the old Overview), then versions (the old About page). */
 function SystemPane() {
     const model = use_model()
-    const old = model.rows.filter( row => row.old_helpers )
+    const old = model.rows.filter( row => row.old_version )
     const can_update = use_store( state => state.me?.admin !== false && state.role === `write` ) && model.fleet?.host_kinds?.includes( `update` )
 
     return <>
-        { old.length > 0 && <Notice $warning>{ old.length } { old.length === 1 ? `thread runs` : `threads run` } older helpers; restart to update: { old.map( row => row.name ).join( `, ` ) }</Notice> }
+        { old.length > 0 && <Notice $warning>{ old.length } { old.length === 1 ? `thread runs` : `threads run` } an old version; restart to update: { old.map( row => row.name ).join( `, ` ) }</Notice> }
         { model.system || model.containers || model.usage
             ? <Overview status={ { containers: model.containers, rows: model.rows, system: model.system, usage: model.usage } } />
             : <Hint>Host and account usage appear once a session monitor or dispatcher reports them.</Hint> }
@@ -479,7 +479,7 @@ function SystemPane() {
                 <Link onClick={ () => set_ui( { settings: null } ) } to={ `/t/${ row.thread_id }` }>{ row.name }</Link>
                 { Object.entries( row.session.versions ).map( ( [ name, version ] ) => <span key={ name }>{ name } { version }</span> ) }
                 { !Object.keys( row.session.versions ).length && <span>versions not published</span> }
-                { row.old_helpers && <Badge><TriangleAlert aria-hidden="true" strokeWidth={ 1.5 } />old</Badge> }
+                <OldVersion labelled old={ row.old_version } />
             </li> ) }
         </Versions> }
     </>

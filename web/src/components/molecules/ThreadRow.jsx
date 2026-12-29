@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { CornerDownRight, StickyNote } from 'lucide-react'
 import styled from 'styled-components'
 import { GLYPHS, StatusGlyph } from '../atoms/StatusGlyph.jsx'
+import { OldVersion } from '../atoms/OldVersion.jsx'
 import { OwnerPill } from '../atoms/OwnerPill.jsx'
 import { FADE, repo_ink, repo_row, use_repo_color } from '../atoms/RepoColor.jsx'
 import { LoopChip, LoopGlyph } from './LoopTimer.jsx'
@@ -13,6 +14,7 @@ import { thread_menu } from './thread_menu.js'
 import { NEEDS_LABELS, glyph_state, is_loop } from '../../modules/triage.js'
 import { AGENT_NAMES, ago, countdown, day_time } from '../../modules/format.js'
 import { select_prefs, set_ui, use_store } from '../../modules/store.js'
+import { old_version_text } from '../../modules/versions.js'
 import { swallow_release_click, use_long_press } from '../../hooks/use_long_press.js'
 
 const Wrap = styled.li`
@@ -171,7 +173,7 @@ const state_word = session => session?.status === `frozen` ? `Frozen` : session?
 
 /**
  * Everything the one-line row leaves out, for the tooltip and the screen
- * reader: state, unread, slug, repo, agent, labels, pin, note, loop timer, helpers.
+ * reader: state, unread, slug, repo, agent, labels, pin, note, loop timer, old version.
  * @param {Object} row - Thread row from triage
  * @param {Object} parts
  * @param {string} parts.title - The visible title
@@ -199,7 +201,7 @@ const row_facts = ( row, { title, word } ) => {
         // The start only: a 2000-char note would drown the row's name
         row.note && `Note: ${ row.note.length > 80 ? `${ row.note.slice( 0, 80 ).trimEnd() }…` : row.note }`,
         next && `Next loop ${ countdown( next ) }`,
-        row.old_helpers && `Runs older Babysit helpers; restart to update`,
+        row.old_version && old_version_text( row.old_version ),
     ].filter( Boolean )
 }
 
@@ -207,7 +209,7 @@ const row_facts = ( row, { title, word } ) => {
  * One thread in a list, always one line: state glyph with the agent's logo, title, and the repo
  * at the end, on its repo's colored edge (grouped lists drop it, the group heading says it).
  * State word, slug, agent, labels, pin, note and loop timer live in the
- * tooltip and the accessible name. A note to self adds a post-it mark; hover
+ * tooltip and the accessible name. An arrow marks one on an old Babysit. A note to self adds a post-it mark; hover
  * or keyboard focus shows the note itself (in place of the tooltip). Parked threads render inactive: muted
  * title, hollow glyph. On touch a long-press opens the menu.
  * Desktop rows show a ⋯ menu on hover, focus and when open; right-click too.
@@ -290,6 +292,7 @@ export const ThreadRow = memo( function ThreadRow( { row, active = false, cursor
                 <Top $unread={ session?.unread }>
                     { row.depth > 0 && <CornerDownRight aria-hidden="true" strokeWidth={ 1.5 } /> }
                     <strong>{ label }</strong>
+                    <OldVersion aria-hidden="true" old={ row.old_version } title={ undefined } />
                     { row.note && <NoteMark aria-hidden="true" data-note-mark><StickyNote strokeWidth={ 1.75 } /></NoteMark> }
                     { /* Admin: a colleague's thread names them, ahead of the repo */ }
                     { row.owner_name && <OwnerPill aria-hidden="true" name={ row.owner_name } style={ { marginLeft: row.note ? 0 : `auto` } } /> }

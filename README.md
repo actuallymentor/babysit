@@ -516,7 +516,7 @@ docker compose -f examples/compose.web.yml up -d
 - Login lasts 30 days (`BABYSIT_WEB_SESSION_TTL_MS`); token rotation and logout end sessions
 - Turn on HTTP/2 in the proxy (nginx: `http2 on`): requests then share one connection, which shows on slow lines
 - Live updates use SSE (`GET /api/stream`): the proxy must not buffer it (`X-Accel-Buffering: no` is sent; nginx `proxy_buffering off`) and needs a long read timeout (`proxy_read_timeout 1h`); a heartbeat comment goes out every 25 s. Max 16 streams (`BABYSIT_WEB_STREAM_MAX_CLIENTS`); the app falls back to polling when the stream fails
-- After upgrades, exit/resume old sessions to load updated helpers
+- After upgrades, restart old sessions to load the new version; Babysit Web marks them with an arrow (**Old version** in the thread, a click opens Restart)
 
 **Allow launches** (no roots = the web can't launch, resume, recover or restart; close, freeze, rename still work):
 
