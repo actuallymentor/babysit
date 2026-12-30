@@ -245,15 +245,24 @@ const PhoneMain = styled.main`
     position: relative;
 `
 
+// A phone waking up is back within a second or so: no word about it. Then a hint, and only a real outage is Offline
+const SAY_RECONNECTING_MS = 1_500
+const SAY_OFFLINE_MS = 6_000
+const connection_words = ( stale_since, at ) => {
+    if( !stale_since || at - stale_since < SAY_RECONNECTING_MS ) return ``
+    return at - stale_since < SAY_OFFLINE_MS ? `Reconnecting…` : `Offline: showing the last snapshot`
+}
+
 /** Offline / reconnecting marker over a stale snapshot. */
 function StaleBar() {
-    const stale = use_store( state => state.stale )
+    const stale_since = use_store( state => state.stale ? state.stale_since : 0 )
+    const stale = use_clock( at => connection_words( stale_since, at ) )
     const outbox = use_store( state => state.outbox.filter( entry => !entry.sending ).length )
     // Always a grid child, so the shell rows never shift
     if( !stale && !outbox ) return <div role="status" />
     return <Stale role="status">
-        { stale ? <CloudOff aria-hidden="true" strokeWidth={ 1.5 } /> : <RefreshCw aria-hidden="true" strokeWidth={ 1.5 } /> }
-        { stale ? `Offline: showing the last snapshot` : `` }{ stale && outbox ? ` · ` : `` }{ outbox ? `${ outbox } ${ outbox === 1 ? `send` : `sends` } waiting to retry` : `` }
+        { stale.startsWith( `Offline` ) ? <CloudOff aria-hidden="true" strokeWidth={ 1.5 } /> : <RefreshCw aria-hidden="true" strokeWidth={ 1.5 } /> }
+        { stale }{ stale && outbox ? ` · ` : `` }{ outbox ? `${ outbox } ${ outbox === 1 ? `send` : `sends` } waiting to retry` : `` }
     </Stale>
 }
 

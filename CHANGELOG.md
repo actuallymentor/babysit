@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.88.0 — 2026-12-30
+
+The web app is back at once after a phone lock or a network change. Web 0.113.0.
+
+### Changed
+- Web: unlocking the phone opens a new live connection right away, on fresh network connections, instead of waiting for the old one. Tries that hang are given up after a few seconds, no longer 20
+- Web: short breaks no longer say "Offline". After a moment it says **Reconnecting…**, and **Offline** only after 6 seconds
+- Web: messages that waited for the connection go out as soon as it is back
+- `/api/stream`: a `beat` event every 15 s (was a comment every 25 s), `beat_ms` in the snapshot, and `?tab=ID` to replace a page's previous stream
+
+### Fixed
+- Web: a connection that died without a word kept showing old data; now it is noticed within about 35 seconds while you read, and at once when you come back
+
 ## 2.87.0 — 2026-12-30
 
 Add, order, pause and remove subscriptions for Claude, Codex and Antigravity in the web app. Web 0.112.0.
