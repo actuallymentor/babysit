@@ -7,7 +7,10 @@
 // Between tries, and how long one may take: what hangs is given up sooner than it would fail
 const RETRY_MS = [ 300, 1_000, 2_000, 5_000 ]
 const OPEN_MS = [ 2_500, 5_000, 10_000, 20_000 ]
-// A server that says no means it for a while
+// The very first one competes with the app itself for a slow line: 10 s
+const FIRST_TRY = 2
+// A server that restarts says no for a moment; one that keeps saying it means it
+const REFUSALS = 3
 const REFUSED_MS = 30_000
 // A stream that lived this long was fine: the next try is a first one again
 const STEADY_MS = 10_000
@@ -91,7 +94,7 @@ export const make_connection = ( { url, wire, opened, lost, renewing, flushed } 
         tries = steady ? 1 : tries + 1
         opened_at = 0
         // One that hung has waited long enough
-        timer = setTimeout( connect, timed_out ? 0 : refused ? REFUSED_MS : nth( RETRY_MS, tries - 1 ) )
+        timer = setTimeout( connect, timed_out ? 0 : refused && tries > REFUSALS ? REFUSED_MS : nth( RETRY_MS, tries - 1 ) )
         lost( { tries, refused: refused || !ever_opened } )
     }
 
@@ -101,8 +104,7 @@ export const make_connection = ( { url, wire, opened, lost, renewing, flushed } 
         round++
         const stream = source = new EventSource( url )
 
-        // The very first one competes with the app itself for a slow line
-        timer = setTimeout( () => give_up( { timed_out: true } ), ever_opened ? nth( OPEN_MS, Math.max( tries - 1, 0 ) ) : OPEN_MS.at( -1 ) )
+        timer = setTimeout( () => give_up( { timed_out: true } ), nth( OPEN_MS, ever_opened ? Math.max( tries - 1, 0 ) : FIRST_TRY ) )
         // CLOSED: the server answered, and it was no. Anything else: the line broke
         stream.addEventListener( `error`, () => stream === source && give_up( { refused: stream.readyState === EventSource.CLOSED } ) )
 

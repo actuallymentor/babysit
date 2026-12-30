@@ -575,6 +575,7 @@ test( `stream: auth, headers, snapshot, change events, heartbeat`, async () => {
         assert.match( stream.response.headers[ `content-security-policy` ], /connect-src 'self'/ )
 
         const snapshot = event_data( await stream.wait_for( is_event( `snapshot` ) ) )
+        assert.ok( stream.frames.findIndex( is_event( `beat` ) ) < stream.frames.findIndex( is_event( `snapshot` ) ), `says it is there before anything big` )
         assert.equal( snapshot.sessions[ 0 ].session_id, `session-1` )
         assert.ok( snapshot.views )
         assert.ok( snapshot.host.fleet )
