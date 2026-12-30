@@ -7,7 +7,7 @@ import { wait } from 'mentie'
 
 import { log, print_error } from '../utils/log.js'
 import { CLONES_DIR, BABYSIT_DIR, ensure_dirs, TMUX_SOCKET } from '../utils/paths.js'
-import { get_agent, has_accounts, retired_agent_message } from '../agents/index.js'
+import { get_agent, has_accounts, has_logins, retired_agent_message } from '../agents/index.js'
 import { passthrough_bypasses_approvals } from '../agents/approval_bypass.js'
 import { config_flags, load_config, load_clone_config } from '../babysit/yaml.js'
 import {
@@ -26,6 +26,8 @@ import { setup_github_cli_credentials } from '../credentials/github.js'
 import { pick_devices } from '../devices/kinds.js'
 import { REMOTE_KINDS, setup_remote_credentials } from '../remote/store.js'
 import { resolve_claude_login } from './claude_accounts.js'
+import { launch_logins, list_logins } from '../subscriptions/logins.js'
+import { DEFAULT_ACCOUNT } from '../subscriptions/rank.js'
 import { HOST_ROUTE_ENV, claude_settings_route } from './claude_token.js'
 import { private_credential_tmpdir, build_private_tmpfile } from '../utils/tmpfile.js'
 import {
@@ -96,7 +98,7 @@ import { session_lock_key, recovery_arguments, workspace_config_hash, docker_ide
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { get_session_pane } from '../tmux/session.js'
 import { thread_id_of } from '../threads/identity.js'
-import { ADMIN_ID, is_admin } from '../users/store.js'
+import { ADMIN_ID, is_admin, owner_of } from '../users/store.js'
 import {
     colleague_credential_options,
     passes_host_github,
@@ -115,6 +117,8 @@ const INITIAL_PROMPT_READY_INTERVAL_MS = 250
 const STARTUP_EXIT_GRACE_MS = 750
 const STARTUP_LOG_TAIL_LINES = 80
 const monotonic_now = () => performance.now()
+
+const ALL_PAUSED = agent => `Every ${ agent } subscription is paused; switch one on in Babysit Web › Settings › Subscriptions`
 
 // A Claude launch without a setup-token or another configured route
 export const MISSING_CLAUDE_LOGIN = [
@@ -420,6 +424,32 @@ export const resolve_stored_agent_resume_session = ( cmd = {}, agent = {}, sessi
     return stored
 
 }
+
+// A sandbox leaves no conversation behind
+const folder_sessions = ( agent, workspace, owner, sessions ) => sessions()
+    .filter( session => session.agent === agent && session_workspace( session ) === workspace && owner_of( session ) === ( owner || ADMIN_ID ) && !session.modifiers?.includes( `sandbox` ) )
+
+/**
+ * The different logins an agent's threads in a folder ran on.
+ * @param {string} agent - Agent name
+ * @param {string} workspace - Folder
+ * @param {string} [owner] - Whose sessions (missing = admin)
+ * @param {Function} [sessions=list_stored_sessions] - Test seam
+ * @returns {string[]}
+ */
+export const folder_logins = ( agent, workspace, owner, sessions = list_stored_sessions ) =>
+    [ ...new Set( folder_sessions( agent, workspace, owner, sessions ).map( session => session.logins?.[ agent ] || DEFAULT_ACCOUNT ) ) ]
+
+/**
+ * The newest launch of an agent in a folder: what `resume` without an id goes on with.
+ * @param {string} agent - Agent name
+ * @param {string} workspace - Folder
+ * @param {string} [owner] - Whose sessions (missing = admin)
+ * @param {Function} [sessions=list_stored_sessions] - Test seam
+ * @returns {Object|null} Stored session
+ */
+export const latest_agent_session = ( agent, workspace, owner, sessions = list_stored_sessions ) => folder_sessions( agent, workspace, owner, sessions )
+    .reduce( ( newest, session ) => !newest || session.started_at > newest.started_at ? session : newest, null )
 
 /**
  * Resolve the human-readable name for a new or resumed active session.
@@ -1520,12 +1550,12 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     // Claude login for every session (Codex and OpenCode sessions too, for
     // nested claude): --account, else the resumed session's, else the one
-    // with most headroom. Only Claude launches may wait on a quota probe;
+    // first in rank order with room. Only Claude launches may wait on a quota probe;
     // others pick from cached readings. A setup-token is the only
     // subscription login staged; an API key/Bedrock/Vertex/Foundry route
     // configured on the host stays the login as is.
     const claude_login = await time_phase( `claude account selection`, () => resolve_claude_login( {
-        requested: flags.account,
+        requested: has_accounts( agent ) && flags.account,
         // A fork keeps its parent's subscription
         stored: stored_resume_session?.claude_account || cmd.fork?.claude_account || null,
         probe_quota: has_accounts( agent ),
@@ -1535,10 +1565,43 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     } ) )
     const launch_account = claude_login.account
     if( launch_account ) log[ claude_login.reason === `single account` ? `debug` : `info` ]( `Claude account: ${ launch_account.name } (${ claude_login.reason })` )
+    if( agent.name === `claude` && claude_login.reason === `all paused` ) throw new Error( ALL_PAUSED( `Claude` ) )
+
+    // Every Claude subscription paused: nested claude must not find the rc's token either.
+    // For this launch only; the record keeps the owner's own exclusions
+    const { env_exclude } = mode
+    if( claude_login.reason === `all paused` ) mode.env_exclude = [ ...new Set( [ ...env_exclude, `CLAUDE_CODE_OAUTH_TOKEN` ] ) ]
+
     if( agent.name === `claude` && !launch_account && !claude_login.route ) {
         print_error( MISSING_CLAUDE_LOGIN )
         throw new Error( `Session launch aborted; see diagnostic above` )
     }
+
+    // Codex and Antigravity: the first ranked login with room, but a conversation
+    // stays on its own (older records name none: this computer's). The host
+    // runtime runs in this computer's agent home, so only its own login is there.
+    const picks_login = has_logins( agent )
+    // `resume` without an id continues the folder's latest conversation: on its login
+    const resumed = stored_resume_session || cmd.verb === `resume` && !cmd.session_id && latest_agent_session( agent.name, original_workspace, owner )
+    // Without the conversation's own id Codex picks its latest one in the folder, whichever login that ran on
+    if( agent.name === `codex` && resumed && !mode.host && !stored_resume_session?.agent_session_id && folder_logins( agent.name, session_workspace( resumed ), owner ).length > 1 ) {
+        throw new Error( `Codex threads in this folder run on different subscriptions, and this one's conversation id is not known; resume one by its id` )
+    }
+    const stored_login = resumed ? resumed.logins?.[ agent.name ] || DEFAULT_ACCOUNT : cmd.fork?.login || null
+    if( mode.host && picks_login ) {
+        const other = [ flags.account, stored_login ].find( name => name && name !== DEFAULT_ACCOUNT )
+        if( other ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login; use a container for ${ other }` )
+        if( !stored_login && list_logins( agent.name, { env: launch_env } ).some( ( { name, paused } ) => name === DEFAULT_ACCOUNT && paused ) ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login, which is paused in Babysit Web › Settings › Subscriptions` )
+    }
+    const logins = mode.host ? { names: {}, files: {} } : launch_logins( agent.name, { env: launch_env, ...picks_login && { requested: flags.account, stored: stored_login } } )
+    if( logins.files[ agent.name ] === false ) throw new Error( ALL_PAUSED( agent.name ) )
+    // Codex would take this key from the rc over an added login, or despite every one being paused
+    // (agy itself prefers an added login over its key)
+    const paused_keys = [
+        ...logins.files.codex || logins.files.codex === false ? [ `CODEX_API_KEY` ] : [],
+        ...logins.files.antigravity === false ? [ `GEMINI_API_KEY` ] : [],
+    ]
+    mode.env_exclude = [ ...new Set( [ ...mode.env_exclude, ...paused_keys ] ) ]
 
     // The token lives in Claude's credentials file, so a limit switches
     // subscriptions in place instead of restarting the session. Host has no such file.
@@ -1794,10 +1857,12 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         // Account fields only exist where accounts are in play
         ...launch_account && { claude_account: launch_account.name },
         ...claude_hot_swap && { claude_hot_swap: true },
+        // The Codex and Antigravity login it runs on: the monitor syncs with that one
+        ...Object.keys( logins.names ).length && { logins: logins.names },
         ...stored_resume_session?.account_switches?.length && { account_switches: stored_resume_session.account_switches },
         // Resume, restart, recovery and forks rebuild the same ~/.babysitrc filter;
         // env_known tells a later launch which variables were on offer this time
-        env_exclude: mode.env_exclude,
+        env_exclude,
         env_known: rc_groups.flatMap( ( { keys } ) => keys ),
         dns: mode.dns,
         // forked_from, fork_base, fork_filesystem, fork_history, fork_handoff
@@ -1818,7 +1883,7 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     return {
         cmd, agent, flags, passthrough, mode,
         stored_resume_session, session_display_name,
-        docker_socket_path, watchtower_check, claude_login, seams, transcript_mounts,
+        docker_socket_path, watchtower_check, claude_login, logins, seams, transcript_mounts,
         workspace, original_workspace, original_mount, config_path,
         fork_launch, modifiers, launch_env, colleague_git, restricted_launch,
         babysit_id, session_name, container_name, monitor_token,
@@ -1900,6 +1965,7 @@ export const acquire_credentials = async ( launch, {
         const { user } = launch
         const credentials = await time_phase( `credential discovery`, () => setup( agent, {
             env: launch.launch_env,
+            logins: launch.logins.files,
             ...colleague_credential_options( user ),
         } ) )
         transaction.creds_sync = credentials.sync
@@ -2133,6 +2199,8 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         // Never the host file for a colleague, even when their rc copy could not be written
         include_babysit_rc: !launch.user && !rc_mounts.length,
         // A colleague: /original and ~/.agents read-only, no host preferences, own git identity and volumes
+        // An added login has its own state volume where the agent keeps its token there
+        state_login: launch.logins.names[ agent.name ],
         ...launch.user && { colleague: colleague_profile( launch.user, launch.colleague_git ), readonly_original: true },
     } ) )
     transaction.prepared_launch = prepared_launch

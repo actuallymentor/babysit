@@ -496,8 +496,9 @@ test( `invite links in results: only the write-role admin's browser login sees t
     const env = await start_server()
     try {
         const invite = { request_id: `r-invite`, kind: `user_save`, state: `done`, ref: { id: ADA, invite_url_path: `/invite#secret` } }
-        write_json( join( env.state_dir, `host`, `results.json` ), { protocol: 1, results: [ invite, { request_id: `r-plain`, state: `done` } ] } )
-        const ref_of = response => response.body.results.find( result => result.request_id === `r-invite` ).ref
+        const signin = { request_id: `r-signin`, kind: `signin`, state: `done`, ref: { id: `0123456789abcdef`, url: `https://auth.openai.com/codex/device`, code: `AAAA-BBBBB`, needs_code: false } }
+        write_json( join( env.state_dir, `host`, `results.json` ), { protocol: 1, results: [ invite, { request_id: `r-plain`, state: `done` }, signin ] } )
+        const ref_of = ( response, id = `r-invite` ) => response.body.results.find( result => result.request_id === id ).ref
 
         const admin = await env.login( `admin-key` )
         assert.equal( ref_of( await env.call( `/api/results`, { cookie: admin } ) ).invite_url_path, `/invite#secret` )
@@ -506,7 +507,10 @@ test( `invite links in results: only the write-role admin's browser login sees t
         write_json( join( env.fixture, `api-keys.json` ), { protocol: 1, keys: [ { name: `grafana`, token_sha256: sha256( `bsk_one` ) } ] } )
         const keyed = await env.call( `/api/results`, { headers: { Authorization: `Bearer bsk_one` } } )
         assert.deepEqual( ref_of( keyed ), { id: ADA } )
-        assert.equal( keyed.body.results.length, 2 )
+        assert.equal( keyed.body.results.length, 3 )
+        // Nor a sign-in's link and code
+        assert.deepEqual( ref_of( keyed, `r-signin` ), { id: `0123456789abcdef` } )
+        assert.equal( ref_of( await env.call( `/api/results`, { cookie: admin } ), `r-signin` ).code, `AAAA-BBBBB` )
 
         // The read-only admin role likewise
         write_json( join( env.fixture, `access.json` ), { protocol: 1, role: `read`, token_sha256: sha256( `admin-key` ) } )

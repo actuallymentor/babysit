@@ -52,6 +52,24 @@ export const taken = async request_id => {
     return result
 }
 
+/**
+ * Ask the host for something now: never parked in the outbox, no toast of its own.
+ * For requests that carry a secret, or whose answer the caller shows.
+ * @param {string} kind - Host request kind
+ * @param {Object} fields - Kind-specific fields
+ * @param {string} label - Human name
+ * @param {number} [timeout_ms] - How long the host may take
+ * @returns {Promise<Object>} The receipt `{ message, ref }`; throws what went wrong (`refused`: the host said no)
+ */
+export const ask_host = async ( kind, fields, label, timeout_ms ) => {
+    const { request_id, signed_out } = await host( kind, fields, label, { queue: false, follow: false } )
+    if( signed_out ) throw new Error( `Sign in to Babysit again first` )
+    const result = await wait_for_result( request_id, { ...timeout_ms && { timeout_ms } } )
+    if( !result ) throw new Error( `The host has not answered yet` )
+    if( result.state === `failed` ) throw Object.assign( new Error( result.message ), { refused: true } )
+    return result
+}
+
 /** A repo's open pull requests, asked of GitHub by the host; throws what went wrong. `total` can be more than it lists. */
 export const load_pulls = async repo_key => {
     const { request_id } = await host( `pulls`, { repo_key }, `Pull requests`, { queue: false, follow: false } )

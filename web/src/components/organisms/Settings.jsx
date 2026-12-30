@@ -10,6 +10,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { BabysitSettingsPane } from '../molecules/BabysitSettingsPane.jsx'
 import { HostUpdate } from '../molecules/HostUpdate.jsx'
 import { LoginsPane } from '../molecules/LoginsPane.jsx'
+import { SubscriptionsPane } from '../molecules/SubscriptionsPane.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
@@ -34,7 +35,7 @@ export const SETTINGS_SECTIONS = [
     // Only on dispatchers that publish artifacts (see Settings)
     [ `public`, `Public links`, Link2, `Links` ],
     [ `shortcuts`, `Shortcuts`, Keyboard, `Keys` ],
-    // Only on hosts that take pasted logins (see Settings)
+    // Only on hosts that take pasted logins; `Subscriptions` for an admin whose host ranks them (see Settings)
     [ `logins`, `Logins`, KeyRound ],
     // Admin, on hosts that take Babysit settings (see Settings)
     [ `babysit`, `Babysit`, SlidersHorizontal ],
@@ -552,7 +553,8 @@ function SettingsModal( { section, ...props } ) {
     const admin = use_store( state => state.me?.admin !== false )
     const babysit_settings = admin && fleet?.host_kinds?.includes( `setting` ) && Array.isArray( fleet.settings ) ? fleet.settings : []
     const shown = id => ( id !== `public` || artifacts_on( fleet ) ) && ( id !== `logins` || can_add_login ) && ( id !== `babysit` || babysit_settings.length > 0 ) && ( id !== `files` || admin && role === `write` && fleet?.host_features?.includes( `files` ) )
-    const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => shown( id ) )
+    const ranked = admin && role === `write` && Boolean( fleet?.subscriptions ) && fleet.host_kinds.includes( `subscription` )
+    const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => shown( id ) ).map( section_of => ranked && section_of[ 0 ] === `logins` ? [ `logins`, `Subscriptions`, KeyRound, `Logins` ] : section_of )
     const current = sections.find( ( [ id ] ) => id === section ) || sections[ 0 ]
     const close = () => set_ui( { settings: null } )
 
@@ -583,6 +585,8 @@ function SettingsModal( { section, ...props } ) {
     const close_button = <Button $bare $icon aria-label="Close settings" onClick={ close } type="button"><X aria-hidden="true" strokeWidth={ 1.5 } /></Button>
 
     return <Dialog $desktop={ desktop } aria-labelledby="settings-title" id="settings" onCancel={ event => {
+        // Escape in a sheet opened from here bubbles up: that closes the sheet alone
+        if( event.target !== dialog.current ) return
         event.preventDefault()
         close()
     } } onClick={ backdrop } ref={ dialog }
@@ -604,7 +608,7 @@ function SettingsModal( { section, ...props } ) {
             { id === `system` && <SystemPane /> }
             { id === `public` && <PublicLinksPane /> }
             { id === `shortcuts` && <ShortcutsPane /> }
-            { id === `logins` && <LoginsPane /> }
+            { id === `logins` && ( ranked ? <SubscriptionsPane /> : <LoginsPane /> ) }
             { id === `babysit` && <BabysitSettingsPane settings={ babysit_settings } /> }
             { id === `account` && <AccountPane { ...props } /> }
         </Pane>

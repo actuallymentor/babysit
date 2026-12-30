@@ -40,7 +40,7 @@ const EMPTY = { mounts: [], sync: null, sync_baseline: null, cleanup_path: null 
  * file, a host re-login flows into the container.
  * @returns {Object} Sync controller
  */
-const start_file_sync = ( agent, path, tmpfile, baseline, state_path, { write_back = true, allow_agent = () => true } = {} ) => {
+const start_file_sync = ( agent, path, tmpfile, baseline, state_path, { write_back = true, allow_agent = () => true, codex_file = null } = {} ) => {
 
     const required = agent.credentials?.file_required === true
     const compose = agent.credentials?.compose || null
@@ -55,7 +55,7 @@ const start_file_sync = ( agent, path, tmpfile, baseline, state_path, { write_ba
             return null
         }
     }
-    const read_source = async () => compose ? compose.read( read_host(), { allow_agent } ) : read_host()
+    const read_source = async () => compose ? compose.read( read_host(), { allow_agent, codex_file } ) : read_host()
 
     // Mode is omitted so the host file keeps its perms (typically 0600)
     const write_destination = async content => {
@@ -90,6 +90,9 @@ const start_file_sync = ( agent, path, tmpfile, baseline, state_path, { write_ba
  * @param {Function} [options.read_keychain=read_keychain_item] - Keychain reader seam
  * @param {boolean} [options.write_back=true] - false: container changes never reach the host file
  * @param {Function} [options.allow_agent] - ( name ) => whether another agent's host login may be lent in (compose)
+ * @param {string|null} [options.login_file=null] - An added subscription's file; replaces the adapter's
+ *   sources and its API key (src/subscriptions/logins.js)
+ * @param {string|null} [options.codex_file=null] - The added Codex subscription this launch lends to OpenCode
  * @returns {{ mounts: Array, sync: Object|null, sync_baseline: Object|null, cleanup_path: string|null }}
  */
 export const setup_agent_credentials = ( agent, {
@@ -101,10 +104,12 @@ export const setup_agent_credentials = ( agent, {
     read_keychain = read_keychain_item,
     write_back = true,
     allow_agent = () => true,
+    login_file = null,
+    codex_file = null,
 } = {} ) => {
 
-    const sources = credential_sources( agent, platform )
-    const env_keys = credential_env_keys( agent )
+    const sources = login_file ? [ { file: login_file } ] : credential_sources( agent, platform )
+    const env_keys = login_file ? [] : credential_env_keys( agent )
     if( !sources.length && !env_keys.length ) return { ...EMPTY }
 
     const mounts = []
@@ -161,7 +166,7 @@ export const setup_agent_credentials = ( agent, {
             const path = resolve_credential_file( source.file )
             const compose = agent.credentials?.compose || null
             // A composed view can exist without the host file (OpenCode lent only Codex's login)
-            const composed = compose && !existing_tmpfile ? compose.read( existsSync( path ) ? readFileSync( path, `utf-8` ) : null, { allow_agent } ) : null
+            const composed = compose && !existing_tmpfile ? compose.read( existsSync( path ) ? readFileSync( path, `utf-8` ) : null, { allow_agent, codex_file } ) : null
             if( !existing_tmpfile && !existsSync( path ) && !composed ) continue
 
             let tmpfile = existing_tmpfile
@@ -185,7 +190,7 @@ export const setup_agent_credentials = ( agent, {
                 baseline = build_credential_sync_baseline( path, tmpfile )
             }
 
-            sync = start_file_sync( agent, path, tmpfile, baseline, state_path, { write_back, allow_agent } )
+            sync = start_file_sync( agent, path, tmpfile, baseline, state_path, { write_back, allow_agent, codex_file } )
             baseline = sync.baseline()
             log.info( `Credentials loaded from file: ${ path }` )
             break
@@ -195,7 +200,7 @@ export const setup_agent_credentials = ( agent, {
     }
 
     // Environment logins stack on a file login: a key overrides it at runtime
-    const [ env_key, fallback_env ] = [ agent.credentials?.env_key, agent.credentials?.fallback_env ]
+    const [ env_key, fallback_env ] = login_file ? [] : [ agent.credentials?.env_key, agent.credentials?.fallback_env ]
     if( env_key && env[ env_key ] ) {
         mounts.push( { type: `env`, key: env_key, value: env[ env_key ] } )
         log.info( `Credentials loaded from env: ${ env_key }` )

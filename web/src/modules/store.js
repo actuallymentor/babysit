@@ -282,8 +282,9 @@ const accept = partial => {
 
     // Offline cache: the last snapshot, written at most every few seconds
     clearTimeout( save_timer )
-    // Not before the server said who this is: these may be someone else's lists by now
-    save_timer = setTimeout( () => state.confirmed && write_storage( SNAPSHOT_KEY, snapshot ), 2_000 )
+    // Not before the server said who this is: these may be someone else's lists by now.
+    // Sign-in links and codes stay out of the browser's storage
+    save_timer = setTimeout( () => state.confirmed && write_storage( SNAPSHOT_KEY, { ...snapshot, results: snapshot.results.filter( ( { kind } ) => kind !== `signin` ) } ), 2_000 )
 }
 
 // ── Live connection ─────────────────────────────────────────────────

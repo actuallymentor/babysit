@@ -87,7 +87,7 @@ export const FLAGS = [
     { name: `log`, type: `optional`, scope: `launch`, yaml: `log`, usage: `--log[=PATH]`,
         summary: `Append raw tmux output to PATH (default .YYYY_MM_DD_HH_MM.babysit.log)` },
     { name: `account`, type: `value`, scope: `launch`, arg: `NAME`,
-        summary: `Claude: run on this subscription (babysit auth accounts); default picks most headroom` },
+        summary: `Claude, Codex, Antigravity: start on this subscription; default is the first in your order with room` },
     { name: `dns`, type: `value`, scope: `launch`, arg: `PRESET`,
         summary: `Container DNS: cf-malware (default; Cloudflare 1.1.1.2, malware blocked), cf-general, google, or host` },
     { name: `env-exclude`, type: `value`, scope: `launch`, arg: `KEYS`,
@@ -230,7 +230,7 @@ export const COMMANDS = [
         [ `--detach`, `Return instead of attaching` ],
         [ `--continue`, `Tell the agent to continue unfinished work once it is back` ],
         [ `--no-continue`, `Restart without asking about the continue message` ],
-        [ `--account NAME`, `Claude: this subscription instead of the one with most headroom\n(with several sessions or "all": its Claude sessions only)` ],
+        [ `--account NAME`, `Claude: this subscription instead of the first in your order with room\n(with several sessions or "all": its Claude sessions only)` ],
     ] },
     { name: `queue`, usage: [
         [ `babysit queue <number|id> ["text"]`, `Queue a message for the next idle; --at HH:MM, --repeat, --interrupt` ],

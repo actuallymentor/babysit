@@ -1,6 +1,6 @@
 import { createInterface } from 'readline/promises'
 import { close_session, select_each, snapshot_selector, use_launch_environment } from './recover.js'
-import { most_headroom_account } from './claude_accounts.js'
+import { best_ranked_account, refuse_unusable_account } from './claude_accounts.js'
 import { order_active_sessions, stored_by_tmux } from './list.js'
 import { cmd_resume } from './resume.js'
 import { restart_from_menu } from './launcher.js'
@@ -135,7 +135,8 @@ const assert_restartable = ( session, { force = false, account = false } = {} ) 
  * @param {Object} [options] - Injectable seams
  */
 export const restart_session = async ( session, { force = false, detach = false, account = false, continue_prompt = false, modes = null, passthrough = null, batch = false, web_user = null }, {
-    best_account = most_headroom_account,
+    best_account = best_ranked_account,
+    check_account = refuse_unusable_account,
     capture = capture_pane,
     activity = agent_activity,
     sleep = delay => new Promise( resolve => setTimeout( resolve, delay ) ),
@@ -178,8 +179,9 @@ export const restart_session = async ( session, { force = false, detach = false,
         ? `image ${ short_id( next_image ) } (${ updated ? `updated from ${ short_id( session.image_id ) }` : `unchanged` })`
         : `image unknown`
 
-    // No --account: a Claude session moves to the subscription with most headroom
+    // No --account: a Claude session moves to the first ranked subscription with room
     // (among those its owner may use)
+    if( account ) check_account( account, { owner: session.owner } )
     if( !account && has_accounts( session.agent ) ) account = await best_account( { owner: session.owner } )
     const account_note = account ? `, account ${ account }` : ``
 
@@ -312,7 +314,7 @@ export const cmd_restart = async ( cmd, { select = null, select_all = unarchived
     const batch_seams = {
         ...seams,
         image_id: memo_once( seams.image_id || local_image_id ),
-        best_account: memo_by_owner( seams.best_account || most_headroom_account ),
+        best_account: memo_by_owner( seams.best_account || best_ranked_account ),
     }
 
     const failed = []

@@ -30,6 +30,7 @@ const launch_for = ( agent, overrides = {} ) => ( {
     passthrough: [],
     workspace: dir,
     claude_login: { mounts: [], route: null },
+    logins: { names: {}, files: {} },
     transaction: create_launch_transaction( { babysit_id: `phase-test`, mark_failed: () => {} } ),
     ...overrides,
 } )

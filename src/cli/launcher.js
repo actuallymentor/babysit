@@ -11,7 +11,7 @@ import { parse_args } from './parse.js'
 // ones are never remembered, prefilled only from flags, --config or a fork's parent.
 import { all_devices, DEVICE_NAMES } from '../devices/kinds.js'
 import { FORK_NEGATABLE_FLAGS, MENU_ADVANCED_TOGGLES as ADVANCED_TOGGLES, MENU_LABELS as LABELS, MENU_TOGGLES as TOGGLES, flags_from_modifiers } from './registry.js'
-import { cached_account_usage, list_claude_accounts, probe_accounts } from './claude_accounts.js'
+import { active_accounts, cached_account_usage, list_claude_accounts, pick_account, probe_accounts } from './claude_accounts.js'
 import { fork_tree_prefixes, order_active_sessions, stored_by_tmux } from './list.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { default_fork_filesystem, merge_fork_flags } from './fork.js'
@@ -108,9 +108,9 @@ export const launch_menu = async ( {
     // A fork takes its agent arguments from the parent, so it has no Args row
     const advanced_text = ADVANCED_TEXT.filter( key => key !== `args` || submit !== `fork` )
 
-    // Claude subscriptions: `auto` (false) lets the launch pick by headroom.
+    // Claude subscriptions: `auto` (false) lets the launch pick by rank.
     // A saved config has no account key, so `init` gets no row.
-    const account_names = submit === `save` ? [] : list_accounts().map( ( { name } ) => name )
+    const account_names = submit === `save` ? [] : active_accounts( list_accounts() ).map( ( { name } ) => name )
     state.account = state.account || false
 
     // An unknown --account stays selectable, so the launch reports the typo instead of picking another
@@ -126,7 +126,7 @@ export const launch_menu = async ( {
     // Cached readings show at once; one probe per menu replaces them, failures as unknown
     const refresh_usage = () => {
         readings = `checking`
-        probe_usage( list_accounts() )
+        probe_usage( active_accounts( list_accounts() ) )
             .then( fresh => fresh.forEach( reading => usage[ reading.name ] = reading ) )
             .catch( () => {} )
             .finally( () => {
@@ -143,10 +143,8 @@ export const launch_menu = async ( {
         if( submit === `fork` ) return `‹ inherit ›  parent's account`
 
         // Auto previews the account the launch would pick
-        const best = account_names
-            .filter( name => typeof usage[ name ]?.headroom === `number` )
-            .reduce( ( top, name ) => !top || usage[ name ].headroom > usage[ top ].headroom ? name : top, null )
-        return `‹ auto ›  ${ best ? `most headroom → ${ best }, ${ used_text( usage[ best ] ) }` : `most headroom` }${ checking }`
+        const best = pick_account( account_names.map( name => ( { status: `ok`, ...usage[ name ], name } ) ) )?.name
+        return `‹ auto ›  ${ best ? `first with room → ${ best }, ${ used_text( usage[ best ] ) }` : `first with room` }${ checking }`
     }
 
     const visible_rows = () => [

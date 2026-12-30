@@ -701,7 +701,7 @@ describe( `per-session web bridge`, () => {
         const session = {
             ...make_session(),
             started_at: `2026-11-30T09:00:00.000Z`,
-            claude_account: `work`,
+            logins: { codex: `work` }, claude_account: `nested`,
             forked_from: `parent-2`,
             launch_spec: { args: [ `--model`, `gpt-6-astra`, `-c`, `model_reasoning_effort="high"` ] },
         }

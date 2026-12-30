@@ -107,6 +107,13 @@ const make_world = ( { records = [], users = null } = {} ) => {
             if( world.update_problem ) throw new Error( world.update_problem )
             return `Updating…`
         },
+        change_subscriptions: request => ( world.subscription_changes ||= [] ).push( request ) && `Order saved`,
+        signins: {
+            start: async () => ( { id: `0123456789abcdef`, url: `https://auth.openai.com/codex/device`, code: `AAAA-BBBBB`, needs_code: false } ),
+            code: async () => ( { message: `Added work` } ),
+            settled: async () => ( { state: `waiting`, message: `` } ),
+            cancel: () => {},
+        },
         change_logo: request => ( world.logo_changes ||= [] ).push( request ) && `Changed`,
         recount_usage: async () => world.recounts = ( world.recounts || 0 ) + 1,
         publish_fleet: async () => world.fleet_published = ( world.fleet_published || 0 ) + 1,
@@ -542,6 +549,45 @@ describe( `user kinds`, () => {
         // Nowhere the web reads, nor in the dispatcher's own files, does the token appear
         const everything = [ JSON.stringify( world.results ), ...readdirSync( join( world.host_root, `receipts` ) ).filter( name => name.endsWith( `.json` ) ).map( name => readFileSync( join( world.host_root, `receipts`, name ), `utf8` ) ) ]
         for( const text of everything ) expect( text ).not.toContain( token )
+    } )
+
+    it( `subscriptions and sign-ins are the admin's; the link comes back in the receipt, the code never does`, async () => {
+        const world = make_world()
+        world.send( { kind: `subscription`, op: `order`, agent: `codex`, names: [ `work`, `default` ] }, 1 )
+        world.send( { kind: `subscription`, op: `pause`, agent: `codex`, name: `work`, user: ADA }, 2 )
+        world.send( { kind: `signin`, op: `start`, agent: `codex`, name: `work` }, 3 )
+        world.send( { kind: `signin`, op: `start`, agent: `codex`, name: `mine`, user: ADA }, 4 )
+        world.send( { kind: `signin`, op: `check`, id: `0123456789abcdef` }, 5 )
+        world.send( { kind: `signin`, op: `code`, id: `0123456789abcdef`, code: `one-time-secret` }, 6 )
+        await world.settle()
+
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `done`, message: `Order saved` } )
+        expect( world.subscription_changes ).toHaveLength( 1 )
+        for( const refused of [ 2, 4 ] ) expect( world.receipt( refused ).message ).toBe( `Only the admin can do that` )
+        expect( world.receipt( 3 ).ref ).toEqual( { id: `0123456789abcdef`, url: `https://auth.openai.com/codex/device`, code: `AAAA-BBBBB`, needs_code: false } )
+        expect( world.receipt( 5 ).ref ).toEqual( { state: `waiting`, message: `` } )
+        expect( world.receipt( 6 ) ).toMatchObject( { state: `done`, message: `Added work` } )
+        const receipts = readdirSync( join( world.host_root, `receipts` ) ).filter( name => name.endsWith( `.json` ) ).map( name => readFileSync( join( world.host_root, `receipts`, name ), `utf8` ) )
+        for( const text of receipts ) expect( text ).not.toContain( `one-time-secret` )
+    } )
+
+    it( `removing a Claude subscription takes it from the colleagues who had it`, async () => {
+        const world = make_world( { users: [ { id: ADA, name: `Ada Lovelace`, grants: { folders: [], logins: [ `work`, `codex` ] } } ] } )
+        world.send( { kind: `subscription`, op: `remove`, agent: `claude`, name: `work` }, 1 )
+        await world.settle()
+        expect( world.receipt( 1 ).state ).toBe( `done` )
+        expect( read_users( { path: world.users_file } )[ 0 ].grants.logins ).toEqual( [ `codex` ] )
+    } )
+
+    it( `a Codex subscription a running thread uses can't be removed; Claude's can`, async () => {
+        const world = make_world( { records: [ { babysit_id: `a`, agent: `codex`, tmux_session: `a`, logins: { codex: `work` } }, { babysit_id: `b`, agent: `claude`, tmux_session: `b`, logins: { codex: `spare` } } ] } )
+        world.live.add( `a` ).add( `b` )
+        world.send( { kind: `subscription`, op: `remove`, agent: `codex`, name: `work` }, 1 )
+        world.send( { kind: `subscription`, op: `remove`, agent: `codex`, name: `spare` }, 2 )
+        world.send( { kind: `subscription`, op: `remove`, agent: `claude`, name: `work` }, 3 )
+        await world.settle()
+        expect( world.receipt( 1 ).message ).toBe( `1 running thread uses work. Close it first, or pause work` )
+        expect( world.subscription_changes.map( ( { agent, name } ) => `${ agent } ${ name }` ).sort() ).toEqual( [ `claude work`, `codex spare` ] )
     } )
 
     it( `update: only the admin updates the host, and hears when it did not start`, async () => {

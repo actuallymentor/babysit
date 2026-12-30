@@ -8,7 +8,7 @@ import { createInterface } from 'readline/promises'
 import { log } from '../utils/log.js'
 import { BABYSIT_DIR, CLONES_DIR } from '../utils/paths.js'
 import { run } from '../utils/exec.js'
-import { get_agent, has_accounts, retired_agent_message } from '../agents/index.js'
+import { get_agent, has_accounts, has_logins, retired_agent_message } from '../agents/index.js'
 import { docker_command_prefix, get_agent_state_mounts } from '../docker/run.js'
 import { get_image_name } from '../docker/update.js'
 import { attach_session, list_sessions } from '../tmux/session.js'
@@ -27,6 +27,7 @@ import { close_session, use_launch_environment } from './recover.js'
 import { host_fork_refusal } from '../modes/host.js'
 import { host_git_env } from '../utils/host_git.js'
 import { owner_of } from '../users/store.js'
+import { DEFAULT_ACCOUNT } from '../subscriptions/rank.js'
 import { CONTAINER_DIR, stage_files } from '../threads/attachments.js'
 import { named_files } from '../threads/named_files.js'
 
@@ -383,15 +384,16 @@ exit 0
  * @param {string} options.to_workspace - Fork workspace
  * @param {boolean} [options.live=false] - Parent still runs (and may be writing)
  * @param {string} [options.owner] - Owner of parent and fork alike (missing = admin)
+ * @param {string} [options.login] - Subscription of parent and fork alike
  * @param {Function} [options.run_command=run] - Async command runner seam
  * @returns {Promise<number>} Volumes copied
  */
-export const copy_agent_state_volumes = async ( agent, { from_workspace, to_workspace, live = false, owner, run_command = run } ) => {
+export const copy_agent_state_volumes = async ( agent, { from_workspace, to_workspace, live = false, owner, login, run_command = run } ) => {
 
     if( resolve( from_workspace ) === resolve( to_workspace ) ) return 0
 
-    const from = get_agent_state_mounts( agent, from_workspace, {}, owner )
-    const to = get_agent_state_mounts( agent, to_workspace, {}, owner )
+    const from = get_agent_state_mounts( agent, from_workspace, {}, owner, login )
+    const to = get_agent_state_mounts( agent, to_workspace, {}, owner, login )
     const pairs = from.map( ( mount, index ) => [ mount.source, to[ index ]?.source ] )
         .filter( ( [ source, target ] ) => target && source !== target )
     const [ command, ...prefix ] = docker_command_prefix()
@@ -440,7 +442,7 @@ const export_parent_transcript = async ( parent, container_path, destination, { 
         const name = `babysit-fork-read-${ randomUUID() }`
         await run_command( command, [
             ...prefix, `create`, `--name`, name, `--network`, `none`,
-            ...get_agent_state_mounts( agent, session_workspace( parent ), {}, parent.owner ).flatMap( mount => [ `-v`, `${ mount.source }:${ mount.target }:ro` ] ),
+            ...get_agent_state_mounts( agent, session_workspace( parent ), {}, parent.owner, parent.logins?.[ agent.name ] ).flatMap( mount => [ `-v`, `${ mount.source }:${ mount.target }:ro` ] ),
             parent.image_id || get_image_name(), `true`,
         ], {}, 60_000 )
         try {
@@ -631,6 +633,8 @@ export const cmd_fork = async ( cmd, {
         owner: owner_of( parent ),
         // --account wins in start; otherwise a Claude → Claude fork keeps the parent's
         claude_account: agent.accounts && has_accounts( parent.agent ) ? parent.claude_account || null : null,
+        // A copied conversation only runs on the login it started with (none recorded: this computer's own); a summary runs on any
+        login: history.kind === `native` && agent.name === parent.agent && has_logins( agent ) ? parent.logins?.[ agent.name ] || DEFAULT_ACCOUNT : null,
         // --env-exclude wins in start; otherwise the fork keeps the parent's ~/.babysitrc picks
         env_exclude: Array.isArray( parent.env_exclude ) ? parent.env_exclude : null,
         env_known: parent.env_known || null,
@@ -660,7 +664,7 @@ export const cmd_fork = async ( cmd, {
 
             // Volumes are keyed by the workspace the parent ran in; the host
             // store is the user's own, shared by parent and fork
-            if( native && !host ) await copy_volumes( agent, { from_workspace: session_workspace( parent ), to_workspace: workspace, live: parent_live, owner: parent.owner } )
+            if( native && !host ) await copy_volumes( agent, { from_workspace: session_workspace( parent ), to_workspace: workspace, live: parent_live, owner: parent.owner, login: parent.logins?.[ agent.name ] } )
 
             const notes = fork_prompt_notes( {
                 filesystem,

@@ -2,6 +2,7 @@ import { watch } from 'node:fs'
 
 import { opencode_model_flag } from '../agents/opencode.js'
 import { DEFAULT_ACCOUNT, collect_account_usage, list_claude_accounts } from './claude_accounts.js'
+import { session_account } from '../subscriptions/logins.js'
 import { relative_time, usage_color } from '../docker/assets/usage/format.mjs'
 import { paint } from '../utils/color.js'
 import { log } from '../utils/log.js'
@@ -156,7 +157,7 @@ export const session_usage_limits = ( report, session ) => {
     return ( report?.agents || [] )
         .filter( result => result.agent === session?.agent && result.status === `ok` )
         // Codex/OpenCode sessions carry a Claude account too, for nested claude only
-        .filter( result => session?.agent !== `claude` || ( result.account || DEFAULT_ACCOUNT ) === ( session?.claude_account || DEFAULT_ACCOUNT ) )
+        .filter( result => ( result.account || DEFAULT_ACCOUNT ) === ( session_account( session ) || DEFAULT_ACCOUNT ) || session?.agent === `opencode` )
         .filter( result => provider === undefined || result.provider === provider )
         .flatMap( result => result.limits || [] )
 
@@ -217,7 +218,7 @@ export const format_usage_panel = ( report, { now = Date.now(), error = null } =
     report.agents.forEach( result => {
 
         // OpenCode spans providers; the others map one agent to one account.
-        const label = safe_text( result.account ? `claude / ${ result.account }`
+        const label = safe_text( result.account ? `${ result.agent } / ${ result.account }`
             : result.agent === `opencode` && result.provider ? `opencode/${ result.provider }` : result.agent )
         const first_row = rows.length
 

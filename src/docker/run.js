@@ -476,18 +476,23 @@ export const state_volume = ( agent, owner, { name, label }, workspace ) => {
  * @param {string} workspace - Current workspace path
  * @param {Object} [mode] - Mode config
  * @param {string} [owner] - Session owner (missing = admin)
+ * @param {string} [login] - The subscription the session runs on (`session.logins`). An agent that keeps its
+ *   login inside its state gets a volume per added login, or threads in one folder would overwrite each other's
  * @returns {{ source: string, target: string }[]} Docker volume mounts
  */
-export const get_agent_state_mounts = ( agent, workspace, mode = {}, owner ) => {
+export const get_agent_state_mounts = ( agent, workspace, mode = {}, owner, login ) => {
 
     // Sandbox mode is deliberately ephemeral: no host workspace, no persistent
     // agent transcript volumes. This preserves the existing Claude behavior and
     // keeps sandbox resumes from leaking local state across isolated runs.
     if( mode.sandbox ) return []
 
+    const own_volume = target => login && login !== `default` && agent.container_paths.creds?.startsWith( `${ target }/` )
+
     // A fixed `name` is global (Claude); a `label` is scoped to the workspace
     return ( agent.state?.volumes || [] ).map( volume => ( {
-        source: state_volume( agent, owner, volume, workspace ),
+        // The owner stays last in the name: usage_stats reads it from there
+        source: state_volume( agent, owner, own_volume( volume.target ) ? { label: `${ volume.label }-login-${ login }` } : volume, workspace ),
         target: volume.target,
     } ) )
 
@@ -568,6 +573,7 @@ export const prepare_nested_file_mountpoint = ( extra_mounts = [], target_path )
  * @param {Object} [options.agent_context={}] - Injectable host context for dynamic agent defaults
  * @param {string} [options.chrome_seccomp_profile_path] - Materialized Chrome seccomp profile
  * @param {Object} [options.gpu_probe] - host_gpu_devices test seams
+ * @param {string|null} [options.state_login=null] - The launched agent's subscription (get_agent_state_mounts)
  * @param {Object|null} [options.colleague=null] - A colleague's launch profile `{ id, git }` (src/cli/launch_owner.js)
  *   (src/users): ~/.agents read-only, no host agent preferences, their git identity and state volumes
  * @param {boolean} [options.readonly_original=false] - Mount the clone's /original read-only
@@ -608,6 +614,7 @@ export const build_docker_command_args = ( options ) => {
         chrome_seccomp_profile_path = null,
         gpu_probe,
         colleague = null,
+        state_login = null,
         readonly_original = false,
     } = options
 
@@ -827,7 +834,7 @@ export const build_docker_command_args = ( options ) => {
     // indexes outside auth files, so fresh containers need persistent volumes
     // here or `resume --last` / `--session <id>` starts from an empty install.
     if( include_agent_state ) {
-        for( const m of get_agent_state_mounts( agent, workspace, mode, colleague?.id ) ) {
+        for( const m of get_agent_state_mounts( agent, workspace, mode, colleague?.id, state_login ) ) {
             flags.push( `-v`, `${ m.source }:${ m.target }` )
         }
     }

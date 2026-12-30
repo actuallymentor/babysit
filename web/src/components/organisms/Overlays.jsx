@@ -18,6 +18,7 @@ import { later } from '../../later.jsx'
 import { LABEL_PALETTE, drop_typing, move_account, set_notify, toggle_label, type_keys } from '../../modules/actions.js'
 import { can } from '../../modules/data.js'
 import { close_look } from '../../modules/close_check.js'
+import { move_accounts } from '../../modules/subscriptions.js'
 import { note_cap } from '../../modules/notes.js'
 import { dismiss_toast, set_ui, use_store, watch_session } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
@@ -289,8 +290,8 @@ function Notify( { thread_id } ) {
 // ── Move account ────────────────────────────────────────────────────
 
 function Account( { session } ) {
-    const { usage } = use_model()
-    const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === session.agent && entry.account )
+    const { fleet, usage } = use_model()
+    const accounts = move_accounts( fleet, usage, session.agent ).filter( entry => entry.account )
     return <Sheet close={ () => set_ui( { account: null } ) } title={ `Move ${ session.name }` } width="26rem">
         { accounts.length === 0 && <Notice>No other { session.agent } accounts are known on the host.</Notice> }
         <Choices role="radiogroup">
@@ -300,7 +301,7 @@ function Account( { session } ) {
                     move_account( session, entry.account )
                     set_ui( { account: null } )
                 } } role="radio" type="button">
-                    <span>{ entry.account }<small>{ Math.round( used ) }% of the busiest window used</small></span>
+                    <span>{ entry.label || entry.account }<small>{ entry.left === null ? `Usage unknown` : `${ Math.round( used ) }% of the busiest window used` }</small></span>
                     { entry.account === session.account && <Check aria-hidden="true" strokeWidth={ 1.5 } /> }
                 </button>
             } ) }

@@ -38,3 +38,6 @@ export const web_bridge_paths = ( root = WEB_BRIDGE_DIR ) => ( {
     origin: join( root, `requests`, `origin.json` ),
     inflight: join( root, `inflight` ),
 } )
+
+// Account usage of every signed-in agent, in the state directory (account_usage.js)
+export const ACCOUNT_USAGE_FILENAME = `account-usage.json`

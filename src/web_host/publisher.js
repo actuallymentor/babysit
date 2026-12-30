@@ -476,6 +476,7 @@ export const create_publisher = ( {
     mounts = () => [],
     // Babysit settings: names and whether each is set, never a value (src/settings/store.js)
     settings = () => [],
+    subscriptions = () => [],
     models = () => ( {} ),
     usage_index = USAGE_INDEX_PATH,
     // Off unless given (serve.js): tests must never count the real archive
@@ -741,6 +742,14 @@ export const create_publisher = ( {
                 settings: ( () => {
                     try {
                         return settings()
+                    } catch {
+                        return []
+                    }
+                } )(),
+                // Subscriptions per agent, in rank order, for the admin: names and dates, never a token
+                subscriptions: ( () => {
+                    try {
+                        return subscriptions()
                     } catch {
                         return []
                     }

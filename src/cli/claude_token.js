@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { get_agent } from '../agents/index.js'
+import { DEFAULT_ACCOUNT, RANKING_PATH, save_paused } from '../subscriptions/rank.js'
 import { resolve_host_bin, run_host_cli_auth_check } from '../agents/host_probe.js'
 
 /*
@@ -22,6 +23,52 @@ export const CLAUDE_TOKEN_PATTERN = /^sk-ant-oat\d+-[\w-]+$/
 const MANAGED_COMMENT = /^# Claude setup-token from babysit auth init\b/
 const MANAGED_EXPORT = new RegExp( `^export ${ CLAUDE_TOKEN_ENV }=\\S*$` )
 
+// The rc's lines without Babysit's managed block
+const unmanaged_lines = text => {
+    const lines = text.split( `\n` )
+    const kept = lines.filter( ( line, index ) => !MANAGED_COMMENT.test( line )
+        && !( MANAGED_EXPORT.test( line ) && MANAGED_COMMENT.test( lines[ index - 1 ] || `` ) ) )
+    while( kept.length && !kept.at( -1 ).trim() ) kept.pop()
+    return kept
+}
+
+const read_rc = file => existsSync( file ) ? readFileSync( file, `utf8` ) : ``
+
+/**
+ * Whether the token in use is the one Babysit wrote to the rc, so Babysit may take it out again.
+ * @param {Object} [options] - `{ path, env }`
+ * @returns {boolean}
+ */
+export const has_managed_token = ( { path = join( homedir(), `.babysitrc` ), env = process.env } = {} ) => {
+    const lines = read_rc( path ).split( `\n` )
+    return lines.some( ( line, index ) => MANAGED_COMMENT.test( lines[ index - 1 ] || `` ) && line === `export ${ CLAUDE_TOKEN_ENV }=${ env[ CLAUDE_TOKEN_ENV ] }` )
+}
+
+/**
+ * Take the managed token from the rc into an environment that has none (a long-running process).
+ * @param {Object} [options] - `{ path, env }`
+ */
+export const adopt_managed_token = ( { path = join( homedir(), `.babysitrc` ), env = process.env } = {} ) => {
+    if( env[ CLAUDE_TOKEN_ENV ] ) return
+    const lines = read_rc( path ).split( `\n` )
+    const found = lines.find( ( line, index ) => MANAGED_COMMENT.test( lines[ index - 1 ] || `` ) && MANAGED_EXPORT.test( line ) )
+    if( found ) env[ CLAUDE_TOKEN_ENV ] = found.slice( found.indexOf( `=` ) + 1 )
+}
+
+/**
+ * Take Babysit's managed token block out of the rc, and the token out of this process.
+ * A user's own assignment stays.
+ * @param {Object} [options] - `{ path, env }`
+ */
+export const drop_claude_token = ( { path = join( homedir(), `.babysitrc` ), env = process.env } = {} ) => {
+    const kept = unmanaged_lines( read_rc( path ) )
+    // Whole or not at all, and a linked rc stays a link
+    const file = existsSync( path ) ? realpathSync( path ) : path
+    writeFileSync( `${ file }.new`, kept.length ? `${ kept.join( `\n` ) }\n` : ``, { mode: 0o600 } )
+    renameSync( `${ file }.new`, file )
+    delete env[ CLAUDE_TOKEN_ENV ]
+}
+
 /**
  * Append Babysit's managed `export` block to the rc, replacing only an earlier
  * managed block. A user's own assignment stays untouched (it may sit in a
@@ -33,15 +80,12 @@ const MANAGED_EXPORT = new RegExp( `^export ${ CLAUDE_TOKEN_ENV }=\\S*$` )
 export const save_claude_token = ( token, {
     path = join( homedir(), `.babysitrc` ),
     now = new Date(),
-    read = file => existsSync( file ) ? readFileSync( file, `utf8` ) : ``,
+    read = read_rc,
     write = writeFileSync,
     chmod = chmodSync,
 } = {} ) => {
 
-    const lines = read( path ).split( `\n` )
-    const kept = lines.filter( ( line, index ) => !MANAGED_COMMENT.test( line )
-        && !( MANAGED_EXPORT.test( line ) && MANAGED_COMMENT.test( lines[ index - 1 ] || `` ) ) )
-    while( kept.length && !kept.at( -1 ).trim() ) kept.pop()
+    const kept = unmanaged_lines( read( path ) )
 
     const day = date => date.toISOString().slice( 0, 10 )
     const block = [
@@ -139,6 +183,8 @@ export const setup_claude_token = async ( cmd, {
     confirm = ask_yes,
     verify = token => run_host_cli_auth_check( get_agent( `claude` ), { env: token_probe_env( env, token ) } ),
     save = save_claude_token,
+    // Removing it in the web app left it paused
+    unpause = () => existsSync( RANKING_PATH ) && save_paused( `claude`, DEFAULT_ACCOUNT, false ),
     // Lazy: the registry module imports this one
     save_named = async ( name, token ) => ( await import( './claude_accounts.js' ) ).save_account( name, token ),
 } = {} ) => {
@@ -207,11 +253,12 @@ export const setup_claude_token = async ( cmd, {
 
     if( account ) {
         const path = await save_named( account, token )
-        output.write( `Saved Claude account "${ account }" to ${ path } (0600). Launches pick the account with most headroom, or pass --account ${ account }.\n` )
+        output.write( `Saved Claude account "${ account }" to ${ path } (0600). Launches pick the first in your order with room, or pass --account ${ account }.\n` )
         return `saved`
     }
 
     const path = save( token )
+    unpause()
     env[ CLAUDE_TOKEN_ENV ] = token
     output.write( `Saved ${ CLAUDE_TOKEN_ENV } to ${ path } (0600). New sessions use it; restart running Claude sessions to switch.\n` )
     return `saved`

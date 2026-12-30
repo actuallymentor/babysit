@@ -4,6 +4,8 @@ import { hostname } from 'os'
 import { join } from 'path'
 
 import { get_agent, has_accounts } from '../agents/index.js'
+import { change_subscription, refuse_lookalike, save_subscription } from '../subscriptions/manage.js'
+import { create_signins } from '../subscriptions/signin.js'
 import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/store.js'
 import { answers_pointer, mutate_artifact_index, read_artifact_index, remove_answers, remove_tree, write_answers } from '../artifacts/store.js'
 import { create_sharing, date_text } from '../artifacts/share.js'
@@ -37,7 +39,7 @@ import { add_login, save_user_profile, set_user_disabled } from './users.js'
 import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grants.js'
 import { USERS_DIR, prefs_path_for, user_accounts_path } from '../users/files.js'
 import { count_running_launches, disable_effects } from '../users/sessions.js'
-import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, users_path } from '../users/store.js'
+import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, read_users, users_path, write_users } from '../users/store.js'
 import { SETTINGS, apply_settings, settings_path, write_setting } from '../settings/store.js'
 import { log } from '../utils/log.js'
 import { create_voice } from '../voice/service.js'
@@ -199,6 +201,9 @@ export const create_dispatcher = ( {
     measure_disk = () => refuse( `Not available` ),
     // Applies what the admin wants with a project's logo (logos.js); returns what to say
     change_logo = () => refuse( `Not available` ),
+    // Subscriptions: reorder, pause, remove, and the sign-ins under way
+    change_subscriptions = change_subscription,
+    signins: given_signins = null,
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -525,9 +530,25 @@ export const create_dispatcher = ( {
     } ).map( account => account.name ) )
 
     // A colleague picks only Claude logins they hold, checked before anything closes
-    const refuse_account = ( user, account ) => {
+    const refuse_account = ( user, account, agent = `claude` ) => {
+        if( user && account && agent !== `claude` ) refuse( `Only the admin picks a ${ agent } login` )
         if( user && account && !accounts_of( user ).includes( account ) ) refuse( `No grant for the ${ account } login` )
     }
+
+    // Threads whose own conversation runs on that login; nested calls don't hold it
+    const refuse_in_use = async ( { agent, name } ) => {
+        const live = await live_tmux()
+        const { length } = sessions().filter( session => session.agent === agent && live.has( session.tmux_session ) && session.logins?.[ agent ] === name )
+        if( length ) refuse( `${ length } running ${ length === 1 ? `thread uses` : `threads use` } ${ name }. Close ${ length === 1 ? `it` : `them` } first, or pause ${ name }` )
+    }
+
+    const signins = given_signins || create_signins( { allow: refuse_lookalike, save: async ( agent, name, login ) => {
+        // Again: a thread may have started on it while the provider's page was open
+        if( agent === `antigravity` ) await refuse_in_use( { agent, name } )
+        save_subscription( agent, name, login )
+        // Kept already: a failing publish is the next pass's to repeat
+        await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a sign-in: ${ error.message }` ) )
+    } } )
 
     /**
      * A disabled colleague's work stops (src/users/sessions.js, shared with
@@ -554,7 +575,7 @@ export const create_dispatcher = ( {
 
         const workspace = authorized( repo.path )
         if( user ) await refuse_powers( user, request, workspace, { count } )
-        refuse_account( user, request.account )
+        refuse_account( user, request.account, request.agent )
 
         // Live, never the catalog's cached kind: the folder may have gained or lost repos
         if( request.clone ) {
@@ -1242,6 +1263,7 @@ export const create_dispatcher = ( {
         case `login_add`: {
             // Never echo the token: not in the message, the ref, or a log line
             const added = add_login( request.user, request, { host_path: accounts_path, users_root } )
+            if( added.host ) await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a login: ${ error.message }` ) )
             return { message: added.host ? `Added host login ${ added.name }` : `Added your login ${ added.name }` }
         }
 
@@ -1338,6 +1360,28 @@ export const create_dispatcher = ( {
             await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a logo change: ${ error.message }` ) )
             return { message }
         }
+
+        case `subscription`: {
+            // Running Codex and Antigravity threads can't move to another login. Claude's can
+            if( request.op === `remove` && request.agent !== `claude` ) await refuse_in_use( request )
+            const message = change_subscriptions( request )
+            // A later subscription with this name is not the one these colleagues were given
+            if( request.op === `remove` && request.agent === `claude` && read_users( users_store ).some( user => user.grants.logins.includes( request.name ) ) ) {
+                write_users( users => users.map( user => ( { ...user, grants: { ...user.grants, logins: user.grants.logins.filter( login => login !== request.name ) } } ) ), users_store )
+            }
+            // Kept already: a failing publish is the next pass's to repeat
+            await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a subscription change: ${ error.message }` ) )
+            return { message }
+        }
+
+        case `signin`:
+            // The link and its code go in the receipt; the pasted code and the login never do
+            // Google's login file doesn't say whose it is, so it can't be swapped under a running thread
+            if( request.op === `start` && request.agent === `antigravity` ) await refuse_in_use( request )
+            if( request.op === `start` ) return { message: `Asking for a sign-in link…`, job: signins.start( request ).then( ref => ( { message: `Open the link to sign in`, ref } ) ) }
+            if( request.op === `code` ) return { message: `Signing in…`, job: signins.code( request ) }
+            if( request.op === `cancel` ) signins.cancel( request )
+            return request.op === `check` ? { message: `Checking…`, job: signins.settled( request ).then( ref => ( { message: `Checked`, ref } ) ) } : { message: `Sign-in cancelled` }
 
         default:
             return refuse( `Unsupported request kind` )
@@ -1675,11 +1719,11 @@ export const create_dispatcher = ( {
 
 }
 
-// A pull request list is for whoever just asked: past that it only weighs the document down
-const PULLS_PUBLISHED_MS = 60_000
+// For whoever just asked: past that a pull request list only weighs the document down, and a sign-in link is dead
+const PUBLISHED_MS = { pulls: 60_000, signin: 15 * 60_000 }
 const public_ref = ( { kind, ref, finished_at } ) => {
-    if( kind !== `pulls` || !ref ) return ref || null
-    return Date.now() - Date.parse( finished_at ) < PULLS_PUBLISHED_MS ? ref : null
+    if( !PUBLISHED_MS[ kind ] || !ref ) return ref || null
+    return Date.now() - Date.parse( finished_at ) < PUBLISHED_MS[ kind ] ? ref : null
 }
 
 /**

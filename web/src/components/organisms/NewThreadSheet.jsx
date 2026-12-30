@@ -20,6 +20,7 @@ import { read_files, with_kept_files } from '../../modules/images.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
+import { launch_accounts, move_accounts, subscriptions_of } from '../../modules/subscriptions.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
 import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, toggled, when_label, when_of } from '../../modules/launch_when.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
@@ -1576,7 +1577,9 @@ export function NewThreadSheet( { prefill } ) {
     // Switch rules follow the strictest agent: host runtime is Claude/Codex only
     const agent = agents.find( entry => !HOST_AGENTS.includes( entry.agent ) )?.agent || agents[ 0 ]?.agent || `claude`
     // An account belongs to one agent: only a single-agent launch can pick one
-    const accounts = several ? [] : ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
+    // Codex on the host runtime always uses the computer's own login
+    const own_login = Boolean( fleet?.subscriptions ) && options.host && agent === `codex`
+    const accounts = several || own_login ? [] : launch_accounts( fleet, usage, agent )
     // Dispatchers before 2.38.0 refuse devices, host, ports and env keys
     const rich = Boolean( fleet?.host_features?.includes( `launch_options` ) )
     // Every preset: this repo's first, others labelled with their repo (picking one switches repo)
@@ -1691,7 +1694,7 @@ export function NewThreadSheet( { prefill } ) {
     const group_of = repo => editing?.launch.group || group || ( group_ids_ref.current[ repo.key ] ||= new_request_id() )
     // Agents already launched from this sheet (a refusal mid-group): the rest still join their group
     const [ launched, set_launched ] = useState( [] )
-    const options_for = repo => uncloneable( repo ) ? { ...options, clone: false } : options
+    const options_for = repo => ( { ...options, ...uncloneable( repo ) && { clone: false }, ...own_login && { account: null } } )
     const base_of = repo => ( {
         // A new project goes by name and root: the host makes it (every agent of a group lands in it)
         ...fresh ? { project: fresh.name, root: fresh.root } : { repo_key: repo.key },
@@ -2062,7 +2065,9 @@ export function ForkSheet( { sheet } ) {
     // As the parent runs; its account sticks for the same agent
     // The parent's account only for a Claude container parent: records carry the nested Claude
     // login on every agent, and the host refuses accounts for agents without them (host: fixed)
-    const initial_account = parent?.agent === `claude` && !host_parent ? parent.account || null : null
+    // A paused one can't be asked for: the host then picks
+    const parent_paused = subscriptions_of( fleet, `claude` ).some( ( { name, paused } ) => paused && name === parent?.account )
+    const initial_account = parent?.agent === `claude` && !host_parent && !parent_paused ? parent.account || null : null
     const [ options, set_options ] = useState( () => {
         if( !parent ) return launch_defaults()
         const own = options_of_session( parent )
@@ -2085,7 +2090,8 @@ export function ForkSheet( { sheet } ) {
     }, [] )
 
     const same_agent = agent === parent?.agent
-    const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
+    // A fork carries the conversation along: same rule as a thread that moves
+    const accounts = move_accounts( fleet, usage, agent )
     const efforts = EFFORTS[ agent ] || []
     // Another agent's "default" is named; the same agent's empty pick means the parent's launch
     const fallback = default_of( fleet, agent, !options.host && options.ignore_host_agents_md )

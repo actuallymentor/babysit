@@ -264,7 +264,9 @@ export const create_account_switcher = ( session, {
 
             // Single-account users see the limit as before, without log noise.
             // A colleague's session only ever switches among accounts they may use
-            const accounts = list( { owner: session.owner } )
+            // and never lands on a paused one (the one it is on may be paused by now)
+            const current = ( load( session.babysit_id ) || session ).claude_account || DEFAULT_ACCOUNT
+            const accounts = list( { owner: session.owner } ).filter( account => !account.paused || account.name === current )
             if( accounts.length < 2 ) return null
             log.info( `Pane shows a claude usage limit` )
 
@@ -291,9 +293,13 @@ export const create_account_switcher = ( session, {
                 return plan
             }
 
+            // Paused or removed while its quota was read
+            const target = list( { owner: session.owner } ).find( ( { name } ) => name === plan.to )
+            if( !target || target.paused ) return skip( `${ plan.to } was paused or removed meanwhile` )
+
             // In place: swap the token, then type the nudge unless a person is there
             // An image without babysit-claude-token (pre-2.0) cannot swap in place: restart instead
-            const swapped = hot_swap && await swap( latest.container_id, accounts.find( ( { name } ) => name === plan.to ) )
+            const swapped = hot_swap && await swap( latest.container_id, target )
                 .then( () => true, error => {
                     log.warn( `In-place Claude account switch failed (${ error.message }); falling back to a restart` )
                     return false

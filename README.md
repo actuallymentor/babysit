@@ -89,7 +89,7 @@ Mode: Regular → Sandbox → Mudbox (Clone forces Regular). Agent, mode and swi
 | `--port PORT` | Publish host PORT to the same container port; repeatable |
 | `--port H:C` | Publish host port H to container port C |
 | `--log[=PATH]` | Append raw tmux output to PATH (default `.YYYY_MM_DD_HH_MM.babysit.log`) |
-| `--account NAME` | Claude: run on this subscription (babysit auth accounts); default picks most headroom |
+| `--account NAME` | Claude, Codex, Antigravity: start on this subscription; default is the first in your order with room |
 | `--dns PRESET` | Container DNS: cf-malware (default; Cloudflare 1.1.1.2, malware blocked), cf-general, google, or host |
 | `--env-exclude KEYS` | Keep these `~/.babysitrc` variables out of the session (comma list, empty passes all); default: groups marked `default: false` |
 | `--mounts NAMES` | Bind these named host mounts (babysit mounts; comma list, empty for none); resume and fork keep the session's |
@@ -280,20 +280,39 @@ babysit clean --config sessions/ --dry-run
 
 Removes full-line comments and blank lines, keeps inline comments and block strings. Rewrites only if values are unchanged. Not undoable outside git.
 
+### Subscriptions
+
+Babysit Web › Settings › **Subscriptions** (admin): add, remove, pause and order them, per agent.
+
+| | Claude | Codex | Antigravity |
+|---|---|---|---|
+| Add | Link, paste the code back (or paste a setup-token) | Link + code (first switch on device login in ChatGPT's security settings) | Link, paste the code back |
+| New thread | First in your order that is on and has ≥ 5% left | same | same; limits of added ones can't be read, so only the order counts |
+| Limit reached mid-thread | Moves to the next | Stays | Stays |
+| Paused | Running threads keep it until a limit or restart | Its threads keep it | Its threads keep it |
+| Remove | Running threads keep it until restarted | Refused while a running thread uses it; closed threads need it added again under the same name | same |
+
+- "This computer" = the host's own login: can be paused and ordered; only a Claude token Babysit saved can be removed
+- Remove deletes Babysit's copy; to end the login itself, revoke it at the provider
+- Codex threads never change account: Codex encrypts its reasoning per organization, so another account may not be able to resume them
+- Signing in runs the agent's own CLI in a throwaway container; the host's logins and keyring stay untouched
+- `--host` Codex threads always use this computer's login
+- Stored 0600 in the Babysit state dir (`claude-accounts.json`, `logins/`), order and pauses in `subscriptions.json`
+
 ### Claude accounts
 
-Spread work over several subscriptions; babysit switches when one runs out.
+The same for Claude from a terminal; babysit switches when one runs out.
 
 ```bash
 babysit auth init --claude-token --name work      # once per subscription
 babysit auth accounts                             # name, expiry, headroom (never tokens)
-babysit claude --account work                     # force one; default = most headroom
+babysit claude --account work                     # force one; default = first in your order with room
 babysit restart all --account failover            # move every Claude session
 babysit auth accounts remove personal
 ```
 
 - Existing `~/.babysitrc` token = account `default`. Every session gets one account, so nested `claude` works in Codex/OpenCode too
-- On a limit the session hot-swaps to the next account with headroom: token rewritten in place, Esc + continue prompt, same conversation. Attached → you type the continue. Never back to an account until its window resets. Off: `claude_account_auto_switch: false`
+- On a limit the session hot-swaps to the next account in your order with headroom: token rewritten in place, Esc + continue prompt, same conversation. Attached → you type the continue. Never back to an account until its window resets. Off: `claude_account_auto_switch: false`
 - Sessions from before 2.0 switch by restart instead
 - `usage`/`watch` show `claude / <account>` rows
 

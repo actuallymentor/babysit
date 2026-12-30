@@ -98,6 +98,9 @@ const HOST_REQUIRED = {
     merge_branch: [ `babysit_id` ],
     ready: [ `babysit_id`, `ready` ],
     login_add: [ `name`, `token` ],
+    // Ranked logins and signing in from the web (admin; the fleet lists them once a test sets `subscriptions`)
+    subscription: [ `op`, `agent` ],
+    signin: [ `op` ],
     // Admin Babysit settings: write-only, the fleet says only whether each is set
     setting: [ `name` ],
 }
@@ -1560,7 +1563,53 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             const session = live_session( body.babysit_id )
             return { message: `Merged`, ref: { branch: `users/${ session.owner }/${ session.name }` } }
         }
-        if( body.kind === `login_add` ) return { message: `Added login ${ body.name }` }
+        const keep_login = ( agent, name ) => {
+            const rows = state.fleet.subscriptions
+            if( !rows || rows.some( row => row.agent === agent && row.name === name ) ) return
+            rows.push( { agent, name, default: false, paused: false, added_at: new Date().toISOString(), expires_at: agent === `claude` ? iso( Date.now(), -365 * 24 * 60 ) : null, removable: true } )
+        }
+
+        if( body.kind === `login_add` ) {
+            keep_login( `claude`, body.name )
+            return { message: `Added login ${ body.name }`, host: [ `fleet` ] }
+        }
+
+        if( body.kind === `subscription` ) {
+            const { op, agent, name, names } = body
+            const mine = state.fleet.subscriptions.filter( row => row.agent === agent )
+            const others = state.fleet.subscriptions.filter( row => row.agent !== agent )
+            const known = mine.find( row => row.name === name )
+            // Test hook: what the host refuses with
+            if( state.refuse_subscription ) throw failure( 400, state.refuse_subscription )
+            if( op !== `order` && !known ) throw failure( 400, `Unknown subscription` )
+            if( op === `order` ) mine.sort( ( first, second ) => names.indexOf( first.name ) - names.indexOf( second.name ) )
+            if( [ `pause`, `unpause` ].includes( op ) ) known.paused = op === `pause`
+            state.fleet.subscriptions = [ ...others, ...mine.filter( row => op !== `remove` || row !== known ) ]
+            return { message: `Done`, host: [ `fleet` ] }
+        }
+
+        if( body.kind === `signin` ) {
+            // The person signs in elsewhere: a test sets `signin.done`; the only good pasted code is `good-code`
+            if( body.op === `start` ) {
+                const needs_code = body.agent !== `codex`
+                state.signin = { id: randomUUID(), agent: body.agent, name: body.name, done: false }
+                return { message: `Sign in on the page`, ref: { id: state.signin.id, url: `https://example.com/sign-in`, code: needs_code ? null : `ABCD-12345`, needs_code } }
+            }
+            const { signin } = state
+            if( signin?.id !== body.id ) throw failure( 400, `That sign-in is over; start again` )
+            if( body.op === `cancel` ) {
+                state.signin = null
+                return { message: `Cancelled` }
+            }
+            if( body.op === `code` ) {
+                if( body.code !== `good-code` ) return { message: `The code was refused`, ref: { state: `failed`, message: `The code was refused` } }
+                signin.done = true
+            }
+            if( !signin.done ) return { message: `Waiting`, ref: { state: `waiting`, message: null } }
+            keep_login( signin.agent, signin.name )
+            state.signin = null
+            return { message: `Signed in`, ref: { state: `done`, message: `Added ${ signin.name }` }, host: [ `fleet` ] }
+        }
 
         if( body.kind === `setting` ) {
             // Like the host: admin only (the value was checked at ingress), status flips with the save

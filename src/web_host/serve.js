@@ -12,6 +12,7 @@ import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
 import { published_settings } from '../settings/store.js'
+import { published_subscriptions } from '../subscriptions/manage.js'
 import { create_disk_map } from './disk_map.js'
 import { create_logos } from './logos.js'
 import { create_publisher, retire_brief, retire_pictures } from './publisher.js'
@@ -111,6 +112,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
         settings: () => published_settings(),
+        subscriptions: published_subscriptions,
         models: () => ( { codex: codex_models() } ),
         skills: create_skill_reader(),
         // What "default" runs per agent, so pickers can name it: `isolated_model` for launches

@@ -109,8 +109,8 @@ export const thread_menu = ( row, { navigate, in_thread = false, inline = in_thr
         can_fork && { id: `fork`, group: `Session`, label: `Fork…`, icon: GitFork, run: () => set_ui( { sheet: { fork: session.session_id } } ), ...fork_blocked && { disabled: true, hint: fork_blocked } },
         live && { id: `restart`, group: `Session`, label: `Restart`, icon: RotateCcw, run: () => restart( session ) },
         live && { id: `freeze`, group: `Session`, label: frozen ? `Unfreeze` : `Freeze`, icon: frozen ? Sun : Snowflake, run: () => toggle_freeze( session ) },
-        // Moving accounts is the admin's (colleagues use their granted logins)
-        live && !colleague && { id: `account`, group: `Session`, label: `Move account…`, icon: UserRound, run: () => set_ui( { account: session.session_id } ) },
+        // Only Claude's threads can move, and only the admin moves them (colleagues use their granted logins)
+        live && !colleague && session.agent === `claude` && { id: `account`, group: `Session`, label: `Move account…`, icon: UserRound, run: () => set_ui( { account: session.session_id } ) },
         can_ready && { id: `ready`, group: `Session`, label: session.ready_to_merge ? `Not ready to merge` : `Ready to merge`, icon: GitMerge, run: () => set_ready( session, !session.ready_to_merge ) },
         can_merge && { id: `merge`, group: `Session`, label: `Merge branch…`, icon: GitMerge, run: () => merge_branch( session, row.owner_name || undefined ) },
 

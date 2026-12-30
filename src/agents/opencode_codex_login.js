@@ -110,11 +110,12 @@ export const strip_lent_logins = content => {
 
 /**
  * Read the host Codex login for composing; missing or unreadable is null.
+ * @param {string|null} [file] - An added subscription's file instead of this computer's own login
  * @returns {string|null}
  */
-export const read_host_codex_login = () => {
+export const read_host_codex_login = ( file = null ) => {
     try {
-        return readFileSync( expand_home_path( get_host_codex_auth_file() ), `utf8` )
+        return readFileSync( file || expand_home_path( get_host_codex_auth_file() ), `utf8` )
     } catch {
         return null
     }

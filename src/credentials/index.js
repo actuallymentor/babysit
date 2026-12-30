@@ -257,6 +257,8 @@ export const credential_state_tmpfiles = ( states = {} ) => Object.fromEntries(
  * @param {Object} [options.env] - Environment holding API keys, minus excluded ~/.babysitrc variables
  * @param {Function} [options.allow_agent] - ( name ) => whether this launch may stage that agent's
  *   host login; a colleague's launch passes their `logins` grant
+ * @param {Object} [options.logins={}] - agent name → the login this launch uses: a file path, null for this
+ *   computer's own, false for none (every subscription is paused)
  * @param {boolean} [options.write_back=true] - false (a colleague's session): container
  *   credential changes never write back to host files
  * @returns {Promise<{ mounts: Array, sync: Object|null, states: Object, tmpfiles: Object }>}
@@ -267,7 +269,8 @@ export const setup_credentials = async ( agent, options = {} ) => {
     const state_dir = options.state_dir || CREDENTIAL_STATE_DIR
     const is_monitor_reuse = Object.hasOwn( options, `existing_states` )
     const existing_states = options.existing_states || {}
-    const allow_agent = options.allow_agent || ( () => true )
+    const logins = options.logins || {}
+    const allow_agent = name => logins[ name ] !== false && ( options.allow_agent?.( name ) ?? true )
     const capture_id = randomUUID()
 
     const mounts = []
@@ -304,6 +307,8 @@ export const setup_credentials = async ( agent, options = {} ) => {
             ...options.env && { env: options.env },
             // A lent login (OpenCode's Codex) follows the same grant as staging it directly
             allow_agent,
+            login_file: logins[ name ] || null,
+            codex_file: logins.codex || null,
             write_back: options.write_back !== false,
         } )
 
