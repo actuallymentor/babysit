@@ -94,6 +94,16 @@ const make_world = async () => {
         renameSync( `${ session_file }.new`, session_file )
     }
 
+    // The agent says something in the open conversation
+    const say = text => {
+        const thread_file = join( state_dir, `threads`, `${ SESSION }.json` )
+        const thread = JSON.parse( readFileSync( thread_file, `utf8` ) )
+        const last = thread.entries.at( -1 )
+        thread.entries.push( { ...last, id: `said-${ text }`, kind: `reply`, text, at: new Date().toISOString(), turn_id: `turn-${ text }` } )
+        writeFileSync( `${ thread_file }.new`, JSON.stringify( thread ) )
+        renameSync( `${ thread_file }.new`, thread_file )
+    }
+
     const context = await browser.createBrowserContext()
     const page = await context.newPage()
     const errors = []
@@ -124,11 +134,12 @@ const make_world = async () => {
     }, value )
 
     return {
-        page, proxy, rename, errors, server,
+        page, proxy, rename, say, errors, server,
         bar: () => page.evaluate( () => window.bar ),
         // A locked phone runs nothing at all
-        lock: async ms => {
+        lock: async ( ms, { just_before = () => {} } = {} ) => {
             await set_visibility( `hidden` )
+            await just_before()
             await cdp.send( `Page.setWebLifecycleState`, { state: `frozen` } )
             await wait( ms )
         },
@@ -194,6 +205,35 @@ const scenarios = {
         await shows( `late-network`, 5_000 )
         rename( `late-then-live` )
         await shows( `late-then-live`, 2_500 )
+    },
+
+    'connection lost in the pocket, just before the freeze': async ( { proxy, rename, lock, unlock, shows, bar } ) => {
+        await lock( 8_000, { just_before: async () => {
+            proxy.hanging = true
+            proxy.cut()
+            await wait( 500 )
+        } } )
+        proxy.hanging = false
+        rename( `lost-in-pocket` )
+        await unlock()
+        await shows( `lost-in-pocket`, 1_500 )
+        await wait( 1_500 )
+        if( !process.env.DIST ) assert.deepEqual( await bar(), [], `the time in the pocket doesn't count` )
+    },
+
+    'open conversation, network late at unlock': async ( { page, proxy, say, lock, unlock, shows } ) => {
+        await page.goto( new URL( `/t/${ SESSION }`, page.url() ).href, { waitUntil: `domcontentloaded` } )
+        await wait( 2_500 )
+        say( `spoken-before` )
+        await shows( `spoken-before`, 3_000 )
+        await lock( 6_000 )
+        proxy.silence()
+        proxy.hanging = true
+        say( `spoken-while-locked` )
+        await unlock()
+        await wait( 3_500 )
+        proxy.hanging = false
+        await shows( `spoken-while-locked`, 8_000 )
     },
 
     'connection dies without a word while reading': async ( { proxy, rename, shows } ) => {

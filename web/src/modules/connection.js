@@ -23,7 +23,10 @@ const SLACK_MS = 5_000
 const POOL_SIZE = 6
 const FLUSH_MS = 100
 
-/** Giving up a request closes the connection it was on: do that to all of them, so the next ones are new. */
+/**
+ * Giving up a request closes the connection it was on: do that to all of them, so the next ones are new.
+ * Over HTTP/2 everything shares one connection and this changes nothing: the browser itself has to notice.
+ */
 const flush_pool = () => {
     const flush = new AbortController()
     for( let left = POOL_SIZE; left; left-- ) fetch( `/healthz`, { cache: `no-store`, signal: flush.signal } ).catch( () => { /* As meant */ } )
@@ -36,12 +39,13 @@ const nth = ( list, index ) => list[ Math.min( index, list.length - 1 ) ]
  * @param {Object} options
  * @param {string} options.url - Event stream
  * @param {Function} options.wire - `on => void`: listens on every new stream, through `on( type, handler )`
- * @param {Function} options.opened - The stream is up: something came through, not just an open door (proxies hold back the rest)
+ * @param {Function} options.opened - `{ recovered }` (tries failed before this one): the stream is up: something came through, not just an open door (proxies hold back the rest)
  * @param {Function} options.lost - `{ tries, refused }`: it is not; the next try is planned already
  * @param {Function} options.renewing - Everything on the wire is presumed dead, a new stream is on its way
+ * @param {Function} options.flushed - Connections are fresh from here on, just before that stream starts
  * @returns {Object} The connection
  */
-export const make_connection = ( { url, wire, opened, lost, renewing } ) => {
+export const make_connection = ( { url, wire, opened, lost, renewing, flushed } ) => {
 
     let source = null
     let timer = null
@@ -60,7 +64,7 @@ export const make_connection = ( { url, wire, opened, lost, renewing } ) => {
         clearTimeout( timer )
         ever_opened = true
         opened_at = Date.now()
-        opened()
+        opened( { recovered: tries > 0 } )
     }
 
     const on = ( type, handler ) => {
@@ -113,10 +117,11 @@ export const make_connection = ( { url, wire, opened, lost, renewing } ) => {
         tries = 0
         opened_at = 0
         round++
+        renewing()
         flush_pool()
-        // Only then: a read that follows a given-up one would land on a dead connection again
+        // A read that follows a given-up one would land on a dead connection again
         timer = setTimeout( () => {
-            renewing()
+            flushed()
             connect()
         }, FLUSH_MS )
     }
@@ -165,6 +170,9 @@ export const make_connection = ( { url, wire, opened, lost, renewing } ) => {
         expect_beat: ms => beat_ms = ms || 0,
         get active() {
             return active
+        },
+        get live() {
+            return Boolean( opened_at )
         },
         get round() {
             return round

@@ -447,7 +447,9 @@ const connection = make_connection( {
     url: `/api/stream?delta&tab=${ Math.random().toString( 36 ).slice( 2 ) }`,
     wire: wire_stream,
 
-    opened: () => {
+    opened: ( { recovered } ) => {
+        // Reads from before hang on the line that failed: the snapshot's own would queue behind them
+        if( recovered ) renew_reads()
         // A (re)connect often follows a redeploy: let the PWA look for a new shell
         window.dispatchEvent( new Event( `babysit-live-open` ) )
         set_state( { transport: `sse` } )
@@ -462,9 +464,11 @@ const connection = make_connection( {
         if( refused || tries >= POLL_AFTER_TRIES ) start_polling()
     },
 
+    // A new start: how long it was broken in somebody's pocket says nothing
+    renewing: () => set_state( { stale: true, stale_since: Date.now() } ),
+
     // Reads that left before the phone slept won't be answered, and new ones would wait behind them
-    renewing: () => {
-        mark_stale()
+    flushed: () => {
         renew_reads()
         if( poll_timer ) poll()
     },
@@ -502,12 +506,15 @@ export const start_live = () => {
     state.outbox.forEach( remember_queued )
     retry_outbox()
 
-    // A snapshot older than STALE_MS is marked stale even if no error fired
+    // A snapshot older than STALE_MS is marked stale even if no error fired. Hidden, nobody polls
     setInterval( () => {
+        if( document.visibilityState !== `visible` ) return
         if( state.received_at && Date.now() - state.received_at > STALE_MS && state.transport !== `sse` ) mark_stale()
     }, 2_000 )
     // Not into a dead line: one send that hangs there holds up the rest
-    setInterval( () => state.stale || retry_outbox(), RETRY_MS )
+    setInterval( () => {
+        if( connection.live || !state.stale ) retry_outbox()
+    }, RETRY_MS )
 
 }
 

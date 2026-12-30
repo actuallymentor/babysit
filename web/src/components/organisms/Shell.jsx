@@ -249,7 +249,8 @@ const PhoneMain = styled.main`
 const SAY_RECONNECTING_MS = 1_500
 const SAY_OFFLINE_MS = 6_000
 const connection_words = ( stale_since, at ) => {
-    if( !stale_since || at - stale_since < SAY_RECONNECTING_MS ) return ``
+    // A page that wakes up draws before it reconnects: not a word from its time in the pocket
+    if( !stale_since || document.visibilityState !== `visible` || at - stale_since < SAY_RECONNECTING_MS ) return ``
     return at - stale_since < SAY_OFFLINE_MS ? `Reconnecting…` : `Offline: showing the last snapshot`
 }
 

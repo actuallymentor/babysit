@@ -38,6 +38,7 @@ export const request = async ( path, { stop, ...options }={} ) => {
     const give_up = () => limit.abort( new DOMException( `The connection is too slow`, `TimeoutError` ) )
     let timer = setTimeout( give_up, ANSWER_MS )
     const stop_now = () => limit.abort()
+    if( stop?.aborted ) stop_now()
     stop?.addEventListener( `abort`, stop_now )
 
     // Counted until the body is in: the reply is what clears the composer
