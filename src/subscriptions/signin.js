@@ -72,6 +72,8 @@ const FLOWS = {
 
         const child = docker_stream( [ `exec`, `-i`, `-u`, `node`, container, `codex`, `-c`, `cli_auth_credentials_store="file"`, `app-server` ] )
         const send = message => child.stdin.write( `${ JSON.stringify( message ) }\n` )
+        // Unread output would block it
+        child.stderr.resume()
         const waiting = new Map()
         const gone = new Promise( ( _, reject ) => child.on( `close`, () => reject( new Error( `Codex stopped before the sign-in finished` ) ) ) )
         gone.catch( () => {} )
@@ -147,7 +149,9 @@ const FLOWS = {
         }
 
         // Wide enough that neither the link nor the token wraps; no browser to open in here
-        const link = tmux( `new-session`, `-d`, `-s`, PANE, `-x`, `1000`, `-y`, `60`, `-e`, `BROWSER=true`, `claude setup-token` )
+        const link = tmux( `new-session`, `-d`, `-s`, PANE, `-x`, `1000`, `-y`, `60`, `-e`, `BROWSER=true`, `claude setup-token`,
+            // The token stays on screen when Claude exits right after printing it
+            `;`, `set-option`, `-t`, PANE, `remain-on-exit`, `on` )
             .then( () => until( text => /Paste code/i.test( text ) && link_in( `claude`, text ) ) )
             .then( url => {
                 if( !url ) throw new Error( `Claude did not show a sign-in link` )
@@ -262,6 +266,14 @@ export const create_signins = ( {
         check: ( { id } ) => {
             const { state, message } = find( id )
             return { state, message }
+        },
+
+        /** The same, held until it is over or `ms` passed: each answer costs a receipt. */
+        async settled( { id }, ms = 25_000 ) {
+            const signin = find( id )
+            const until = Date.now() + ms
+            while( signin.state === `waiting` && Date.now() < until ) await wait( 500 )
+            return { state: signin.state, message: signin.message }
         },
 
         /** Give up; the container goes at once. */

@@ -26,7 +26,7 @@ export const subscription_label = name => name === OWN_LOGIN ? `This computer` :
  * @returns {string|null}
  */
 export const name_problem = name => {
-    if( name === OWN_LOGIN ) return `“${ OWN_LOGIN }” is this computer's own login; pick another name`
+    if( name.toLowerCase() === OWN_LOGIN ) return `“${ OWN_LOGIN }” is this computer's own login; pick another name`
     return NAME.test( name ) ? null : `Up to 32 letters, digits, “.”, “_” or “-”, starting with a letter or digit`
 }
 
@@ -34,21 +34,13 @@ export const name_problem = name => {
 export const subscriptions_of = ( fleet, agent ) => ( fleet?.subscriptions || [] ).filter( entry => entry.agent === agent )
 
 /**
- * The usage reading of one subscription, or null. A host with a single login
- * reports it without a name.
+ * The usage reading of one subscription, or null. One without a name is this computer's own login.
  * @param {Object|null} usage - Snapshot usage
  * @param {Object} subscription - `{ agent, name }`
- * @param {Object[]} rows - All of that agent's subscriptions
  * @returns {Object|null}
  */
-export const reading_of = ( usage, { agent, name }, rows ) => {
-    const readings = ( usage?.agents || [] ).filter( entry => entry.agent === agent )
-    const named = readings.find( entry => ( entry.account || OWN_LOGIN ) === name )
-    if( named ) return named
-    // The one login in use is a named one: its reading still comes without a name
-    const [ only, ...others ] = rows.filter( row => !row.paused )
-    return only?.name === name && !others.length && readings.length === 1 && !readings[ 0 ].account ? readings[ 0 ] : null
-}
+export const reading_of = ( usage, { agent, name } ) => ( usage?.agents || [] )
+    .find( entry => entry.agent === agent && ( entry.account || OWN_LOGIN ) === name ) || null
 
 /**
  * Percent left in a reading's fullest window, or null when it says nothing.
@@ -90,7 +82,7 @@ export const launch_accounts = ( fleet, usage, agent ) => {
 
     const subscriptions = subscriptions_of( fleet, agent )
     const rows = subscriptions.filter( ( { paused } ) => !paused ).map( subscription => {
-        const reading = reading_of( usage, subscription, subscriptions )
+        const reading = reading_of( usage, subscription )
         return { limits: [], ...reading, agent, account: subscription.name, label: subscription_label( subscription.name ), left: left_of( reading ) }
     } )
     const pick = launch_pick( rows, agent !== `claude` )

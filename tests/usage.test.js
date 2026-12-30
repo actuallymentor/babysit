@@ -169,7 +169,7 @@ describe( `account usage`, () => {
     } )
 
     it( `keeps exhausted quotas visible and names the fix for a dead setup-token`, async () => {
-        const read = status_headers => collect_usage( { codex_read: no_codex,
+        const read = status_headers => collect_usage( { codex_read: no_codex, agy_read: async () => ( { status: `unauthenticated`, limits: [] } ),
             credentials: { env: { CLAUDE_CODE_OAUTH_TOKEN: `long-lived` }, claude: {} },
             fetch_fn: async () => new Response( `secret body`, status_headers ),
         } ).then( report => report.agents.find( agent => agent.agent === `claude` ) )

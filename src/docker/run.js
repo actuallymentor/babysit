@@ -491,7 +491,8 @@ export const get_agent_state_mounts = ( agent, workspace, mode = {}, owner, logi
 
     // A fixed `name` is global (Claude); a `label` is scoped to the workspace
     return ( agent.state?.volumes || [] ).map( volume => ( {
-        source: `${ state_volume( agent, owner, volume, workspace ) }${ own_volume( volume.target ) ? `-login-${ login }` : `` }`,
+        // The owner stays last in the name: usage_stats reads it from there
+        source: state_volume( agent, owner, own_volume( volume.target ) ? { label: `${ volume.label }-login-${ login }` } : volume, workspace ),
         target: volume.target,
     } ) )
 

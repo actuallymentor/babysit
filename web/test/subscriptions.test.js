@@ -45,13 +45,10 @@ describe( `subscriptions`, () => {
         assert.deepEqual( move_accounts( fleet, null, `codex` ), [] )
     } )
 
-    it( `a nameless reading belongs to the only one in use, never to one of several`, () => {
-        const usage = { agents: [ reading( `claude`, null, 20 ) ] }
-        const one = [ row( `claude`, `work` ), row( `claude`, `old`, { paused: true } ) ]
-        assert.equal( left_of( reading_of( usage, one[ 0 ], one ) ), 80 )
-        assert.equal( reading_of( usage, one[ 1 ], one ), null )
-        const two = [ row( `claude`, `work` ), row( `claude`, `home` ) ]
-        assert.equal( reading_of( usage, two[ 0 ], two ), null )
+    it( `a nameless reading is this computer's own, never an added one's`, () => {
+        const usage = { agents: [ reading( `antigravity`, null, 20 ) ] }
+        assert.equal( left_of( reading_of( usage, row( `antigravity`, `default` ) ) ), 80 )
+        assert.equal( reading_of( usage, row( `antigravity`, `work` ) ), null )
     } )
 
     it( `left is the fullest window; a failed reading says nothing`, () => {

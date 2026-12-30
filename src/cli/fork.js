@@ -633,8 +633,8 @@ export const cmd_fork = async ( cmd, {
         owner: owner_of( parent ),
         // --account wins in start; otherwise a Claude → Claude fork keeps the parent's
         claude_account: agent.accounts && has_accounts( parent.agent ) ? parent.claude_account || null : null,
-        // The copied conversation only runs on the login it started with (none recorded: this computer's own)
-        login: agent.name === parent.agent && has_logins( agent ) ? parent.logins?.[ agent.name ] || DEFAULT_ACCOUNT : null,
+        // A copied conversation only runs on the login it started with (none recorded: this computer's own); a summary runs on any
+        login: history.kind === `native` && agent.name === parent.agent && has_logins( agent ) ? parent.logins?.[ agent.name ] || DEFAULT_ACCOUNT : null,
         // --env-exclude wins in start; otherwise the fork keeps the parent's ~/.babysitrc picks
         env_exclude: Array.isArray( parent.env_exclude ) ? parent.env_exclude : null,
         env_known: parent.env_known || null,

@@ -4,7 +4,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { create_account_switcher } from '../src/babysit/account_switch.js'
-import { list_claude_accounts, resolve_launch_account } from '../src/cli/claude_accounts.js'
+import { list_claude_accounts, refuse_paused_account, resolve_launch_account, save_account } from '../src/cli/claude_accounts.js'
+import { latest_agent_session } from '../src/cli/start.js'
 import { drop_claude_token, has_managed_token, save_claude_token } from '../src/cli/claude_token.js'
 import { setup_credentials } from '../src/credentials/index.js'
 import { get_agent } from '../src/agents/index.js'
@@ -25,10 +26,29 @@ const ok = ( name, headroom ) => ( { name, status: `ok`, headroom } )
 const jwt = `x.${ Buffer.from( JSON.stringify( { exp: 4_000_000_000 } ) ).toString( `base64url` ) }.x`
 const codex_login = who => JSON.stringify( { tokens: { access_token: jwt, refresh_token: who, account_id: who } } )
 
+it( `resume without an id goes on with the folder's newest thread of that agent and person`, () => {
+    const at = ( agent, pwd, day, more = {} ) => ( { agent, pwd, started_at: `2026-12-${ day }T00:00:00.000Z`, ...more } )
+    const sessions = () => [ at( `codex`, `/a`, 10, { id: 1 } ), at( `codex`, `/a`, 12, { id: 2 } ), at( `codex`, `/b`, 20 ), at( `claude`, `/a`, 21 ), at( `codex`, `/a`, 22, { owner: `u_aaaaaaaaaaaa` } ) ]
+    expect( latest_agent_session( `codex`, `/a`, undefined, sessions ).id ).toBe( 2 )
+    expect( latest_agent_session( `codex`, `/c`, undefined, sessions ) ).toBeNull()
+} )
+
+it( `a Claude subscription can't have an agent's name: grants list both`, () => {
+    expect( () => save_account( `codex`, `sk-ant-oat01-x`, { path: join( root, `accounts.json` ) } ) ).toThrow( `agent's name` )
+} )
+
+it( `a paused account is refused before a restart closes the thread`, () => {
+    const list = () => [ { name: `work`, paused: true }, { name: `home`, paused: false } ]
+    expect( () => refuse_paused_account( `work`, { list } ) ).toThrow( `paused` )
+    expect( () => refuse_paused_account( `home`, { list } ) ).not.toThrow()
+} )
+
 it( `an added Antigravity login gets its own state volume, which holds the token; Codex keeps its login outside`, () => {
     const source = ( agent, login ) => get_agent_state_mounts( get_agent( agent ), `/dev/app`, {}, undefined, login ).map( mount => mount.source )
     expect( source( `antigravity`, `default` ) ).toEqual( source( `antigravity` ) )
-    expect( source( `antigravity`, `work` ) ).toEqual( source( `antigravity` ).map( name => `${ name }-login-work` ) )
+    expect( source( `antigravity`, `work` ) ).toEqual( source( `antigravity` ).map( name => name.replace( `-state-`, `-state-login-work-` ) ) )
+    // The owner stays last, where usage stats read it
+    expect( get_agent_state_mounts( get_agent( `antigravity` ), `/dev/app`, {}, `u_aaaaaaaaaaaa`, `work` )[ 0 ].source ).toMatch( /-login-work-.*-u_a{12}$/ )
     expect( source( `codex`, `work` ) ).toEqual( source( `codex` ) )
 } )
 

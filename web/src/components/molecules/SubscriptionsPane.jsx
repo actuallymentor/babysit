@@ -172,7 +172,7 @@ export function SubscriptionsPane() {
                         { group.map( ( subscription, index ) => {
                             const { name, paused, removable } = subscription
                             const label = subscription_label( name )
-                            const line = subscription_line( subscription, { first: many && subscription === first, left: left_of( reading_of( usage, subscription, group ) ) } )
+                            const line = subscription_line( subscription, { first: many && subscription === first, left: left_of( reading_of( usage, subscription ) ) } )
                             return <Item
                                 $over={ drag?.agent === agent && over === name }
                                 $paused={ paused }

@@ -14,7 +14,9 @@ import { SUBSCRIPTION_AGENTS, name_problem } from '../../modules/subscriptions.j
 // The host starts a container before it has a link
 const START_MS = 5 * 60_000
 const CODE_MS = 2 * 60_000
-const CHECK_EVERY_MS = 3_000
+// The host answers once it is over, or after some 25 s
+const CHECK_MS = 60_000
+const CHECK_EVERY_MS = 1_000
 
 const Form = styled.form`
     display: grid;
@@ -163,7 +165,7 @@ export function SignInSheet( { close, can_sign_in } ) {
         let live = true
         const check = async () => {
             try {
-                const result = await ask_host( `signin`, { op: `check`, id: waiting_for }, `Sign in ${ label }` )
+                const result = await ask_host( `signin`, { op: `check`, id: waiting_for }, `Sign in ${ label }`, CHECK_MS )
                 if( live ) settle( result )
             } catch ( failure ) {
                 // Offline or slow: ask again. A refusal means the host no longer has it

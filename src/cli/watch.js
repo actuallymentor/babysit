@@ -157,7 +157,7 @@ export const session_usage_limits = ( report, session ) => {
     return ( report?.agents || [] )
         .filter( result => result.agent === session?.agent && result.status === `ok` )
         // Codex/OpenCode sessions carry a Claude account too, for nested claude only
-        .filter( result => ( result.account || DEFAULT_ACCOUNT ) === ( session_account( session ) || DEFAULT_ACCOUNT ) || ![ `claude`, `codex` ].includes( session?.agent ) )
+        .filter( result => ( result.account || DEFAULT_ACCOUNT ) === ( session_account( session ) || DEFAULT_ACCOUNT ) || session?.agent === `opencode` )
         .filter( result => provider === undefined || result.provider === provider )
         .flatMap( result => result.limits || [] )
 

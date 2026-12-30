@@ -111,7 +111,7 @@ const make_world = ( { records = [], users = null } = {} ) => {
         signins: {
             start: async () => ( { id: `0123456789abcdef`, url: `https://auth.openai.com/codex/device`, code: `AAAA-BBBBB`, needs_code: false } ),
             code: async () => ( { message: `Added work` } ),
-            check: () => ( { state: `waiting`, message: `` } ),
+            settled: async () => ( { state: `waiting`, message: `` } ),
             cancel: () => {},
         },
         change_logo: request => ( world.logo_changes ||= [] ).push( request ) && `Changed`,
@@ -572,8 +572,8 @@ describe( `user kinds`, () => {
     } )
 
     it( `a Codex subscription a running thread uses can't be removed; Claude's can`, async () => {
-        const world = make_world( { records: [ { babysit_id: `a`, agent: `codex`, tmux_session: `a`, logins: { codex: `work` } } ] } )
-        world.live.add( `a` )
+        const world = make_world( { records: [ { babysit_id: `a`, agent: `codex`, tmux_session: `a`, logins: { codex: `work` } }, { babysit_id: `b`, agent: `claude`, tmux_session: `b`, logins: { codex: `spare` } } ] } )
+        world.live.add( `a` ).add( `b` )
         world.send( { kind: `subscription`, op: `remove`, agent: `codex`, name: `work` }, 1 )
         world.send( { kind: `subscription`, op: `remove`, agent: `codex`, name: `spare` }, 2 )
         world.send( { kind: `subscription`, op: `remove`, agent: `claude`, name: `work` }, 3 )

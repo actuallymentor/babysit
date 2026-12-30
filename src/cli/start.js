@@ -98,7 +98,7 @@ import { session_lock_key, recovery_arguments, workspace_config_hash, docker_ide
 import { create_launch_channel } from '../sessions/launch_channel.js'
 import { get_session_pane } from '../tmux/session.js'
 import { thread_id_of } from '../threads/identity.js'
-import { ADMIN_ID, is_admin } from '../users/store.js'
+import { ADMIN_ID, is_admin, owner_of } from '../users/store.js'
 import {
     colleague_credential_options,
     passes_host_github,
@@ -424,6 +424,18 @@ export const resolve_stored_agent_resume_session = ( cmd = {}, agent = {}, sessi
     return stored
 
 }
+
+/**
+ * The newest launch of an agent in a folder: what `resume` without an id goes on with.
+ * @param {string} agent - Agent name
+ * @param {string} workspace - Folder
+ * @param {string} [owner] - Whose sessions (missing = admin)
+ * @param {Function} [sessions=list_stored_sessions] - Test seam
+ * @returns {Object|null} Stored session
+ */
+export const latest_agent_session = ( agent, workspace, owner, sessions = list_stored_sessions ) => sessions()
+    .filter( session => session.agent === agent && session_workspace( session ) === workspace && owner_of( session ) === ( owner || ADMIN_ID ) )
+    .reduce( ( newest, session ) => !newest || session.started_at > newest.started_at ? session : newest, null )
 
 /**
  * Resolve the human-readable name for a new or resumed active session.
@@ -1524,7 +1536,7 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
 
     // Claude login for every session (Codex and OpenCode sessions too, for
     // nested claude): --account, else the resumed session's, else the one
-    // with most headroom. Only Claude launches may wait on a quota probe;
+    // first in rank order with room. Only Claude launches may wait on a quota probe;
     // others pick from cached readings. A setup-token is the only
     // subscription login staged; an API key/Bedrock/Vertex/Foundry route
     // configured on the host stays the login as is.
@@ -1555,14 +1567,18 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // stays on its own (older records name none: this computer's). The host
     // runtime runs in this computer's agent home, so only its own login is there.
     const picks_login = has_logins( agent )
-    const stored_login = stored_resume_session ? stored_resume_session.logins?.[ agent.name ] || DEFAULT_ACCOUNT : cmd.fork?.login || null
+    // `resume` without an id continues the folder's latest conversation: on its login
+    const resumed = stored_resume_session || cmd.verb === `resume` && latest_agent_session( agent.name, original_workspace, owner )
+    const stored_login = resumed ? resumed.logins?.[ agent.name ] || DEFAULT_ACCOUNT : cmd.fork?.login || null
     if( mode.host && picks_login ) {
         const other = [ flags.account, stored_login ].find( name => name && name !== DEFAULT_ACCOUNT )
         if( other ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login; use a container for ${ other }` )
-        if( !stored_login && list_logins( agent.name ).some( ( { name, paused } ) => name === DEFAULT_ACCOUNT && paused ) ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login, which is paused in Babysit Web › Settings › Subscriptions` )
+        if( !stored_login && list_logins( agent.name, { env: launch_env } ).some( ( { name, paused } ) => name === DEFAULT_ACCOUNT && paused ) ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login, which is paused in Babysit Web › Settings › Subscriptions` )
     }
-    const logins = mode.host ? { names: {}, files: {} } : launch_logins( agent.name, picks_login ? { requested: flags.account, stored: stored_login } : {} )
+    const logins = mode.host ? { names: {}, files: {} } : launch_logins( agent.name, { env: launch_env, ...picks_login && { requested: flags.account, stored: stored_login } } )
     if( logins.files[ agent.name ] === false ) throw new Error( ALL_PAUSED( agent.name ) )
+    // Codex would take this key from the rc over an added login, or despite every one being paused
+    if( logins.files.codex || logins.files.codex === false ) mode.env_exclude = [ ...new Set( [ ...mode.env_exclude, `CODEX_API_KEY` ] ) ]
 
     // The token lives in Claude's credentials file, so a limit switches
     // subscriptions in place instead of restarting the session. Host has no such file.

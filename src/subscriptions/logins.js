@@ -110,10 +110,10 @@ const saved_logins = ( agent, root ) => {
 /**
  * Every login of one agent in rank order: this computer's own (`file: null`), then the added ones.
  * @param {string} agent - Agent name
- * @param {Object} [options] - `{ root, ranking, own }`
+ * @param {Object} [options] - `{ root, ranking, env, own }`
  * @returns {Array<{ name: string, file: string|null, added_at: string|null, paused: boolean }>}
  */
-export const list_logins = ( agent, { root = LOGINS_DIR, ranking = read_ranking(), own = has_own_login } = {} ) => apply_ranking( agent, [
+export const list_logins = ( agent, { root = LOGINS_DIR, ranking = read_ranking(), env = process.env, own = name => has_own_login( name, { env } ) } = {} ) => apply_ranking( agent, [
     ...own( agent ) ? [ { name: DEFAULT_ACCOUNT, file: null, added_at: null } ] : [],
     ...saved_logins( agent, root ),
 ], ranking )
@@ -143,17 +143,21 @@ export const login_readings = ( agent, logins, { path = join( web_bridge_paths( 
 
 }
 
+// With nothing added there is nothing to choose, so no need to ask the OS keyring
+const launchable = env => agent => list_logins( agent, { env, ...!saved_logins( agent, LOGINS_DIR ).length && { own: () => true } } )
+
 /**
  * The login one agent uses in a new launch.
  * @param {string} agent - Agent name
  * @param {Object} [options]
  * @param {string|false} [options.requested] - Picked by hand (`--account`)
  * @param {string|null} [options.stored] - The login this conversation started with: kept, even when paused
+ * @param {Object} [options.env] - The launch's environment: an excluded API key is no login
  * @param {Function} [options.list] - list_logins seam
  * @param {Function} [options.read] - login_readings seam
  * @returns {{ name: string, file: string|null }|null|undefined} null: every login is paused; undefined: there is none to choose
  */
-export const choose_login = ( agent, { requested = false, stored = null, list = list_logins, read = login_readings } = {} ) => {
+export const choose_login = ( agent, { requested = false, stored = null, env = process.env, list = launchable( env ), read = login_readings } = {} ) => {
 
     const logins = list( agent )
     const find = name => logins.find( login => login.name === name )
@@ -191,12 +195,13 @@ export const choose_login = ( agent, { requested = false, stored = null, list = 
  * @param {Object} [options]
  * @param {string|false} [options.requested] - `--account`, for the launched agent
  * @param {string|null} [options.stored] - The login the resumed or forked conversation runs on
+ * @param {Object} [options.env] - The launch's environment
  * @param {Function} [options.choose] - choose_login seam
  * @returns {{ names: Object, files: Object }} `names` go on the session record (false = none), `files` to setup_credentials
  */
-export const launch_logins = ( agent, { requested = false, stored = null, choose = choose_login } = {} ) => {
+export const launch_logins = ( agent, { requested = false, stored = null, env = process.env, choose = choose_login } = {} ) => {
     const chosen = LOGIN_AGENTS
-        .map( name => [ name, choose( name, name === agent ? { requested, stored } : {} ) ] )
+        .map( name => [ name, choose( name, { env, ...name === agent && { requested, stored } } ) ] )
         .filter( ( [ , login ] ) => login !== undefined )
     return {
         names: Object.fromEntries( chosen.map( ( [ name, login ] ) => [ name, login ? login.name : false ] ) ),

@@ -635,5 +635,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **PR merge stuck on 502, then "Merge already in progress" (2026-12-28, #146):** three tries in 6 minutes did not land. `git commit-tree <tree> -p origin/main -p <head>` plus a plain push to `main` did, and GitHub marked all PRs as merged.
 - **`safely()` in `publisher.js` is for objects only (2.87.0):** a list comes out as `{}`. Fixture servers hide it; only the real dispatcher + web server + browser showed it. Lists use the try/catch form next to it.
 - `codex login --device-auth` prints nothing without a TTY; `codex app-server` with `account/login/start` `{ type: "chatgptDeviceCode" }` gives link and code as JSON.
-- `web/test/app.e2e.js`: split it with `ONLY=<regex>` in 3 parts to stay under 2 minutes. "header note icon…" fails without the steps before it.
+- `web/test/app.e2e.js`: split it with `ONLY=<regex>` in 3 parts to stay under 2 minutes. Keep the steps in file order in blocks of 40+: "header note icon…" and "sidebar: search hides…" depend on earlier ones. At most 3 browsers at once.
 - Docker e2e from inside a container: run `tests/e2e/run.js` in a container that mounts `BABYSIT_HOST_WORKSPACE` at the same path plus the `node_modules` volume, as uid 1000 with `LANG=C.UTF-8` (else the tmux label check fails).

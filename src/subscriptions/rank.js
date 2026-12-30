@@ -36,7 +36,11 @@ export const read_ranking = ( { path = RANKING_PATH } = {} ) => {
 
 const change_ranking = ( change, { path = RANKING_PATH } = {} ) => {
     // An unreadable file is somebody's pauses: never replace it with an empty one
-    if( existsSync( path ) ) JSON.parse( readFileSync( path, `utf8` ) )
+    try {
+        if( existsSync( path ) ) JSON.parse( readFileSync( path, `utf8` ) )
+    } catch {
+        throw new Error( `${ path } can't be read; fix or delete it` )
+    }
     const next = change( read_ranking( { path } ) )
     mkdirSync( dirname( path ), { recursive: true } )
     write_atomic_json( path, next )

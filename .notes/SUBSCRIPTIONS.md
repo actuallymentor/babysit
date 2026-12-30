@@ -16,7 +16,7 @@ Runs in a throwaway container of the agent image: works without host CLIs, never
 | --- | --- | --- | --- |
 | Codex | `codex app-server`, `account/login/start {type:chatgptDeviceCode}` | link + code | no; device login must be on in ChatGPT security settings |
 | Antigravity | `agy login --no-browser` | link | yes, stdin |
-| Claude | `claude setup-token` in tmux (500 columns) | link | yes, typed in the pane; prints `sk-ant-oat…` |
+| Claude | `claude setup-token` in tmux (1000 columns) | link | yes, typed in the pane; prints `sk-ant-oat…` |
 
 ## Storage
 - `~/.babysit/subscriptions.json`: `{ version, order: { agent: [names] }, paused: { agent: [names] } }`, no secrets
@@ -36,3 +36,6 @@ Anthropic: developers may not "collect, store, or intermediate" Claude logins; o
 - `session.logins[ agent ] = false` means none (all paused): the monitor must not lend this computer's own.
 - Every reader of a state volume passes `session.logins?.[ agent ]`: added Antigravity logins have their own volume.
 - Accepted: two OpenCode threads in one folder share `auth.json`, so the later one's lent Codex access token serves both (it is stripped before any write back). After a removal, another account added under the old name is not noticed.
+- Claude subscriptions can't be named after an agent: colleague grants list both, so `codex` would hand a Claude token to everyone with the Codex grant.
+- Removing Claude's own token also pauses `default`: running monitors keep the token in their env. `auth init` unpauses it.
+- Accepted: removing a login in the seconds a thread on it starts is not noticed; that thread must have it added again to resume.

@@ -11,6 +11,7 @@ import { collect_usage } from '../docker/assets/usage/command.mjs'
 import { CLAUDE_TOKEN_ENV, claude_api_route } from './claude_token.js'
 import { find_user, is_admin } from '../users/store.js'
 import { user_accounts_path } from '../users/files.js'
+import { SUPPORTED_AGENTS } from '../agents/index.js'
 import { DEFAULT_ACCOUNT, apply_ranking, forget_ranked, pick_ranked, read_ranking } from '../subscriptions/rank.js'
 import { codex_account_logins } from '../subscriptions/logins.js'
 
@@ -94,6 +95,8 @@ export const save_account = ( name, token, { path = ACCOUNTS_PATH, now = new Dat
 
     validate_account_name( name )
     if( name === DEFAULT_ACCOUNT ) throw new Error( `"${ DEFAULT_ACCOUNT }" is the ~/.babysitrc token; save it without --name` )
+    // Colleague grants name Claude accounts and agents in one list
+    if( SUPPORTED_AGENTS.includes( name ) ) throw new Error( `"${ name }" is an agent's name; pick another for this subscription` )
 
     const registry = read_account_registry( { path } )
     registry.accounts[ name ] = {
@@ -166,7 +169,7 @@ export const list_claude_accounts = ( {
         // The ranking is the admin's: a colleague's own logins go first, unranked
         const own = named_accounts( user_path ).map( account => ( { ...account, paused: false } ) )
         const shared = list_claude_accounts( { env: host_env, path, rc_path, ranking } )
-            .filter( account => user.grants.logins.includes( account.name ) && !own.some( mine => mine.name === account.name ) )
+            .filter( account => user.grants.logins.includes( account.name ) && !SUPPORTED_AGENTS.includes( account.name ) && !own.some( mine => mine.name === account.name ) )
         return [ ...own, ...shared ]
     }
 
@@ -279,15 +282,24 @@ const RESTART_PROBE_MAX_AGE_MS = 60_000
  * @param {Object} [seams] - list/probe seams, and the session `owner` (missing = admin)
  * @returns {Promise<string|false>}
  */
-export const best_ranked_account = async ( { list = list_claude_accounts, probe = probe_accounts, owner } = {} ) => {
+export const best_ranked_account = async ( { list = list_claude_accounts, probe = probe_accounts, route = claude_api_route, owner } = {} ) => {
 
     const all = list( { owner } )
     const accounts = active_accounts( all )
-    // Thrown before the restart closes anything: the launch would refuse it
-    if( all.length && !accounts.length ) throw new Error( `Every Claude subscription is paused; switch one on in Babysit Web › Settings › Subscriptions` )
+    // Thrown before the restart closes anything: the launch would refuse it. An API route needs none
+    if( all.length && !accounts.length && !route() ) throw new Error( `Every Claude subscription is paused; switch one on in Babysit Web › Settings › Subscriptions` )
     if( accounts.length < 2 ) return false
     return pick_account( await probe( accounts, { max_age_ms: RESTART_PROBE_MAX_AGE_MS } ) )?.name || false
 
+}
+
+/**
+ * Refuse a paused account before a restart closes the session; the launch would refuse it after.
+ * @param {string} name - `--account`
+ * @param {Object} [options] - `{ list, owner }`
+ */
+export const refuse_paused_account = ( name, { list = list_claude_accounts, owner } = {} ) => {
+    if( list( { owner } ).some( account => account.name === name && account.paused ) ) throw new Error( `Claude account "${ name }" is paused; switch it on in Babysit Web › Settings › Subscriptions` )
 }
 
 /**

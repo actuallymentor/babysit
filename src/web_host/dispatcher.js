@@ -538,6 +538,13 @@ export const create_dispatcher = ( {
         if( user && account && !accounts_of( user ).includes( account ) ) refuse( `No grant for the ${ account } login` )
     }
 
+    // Threads whose own conversation runs on that login; nested calls don't hold it
+    const refuse_in_use = async ( { agent, name } ) => {
+        const live = await live_tmux()
+        const { length } = sessions().filter( session => session.agent === agent && live.has( session.tmux_session ) && session.logins?.[ agent ] === name )
+        if( length ) refuse( `${ length } running ${ length === 1 ? `thread uses` : `threads use` } ${ name }. Close ${ length === 1 ? `it` : `them` } first, or pause ${ name }` )
+    }
+
     /**
      * A disabled colleague's work stops (src/users/sessions.js, shared with
      * `babysit web user disable`): queues paused, wakes cleared, and every
@@ -1351,11 +1358,7 @@ export const create_dispatcher = ( {
 
         case `subscription`: {
             // Running Codex and Antigravity threads can't move to another login. Claude's can
-            if( request.op === `remove` && request.agent !== `claude` ) {
-                const live = await live_tmux()
-                const users = sessions().filter( session => live.has( session.tmux_session ) && session.logins?.[ request.agent ] === request.name )
-                if( users.length ) refuse( `${ users.length } running ${ users.length === 1 ? `thread uses` : `threads use` } ${ request.name }. Close ${ users.length === 1 ? `it` : `them` } first, or pause ${ request.name }` )
-            }
+            if( request.op === `remove` && request.agent !== `claude` ) await refuse_in_use( request )
             const message = change_subscriptions( request )
             // Kept already: a failing publish is the next pass's to repeat
             await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a subscription change: ${ error.message }` ) )
@@ -1364,10 +1367,12 @@ export const create_dispatcher = ( {
 
         case `signin`:
             // The link and its code go in the receipt; the pasted code and the login never do
+            // Google's login file doesn't say whose it is, so it can't be swapped under a running thread
+            if( request.op === `start` && request.agent === `antigravity` ) await refuse_in_use( request )
             if( request.op === `start` ) return { message: `Asking for a sign-in link…`, job: signins.start( request ).then( ref => ( { message: `Open the link to sign in`, ref } ) ) }
             if( request.op === `code` ) return { message: `Signing in…`, job: signins.code( request ) }
             if( request.op === `cancel` ) signins.cancel( request )
-            return request.op === `check` ? { message: `Checked`, ref: signins.check( request ) } : { message: `Sign-in cancelled` }
+            return request.op === `check` ? { message: `Checking…`, job: signins.settled( request ).then( ref => ( { message: `Checked`, ref } ) ) } : { message: `Sign-in cancelled` }
 
         default:
             return refuse( `Unsupported request kind` )

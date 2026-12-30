@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { get_agent } from '../agents/index.js'
+import { DEFAULT_ACCOUNT, RANKING_PATH, save_paused } from '../subscriptions/rank.js'
 import { resolve_host_bin, run_host_cli_auth_check } from '../agents/host_probe.js'
 
 /*
@@ -50,7 +51,10 @@ export const has_managed_token = ( { path = join( homedir(), `.babysitrc` ), env
  */
 export const drop_claude_token = ( { path = join( homedir(), `.babysitrc` ), env = process.env } = {} ) => {
     const kept = unmanaged_lines( read_rc( path ) )
-    writeFileSync( path, kept.length ? `${ kept.join( `\n` ) }\n` : ``, { mode: 0o600 } )
+    // Whole or not at all, and a linked rc stays a link
+    const file = existsSync( path ) ? realpathSync( path ) : path
+    writeFileSync( `${ file }.new`, kept.length ? `${ kept.join( `\n` ) }\n` : ``, { mode: 0o600 } )
+    renameSync( `${ file }.new`, file )
     delete env[ CLAUDE_TOKEN_ENV ]
 }
 
@@ -168,6 +172,8 @@ export const setup_claude_token = async ( cmd, {
     confirm = ask_yes,
     verify = token => run_host_cli_auth_check( get_agent( `claude` ), { env: token_probe_env( env, token ) } ),
     save = save_claude_token,
+    // Removing it in the web app left it paused
+    unpause = () => existsSync( RANKING_PATH ) && save_paused( `claude`, DEFAULT_ACCOUNT, false ),
     // Lazy: the registry module imports this one
     save_named = async ( name, token ) => ( await import( './claude_accounts.js' ) ).save_account( name, token ),
 } = {} ) => {
@@ -236,11 +242,12 @@ export const setup_claude_token = async ( cmd, {
 
     if( account ) {
         const path = await save_named( account, token )
-        output.write( `Saved Claude account "${ account }" to ${ path } (0600). Launches pick the account with most headroom, or pass --account ${ account }.\n` )
+        output.write( `Saved Claude account "${ account }" to ${ path } (0600). Launches pick the first in your order with room, or pass --account ${ account }.\n` )
         return `saved`
     }
 
     const path = save( token )
+    unpause()
     env[ CLAUDE_TOKEN_ENV ] = token
     output.write( `Saved ${ CLAUDE_TOKEN_ENV } to ${ path } (0600). New sessions use it; restart running Claude sessions to switch.\n` )
     return `saved`
