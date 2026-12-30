@@ -124,18 +124,18 @@ export const forget_documents = () => {
 // What every read on its way hangs on
 let line = new AbortController()
 
-/** The connection died under them: give up every read on its way, so new ones don't wait behind. */
+/** The connection died under them: every read on its way starts over. */
 export const renew_reads = () => {
     line.abort()
     line = new AbortController()
 }
 
-const fetch_document = async ( path, query_for ) => {
+const fetch_once = async ( path, query_for, signal ) => {
 
     const started = generation
     const held = await held_for( path )
     const query = query_for( held?.document )
-    const ask = headers => request( `${ path }${ query }`, { headers, stop: line.signal } )
+    const ask = headers => request( `${ path }${ query }`, { headers, stop: signal } )
 
     let { body, response } = await ask( held ? { 'X-Have': have_of( held.chunks ) } : {} )
     const check = response.headers.get( `X-Delta` )
@@ -150,6 +150,18 @@ const fetch_document = async ( path, query_for ) => {
     hold( path, next )
     return next.document
 
+}
+
+// Whoever waits for a read never hears that its connection was replaced
+const fetch_document = async ( path, query_for ) => {
+    const started = generation
+    const { signal } = line
+    try {
+        return await fetch_once( path, query_for, signal )
+    } catch ( error ) {
+        if( !signal.aborted || started !== generation ) throw error
+        return fetch_document( path, query_for )
+    }
 }
 
 /**

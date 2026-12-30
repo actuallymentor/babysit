@@ -7,11 +7,14 @@
 // Between tries, and how long one may take: what hangs is given up sooner than it would fail
 const RETRY_MS = [ 300, 1_000, 2_000, 5_000 ]
 const OPEN_MS = [ 2_500, 5_000, 10_000, 20_000 ]
+// A server that says no means it for a while
+const REFUSED_MS = 30_000
 // A stream that lived this long was fine: the next try is a first one again
 const STEADY_MS = 10_000
 
 const CHECK_MS = 1_000
-// The check comes every second, hidden tabs included: a bigger gap means nothing ran, and sockets rarely survive that
+// A gap this big between checks: the page slept, and sockets rarely survive that. Desktop tabs hidden for
+// minutes look the same (their timers are slowed down): they get a new stream too, which costs next to nothing
 const FROZEN_MS = 3_000
 // How long after two missed beats the server counts as gone
 const SLACK_MS = 5_000
@@ -33,7 +36,7 @@ const nth = ( list, index ) => list[ Math.min( index, list.length - 1 ) ]
  * @param {Object} options
  * @param {string} options.url - Event stream
  * @param {Function} options.wire - `on => void`: listens on every new stream, through `on( type, handler )`
- * @param {Function} options.opened - The stream is up
+ * @param {Function} options.opened - The stream is up: something came through, not just an open door (proxies hold back the rest)
  * @param {Function} options.lost - `{ tries, refused }`: it is not; the next try is planned already
  * @param {Function} options.renewing - Everything on the wire is presumed dead, a new stream is on its way
  * @returns {Object} The connection
@@ -53,10 +56,18 @@ export const make_connection = ( { url, wire, opened, lost, renewing } ) => {
     let beat_ms = 0
     let heard_at = 0
 
+    const settle = () => {
+        clearTimeout( timer )
+        ever_opened = true
+        opened_at = Date.now()
+        opened()
+    }
+
     const on = ( type, handler ) => {
         const stream = source
         const listener = event => {
             heard_at = Date.now()
+            if( !opened_at ) settle()
             handler( JSON.parse( event.data || `{}` ) )
         }
         stream?.addEventListener( type, listener )
@@ -76,7 +87,7 @@ export const make_connection = ( { url, wire, opened, lost, renewing } ) => {
         tries = steady ? 1 : tries + 1
         opened_at = 0
         // One that hung has waited long enough
-        timer = setTimeout( connect, timed_out ? 0 : nth( RETRY_MS, tries - 1 ) )
+        timer = setTimeout( connect, timed_out ? 0 : refused ? REFUSED_MS : nth( RETRY_MS, tries - 1 ) )
         lost( { tries, refused: refused || !ever_opened } )
     }
 
@@ -87,13 +98,7 @@ export const make_connection = ( { url, wire, opened, lost, renewing } ) => {
         const stream = source = new EventSource( url )
 
         // The very first one competes with the app itself for a slow line
-        timer = setTimeout( () => give_up( { timed_out: true } ), ever_opened ? nth( OPEN_MS, tries ) : OPEN_MS.at( -1 ) )
-        stream.addEventListener( `open`, () => {
-            clearTimeout( timer )
-            ever_opened = true
-            opened_at = heard_at = Date.now()
-            opened()
-        } )
+        timer = setTimeout( () => give_up( { timed_out: true } ), ever_opened ? nth( OPEN_MS, Math.max( tries - 1, 0 ) ) : OPEN_MS.at( -1 ) )
         // CLOSED: the server answered, and it was no. Anything else: the line broke
         stream.addEventListener( `error`, () => stream === source && give_up( { refused: stream.readyState === EventSource.CLOSED } ) )
 
@@ -154,7 +159,8 @@ export const make_connection = ( { url, wire, opened, lost, renewing } ) => {
         close: () => {
             drop()
             active = false
-            opened_at = 0
+            opened_at = tries = beat_ms = 0
+            round++
         },
         expect_beat: ms => beat_ms = ms || 0,
         get active() {

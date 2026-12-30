@@ -27,12 +27,19 @@ const wait = ms => new Promise( done => setTimeout( done, ms ) )
 const breakable_proxy = async port => {
 
     const pairs = new Set()
-    const proxy = { hanging: false }
+    // `stream`: `refuse` answers 503, `swallow` sends the headers and holds back the rest
+    const proxy = { hanging: false, stream: null }
     const server = createServer( client => {
         const upstream = connect( port, `127.0.0.1` )
         const pair = { client, upstream, dead: proxy.hanging }
         pairs.add( pair )
-        client.on( `data`, data => pair.dead || upstream.write( data ) )
+        client.on( `data`, data => {
+            if( pair.dead ) return
+            if( !proxy.stream || !data.includes( `GET /api/stream` ) ) return upstream.write( data )
+            client.write( proxy.stream === `refuse`
+                ? `HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n`
+                : `HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n` )
+        } )
         upstream.on( `data`, data => pair.dead || client.write( data ) )
         const end = () => {
             pairs.delete( pair )
@@ -209,6 +216,27 @@ const scenarios = {
         rename( `back-online` )
         await shows( `back-online`, 8_000 )
         await page.waitForFunction( () => !/Offline|Reconnecting/.test( document.body.innerText ), { timeout: 5_000 } )
+    },
+
+    'polls quietly when the stream is refused': async ( { proxy, rename, shows, bar } ) => {
+        proxy.stream = `refuse`
+        proxy.cut()
+        rename( `refused-stream` )
+        await shows( `refused-stream`, 4_000 )
+        const said = ( await bar() ).length
+        await wait( 10_000 )
+        rename( `still-polling` )
+        await shows( `still-polling`, 4_000 )
+        if( !process.env.DIST ) assert.equal( ( await bar() ).length, said, `no flicker while polling works` )
+    },
+
+    'polls when a proxy holds the stream back': async ( { proxy, rename, shows } ) => {
+        proxy.stream = `swallow`
+        proxy.cut()
+        rename( `swallowed-stream` )
+        await shows( `swallowed-stream`, 5_000 )
+        rename( `polling-on` )
+        await shows( `polling-on`, 4_000 )
     },
 
     'locking again and again leaves no streams behind': async ( { proxy, rename, lock, unlock, shows } ) => {

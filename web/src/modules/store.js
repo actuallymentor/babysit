@@ -339,8 +339,8 @@ const poll = async () => {
         refresh_details( status.sessions, { force: true } )
         for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } catch ( error ) {
-        if( error.status_code === 401 ) return
-        mark_stale()
+        // Too late to matter when the stream took over meanwhile
+        if( error.status_code !== 401 && poll_timer ) mark_stale()
     }
 }
 
@@ -393,7 +393,7 @@ const accept_host = ( names, markers = {} ) => Promise.all( names.map( async nam
 const CORE_HOSTS = [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ]
 
 // Tries that fail before polling bridges the gap: most drops are over sooner
-const POLL_AFTER_TRIES = 3
+const POLL_AFTER_TRIES = 2
 
 // What every new stream listens to
 const wire_stream = on => {
@@ -457,15 +457,16 @@ const connection = make_connection( {
 
     // A server that refuses streams, or a proxy that swallows them, means polling meanwhile
     lost: ( { tries, refused } ) => {
-        mark_stale()
+        // While polling, the polls say how it goes
+        if( !poll_timer ) mark_stale()
         if( refused || tries >= POLL_AFTER_TRIES ) start_polling()
     },
 
     // Reads that left before the phone slept won't be answered, and new ones would wait behind them
     renewing: () => {
-        set_state( { stale: true, stale_since: Date.now() } )
+        mark_stale()
         renew_reads()
-        retry_outbox()
+        if( poll_timer ) poll()
     },
 
 } )
@@ -497,7 +498,7 @@ export const start_live = () => {
     started = true
 
     start_stream()
-    connection.watch()
+    if( typeof EventSource !== `undefined` ) connection.watch()
     state.outbox.forEach( remember_queued )
     retry_outbox()
 
@@ -505,7 +506,8 @@ export const start_live = () => {
     setInterval( () => {
         if( state.received_at && Date.now() - state.received_at > STALE_MS && state.transport !== `sse` ) mark_stale()
     }, 2_000 )
-    setInterval( retry_outbox, RETRY_MS )
+    // Not into a dead line: one send that hangs there holds up the rest
+    setInterval( () => state.stale || retry_outbox(), RETRY_MS )
 
 }
 
