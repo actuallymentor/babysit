@@ -69,8 +69,9 @@ export const change_subscription = ( { op, agent, name, names } ) => {
     }
 
     if( !found.removable ) throw new Error( `This computer's own login can be paused, not removed` )
-    drop( agent, name )
+    // First: with an unreadable ranking nothing is removed
     forget_ranked( agent, name )
+    drop( agent, name )
     // Running monitors still have the removed token in their environment: a pause reaches them
     if( agent === `claude` && name === DEFAULT_ACCOUNT ) save_paused( agent, name, true )
     return `Removed ${ name }`

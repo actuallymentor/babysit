@@ -39,3 +39,4 @@ Anthropic: developers may not "collect, store, or intermediate" Claude logins; o
 - Claude subscriptions can't be named after an agent: colleague grants list both, so `codex` would hand a Claude token to everyone with the Codex grant.
 - Removing Claude's own token also pauses `default`: running monitors keep the token in their env. `auth init` unpauses it.
 - Accepted: removing a login in the seconds a thread on it starts is not noticed; that thread must have it added again to resume.
+- Accepted: a thread whose removed Claude subscription hits its limit does not switch when only one other is left; a restart moves it.

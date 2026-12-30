@@ -474,13 +474,13 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
                     <Muted>On = passed into the session. Names only; values never leave the host.</Muted>
                 </Field> }
 
-                { /* Account: the host's pick (rank, else most headroom) unless overridden */ }
+                { /* Account: the host's pick (rank, else most headroom) unless overridden; the same one again undoes it */ }
                 { accounts.length > 0 && <Field>
-                    <span id="account-label">Account { !options.account && <small>· auto-picked, tap to override</small> }</span>
+                    <span id="account-label">Account <small>{ options.account ? `· picked by you, tap it again for automatic` : `· auto-picked, tap to override` }</small></span>
                     <Accounts aria-labelledby="account-label" role="radiogroup">
                         { accounts.map( entry => {
                             const used = used_of( entry )
-                            return <button aria-checked={ entry === chosen } key={ `${ entry.account }-${ entry.provider }` } onClick={ () => set( { account: entry.account } ) } role="radio" type="button">
+                            return <button aria-checked={ entry === chosen } key={ `${ entry.account }-${ entry.provider }` } onClick={ () => set( { account: options.account === entry.account ? null : entry.account } ) } role="radio" type="button">
                                 <span>{ entry.label || entry.account || agent }</span>
                                 <Meter label={ `${ entry.label || entry.account } used` } percent={ used } />
                                 <small>{ entry.left === null ? `usage unknown` : `${ Math.round( used ) }% used` }</small>

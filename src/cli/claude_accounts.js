@@ -94,9 +94,9 @@ export const read_account_registry = ( { path = ACCOUNTS_PATH } = {} ) => {
 export const save_account = ( name, token, { path = ACCOUNTS_PATH, now = new Date() } = {} ) => {
 
     validate_account_name( name )
-    if( name === DEFAULT_ACCOUNT ) throw new Error( `"${ DEFAULT_ACCOUNT }" is the ~/.babysitrc token; save it without --name` )
+    if( name.toLowerCase() === DEFAULT_ACCOUNT ) throw new Error( `"${ DEFAULT_ACCOUNT }" is the ~/.babysitrc token; save it without --name` )
     // Colleague grants name Claude accounts and agents in one list
-    if( SUPPORTED_AGENTS.includes( name ) ) throw new Error( `"${ name }" is an agent's name; pick another for this subscription` )
+    if( SUPPORTED_AGENTS.includes( name.toLowerCase() ) ) throw new Error( `"${ name }" is an agent's name; pick another for this subscription` )
 
     const registry = read_account_registry( { path } )
     registry.accounts[ name ] = {
@@ -287,19 +287,21 @@ export const best_ranked_account = async ( { list = list_claude_accounts, probe 
     const all = list( { owner } )
     const accounts = active_accounts( all )
     // Thrown before the restart closes anything: the launch would refuse it. An API route needs none
-    if( all.length && !accounts.length && !route() ) throw new Error( `Every Claude subscription is paused; switch one on in Babysit Web › Settings › Subscriptions` )
+    if( !accounts.length && !route() ) throw new Error( `${ all.length ? `Every Claude subscription is paused; switch one on` : `No Claude subscription is left; add one` } in Babysit Web › Settings › Subscriptions` )
     if( accounts.length < 2 ) return false
     return pick_account( await probe( accounts, { max_age_ms: RESTART_PROBE_MAX_AGE_MS } ) )?.name || false
 
 }
 
 /**
- * Refuse a paused account before a restart closes the session; the launch would refuse it after.
+ * Refuse an unknown or paused account before a restart closes the session; the launch would refuse it after.
  * @param {string} name - `--account`
  * @param {Object} [options] - `{ list, owner }`
  */
-export const refuse_paused_account = ( name, { list = list_claude_accounts, owner } = {} ) => {
-    if( list( { owner } ).some( account => account.name === name && account.paused ) ) throw new Error( `Claude account "${ name }" is paused; switch it on in Babysit Web › Settings › Subscriptions` )
+export const refuse_unusable_account = ( name, { list = list_claude_accounts, owner } = {} ) => {
+    const account = list( { owner } ).find( entry => entry.name === name )
+    if( !account ) throw new Error( `Unknown Claude account "${ name }" (babysit auth accounts)` )
+    if( account.paused ) throw new Error( `Claude account "${ name }" is paused; switch it on in Babysit Web › Settings › Subscriptions` )
 }
 
 /**

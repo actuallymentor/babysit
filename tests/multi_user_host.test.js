@@ -579,7 +579,7 @@ describe( `user kinds`, () => {
         world.send( { kind: `subscription`, op: `remove`, agent: `claude`, name: `work` }, 3 )
         await world.settle()
         expect( world.receipt( 1 ).message ).toBe( `1 running thread uses work. Close it first, or pause work` )
-        expect( world.subscription_changes.map( ( { agent, name } ) => [ agent, name ] ) ).toEqual( [ [ `codex`, `spare` ], [ `claude`, `work` ] ] )
+        expect( world.subscription_changes.map( ( { agent, name } ) => `${ agent } ${ name }` ).sort() ).toEqual( [ `claude work`, `codex spare` ] )
     } )
 
     it( `update: only the admin updates the host, and hears when it did not start`, async () => {

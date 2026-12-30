@@ -69,6 +69,7 @@ describe( `--account parsing`, () => {
         const resumed = []
         await cmd_restart( { session_id: `1`, flags: { force: true, account: `work`, continue_prompt: true } }, {
             select: async () => ( { babysit_id: `s1`, agent: `claude`, tmux_session: `t`, agent_session_id: `n1`, launch_spec: { args: [] } } ),
+            check_account: () => {},
             close: async () => {},
             resume: async cmd => resumed.push( cmd.flags ),
             image_id: async () => null,

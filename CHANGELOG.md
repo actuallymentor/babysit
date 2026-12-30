@@ -10,7 +10,7 @@ Add, order, pause and remove subscriptions for Claude, Codex and Antigravity in 
 - Several Codex and Antigravity logins. New threads take one, the rest stay available; `--account NAME` and New thread's account picker choose by hand. Codex limits show per login
 
 ### Changed
-- New Claude threads, restarts and switches at a limit now take the first subscription in your order with at least 5% left, no longer the one with most left. Without an order of your own, this computer's login goes first
+- **With several Claude subscriptions, the top one is now used up first.** New threads, restarts and switches at a limit take the first in your order with at least 5% left; before, the one with most left. Until you set an order, this computer's login is on top
 - A Codex or Antigravity thread stays on the login it started with, also when that is paused: another account may not be able to resume the conversation
 - Host requests `subscription` and `signin`; fleet `subscriptions`
 

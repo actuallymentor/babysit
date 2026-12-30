@@ -622,6 +622,8 @@ const validate_signin = request => {
     const { op, agent, name, id, code } = request
     if( !is_one_of( op, Object.keys( SIGNIN_FIELDS ) ) || !has_exactly( request, SIGNIN_FIELDS[ op ], [ `agent`, `name`, `id`, `code` ] ) ) fail( `Unsupported sign-in operation` )
     if( op === `start` && ( !is_one_of( agent, SUBSCRIPTION_AGENTS ) || !is_account_name( name ) || name.toLowerCase() === `default` ) ) fail( `Subscription names are 1-32 letters, digits, ".", "_" or "-"` )
+    // Colleague grants name Claude subscriptions and agents in one list
+    if( op === `start` && agent === `claude` && AGENTS.includes( name.toLowerCase() ) ) fail( `That is an agent's name; pick another for this subscription` )
     if( op !== `start` && !/^[a-f0-9]{16}$/.test( id ) ) fail( `Invalid sign-in` )
     // One line, no spaces: it is typed into the agent's own prompt
     if( op === `code` && ( typeof code !== `string` || !/^[\x21-\x7e]{1,4096}$/.test( code ) ) ) fail( `Invalid code` )

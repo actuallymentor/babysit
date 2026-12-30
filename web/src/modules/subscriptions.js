@@ -23,10 +23,13 @@ export const subscription_label = name => name === OWN_LOGIN ? `This computer` :
 /**
  * What is wrong with a new subscription's name, or null.
  * @param {string} name - Typed name
+ * @param {string} [agent] - Whose subscription
  * @returns {string|null}
  */
-export const name_problem = name => {
+export const name_problem = ( name, agent ) => {
     if( name.toLowerCase() === OWN_LOGIN ) return `“${ OWN_LOGIN }” is this computer's own login; pick another name`
+    // Colleague grants name Claude subscriptions and agents in one list
+    if( agent === `claude` && [ ...SUBSCRIPTION_AGENTS, `opencode` ].includes( name.toLowerCase() ) ) return `That is an agent's name; pick another`
     return NAME.test( name ) ? null : `Up to 32 letters, digits, “.”, “_” or “-”, starting with a letter or digit`
 }
 
@@ -106,13 +109,15 @@ const day = at => new Date( at ).toLocaleDateString( undefined, { day: `numeric`
 
 /**
  * The quiet line under a subscription's name.
- * @param {Object} subscription - `{ paused, expires_at }`
+ * @param {Object} subscription - `{ agent, name, paused, expires_at }`
  * @param {Object} context - `{ first, left, now }`: first = the top unpaused one, left = percent or null
  * @returns {string}
  */
-export const subscription_line = ( { paused, expires_at }, { first = false, left = null, now = Date.now() } = {} ) => [
+export const subscription_line = ( { agent, name, paused, expires_at }, { first = false, left = null, now = Date.now() } = {} ) => [
     paused ? `Paused` : first && `Used first`,
     left !== null && `${ Math.round( left ) }% left`,
+    // Its CLI only answers for this computer's own login, so a full one is not skipped
+    agent === `antigravity` && name !== OWN_LOGIN && `Limits unknown`,
     expires_at && ( expires_at <= now ? `Expired ${ day( expires_at ) }` : `Expires ${ day( expires_at ) }` ),
 ].filter( Boolean ).join( ` · ` )
 
@@ -127,7 +132,7 @@ export const removal = ( { agent, name }, sessions ) => {
 
     const names = sessions.filter( session => session.live && session.agent === agent && session.account === name ).map( session => session.name )
     if( !names.length ) return { blocked: false, text: agent === `claude`
-        ? `No running thread uses it. You can add it again later by signing in.`
+        ? `No running thread uses it. To use it again, sign in here${ name === OWN_LOGIN ? ` and give it a name` : `` }.`
         : `Closed threads that used it can't go on until you add it again under the same name.` }
 
     const one = names.length === 1

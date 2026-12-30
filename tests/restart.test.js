@@ -27,6 +27,7 @@ const harness = ( { pane = IDLE_PANE, image = `sha256:bbbbbbbbbbbbbbbb`, overrid
         },
         print: message => events.push( message ),
         sleep: async () => {},
+        check_account: () => {},
         best_account: async () => {
             events.push( `best account` ); return `spare`
         },

@@ -293,9 +293,13 @@ export const create_account_switcher = ( session, {
                 return plan
             }
 
+            // Paused or removed while its quota was read
+            const target = list( { owner: session.owner } ).find( ( { name } ) => name === plan.to )
+            if( !target || target.paused ) return skip( `${ plan.to } was paused or removed meanwhile` )
+
             // In place: swap the token, then type the nudge unless a person is there
             // An image without babysit-claude-token (pre-2.0) cannot swap in place: restart instead
-            const swapped = hot_swap && await swap( latest.container_id, accounts.find( ( { name } ) => name === plan.to ) )
+            const swapped = hot_swap && await swap( latest.container_id, target )
                 .then( () => true, error => {
                     log.warn( `In-place Claude account switch failed (${ error.message }); falling back to a restart` )
                     return false

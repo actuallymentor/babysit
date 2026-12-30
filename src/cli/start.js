@@ -425,6 +425,21 @@ export const resolve_stored_agent_resume_session = ( cmd = {}, agent = {}, sessi
 
 }
 
+// A sandbox leaves no conversation behind
+const folder_sessions = ( agent, workspace, owner, sessions ) => sessions()
+    .filter( session => session.agent === agent && session_workspace( session ) === workspace && owner_of( session ) === ( owner || ADMIN_ID ) && !session.modifiers?.includes( `sandbox` ) )
+
+/**
+ * The different logins an agent's threads in a folder ran on.
+ * @param {string} agent - Agent name
+ * @param {string} workspace - Folder
+ * @param {string} [owner] - Whose sessions (missing = admin)
+ * @param {Function} [sessions=list_stored_sessions] - Test seam
+ * @returns {string[]}
+ */
+export const folder_logins = ( agent, workspace, owner, sessions = list_stored_sessions ) =>
+    [ ...new Set( folder_sessions( agent, workspace, owner, sessions ).map( session => session.logins?.[ agent ] || DEFAULT_ACCOUNT ) ) ]
+
 /**
  * The newest launch of an agent in a folder: what `resume` without an id goes on with.
  * @param {string} agent - Agent name
@@ -433,8 +448,7 @@ export const resolve_stored_agent_resume_session = ( cmd = {}, agent = {}, sessi
  * @param {Function} [sessions=list_stored_sessions] - Test seam
  * @returns {Object|null} Stored session
  */
-export const latest_agent_session = ( agent, workspace, owner, sessions = list_stored_sessions ) => sessions()
-    .filter( session => session.agent === agent && session_workspace( session ) === workspace && owner_of( session ) === ( owner || ADMIN_ID ) )
+export const latest_agent_session = ( agent, workspace, owner, sessions = list_stored_sessions ) => folder_sessions( agent, workspace, owner, sessions )
     .reduce( ( newest, session ) => !newest || session.started_at > newest.started_at ? session : newest, null )
 
 /**
@@ -1568,7 +1582,11 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // runtime runs in this computer's agent home, so only its own login is there.
     const picks_login = has_logins( agent )
     // `resume` without an id continues the folder's latest conversation: on its login
-    const resumed = stored_resume_session || cmd.verb === `resume` && latest_agent_session( agent.name, original_workspace, owner )
+    const resumed = stored_resume_session || cmd.verb === `resume` && !cmd.session_id && latest_agent_session( agent.name, original_workspace, owner )
+    // Without the conversation's own id Codex picks its latest one in the folder, whichever login that ran on
+    if( agent.name === `codex` && resumed && !mode.host && !stored_resume_session?.agent_session_id && folder_logins( agent.name, session_workspace( resumed ), owner ).length > 1 ) {
+        throw new Error( `Codex threads in this folder run on different subscriptions, and this one's conversation id is not known; resume one by its id` )
+    }
     const stored_login = resumed ? resumed.logins?.[ agent.name ] || DEFAULT_ACCOUNT : cmd.fork?.login || null
     if( mode.host && picks_login ) {
         const other = [ flags.account, stored_login ].find( name => name && name !== DEFAULT_ACCOUNT )
@@ -1578,7 +1596,12 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const logins = mode.host ? { names: {}, files: {} } : launch_logins( agent.name, { env: launch_env, ...picks_login && { requested: flags.account, stored: stored_login } } )
     if( logins.files[ agent.name ] === false ) throw new Error( ALL_PAUSED( agent.name ) )
     // Codex would take this key from the rc over an added login, or despite every one being paused
-    if( logins.files.codex || logins.files.codex === false ) mode.env_exclude = [ ...new Set( [ ...mode.env_exclude, `CODEX_API_KEY` ] ) ]
+    // (agy itself prefers an added login over its key)
+    const paused_keys = [
+        ...logins.files.codex || logins.files.codex === false ? [ `CODEX_API_KEY` ] : [],
+        ...logins.files.antigravity === false ? [ `GEMINI_API_KEY` ] : [],
+    ]
+    mode.env_exclude = [ ...new Set( [ ...mode.env_exclude, ...paused_keys ] ) ]
 
     // The token lives in Claude's credentials file, so a limit switches
     // subscriptions in place instead of restarting the session. Host has no such file.

@@ -1,6 +1,6 @@
 import { createInterface } from 'readline/promises'
 import { close_session, select_each, snapshot_selector, use_launch_environment } from './recover.js'
-import { best_ranked_account, refuse_paused_account } from './claude_accounts.js'
+import { best_ranked_account, refuse_unusable_account } from './claude_accounts.js'
 import { order_active_sessions, stored_by_tmux } from './list.js'
 import { cmd_resume } from './resume.js'
 import { restart_from_menu } from './launcher.js'
@@ -136,6 +136,7 @@ const assert_restartable = ( session, { force = false, account = false } = {} ) 
  */
 export const restart_session = async ( session, { force = false, detach = false, account = false, continue_prompt = false, modes = null, passthrough = null, batch = false, web_user = null }, {
     best_account = best_ranked_account,
+    check_account = refuse_unusable_account,
     capture = capture_pane,
     activity = agent_activity,
     sleep = delay => new Promise( resolve => setTimeout( resolve, delay ) ),
@@ -180,7 +181,7 @@ export const restart_session = async ( session, { force = false, detach = false,
 
     // No --account: a Claude session moves to the first ranked subscription with room
     // (among those its owner may use)
-    if( account ) refuse_paused_account( account, { owner: session.owner } )
+    if( account ) check_account( account, { owner: session.owner } )
     if( !account && has_accounts( session.agent ) ) account = await best_account( { owner: session.owner } )
     const account_note = account ? `, account ${ account }` : ``
 

@@ -203,11 +203,7 @@ export const create_dispatcher = ( {
     change_logo = () => refuse( `Not available` ),
     // Subscriptions: reorder, pause, remove, and the sign-ins under way
     change_subscriptions = change_subscription,
-    signins = create_signins( { save: async ( agent, name, login ) => {
-        save_subscription( agent, name, login )
-        // Kept already: a failing publish is the next pass's to repeat
-        await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a sign-in: ${ error.message }` ) )
-    } } ),
+    signins: given_signins = null,
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -534,7 +530,8 @@ export const create_dispatcher = ( {
     } ).map( account => account.name ) )
 
     // A colleague picks only Claude logins they hold, checked before anything closes
-    const refuse_account = ( user, account ) => {
+    const refuse_account = ( user, account, agent = `claude` ) => {
+        if( user && account && agent !== `claude` ) refuse( `Only the admin picks a ${ agent } login` )
         if( user && account && !accounts_of( user ).includes( account ) ) refuse( `No grant for the ${ account } login` )
     }
 
@@ -544,6 +541,14 @@ export const create_dispatcher = ( {
         const { length } = sessions().filter( session => session.agent === agent && live.has( session.tmux_session ) && session.logins?.[ agent ] === name )
         if( length ) refuse( `${ length } running ${ length === 1 ? `thread uses` : `threads use` } ${ name }. Close ${ length === 1 ? `it` : `them` } first, or pause ${ name }` )
     }
+
+    const signins = given_signins || create_signins( { save: async ( agent, name, login ) => {
+        // Again: a thread may have started on it while the provider's page was open
+        if( agent === `antigravity` ) await refuse_in_use( { agent, name } )
+        save_subscription( agent, name, login )
+        // Kept already: a failing publish is the next pass's to repeat
+        await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a sign-in: ${ error.message }` ) )
+    } } )
 
     /**
      * A disabled colleague's work stops (src/users/sessions.js, shared with
@@ -570,7 +575,7 @@ export const create_dispatcher = ( {
 
         const workspace = authorized( repo.path )
         if( user ) await refuse_powers( user, request, workspace, { count } )
-        refuse_account( user, request.account )
+        refuse_account( user, request.account, request.agent )
 
         // Live, never the catalog's cached kind: the folder may have gained or lost repos
         if( request.clone ) {
@@ -1710,11 +1715,11 @@ export const create_dispatcher = ( {
 
 }
 
-// A pull request list is for whoever just asked: past that it only weighs the document down
-const PULLS_PUBLISHED_MS = 60_000
+// For whoever just asked: past that a pull request list only weighs the document down, and a sign-in link is dead
+const PUBLISHED_MS = { pulls: 60_000, signin: 15 * 60_000 }
 const public_ref = ( { kind, ref, finished_at } ) => {
-    if( kind !== `pulls` || !ref ) return ref || null
-    return Date.now() - Date.parse( finished_at ) < PULLS_PUBLISHED_MS ? ref : null
+    if( !PUBLISHED_MS[ kind ] || !ref ) return ref || null
+    return Date.now() - Date.parse( finished_at ) < PUBLISHED_MS[ kind ] ? ref : null
 }
 
 /**

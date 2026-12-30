@@ -96,7 +96,7 @@ export function SignInSheet( { close, can_sign_in } ) {
     }, [] )
 
     const wanted = name.trim()
-    const problem = wanted ? name_problem( wanted ) : null
+    const problem = wanted ? name_problem( wanted, agent ) : null
     const label = `${ AGENT_NAMES[ agent ] } ${ wanted }`
 
     const finish = message => {

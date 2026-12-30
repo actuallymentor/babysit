@@ -4,8 +4,8 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 
 import { create_account_switcher } from '../src/babysit/account_switch.js'
-import { list_claude_accounts, refuse_paused_account, resolve_launch_account, save_account } from '../src/cli/claude_accounts.js'
-import { latest_agent_session } from '../src/cli/start.js'
+import { list_claude_accounts, refuse_unusable_account, resolve_launch_account, save_account } from '../src/cli/claude_accounts.js'
+import { folder_logins, latest_agent_session } from '../src/cli/start.js'
 import { drop_claude_token, has_managed_token, save_claude_token } from '../src/cli/claude_token.js'
 import { setup_credentials } from '../src/credentials/index.js'
 import { get_agent } from '../src/agents/index.js'
@@ -31,6 +31,8 @@ it( `resume without an id goes on with the folder's newest thread of that agent 
     const sessions = () => [ at( `codex`, `/a`, 10, { id: 1 } ), at( `codex`, `/a`, 12, { id: 2 } ), at( `codex`, `/b`, 20 ), at( `claude`, `/a`, 21 ), at( `codex`, `/a`, 22, { owner: `u_aaaaaaaaaaaa` } ) ]
     expect( latest_agent_session( `codex`, `/a`, undefined, sessions ).id ).toBe( 2 )
     expect( latest_agent_session( `codex`, `/c`, undefined, sessions ) ).toBeNull()
+    const mixed = () => [ ...sessions(), at( `codex`, `/a`, 23, { logins: { codex: `work` } } ), at( `codex`, `/a`, 24, { logins: { codex: `lab` }, modifiers: [ `sandbox` ] } ) ]
+    expect( folder_logins( `codex`, `/a`, undefined, mixed ) ).toEqual( [ `default`, `work` ] )
 } )
 
 it( `a Claude subscription can't have an agent's name: grants list both`, () => {
@@ -39,8 +41,9 @@ it( `a Claude subscription can't have an agent's name: grants list both`, () => 
 
 it( `a paused account is refused before a restart closes the thread`, () => {
     const list = () => [ { name: `work`, paused: true }, { name: `home`, paused: false } ]
-    expect( () => refuse_paused_account( `work`, { list } ) ).toThrow( `paused` )
-    expect( () => refuse_paused_account( `home`, { list } ) ).not.toThrow()
+    expect( () => refuse_unusable_account( `work`, { list } ) ).toThrow( `paused` )
+    expect( () => refuse_unusable_account( `gone`, { list } ) ).toThrow( `Unknown` )
+    expect( () => refuse_unusable_account( `home`, { list } ) ).not.toThrow()
 } )
 
 it( `an added Antigravity login gets its own state volume, which holds the token; Codex keeps its login outside`, () => {
