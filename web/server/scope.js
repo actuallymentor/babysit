@@ -45,8 +45,10 @@ export const visible = ( identity, owner ) => identity?.admin === true ||  !!ide
  */
 export const sees_invites = identity => identity?.admin === true && identity.role === `write` && !identity.api_key
 
-// A receipt without its plaintext invite link (user_save puts one in `ref`)
+// A receipt without its plaintext invite link (user_save puts one in `ref`) or
+// a sign-in's link and code
 const without_invite = result => {
+    if( result?.ref?.url && result.ref.needs_code !== undefined ) return { ...result, ref: { id: result.ref.id } }
     if( !result?.ref || typeof result.ref !== `object` || !Object.hasOwn( result.ref, `invite_url_path` ) ) return result
     const ref = { ...result.ref }
     delete ref.invite_url_path
@@ -128,6 +130,8 @@ export const scope_host_document = ( name, document, identity ) => {
             skills: { user: document.skills?.shared ? document.skills.user : [], repos: Object.fromEntries( Object.entries( document.skills?.repos || {} ).filter( ( [ key ] ) => keys.has( key ) ) ) },
             // Babysit settings are the admin's (names and set-or-not only, still not theirs)
             settings: [],
+            // So are the host's subscriptions; undefined keeps their own login form
+            subscriptions: undefined,
             // So is updating the host
             update: null,
         }

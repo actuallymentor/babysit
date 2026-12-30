@@ -11,6 +11,8 @@ import { collect_usage } from '../docker/assets/usage/command.mjs'
 import { CLAUDE_TOKEN_ENV, claude_api_route } from './claude_token.js'
 import { find_user, is_admin } from '../users/store.js'
 import { user_accounts_path } from '../users/files.js'
+import { DEFAULT_ACCOUNT, apply_ranking, pick_ranked, read_ranking } from '../subscriptions/rank.js'
+import { codex_account_logins } from '../subscriptions/logins.js'
 
 /*
  * Several Claude subscriptions, each a named `claude setup-token`. The token in
@@ -19,7 +21,7 @@ import { user_accounts_path } from '../users/files.js'
  * reach a container only as a staged file (never `docker run -e`).
  */
 
-export const DEFAULT_ACCOUNT = `default`
+export { DEFAULT_ACCOUNT }
 export const ACCOUNTS_PATH = join( BABYSIT_DIR, `claude-accounts.json` )
 export const ACCOUNT_USAGE_PATH = join( BABYSIT_DIR, `claude-account-usage.json` )
 
@@ -139,9 +141,11 @@ const named_accounts = path => Object.entries( read_account_registry( { path } )
  * A colleague (`owner`) sees only what they may use: their own registry, then
  * the admin's accounts named in their `logins` grant (`default` = the admin's
  * rc token, read from the host env since their session env drops rc names).
- * Launches, restarts and the account auto-switch all pick from this list.
- * @param {Object} [options] - Environment, registry, rc and owner seams
- * @returns {Array<{ name: string, token: string, added_at: string|null, expires_at: string|null }>}
+ * Launches, restarts and the account auto-switch all pick from this list, in
+ * the order set in Babysit Web › Settings › Subscriptions. Paused ones stay
+ * listed (their running sessions still need them) and are never picked.
+ * @param {Object} [options] - Environment, registry, rc, ranking and owner seams
+ * @returns {Array<{ name: string, token: string, added_at: string|null, expires_at: string|null, paused: boolean }>}
  */
 export const list_claude_accounts = ( {
     env = process.env,
@@ -151,6 +155,7 @@ export const list_claude_accounts = ( {
     user_path = accounts_path_for( owner ),
     host_env = process.env,
     find = find_user,
+    ranking = read_ranking(),
 } = {} ) => {
 
     if( !is_admin( owner ) ) {
@@ -158,8 +163,9 @@ export const list_claude_accounts = ( {
         // but the admin may still resume or restart their threads on them
         const user = find( owner )
         if( !user ) return []
-        const own = named_accounts( user_path )
-        const shared = list_claude_accounts( { env: host_env, path, rc_path } )
+        // The ranking is the admin's: a colleague's own logins go first, unranked
+        const own = named_accounts( user_path ).map( account => ( { ...account, paused: false } ) )
+        const shared = list_claude_accounts( { env: host_env, path, rc_path, ranking } )
             .filter( account => user.grants.logins.includes( account.name ) && !own.some( mine => mine.name === account.name ) )
         return [ ...own, ...shared ]
     }
@@ -167,12 +173,12 @@ export const list_claude_accounts = ( {
     const named = named_accounts( path )
 
     const default_token = env[ CLAUDE_TOKEN_ENV ]
-    if( !default_token ) return named
+    if( !default_token ) return apply_ranking( `claude`, named, ranking )
 
     // The managed rc block carries its own mint and expiry dates
     const [ , added, expires ] = existsSync( rc_path ) ? readFileSync( rc_path, `utf8` ).match( RC_STAMP ) || [] : []
     const fallback = { name: DEFAULT_ACCOUNT, token: default_token, added_at: added || null, expires_at: expires || null }
-    return [ fallback, ...named.filter( account => account.token !== default_token ) ]
+    return apply_ranking( `claude`, [ fallback, ...named.filter( account => account.token !== default_token ) ], ranking )
 
 }
 
@@ -249,28 +255,33 @@ export const cached_account_usage = ( { cache_path = ACCOUNT_USAGE_PATH } = {} )
 )
 
 /**
- * The reading with the most headroom; ties keep list order (default first).
- * Accounts that could not be read never win over one that could.
- * @param {Array<Object>} readings - From probe_accounts
+ * The first reading with room left, in rank order; when all are low, the one
+ * with most. Accounts that could not be read never win over one that could.
+ * @param {Array<Object>} readings - From probe_accounts, in rank order
  * @returns {Object|null} Winning reading
  */
-export const pick_account = ( readings = [] ) => readings
-    .filter( reading => reading.status === `ok` && reading.headroom !== null )
-    .reduce( ( best, reading ) => !best || reading.headroom > best.headroom ? reading : best, null )
+export const pick_account = ( readings = [] ) => pick_ranked( readings )
+
+/**
+ * The accounts a pick may land on.
+ * @param {Array<Object>} accounts - From list_claude_accounts
+ * @returns {Array<Object>}
+ */
+export const active_accounts = accounts => accounts.filter( ( { paused } ) => !paused )
 
 // Restarts often follow a limit hit: a 5-minute-old reading may hide a spent account
 const RESTART_PROBE_MAX_AGE_MS = 60_000
 
 /**
- * Name of the account with most headroom, for a restart that moves a session
- * to the freshest subscription. False with fewer than two accounts or no
- * readable quota, so the session keeps the one it has.
+ * Name of the account a restart moves a session to: the first in rank order
+ * with room left. False with a single account or no readable quota, so the
+ * session keeps the one it has (unless that is paused: see resolve_launch_account).
  * @param {Object} [seams] - list/probe seams, and the session `owner` (missing = admin)
  * @returns {Promise<string|false>}
  */
-export const most_headroom_account = async ( { list = list_claude_accounts, probe = probe_accounts, owner } = {} ) => {
+export const best_ranked_account = async ( { list = list_claude_accounts, probe = probe_accounts, owner } = {} ) => {
 
-    const accounts = list( { owner } )
+    const accounts = active_accounts( list( { owner } ) )
     if( accounts.length < 2 ) return false
     return pick_account( await probe( accounts, { max_age_ms: RESTART_PROBE_MAX_AGE_MS } ) )?.name || false
 
@@ -278,7 +289,8 @@ export const most_headroom_account = async ( { list = list_claude_accounts, prob
 
 /**
  * Account for a Claude launch: an explicit choice, else the resumed session's,
- * else the only one, else (with two or more accounts) the one with most headroom.
+ * else the only one, else the first in rank order with room left. A paused
+ * account is none of these.
  * @param {Object} options
  * @param {string|false} [options.requested] - `--account` value
  * @param {string|null} [options.stored] - Resumed session's claude_account
@@ -296,18 +308,21 @@ export const resolve_launch_account = async ( { requested = false, stored = null
     if( requested ) {
         const account = find( requested )
         if( !account ) throw new Error( `Unknown Claude account "${ requested }". Known: ${ accounts.map( ( { name } ) => name ).join( `, ` ) || `none` } (babysit auth accounts)` )
+        if( account.paused ) throw new Error( `Claude account "${ requested }" is paused; switch it on in Babysit Web › Settings › Subscriptions` )
         return { account, reason: `requested` }
     }
 
-    if( stored && find( stored ) ) return { account: find( stored ), reason: `resumed` }
+    if( stored && find( stored ) && !find( stored ).paused ) return { account: find( stored ), reason: `resumed` }
 
     // One account is used as is
-    if( accounts.length < 2 ) return { account: accounts[ 0 ] || null, reason: `single account` }
+    const active = active_accounts( accounts )
+    if( accounts.length && !active.length ) return { account: null, reason: `all paused` }
+    if( active.length < 2 ) return { account: active[ 0 ] || null, reason: `single account` }
 
-    const best = pick_account( await probe( accounts, { deadline_ms: LAUNCH_PROBE_DEADLINE_MS } ) )
+    const best = pick_account( await probe( active, { deadline_ms: LAUNCH_PROBE_DEADLINE_MS } ) )
     return best
-        ? { account: find( best.name ), reason: `most headroom (${ best.headroom }% left)` }
-        : { account: accounts[ 0 ], reason: `no readable quota; using the first account` }
+        ? { account: find( best.name ), reason: `first with room (${ best.headroom }% left)` }
+        : { account: active[ 0 ], reason: `no readable quota; using the first account` }
 
 }
 
@@ -428,21 +443,24 @@ export const account_usage_report = async ( { max_age_ms = ACCOUNT_USAGE_TTL_MS,
  */
 export const claude_account_entries = ( { max_age_ms = ACCOUNT_USAGE_TTL_MS, list = list_claude_accounts, probe = probe_accounts } = {} ) => async () => {
 
-    if( list().length < 2 ) return null
+    // A paused account is not probed: each reading costs a request on it
+    const accounts = list()
+    if( accounts.length < 2 ) return null
 
-    const { agents } = await account_usage_report( { max_age_ms, list, probe } )
+    const { agents } = await account_usage_report( { max_age_ms, list: () => active_accounts( accounts ), probe } )
     return agents
 
 }
 
 /**
- * collect_usage, with Claude split per account when two or more exist.
+ * collect_usage, with Claude and Codex split per account when two or more exist.
  * @param {Object} [options] - collect_usage options plus max_age_ms
  * @returns {Promise<Object>} Usage report
  */
 export const collect_account_usage = ( { max_age_ms = ACCOUNT_USAGE_TTL_MS, ...options } = {} ) => collect_usage( {
     ...options,
     claude_accounts: claude_account_entries( { max_age_ms } ),
+    codex_accounts: codex_account_logins(),
 } )
 
 const day = value => value ? String( value ).slice( 0, 10 ) : `-`
@@ -471,7 +489,7 @@ export const format_accounts_table = ( accounts, usage, now = Date.now() ) => {
 
     const rows = [
         [ `NAME`, `ADDED`, `EXPIRES`, `HEADROOM` ],
-        ...accounts.map( ( { name, added_at, expires_at } ) => [ name, day( added_at ), day( expires_at ), headroom( name ) ] ),
+        ...accounts.map( ( { name, added_at, expires_at, paused } ) => [ name, day( added_at ), day( expires_at ), paused ? `paused` : headroom( name ) ] ),
     ]
     const widths = rows[ 0 ].map( ( _, column ) => Math.max( ...rows.map( row => row[ column ].length ) ) )
     return rows.map( row => row.map( ( cell, column ) => cell.padEnd( widths[ column ] ) ).join( `  ` ).trimEnd() ).join( `\n` ) + `\n`
@@ -508,6 +526,7 @@ export const cmd_auth_accounts = async ( cmd, {
     }
 
     output.write( format_accounts_table( accounts, usage() ) )
+    if( accounts.length > 1 ) output.write( `Used from the top. Reorder or pause: Babysit Web › Settings › Subscriptions.\n` )
     if( accounts.length < 2 ) output.write( `One account: every session uses it. Add another with babysit auth init --claude-token --name <account>.\n` )
     return 0
 

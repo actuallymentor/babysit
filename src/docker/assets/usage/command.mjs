@@ -19,6 +19,7 @@ export const collect_usage = async ( {
     agy_read = antigravity_usage,
     allow_native_refresh = false,
     claude_accounts = async () => null,
+    codex_accounts = async () => null,
     now = () => new Date().toISOString(),
 } = {} ) => {
 
@@ -78,7 +79,7 @@ export const collect_usage = async ( {
     // A failed account split falls back to the single entry rather than dropping Claude
     const claude_entries = claude_accounts().catch( () => null ).then( results => results || attempt( `claude`, `anthropic`, claude_single ) )
     tasks.push( claude_entries )
-    query( `codex`, `openai`, async () => {
+    const codex_own = async () => {
         const managed = env.BABYSIT_EFFORT_AGENT === `codex` && env.BABYSIT_EFFORT_ENDPOINT
         const token = auth.codex?.tokens?.access_token
         // Access-token reads never rotate credentials. Only the host wrapper,
@@ -100,7 +101,16 @@ export const collect_usage = async ( {
             if( !token && error.message === `Codex CLI unavailable` ) return unauthenticated()
             throw error
         }
-    } )
+    }
+    // The host splits Codex per added login too; `auth` null is this computer's own
+    const codex_entry = async ( { account, auth: login } ) => {
+        const { access_token, account_id } = login?.tokens || {}
+        const own = () => access_token ? codex_oauth( access_token, account_id ) : unauthenticated()
+        return { ...await attempt( `codex`, `openai`, login ? own : codex_own ), account }
+    }
+    tasks.push( codex_accounts().catch( () => null ).then( accounts => accounts
+        ? Promise.all( accounts.map( codex_entry ) )
+        : attempt( `codex`, `openai`, codex_own ) ) )
 
     // Antigravity answers for its own login through its CLI (no inference)
     query( `antigravity`, `google`, () => agy_read() )

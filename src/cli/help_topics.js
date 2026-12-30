@@ -540,7 +540,8 @@ Examples:
 Several Claude subscriptions, one setup-token each. The ~/.babysitrc token is
 the account "default"; add more with babysit auth init --claude-token --name NAME
 (stored 0600 in the Babysit state dir). With two or more, a new Claude session
-takes the account with most headroom (the tightest rate window, read with one
+takes the first in your order (Babysit Web › Settings › Subscriptions) that is
+not paused and has 5% left (the tightest rate window, read with one
 1-token request per account, cached 5 min); --account NAME forces one. The
 session keeps its account through resume, restart, and recovery. When a session
 hits its limit, the monitor moves it to another account with headroom, never

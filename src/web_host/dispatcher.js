@@ -4,6 +4,8 @@ import { hostname } from 'os'
 import { join } from 'path'
 
 import { get_agent, has_accounts } from '../agents/index.js'
+import { change_subscription, save_subscription } from '../subscriptions/manage.js'
+import { create_signins } from '../subscriptions/signin.js'
 import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/store.js'
 import { answers_pointer, mutate_artifact_index, read_artifact_index, remove_answers, remove_tree, write_answers } from '../artifacts/store.js'
 import { create_sharing, date_text } from '../artifacts/share.js'
@@ -199,6 +201,12 @@ export const create_dispatcher = ( {
     measure_disk = () => refuse( `Not available` ),
     // Applies what the admin wants with a project's logo (logos.js); returns what to say
     change_logo = () => refuse( `Not available` ),
+    // Subscriptions: reorder, pause, remove, and the sign-ins under way
+    change_subscriptions = change_subscription,
+    signins = create_signins( { save: async ( agent, name, login ) => {
+        save_subscription( agent, name, login )
+        await publish_fleet()
+    } } ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
 } = {} ) => {
@@ -1242,6 +1250,7 @@ export const create_dispatcher = ( {
         case `login_add`: {
             // Never echo the token: not in the message, the ref, or a log line
             const added = add_login( request.user, request, { host_path: accounts_path, users_root } )
+            if( added.host ) await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a login: ${ error.message }` ) )
             return { message: added.host ? `Added host login ${ added.name }` : `Added your login ${ added.name }` }
         }
 
@@ -1338,6 +1347,20 @@ export const create_dispatcher = ( {
             await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a logo change: ${ error.message }` ) )
             return { message }
         }
+
+        case `subscription`: {
+            const message = change_subscriptions( request )
+            // Kept already: a failing publish is the next pass's to repeat
+            await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a subscription change: ${ error.message }` ) )
+            return { message }
+        }
+
+        case `signin`:
+            // The link and its code go in the receipt; the pasted code and the login never do
+            if( request.op === `start` ) return { message: `Asking for a sign-in link…`, job: signins.start( request ).then( ref => ( { message: `Open the link to sign in`, ref } ) ) }
+            if( request.op === `code` ) return { message: `Signing in…`, job: signins.code( request ) }
+            if( request.op === `cancel` ) signins.cancel( request )
+            return request.op === `check` ? { message: `Checked`, ref: signins.check( request ) } : { message: `Sign-in cancelled` }
 
         default:
             return refuse( `Unsupported request kind` )

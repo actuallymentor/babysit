@@ -38,15 +38,17 @@ describe( `--account parsing`, () => {
 
     it( `--account is refused where no Claude session is meant`, () => {
         expect( parse_args( [ `restart`, `all`, `--account`, `work` ] ) ).toMatchObject( { session_id: `all`, flags: { account: `work` } } )
-        expect( () => parse_args( [ `codex`, `--account`, `work` ] ) ).toThrow( `codex has none` )
+        // Codex launches pick a login too; OpenCode has none of its own
+        expect( parse_args( [ `codex`, `--account`, `work` ] ) ).toMatchObject( { agent: `codex`, flags: { account: `work` } } )
+        expect( () => parse_args( [ `opencode`, `--account`, `work` ] ) ).toThrow( `opencode has none` )
     } )
 
-    it( `only adapters with accounts take --account`, () => {
+    it( `only Claude sessions move between accounts`, () => {
         expect( [ `claude`, `codex`, `opencode` ].filter( has_accounts ) ).toEqual( [ `claude` ] )
         expect( has_accounts( get_agent( `claude` ) ) ).toBe( true )
         expect( has_accounts( `gemini` ) ).toBe( false )
         expect( () => assert_account_support( `claude` ) ).not.toThrow()
-        expect( () => assert_account_support( `codex` ) ).toThrow( `--account picks a Claude subscription; codex has none` )
+        expect( () => assert_account_support( `codex` ) ).toThrow( `--account moves only Claude sessions; codex has none` )
         expect( () => assert_account_support( `opencode`, `s1 is an opencode session` ) ).toThrow( `; s1 is an opencode session` )
     } )
 

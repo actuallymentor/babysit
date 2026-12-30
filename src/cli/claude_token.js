@@ -22,6 +22,38 @@ export const CLAUDE_TOKEN_PATTERN = /^sk-ant-oat\d+-[\w-]+$/
 const MANAGED_COMMENT = /^# Claude setup-token from babysit auth init\b/
 const MANAGED_EXPORT = new RegExp( `^export ${ CLAUDE_TOKEN_ENV }=\\S*$` )
 
+// The rc's lines without Babysit's managed block
+const unmanaged_lines = text => {
+    const lines = text.split( `\n` )
+    const kept = lines.filter( ( line, index ) => !MANAGED_COMMENT.test( line )
+        && !( MANAGED_EXPORT.test( line ) && MANAGED_COMMENT.test( lines[ index - 1 ] || `` ) ) )
+    while( kept.length && !kept.at( -1 ).trim() ) kept.pop()
+    return kept
+}
+
+const read_rc = file => existsSync( file ) ? readFileSync( file, `utf8` ) : ``
+
+/**
+ * Whether the token in use is the one Babysit wrote to the rc, so Babysit may take it out again.
+ * @param {Object} [options] - `{ path, env }`
+ * @returns {boolean}
+ */
+export const has_managed_token = ( { path = join( homedir(), `.babysitrc` ), env = process.env } = {} ) => {
+    const lines = read_rc( path ).split( `\n` )
+    return lines.some( ( line, index ) => MANAGED_COMMENT.test( lines[ index - 1 ] || `` ) && line === `export ${ CLAUDE_TOKEN_ENV }=${ env[ CLAUDE_TOKEN_ENV ] }` )
+}
+
+/**
+ * Take Babysit's managed token block out of the rc, and the token out of this process.
+ * A user's own assignment stays.
+ * @param {Object} [options] - `{ path, env }`
+ */
+export const drop_claude_token = ( { path = join( homedir(), `.babysitrc` ), env = process.env } = {} ) => {
+    const kept = unmanaged_lines( read_rc( path ) )
+    writeFileSync( path, kept.length ? `${ kept.join( `\n` ) }\n` : ``, { mode: 0o600 } )
+    delete env[ CLAUDE_TOKEN_ENV ]
+}
+
 /**
  * Append Babysit's managed `export` block to the rc, replacing only an earlier
  * managed block. A user's own assignment stays untouched (it may sit in a
@@ -33,15 +65,12 @@ const MANAGED_EXPORT = new RegExp( `^export ${ CLAUDE_TOKEN_ENV }=\\S*$` )
 export const save_claude_token = ( token, {
     path = join( homedir(), `.babysitrc` ),
     now = new Date(),
-    read = file => existsSync( file ) ? readFileSync( file, `utf8` ) : ``,
+    read = read_rc,
     write = writeFileSync,
     chmod = chmodSync,
 } = {} ) => {
 
-    const lines = read( path ).split( `\n` )
-    const kept = lines.filter( ( line, index ) => !MANAGED_COMMENT.test( line )
-        && !( MANAGED_EXPORT.test( line ) && MANAGED_COMMENT.test( lines[ index - 1 ] || `` ) ) )
-    while( kept.length && !kept.at( -1 ).trim() ) kept.pop()
+    const kept = unmanaged_lines( read( path ) )
 
     const day = date => date.toISOString().slice( 0, 10 )
     const block = [

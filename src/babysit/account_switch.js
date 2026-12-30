@@ -264,7 +264,9 @@ export const create_account_switcher = ( session, {
 
             // Single-account users see the limit as before, without log noise.
             // A colleague's session only ever switches among accounts they may use
-            const accounts = list( { owner: session.owner } )
+            // and never lands on a paused one (the one it is on may be paused by now)
+            const current = ( load( session.babysit_id ) || session ).claude_account || DEFAULT_ACCOUNT
+            const accounts = list( { owner: session.owner } ).filter( account => !account.paused || account.name === current )
             if( accounts.length < 2 ) return null
             log.info( `Pane shows a claude usage limit` )
 

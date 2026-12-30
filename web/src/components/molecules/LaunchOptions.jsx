@@ -207,7 +207,7 @@ const KIND_ICONS = { adb: Smartphone, ios: Smartphone, mac: Laptop, windows: Mon
 // Busiest window decides headroom: a 90%-used weekly limit blocks a fresh 5-hour one
 export const used_of = entry => Math.max( 0, ...( entry.limits || [] ).map( limit => limit.used_percent ?? ( limit.remaining_percent !== null && limit.remaining_percent !== undefined ? 100 - limit.remaining_percent : 0 ) ) )
 
-/** Lowest usage first: the account a launch picks when none is chosen. */
+/** Lowest usage first: what a launch picks on hosts without ranked subscriptions. */
 export const auto_account = accounts => [ ...accounts ].sort( ( first, second ) => used_of( first ) - used_of( second ) )[ 0 ]
 
 /**
@@ -394,7 +394,7 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
     />
 
     const show_env = env_groups.length > 0 && !options.ignore_host_agents_md
-    const chosen = accounts.find( entry => entry.account === options.account ) || auto_account( accounts )
+    const chosen = accounts.find( entry => entry.account === options.account ) || accounts.find( entry => entry.auto ) || auto_account( accounts )
     // A restart keeps a clone in regular mode and never offers Sandbox
     const modes = restart ? MODES.filter( ( [ value ] ) => value !== `sandbox` ) : MODES
     const show_mode = !no_mode && ( !restart || !options.clone )
@@ -474,16 +474,16 @@ export function LaunchOptions( { options, change, agent, restart = false, no_clo
                     <Muted>On = passed into the session. Names only; values never leave the host.</Muted>
                 </Field> }
 
-                { /* Account: most headroom wins unless overridden */ }
+                { /* Account: the host's pick (rank, else most headroom) unless overridden */ }
                 { accounts.length > 0 && <Field>
                     <span id="account-label">Account { !options.account && <small>· auto-picked, tap to override</small> }</span>
                     <Accounts aria-labelledby="account-label" role="radiogroup">
                         { accounts.map( entry => {
                             const used = used_of( entry )
                             return <button aria-checked={ entry === chosen } key={ `${ entry.account }-${ entry.provider }` } onClick={ () => set( { account: entry.account } ) } role="radio" type="button">
-                                <span>{ entry.account || agent }</span>
-                                <Meter label={ `${ entry.account } used` } percent={ used } />
-                                <small>{ Math.round( used ) }% used</small>
+                                <span>{ entry.label || entry.account || agent }</span>
+                                <Meter label={ `${ entry.label || entry.account } used` } percent={ used } />
+                                <small>{ entry.left === null ? `usage unknown` : `${ Math.round( used ) }% used` }</small>
                             </button>
                         } ) }
                     </Accounts>

@@ -79,6 +79,9 @@ export const antigravity = {
     // `babysit agy …` is the same agent
     aliases: [ `agy` ],
 
+    // Takes several Google logins; a thread stays on the one it started with
+    logins: true,
+
     credentials: {
         gate,
         // Keyring first (one-way), else the file agy writes without one

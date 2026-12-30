@@ -237,7 +237,7 @@ describe( `babysit restart`, () => {
         expect( resumed ).toEqual( [ `s1 -`, `c1 failover` ] )
 
         // One named non-Claude session still refuses outright
-        await expect( cmd_restart( { session_id: `1`, flags: { account: `failover` } }, { ...harness().seams, ask: async () => false } ) ).rejects.toThrow( `--account picks a Claude subscription` )
+        await expect( cmd_restart( { session_id: `1`, flags: { account: `failover` } }, { ...harness().seams, ask: async () => false } ) ).rejects.toThrow( `--account moves only Claude sessions` )
     } )
 
     it( `refuses a sandbox or id-less single session before asking about a continue prompt`, async () => {

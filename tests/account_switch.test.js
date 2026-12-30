@@ -64,9 +64,9 @@ describe( `account switch guard`, () => {
 
     const session = { babysit_id: `b1`, agent_session_id: `n1`, claude_account: `default`, account_switches: [] }
 
-    it( `moves to the account with most headroom and holds the guard until the exhausted reset`, () => {
+    it( `moves to the first account in rank order with room and holds the guard until the exhausted reset`, () => {
         const plan = plan_account_switch( { session, readings: [ reading( `default`, 100 ), reading( `work`, 40 ), reading( `home`, 10 ) ], now: NOW } )
-        expect( plan ).toEqual( { from: `default`, to: `home`, headroom: 90, resets_at: RESET } )
+        expect( plan ).toEqual( { from: `default`, to: `work`, headroom: 60, resets_at: RESET } )
     } )
 
     it( `never returns to an account it left while that window is open: no ping-pong, but A→B→C`, () => {

@@ -149,6 +149,9 @@ export const codex = {
     name: `codex`,
     bin: `codex`,
 
+    // Takes several ChatGPT logins; a thread stays on the one it started with
+    logins: true,
+
     credentials: {
         // Launch gate (no model call). Codex refreshes an expired access
         // token itself, so a refresh token alone still logs in. Only an absent

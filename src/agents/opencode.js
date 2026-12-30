@@ -171,7 +171,7 @@ export const opencode = {
         // (access token only, never written back): see opencode_codex_login.js.
         // Only where this launch may hold the Codex login (a colleague needs the grant)
         compose: {
-            read: ( host, { allow_agent = () => true } = {} ) => compose_opencode_auth( host, allow_agent( `codex` ) ? read_host_codex_login() : null ),
+            read: ( host, { allow_agent = () => true, codex_file = null } = {} ) => compose_opencode_auth( host, allow_agent( `codex` ) ? read_host_codex_login( codex_file ) : null ),
             strip: strip_lent_logins,
         },
     },

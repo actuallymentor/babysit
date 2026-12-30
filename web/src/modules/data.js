@@ -297,6 +297,14 @@ export const normalize_fleet = raw => raw ? {
         set: setting.set === true,
         on_host: setting.on_host === true,
     } ) ),
+    // Ranked logins per agent (`subscription` kind), for the admin; null on hosts and for people without them
+    subscriptions: Array.isArray( raw.subscriptions ) ? raw.subscriptions.filter( entry => typeof entry?.agent === `string` && typeof entry.name === `string` ).map( entry => ( {
+        agent: entry.agent,
+        name: entry.name,
+        paused: entry.paused === true,
+        removable: entry.removable === true,
+        expires_at: time( entry.expires_at ),
+    } ) ) : null,
     // The last `babysit update` (2.76+, `update` kind); null for colleagues, and before the first one
     update: raw.update ? {
         state: text( raw.update.state ),

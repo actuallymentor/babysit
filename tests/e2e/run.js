@@ -690,6 +690,49 @@ babysit:
 
 }
 
+/*
+ * Two Codex logins, the added one ranked first: a launch stages that one, its
+ * token refresh comes back to its own file, and the conversation stays on it
+ * after a pause while a new session moves on to this computer's own login.
+ */
+const run_subscriptions = async () => {
+
+    const own_file = join( lane().home, `.codex/auth.json` )
+    const added_file = join( lane().babysit_home, `logins/codex/work/auth.json` )
+    const rank = paused => {
+        mkdirSync( lane().babysit_home, { recursive: true } )
+        writeFileSync( join( lane().babysit_home, `subscriptions.json` ), JSON.stringify( { version: 1, order: { codex: [ `work`, `default` ] }, paused: { codex: paused } } ) )
+    }
+    mkdirSync( dirname( added_file ), { recursive: true } )
+    writeFileSync( added_file, JSON.stringify( { refresh_token: `e2e-work-token` } ) )
+    rank( [] )
+
+    const workspace = make_workspace( `subscriptions`, `babysit: []\n` )
+    const auth_in = async session => ( await docker( [ `exec`, session.container_id, `cat`, `/home/node/.codex/auth.json` ] ) ).stdout
+    const session = await launch_babysit( workspace, [ `--yolo` ] )
+    ensure( session.logins?.codex === `work`, `the first ranked login was not recorded: ${ JSON.stringify( session.logins ) }` )
+    ensure( ( await auth_in( session ) ).includes( `e2e-work-token` ), `the container did not get the added login` )
+    await wait_until( `native session id`, () => latest_session().agent_session_id )
+
+    await send_text( session, `BABYSIT_E2E_ROTATE_CREDS` )
+    // The agent's exit flushes the sync at once; the periodic one is much later
+    await send_text( session, `BABYSIT_E2E_EXIT` )
+    await wait_until( `refresh back in the added login's file`, () => readFileSync( added_file, `utf8` ).includes( `e2e-rotated-token` ), 60_000 )
+    ensure( readFileSync( own_file, `utf8` ).includes( `e2e-original-token` ), `the refresh reached this computer's own login` )
+
+    // Paused: its conversation stays on it, a new session does not start on it
+    rank( [ `work` ] )
+    const resumed = await launch_babysit_command( workspace, [ `resume`, session.babysit_id ] )
+    ensure( resumed.logins?.codex === `work`, `the resumed conversation changed login: ${ JSON.stringify( resumed.logins ) }` )
+    await stop_session( resumed )
+
+    const fresh = await launch_babysit( make_workspace( `subscriptions-new`, `babysit: []\n` ), [ `--yolo` ] )
+    ensure( fresh.logins?.codex === `default`, `a new session started on a paused login: ${ JSON.stringify( fresh.logins ) }` )
+    ensure( ( await auth_in( fresh ) ).includes( `e2e-original-token` ), `the new session did not get this computer's login` )
+    await stop_session( fresh )
+
+}
+
 const run_directory_launch = async () => {
     const launch = ( agent, extra = `` ) => `launch:
     agent: ${ agent }
@@ -1093,6 +1136,7 @@ const CASES = [
     { name: `submit-parity`, run: run_submit_parity_sessions },
     { name: `default`, run: run_default_session },
     { name: `directory`, run: run_directory_launch },
+    { name: `subscriptions`, run: run_subscriptions },
     { name: `resume`, run: run_resume_session },
     { name: `mudbox`, run: run_mudbox_session },
     { name: `sandbox`, run: run_sandbox_session },

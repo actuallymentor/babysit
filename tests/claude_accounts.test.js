@@ -12,7 +12,7 @@ import {
     cmd_auth_accounts,
     list_claude_accounts,
     pick_account,
-    most_headroom_account,
+    best_ranked_account,
     probe_accounts,
     read_account_registry,
     remove_account,
@@ -100,9 +100,9 @@ describe( `headroom selection`, () => {
         expect( account_headroom( [ { name: `x`, used_percent: null } ] ) ).toBe( null )
     } )
 
-    it( `picks the most headroom, keeps list order on ties, never an unreadable account`, () => {
+    it( `picks the first with room, never an unreadable account`, () => {
         const readings = [
-            { name: `default`, status: `ok`, headroom: 40 },
+            { name: `default`, status: `ok`, headroom: 4 },
             { name: `work`, status: `error`, headroom: null },
             { name: `home`, status: `ok`, headroom: 70 },
             { name: `spare`, status: `ok`, headroom: 70 },
@@ -114,23 +114,23 @@ describe( `headroom selection`, () => {
 
     it( `names the restart target only when there is a choice and a readable quota`, async () => {
         const two = [ { name: `default` }, { name: `work` } ]
-        const probe = async () => [ { name: `default`, status: `ok`, headroom: 10 }, { name: `work`, status: `ok`, headroom: 90 } ]
-        expect( await most_headroom_account( { list: () => two, probe } ) ).toBe( `work` )
+        const probe = async () => [ { name: `default`, status: `ok`, headroom: 2 }, { name: `work`, status: `ok`, headroom: 90 } ]
+        expect( await best_ranked_account( { list: () => two, probe } ) ).toBe( `work` )
         // A restart trusts readings for a minute, not the 5-minute launch cache
         let age = null
-        await most_headroom_account( { list: () => two, probe: async ( _, { max_age_ms } ) => ( age = max_age_ms, [] ) } )
+        await best_ranked_account( { list: () => two, probe: async ( _, { max_age_ms } ) => ( age = max_age_ms, [] ) } )
         expect( age ).toBe( 60_000 )
-        expect( await most_headroom_account( { list: () => two, probe: async () => [ { name: `work`, status: `error`, headroom: null } ] } ) ).toBe( false )
-        expect( await most_headroom_account( { list: () => two.slice( 0, 1 ), probe } ) ).toBe( false )
+        expect( await best_ranked_account( { list: () => two, probe: async () => [ { name: `work`, status: `error`, headroom: null } ] } ) ).toBe( false )
+        expect( await best_ranked_account( { list: () => two.slice( 0, 1 ), probe } ) ).toBe( false )
     } )
 
     const accounts = [ { name: `default`, token: RC }, { name: `work`, token: WORK } ]
 
-    it( `launch: --account forces, a resumed session keeps its account, else most headroom`, async () => {
+    it( `launch: --account forces, a resumed session keeps its account, else the first with room`, async () => {
 
         let probes = 0
         const probe = async () => ++probes && [
-            { name: `default`, status: `ok`, headroom: 5 },
+            { name: `default`, status: `ok`, headroom: 4 },
             { name: `work`, status: `ok`, headroom: 60 },
         ]
         const seams = { list: () => accounts, probe }
@@ -139,7 +139,7 @@ describe( `headroom selection`, () => {
         expect(  await resolve_launch_account( { stored: `default` }, seams )  ).toMatchObject( { account: { name: `default` }, reason: `resumed` } )
         expect( probes ).toBe( 0 )
 
-        expect(  await resolve_launch_account( {}, seams )  ).toMatchObject( { account: { name: `work` }, reason: `most headroom (60% left)` } )
+        expect(  await resolve_launch_account( {}, seams )  ).toMatchObject( { account: { name: `work` }, reason: `first with room (60% left)` } )
         // A removed account falls back to selection
         expect( ( await resolve_launch_account( { stored: `gone` }, seams ) ).account.name ).toBe( `work` )
         await expect( resolve_launch_account( { requested: `nope` }, seams ) ).rejects.toThrow( /Unknown Claude account "nope"/ )

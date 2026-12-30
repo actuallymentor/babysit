@@ -152,3 +152,17 @@ it( `counts at once at fresh prices when asked, after the pass under way; people
     await again
 
 } )
+
+it( `publishes the subscriptions as a list, and an empty one when they can't be read`, async () => {
+
+    const files = {}
+    const row = { agent: `codex`, name: `work`, default: false, paused: false, added_at: null, expires_at: null, removable: true }
+    await publisher_with( files, { sessions: () => [], subscriptions: () => [ row ] } ).publish_all()
+    expect( files.fleet.subscriptions ).toEqual( [ row ] )
+
+    await publisher_with( files, { sessions: () => [], subscriptions: () => {
+        throw new Error( `broken file` )
+    } } ).publish_all()
+    expect( files.fleet.subscriptions ).toEqual( [] )
+
+} )

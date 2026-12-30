@@ -8,7 +8,7 @@ import { createInterface } from 'readline/promises'
 import { log } from '../utils/log.js'
 import { BABYSIT_DIR, CLONES_DIR } from '../utils/paths.js'
 import { run } from '../utils/exec.js'
-import { get_agent, has_accounts, retired_agent_message } from '../agents/index.js'
+import { get_agent, has_accounts, has_logins, retired_agent_message } from '../agents/index.js'
 import { docker_command_prefix, get_agent_state_mounts } from '../docker/run.js'
 import { get_image_name } from '../docker/update.js'
 import { attach_session, list_sessions } from '../tmux/session.js'
@@ -27,6 +27,7 @@ import { close_session, use_launch_environment } from './recover.js'
 import { host_fork_refusal } from '../modes/host.js'
 import { host_git_env } from '../utils/host_git.js'
 import { owner_of } from '../users/store.js'
+import { DEFAULT_ACCOUNT } from '../subscriptions/rank.js'
 import { CONTAINER_DIR, stage_files } from '../threads/attachments.js'
 import { named_files } from '../threads/named_files.js'
 
@@ -631,6 +632,8 @@ export const cmd_fork = async ( cmd, {
         owner: owner_of( parent ),
         // --account wins in start; otherwise a Claude → Claude fork keeps the parent's
         claude_account: agent.accounts && has_accounts( parent.agent ) ? parent.claude_account || null : null,
+        // The copied conversation only runs on the login it started with (none recorded: this computer's own)
+        login: agent.name === parent.agent && has_logins( agent ) ? parent.logins?.[ agent.name ] || DEFAULT_ACCOUNT : null,
         // --env-exclude wins in start; otherwise the fork keeps the parent's ~/.babysitrc picks
         env_exclude: Array.isArray( parent.env_exclude ) ? parent.env_exclude : null,
         env_known: parent.env_known || null,

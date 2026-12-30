@@ -1,6 +1,6 @@
 import { resolve } from 'path'
 import mri from 'mri'
-import { assert_account_support, canonical_agent, is_agent, retired_agent_message } from '../agents/index.js'
+import { assert_account_support, canonical_agent, has_logins, is_agent, retired_agent_message } from '../agents/index.js'
 import { normalise_port_mappings } from '../docker/ports.js'
 import { normalise_dns } from '../docker/dns.js'
 import { SHELLS } from './shell_init.js'
@@ -426,7 +426,7 @@ export const parse_args = ( argv ) => {
         // Drop the session id when present so the agent adapter is the only place
         // that injects the resume flag — otherwise the id appears twice.
         const passthrough = collect_passthrough( prepared, verb, session_id, numbered_resume ? [ `all`, `n` ] : [] )
-        if( flags.account ) assert_account_support( agent )
+        if( flags.account && !has_logins( agent ) ) assert_account_support( agent )
 
         return { verb: sub_verb, agent, session_id, flags, passthrough }
 

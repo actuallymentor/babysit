@@ -5,10 +5,11 @@ import { join } from 'path'
 import { log } from '../utils/log.js'
 import { collect_usage } from '../docker/assets/usage/command.mjs'
 import { claude_account_entries } from '../cli/claude_accounts.js'
-import { web_bridge_paths, WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL } from './paths.js'
+import { codex_account_logins } from '../subscriptions/logins.js'
+import { ACCOUNT_USAGE_FILENAME, web_bridge_paths, WEB_BRIDGE_DIR, WEB_BRIDGE_PROTOCOL } from './paths.js'
 import { write_atomic_json } from './files.js'
 
-export const ACCOUNT_USAGE_FILENAME = `account-usage.json`
+export { ACCOUNT_USAGE_FILENAME }
 
 // Every monitor offers to refresh; the file's age and a lock make it one fetch per window.
 export const ACCOUNT_USAGE_REFRESH_MS = 5 * 60_000
@@ -50,7 +51,7 @@ export const account_usage_document = report => ( {
     agents: ( report.agents || [] ).map( agent => ( {
         agent: text( agent.agent ) || `agent`,
         provider: text( agent.provider ),
-        // Claude subscription name when two or more accounts exist
+        // Subscription name when an agent has two or more
         account: text( agent.account ),
         status: [ `ok`, `unavailable`, `unauthenticated`, `error` ].includes( agent.status ) ? agent.status : `error`,
         message: text( agent.message ),
@@ -121,8 +122,8 @@ export const refresh_account_usage = async ( {
     try {
         // Collection reaches Codex's app-server only without an OAuth token;
         // report that as signed out rather than spawning a token-rotating CLI.
-        // Claude is split per account (cached readings) when two or more exist
-        const report = await collect( { codex_read: async () => null, claude_accounts: claude_account_entries() } )
+        // Claude (cached readings) and Codex are split per account when two or more exist
+        const report = await collect( { codex_read: async () => null, claude_accounts: claude_account_entries(), codex_accounts: codex_account_logins() } )
         write_atomic_json( path, account_usage_document( report ) )
         release()
         return true

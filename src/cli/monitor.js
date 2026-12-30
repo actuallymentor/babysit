@@ -50,6 +50,7 @@ import { build_host_env, cleanup_host_launch, resolve_host_bin, stop_host_sessio
 import { RUN_DIR } from '../runtime/host/layout.js'
 import { claude_api_route } from './claude_token.js'
 import { colleague_credential_options } from './launch_owner.js'
+import { session_logins } from '../subscriptions/logins.js'
 import { find_user, is_admin, owner_of } from '../users/store.js'
 
 /**
@@ -516,6 +517,7 @@ export const cmd_monitor = async ( cmd ) => {
         const colleague = is_admin( owner ) ? null : colleague_record() || { grants: { logins: [] } }
         const credential_setup = host ? { sync: null } : await setup_credentials( agent, {
             existing_states: credential_states,
+            logins: session_logins( session ),
             ...colleague_credential_options( colleague ),
         } )
         creds_sync = credential_setup.sync

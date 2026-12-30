@@ -45,6 +45,7 @@ import { publish_image } from '../threads/images.js'
 import { FileError } from '../threads/files.js'
 import { read_prefs } from '../web_host/prefs.js'
 import { FILES_DIR } from '../utils/paths.js'
+import { session_account } from '../subscriptions/logins.js'
 
 // A string list published only when complete; otherwise null (unknown)
 const whole = ( list, max ) => Array.isArray( list ) && list.length <= max && list.every( item => typeof item === `string` ) ? list : null
@@ -505,7 +506,7 @@ export const create_web_bridge = ( {
     let container = null
     let container_read_at = -Infinity
     let usage_checked_at = -Infinity
-    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session?.claude_account || null, ready_to_merge: session?.ready_to_merge === true, close_when_safe: Boolean( session?.close_when_safe ) }
+    let listing = { last_opened: null, unread: false, parked: false, status: null, title: null, account: session_account( session ), ready_to_merge: session?.ready_to_merge === true, close_when_safe: Boolean( session?.close_when_safe ) }
     let listing_read_at = -Infinity
     let swept_at = -Infinity
     // Text with attachments waits for its docker cp; later requests wait behind it
@@ -560,7 +561,7 @@ export const create_web_bridge = ( {
                 status: [ `frozen`, `stuck` ].includes( status ) ? status : null,
                 title: title ? sanitize_display_text( title ) : null,
                 // `babysit account` moves a live session; follow the record
-                account: stored.claude_account || null,
+                account: session_account( stored ),
                 // A colleague's clone flagged for the admin to merge (the `ready` host kind)
                 ready_to_merge: stored.ready_to_merge === true,
                 // The dispatcher closes it once close_check reads safe

@@ -113,8 +113,11 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, `update`, `count_usage`, `measure_disk`, `logo`, ...USER_KINDS ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, `update`, `count_usage`, `measure_disk`, `logo`, `subscription`, `signin`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
+// Agents with subscriptions the admin adds, ranks and pauses (src/subscriptions/)
+export const SUBSCRIPTION_AGENTS = [ `claude`, `codex`, `antigravity` ]
+const ACCOUNT_NAME = /^[a-z0-9][a-z0-9_.-]{0,31}$/i
 export const MODES = [ `regular`, `sandbox`, `mudbox` ]
 // Container DNS presets (src/docker/dns.js)
 export const DNS = [ `cf-malware`, `cf-general`, `host`, `google` ]
@@ -600,6 +603,30 @@ export const validate_monitor_request = request => {
 
 }
 
+// ── Subscriptions ───────────────────────────────────────────────────
+
+const has_exactly = ( request, wanted, all ) => all.every( key => wanted.includes( key ) === ( request[ key ] !== undefined ) )
+const is_account_name = name => typeof name === `string` && ACCOUNT_NAME.test( name )
+
+const validate_subscription = request => {
+    const { op, agent, name, names } = request
+    if( !is_one_of( op, [ `order`, `pause`, `unpause`, `remove` ] ) ) fail( `Unsupported subscription operation` )
+    if( !is_one_of( agent, SUBSCRIPTION_AGENTS ) ) fail( `Unsupported agent` )
+    if( !has_exactly( request, op === `order` ? [ `names` ] : [ `name` ], [ `name`, `names` ] ) ) fail( `Invalid subscription operation` )
+    if( op === `order` ? !Array.isArray( names ) || names.length > 100 || !names.every( is_account_name ) : !is_account_name( name ) ) fail( `Invalid subscription name` )
+}
+
+const SIGNIN_FIELDS = { start: [ `agent`, `name` ], code: [ `id`, `code` ], check: [ `id` ], cancel: [ `id` ] }
+
+const validate_signin = request => {
+    const { op, agent, name, id, code } = request
+    if( !is_one_of( op, Object.keys( SIGNIN_FIELDS ) ) || !has_exactly( request, SIGNIN_FIELDS[ op ], [ `agent`, `name`, `id`, `code` ] ) ) fail( `Unsupported sign-in operation` )
+    if( op === `start` && ( !is_one_of( agent, SUBSCRIPTION_AGENTS ) || !is_account_name( name ) ) ) fail( `Subscription names are 1-32 letters, digits, ".", "_" or "-"` )
+    if( op !== `start` && !/^[a-f0-9]{16}$/.test( id ) ) fail( `Invalid sign-in` )
+    // One line, no spaces: it is typed into the agent's own prompt
+    if( op === `code` && ( typeof code !== `string` || !/^[\x21-\x7e]{1,4096}$/.test( code ) ) ) fail( `Invalid code` )
+}
+
 // ── Host requests ───────────────────────────────────────────────────
 
 // `files` = attachments of the message a request carries (is_attachment objects). The host
@@ -643,6 +670,11 @@ const HOST_SHAPES = {
     ready: [ [ `babysit_id`, `ready` ], [] ],
     // A pasted login (Claude setup-token) for the requester, or for the host when the admin sends `host: true`
     login_add: [ [ `name`, `token` ], [ `host` ] ],
+    // Admin: `order` one agent's subscriptions (`names`, first = used first), or `pause`, `unpause` or `remove` one
+    subscription: [ [ `op`, `agent` ], [ `name`, `names` ] ],
+    // Admin: sign in to a new subscription. `start` answers with the link in the receipt's
+    // `ref`; `code` hands back what the provider's page showed; `check` and `cancel` take the id
+    signin: [ [ `op` ], [ `agent`, `name`, `id`, `code` ] ],
     // Admin: set a Babysit setting, or clear it (no `value`). The value is never published
     setting: [ [ `name` ], [ `value` ] ],
     // Launch later: `launch` holds the fields every agent shares, `agents` one `{ agent, model?, effort? }`
@@ -933,6 +965,8 @@ export const validate_host_request = request => {
         if( typeof request.token !== `string` || !request.token || request.token.length > 4_096 || UNSAFE_INPUT_TEXT.test( request.token ) ) fail( `Invalid login token` )
         if( request.host !== undefined && typeof request.host !== `boolean` ) fail( `Invalid host flag` )
     }
+    if( kind === `subscription` ) validate_subscription( request )
+    if( kind === `signin` ) validate_signin( request )
     if( kind === `setting` ) {
         if( !is_one_of( request.name, SETTING_NAMES ) ) fail( `Unknown setting` )
         const { value } = request

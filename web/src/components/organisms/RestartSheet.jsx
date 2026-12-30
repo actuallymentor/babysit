@@ -9,6 +9,7 @@ import { LaunchOptions } from '../molecules/LaunchOptions.jsx'
 import { launch_ref } from '../../modules/data.js'
 import { AGENT_NAMES, shortcut_hint } from '../../modules/format.js'
 import { mounts_of, options_of_session, request_fields, summary_of } from '../../modules/launch_options.js'
+import { move_accounts } from '../../modules/subscriptions.js'
 import { host, set_ui, toast } from '../../modules/store.js'
 import { display_name, use_model } from '../../modules/triage.js'
 
@@ -60,7 +61,7 @@ export function RestartSheet( { session } ) {
 
     const close = () => set_ui( { restart: null } )
     const busy = busy_session( session )
-    const accounts = ( usage?.agents || [] ).filter( entry => entry.agent === session.agent && entry.status !== `unauthenticated` )
+    const accounts = move_accounts( fleet, usage, session.agent )
     const host_runtime = session.modifiers.includes( `host` )
     const name = display_name( session.name, session.title )
     // Sandbox keeps no conversation: nothing to restart into
