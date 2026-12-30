@@ -118,9 +118,9 @@ const STARTUP_EXIT_GRACE_MS = 750
 const STARTUP_LOG_TAIL_LINES = 80
 const monotonic_now = () => performance.now()
 
-// A Claude launch without a setup-token or another configured route
 const ALL_PAUSED = agent => `Every ${ agent } subscription is paused; switch one on in Babysit Web › Settings › Subscriptions`
 
+// A Claude launch without a setup-token or another configured route
 export const MISSING_CLAUDE_LOGIN = [
     `Claude needs a setup-token to run in Babysit (the host /login is not staged into containers).`,
     `  Mint one with claude setup-token (on any machine), then import it:`,
@@ -1540,6 +1540,12 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     const launch_account = claude_login.account
     if( launch_account ) log[ claude_login.reason === `single account` ? `debug` : `info` ]( `Claude account: ${ launch_account.name } (${ claude_login.reason })` )
     if( agent.name === `claude` && claude_login.reason === `all paused` ) throw new Error( ALL_PAUSED( `Claude` ) )
+
+    // Every Claude subscription paused: nested claude must not find the rc's token either.
+    // For this launch only; the record keeps the owner's own exclusions
+    const { env_exclude } = mode
+    if( claude_login.reason === `all paused` ) mode.env_exclude = [ ...new Set( [ ...env_exclude, `CLAUDE_CODE_OAUTH_TOKEN` ] ) ]
+
     if( agent.name === `claude` && !launch_account && !claude_login.route ) {
         print_error( MISSING_CLAUDE_LOGIN )
         throw new Error( `Session launch aborted; see diagnostic above` )
@@ -1550,9 +1556,10 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
     // runtime runs in this computer's agent home, so only its own login is there.
     const picks_login = has_logins( agent )
     const stored_login = stored_resume_session ? stored_resume_session.logins?.[ agent.name ] || DEFAULT_ACCOUNT : cmd.fork?.login || null
-    if( mode.host && picks_login && !stored_login ) {
-        if( flags.account && flags.account !== DEFAULT_ACCOUNT ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login; start it in a container to use ${ flags.account }` )
-        if( list_logins( agent.name ).some( ( { name, paused } ) => name === DEFAULT_ACCOUNT && paused ) ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login, which is paused in Babysit Web › Settings › Subscriptions` )
+    if( mode.host && picks_login ) {
+        const other = [ flags.account, stored_login ].find( name => name && name !== DEFAULT_ACCOUNT )
+        if( other ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login; use a container for ${ other }` )
+        if( !stored_login && list_logins( agent.name ).some( ( { name, paused } ) => name === DEFAULT_ACCOUNT && paused ) ) throw new Error( `Host-runtime ${ agent.name } threads use this computer's own login, which is paused in Babysit Web › Settings › Subscriptions` )
     }
     const logins = mode.host ? { names: {}, files: {} } : launch_logins( agent.name, picks_login ? { requested: flags.account, stored: stored_login } : {} )
     if( logins.files[ agent.name ] === false ) throw new Error( ALL_PAUSED( agent.name ) )
@@ -1816,7 +1823,7 @@ export async function resolve_launch( cmd, seams = LAUNCH_SEAMS ) {
         ...stored_resume_session?.account_switches?.length && { account_switches: stored_resume_session.account_switches },
         // Resume, restart, recovery and forks rebuild the same ~/.babysitrc filter;
         // env_known tells a later launch which variables were on offer this time
-        env_exclude: mode.env_exclude,
+        env_exclude,
         env_known: rc_groups.flatMap( ( { keys } ) => keys ),
         dns: mode.dns,
         // forked_from, fork_base, fork_filesystem, fork_history, fork_handoff
@@ -2153,6 +2160,8 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         // Never the host file for a colleague, even when their rc copy could not be written
         include_babysit_rc: !launch.user && !rc_mounts.length,
         // A colleague: /original and ~/.agents read-only, no host preferences, own git identity and volumes
+        // An added login has its own state volume where the agent keeps its token there
+        state_login: launch.logins.names[ agent.name ],
         ...launch.user && { colleague: colleague_profile( launch.user, launch.colleague_git ), readonly_original: true },
     } ) )
     transaction.prepared_launch = prepared_launch

@@ -33,6 +33,15 @@ const USAGE_FRESH_MS = 30 * 60_000
  */
 export const login_file = ( agent, name, root = LOGINS_DIR ) => join( root, agent, name, basename( get_agent( agent ).container_paths.creds ) )
 
+// ChatGPT's account id, in Codex's file only
+const account_id_in = text => {
+    try {
+        return JSON.parse( text )?.tokens?.account_id || null
+    } catch {
+        return null
+    }
+}
+
 /**
  * Save a login's file, replacing an earlier one with the same name in place.
  * @param {string} agent - Agent name
@@ -42,6 +51,9 @@ export const login_file = ( agent, name, root = LOGINS_DIR ) => join( root, agen
  */
 export const save_login = ( agent, name, content, root = LOGINS_DIR ) => {
     const path = login_file( agent, name, root )
+    // Threads of the old account follow this file: another account needs its own name
+    const [ before, after ] = [ existsSync( path ) ? readFileSync( path, `utf8` ) : null, content ].map( account_id_in )
+    if( before && after && before !== after ) throw new Error( `"${ name }" is another ${ agent } account; add this one under a new name` )
     mkdirSync( join( path, `..` ), { recursive: true, mode: 0o700 } )
     const fresh = `${ path }.new`
     writeFileSync( fresh, content, { mode: 0o600 } )
@@ -50,7 +62,7 @@ export const save_login = ( agent, name, content, root = LOGINS_DIR ) => {
 }
 
 /**
- * Remove a named login. Running threads on it are signed out by the sync.
+ * Remove a named login. The caller makes sure no running thread uses it.
  * @param {string} agent - Agent name
  * @param {string} name - Login name
  * @param {string} [root] - Logins root
@@ -146,6 +158,16 @@ export const choose_login = ( agent, { requested = false, stored = null, list = 
     const logins = list( agent )
     const find = name => logins.find( login => login.name === name )
 
+    // A conversation never changes login: refuse, rather than resume it on another account
+    if( stored && requested && requested !== stored ) throw new Error( `This ${ agent } thread runs on the subscription "${ stored }" and can't move to another; start a new thread for "${ requested }"` )
+    if( stored ) {
+        const login = find( stored )
+        if( login ) return login
+        // This computer's own: the agent itself says when it is signed out
+        if( stored === DEFAULT_ACCOUNT ) return { name: DEFAULT_ACCOUNT, file: null }
+        throw new Error( `This ${ agent } thread runs on the subscription "${ stored }", which was removed; add it again under that name to go on` )
+    }
+
     if( requested ) {
         const login = find( requested )
         if( !login ) throw new Error( `Unknown ${ agent } subscription "${ requested }". Known: ${ logins.map( ( { name } ) => name ).join( `, ` ) || `none` }` )
@@ -153,7 +175,6 @@ export const choose_login = ( agent, { requested = false, stored = null, list = 
         return login
     }
 
-    if( stored && find( stored ) ) return find( stored )
     if( !logins.length ) return undefined
 
     const active = logins.filter( login => !login.paused )
@@ -171,14 +192,14 @@ export const choose_login = ( agent, { requested = false, stored = null, list = 
  * @param {string|false} [options.requested] - `--account`, for the launched agent
  * @param {string|null} [options.stored] - The login the resumed or forked conversation runs on
  * @param {Function} [options.choose] - choose_login seam
- * @returns {{ names: Object, files: Object }} `names` go on the session record, `files` to setup_credentials
+ * @returns {{ names: Object, files: Object }} `names` go on the session record (false = none), `files` to setup_credentials
  */
 export const launch_logins = ( agent, { requested = false, stored = null, choose = choose_login } = {} ) => {
     const chosen = LOGIN_AGENTS
         .map( name => [ name, choose( name, name === agent ? { requested, stored } : {} ) ] )
         .filter( ( [ , login ] ) => login !== undefined )
     return {
-        names: Object.fromEntries( chosen.filter( ( [ , login ] ) => login ).map( ( [ name, login ] ) => [ name, login.name ] ) ),
+        names: Object.fromEntries( chosen.map( ( [ name, login ] ) => [ name, login ? login.name : false ] ) ),
         files: Object.fromEntries( chosen.map( ( [ name, login ] ) => [ name, login ? login.file : false ] ) ),
     }
 }
@@ -190,7 +211,7 @@ export const launch_logins = ( agent, { requested = false, stored = null, choose
  * @returns {Object}
  */
 export const session_logins = ( session, root = LOGINS_DIR ) => Object.fromEntries(
-    Object.entries( session.logins || {} ).map( ( [ agent, name ] ) => [ agent, name === DEFAULT_ACCOUNT ? null : login_file( agent, name, root ) ] )
+    Object.entries( session.logins || {} ).map( ( [ agent, name ] ) => [ agent, name === false ? false : name === DEFAULT_ACCOUNT ? null : login_file( agent, name, root ) ] )
 )
 
 /**
@@ -200,13 +221,22 @@ export const session_logins = ( session, root = LOGINS_DIR ) => Object.fromEntri
  */
 export const session_account = session => ( has_logins( session?.agent ) ? session.logins?.[ session.agent ] : session?.claude_account ) || null
 
+// An unreadable file reads as signed out, and leaves the other logins alone
+const read_auth = file => {
+    try {
+        return JSON.parse( readFileSync( file, `utf8` ) ) || {}
+    } catch {
+        return {}
+    }
+}
+
 /**
- * collect_usage's `codex_accounts` hook: one entry per active Codex login with two or more, else null.
+ * collect_usage's `codex_accounts` hook: one entry per Codex login (paused too: reading is free), null with only this computer's own.
  * @param {Object} [options] - `{ list }`
  * @returns {Function} Async hook → `[ { account, auth } ]`; `auth` null = this computer's own login
  */
 export const codex_account_logins = ( { list = list_logins } = {} ) => async () => {
     const logins = list( `codex` )
-    if( logins.length < 2 ) return null
-    return logins.filter( ( { paused } ) => !paused ).map( ( { name, file } ) => ( { account: name, auth: file && JSON.parse( readFileSync( file, `utf8` ) ) } ) )
+    if( logins.every( ( { file } ) => !file ) ) return null
+    return logins.map( ( { name, file } ) => ( { account: name, auth: file && read_auth( file ) } ) )
 }

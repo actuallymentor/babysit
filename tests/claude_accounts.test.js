@@ -122,6 +122,8 @@ describe( `headroom selection`, () => {
         expect( age ).toBe( 60_000 )
         expect( await best_ranked_account( { list: () => two, probe: async () => [ { name: `work`, status: `error`, headroom: null } ] } ) ).toBe( false )
         expect( await best_ranked_account( { list: () => two.slice( 0, 1 ), probe } ) ).toBe( false )
+        // Thrown while the session still runs, not after the restart closed it
+        await expect( best_ranked_account( { list: () => two.map( account => ( { ...account, paused: true } ) ), probe } ) ).rejects.toThrow( `is paused` )
     } )
 
     const accounts = [ { name: `default`, token: RC }, { name: `work`, token: WORK } ]

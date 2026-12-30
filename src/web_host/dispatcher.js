@@ -205,7 +205,8 @@ export const create_dispatcher = ( {
     change_subscriptions = change_subscription,
     signins = create_signins( { save: async ( agent, name, login ) => {
         save_subscription( agent, name, login )
-        await publish_fleet()
+        // Kept already: a failing publish is the next pass's to repeat
+        await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a sign-in: ${ error.message }` ) )
     } } ),
     // A first launch holds its own lock; resuming, restarting or waking one holds the session's
     launch_locked = ( babysit_id, record = null ) => session_lock_held( `launch:${ babysit_id }` ) || Boolean( record ) && session_lock_held( session_lock_key( record ) ),
@@ -1349,6 +1350,12 @@ export const create_dispatcher = ( {
         }
 
         case `subscription`: {
+            // Running Codex and Antigravity threads can't move to another login. Claude's can
+            if( request.op === `remove` && request.agent !== `claude` ) {
+                const live = await live_tmux()
+                const users = sessions().filter( session => live.has( session.tmux_session ) && session.logins?.[ request.agent ] === request.name )
+                if( users.length ) refuse( `${ users.length } running ${ users.length === 1 ? `thread uses` : `threads use` } ${ request.name }. Close ${ users.length === 1 ? `it` : `them` } first, or pause ${ request.name }` )
+            }
             const message = change_subscriptions( request )
             // Kept already: a failing publish is the next pass's to repeat
             await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a subscription change: ${ error.message }` ) )

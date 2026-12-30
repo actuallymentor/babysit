@@ -20,7 +20,7 @@ import { read_files, with_kept_files } from '../../modules/images.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
-import { launch_accounts, move_accounts } from '../../modules/subscriptions.js'
+import { launch_accounts, move_accounts, subscriptions_of } from '../../modules/subscriptions.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
 import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, toggled, when_label, when_of } from '../../modules/launch_when.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
@@ -2065,7 +2065,9 @@ export function ForkSheet( { sheet } ) {
     // As the parent runs; its account sticks for the same agent
     // The parent's account only for a Claude container parent: records carry the nested Claude
     // login on every agent, and the host refuses accounts for agents without them (host: fixed)
-    const initial_account = parent?.agent === `claude` && !host_parent ? parent.account || null : null
+    // A paused one can't be asked for: the host then picks
+    const parent_paused = subscriptions_of( fleet, `claude` ).some( ( { name, paused } ) => paused && name === parent?.account )
+    const initial_account = parent?.agent === `claude` && !host_parent && !parent_paused ? parent.account || null : null
     const [ options, set_options ] = useState( () => {
         if( !parent ) return launch_defaults()
         const own = options_of_session( parent )

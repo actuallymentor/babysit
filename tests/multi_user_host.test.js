@@ -571,6 +571,17 @@ describe( `user kinds`, () => {
         for( const text of receipts ) expect( text ).not.toContain( `one-time-secret` )
     } )
 
+    it( `a Codex subscription a running thread uses can't be removed; Claude's can`, async () => {
+        const world = make_world( { records: [ { babysit_id: `a`, agent: `codex`, tmux_session: `a`, logins: { codex: `work` } } ] } )
+        world.live.add( `a` )
+        world.send( { kind: `subscription`, op: `remove`, agent: `codex`, name: `work` }, 1 )
+        world.send( { kind: `subscription`, op: `remove`, agent: `codex`, name: `spare` }, 2 )
+        world.send( { kind: `subscription`, op: `remove`, agent: `claude`, name: `work` }, 3 )
+        await world.settle()
+        expect( world.receipt( 1 ).message ).toBe( `1 running thread uses work. Close it first, or pause work` )
+        expect( world.subscription_changes.map( ( { agent, name } ) => [ agent, name ] ) ).toEqual( [ [ `codex`, `spare` ], [ `claude`, `work` ] ] )
+    } )
+
     it( `update: only the admin updates the host, and hears when it did not start`, async () => {
         const world = make_world()
         world.send( { kind: `update` }, 1 )

@@ -8,6 +8,7 @@ import { list_claude_accounts, resolve_launch_account } from '../src/cli/claude_
 import { drop_claude_token, has_managed_token, save_claude_token } from '../src/cli/claude_token.js'
 import { setup_credentials } from '../src/credentials/index.js'
 import { get_agent } from '../src/agents/index.js'
+import { get_agent_state_mounts } from '../src/docker/run.js'
 import { collect_usage } from '../src/docker/assets/usage/command.mjs'
 import { choose_login, launch_logins, list_logins, login_file, login_readings, remove_login, save_login, session_account, session_logins } from '../src/subscriptions/logins.js'
 import { apply_ranking, forget_ranked, pick_ranked, read_ranking, save_order, save_paused } from '../src/subscriptions/rank.js'
@@ -23,6 +24,13 @@ const names = list => list.map( ( { name } ) => name )
 const ok = ( name, headroom ) => ( { name, status: `ok`, headroom } )
 const jwt = `x.${ Buffer.from( JSON.stringify( { exp: 4_000_000_000 } ) ).toString( `base64url` ) }.x`
 const codex_login = who => JSON.stringify( { tokens: { access_token: jwt, refresh_token: who, account_id: who } } )
+
+it( `an added Antigravity login gets its own state volume, which holds the token; Codex keeps its login outside`, () => {
+    const source = ( agent, login ) => get_agent_state_mounts( get_agent( agent ), `/dev/app`, {}, undefined, login ).map( mount => mount.source )
+    expect( source( `antigravity`, `default` ) ).toEqual( source( `antigravity` ) )
+    expect( source( `antigravity`, `work` ) ).toEqual( source( `antigravity` ).map( name => `${ name }-login-work` ) )
+    expect( source( `codex`, `work` ) ).toEqual( source( `codex` ) )
+} )
 
 describe( `ranking`, () => {
 
@@ -135,7 +143,10 @@ describe( `Codex and Antigravity logins`, () => {
         expect( choose_login( `codex`, { list: ranked, read: unread } ).name ).toBe( `home` )
         // Paused or not: another account may not be able to read the conversation
         expect( choose_login( `codex`, { stored: `work`, list: ranked, read: unread } ).name ).toBe( `work` )
-        expect( choose_login( `codex`, { stored: `gone`, list: ranked, read: unread } ).name ).toBe( `home` )
+        // Never another one: not when its login was removed, nor on request
+        expect( () => choose_login( `codex`, { stored: `gone`, list: ranked, read: unread } ) ).toThrow( `was removed` )
+        expect( () => choose_login( `codex`, { stored: `home`, requested: `default`, list: ranked } ) ).toThrow( `can't move to another` )
+        expect( choose_login( `codex`, { stored: `default`, list: list( none, false ) } ) ).toEqual( { name: `default`, file: null } )
         expect( () => choose_login( `codex`, { requested: `work`, list: ranked } ) ).toThrow( `paused` )
         expect( choose_login( `antigravity`, { list: list( none, false ) } ) ).toBeUndefined()
         expect( choose_login( `antigravity`, { list: list( { order: {}, paused: { antigravity: [ `default` ] } } ) } ) ).toBeNull()
@@ -154,7 +165,9 @@ describe( `Codex and Antigravity logins`, () => {
     it( `records names for the monitor and files for the launch`, () => {
         const choose = ( agent, { requested } ) => agent === `codex` ? { name: requested || `work`, file: `/f` } : null
         const { names: recorded, files } = launch_logins( `codex`, { requested: `home`, choose: ( agent, options ) => choose( agent, options ) } )
-        expect( recorded ).toEqual( { codex: `home` } )
+        // "None" is recorded too, or the monitor would lend out this computer's own
+        expect( recorded ).toEqual( { codex: `home`, antigravity: false } )
+        expect( session_logins( { logins: recorded }, root ).antigravity ).toBe( false )
         expect( files ).toEqual( { codex: `/f`, antigravity: false } )
         expect( session_logins( { logins: { codex: `home`, antigravity: `default` } }, root ) ).toEqual( { codex: login_file( `codex`, `home`, root ), antigravity: null } )
         expect( session_account( { agent: `codex`, claude_account: `x`, logins: { codex: `home` } } ) ).toBe( `home` )

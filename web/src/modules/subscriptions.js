@@ -85,7 +85,8 @@ export const launch_pick = ( rows, unknown_ok = false ) => {
  */
 export const launch_accounts = ( fleet, usage, agent ) => {
 
-    if( !fleet?.subscriptions ) return ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
+    // Without the list (older host, or a colleague) only Claude's accounts can be picked
+    if( !fleet?.subscriptions ) return agent !== `claude` ? [] : ( usage?.agents || [] ).filter( entry => entry.agent === agent && entry.status !== `unauthenticated` )
 
     const subscriptions = subscriptions_of( fleet, agent )
     const rows = subscriptions.filter( ( { paused } ) => !paused ).map( subscription => {
@@ -124,20 +125,22 @@ export const subscription_line = ( { paused, expires_at }, { first = false, left
 ].filter( Boolean ).join( ` · ` )
 
 /**
- * What the confirm says before a subscription goes.
+ * What the confirm says before a subscription goes, and whether it can go:
+ * running Codex and Antigravity threads can't move to another one.
  * @param {Object} subscription - `{ agent, name }`
  * @param {Object[]} sessions - Live sessions
- * @returns {string}
+ * @returns {{ blocked: boolean, text: string }}
  */
-export const removal_text = ( { agent, name }, sessions ) => {
+export const removal = ( { agent, name }, sessions ) => {
 
     const names = sessions.filter( session => session.live && session.agent === agent && session.account === name ).map( session => session.name )
-    if( !names.length ) return `No running thread uses it. You can add it again later by signing in.`
+    if( !names.length ) return { blocked: false, text: agent === `claude`
+        ? `No running thread uses it. You can add it again later by signing in.`
+        : `Closed threads that used it can't go on until you add it again under the same name.` }
 
     const one = names.length === 1
-    const fate = agent === `claude`
-        ? `${ one ? `It keeps` : `They keep` } running until restarted, then ${ one ? `moves` : `move` } to another subscription.`
-        : `${ one ? `It is` : `They are` } signed out and can't go on.`
-    return `Used by ${ names.length } running ${ one ? `thread` : `threads` }: ${ names.join( `, ` ) }. ${ fate }`
+    const used = `Used by ${ names.length } running ${ one ? `thread` : `threads` }: ${ names.join( `, ` ) }.`
+    if( agent !== `claude` ) return { blocked: true, text: `${ used } Close ${ one ? `it` : `them` } first, or switch the subscription off so no new thread uses it.` }
+    return { blocked: false, text: `${ used } ${ one ? `It keeps` : `They keep` } running until restarted, then ${ one ? `moves` : `move` } to another subscription.` }
 
 }

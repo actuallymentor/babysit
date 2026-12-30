@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { launch_accounts, launch_pick, left_of, move_accounts, name_problem, reading_of, removal_text, reordered, subscription_line } from '../src/modules/subscriptions.js'
+import { launch_accounts, launch_pick, left_of, move_accounts, name_problem, reading_of, removal, reordered, subscription_line } from '../src/modules/subscriptions.js'
 import { normalize_fleet } from '../src/modules/data.js'
 
 const reading = ( agent, account, used, status = `ok` ) => ( { agent, account, status, limits: [ { name: `five_hour`, used_percent: used, remaining_percent: null, used: null, limit: null } ] } )
@@ -32,11 +32,11 @@ describe( `subscriptions`, () => {
         assert.deepEqual( launch_accounts( fleet, usage, `opencode` ), [] )
     } )
 
-    it( `hosts without subscriptions keep the signed-in accounts from the usage`, () => {
-        const usage = { agents: [ reading( `codex`, `main`, 10 ), reading( `codex`, `out`, 0, `unauthenticated` ), reading( `claude`, `work`, 5 ) ] }
+    it( `without the list (older host, colleague) only Claude's signed-in accounts from the usage are offered`, () => {
+        const usage = { agents: [ reading( `claude`, `main`, 10 ), reading( `claude`, `out`, 0, `unauthenticated` ), reading( `codex`, `work`, 5 ) ] }
         for( const old of [ null, {}, { subscriptions: null } ] ) {
-            assert.deepEqual( launch_accounts( old, usage, `codex` ), [ usage.agents[ 0 ] ] )
-            assert.deepEqual( move_accounts( old, usage, `codex` ), [ usage.agents[ 0 ] ] )
+            assert.deepEqual( launch_accounts( old, usage, `claude` ), [ usage.agents[ 0 ] ] )
+            assert.deepEqual( launch_accounts( old, usage, `codex` ), [] )
         }
     } )
 
@@ -82,9 +82,10 @@ describe( `subscriptions`, () => {
     it( `the confirm names the running threads and what happens to them`, () => {
         const session = ( name, agent, account, live = true ) => ( { name, agent, account, live } )
         const sessions = [ session( `one`, `claude`, `work` ), session( `two`, `claude`, `work` ), session( `gone`, `claude`, `work`, false ), session( `cx`, `codex`, `work` ) ]
-        assert.match( removal_text( row( `claude`, `work` ), sessions ), /2 running threads: one, two\. They keep running until restarted/ )
-        assert.match( removal_text( row( `codex`, `work` ), sessions ), /1 running thread: cx\. It is signed out/ )
-        assert.match( removal_text( row( `claude`, `spare` ), sessions ), /No running thread/ )
+        assert.match( removal( row( `claude`, `work` ), sessions ).text, /2 running threads: one, two\. They keep running until restarted/ )
+        assert.match( removal( row( `codex`, `work` ), sessions ).text, /1 running thread: cx\. Close it first/ )
+        assert.deepEqual( [ `claude`, `codex` ].map( agent => removal( row( agent, `work` ), sessions ).blocked ), [ false, true ] )
+        assert.match( removal( row( `claude`, `spare` ), sessions ).text, /No running thread/ )
     } )
 
     it( `the fleet keeps what it knows of each, and null without a list`, () => {

@@ -30,3 +30,9 @@ Runs in a throwaway container of the agent image: works without host CLIs, never
 
 ## Terms (check before a public launch)
 Anthropic: developers may not "collect, store, or intermediate" Claude logins; own use of the unmodified CLI is fine. Codex docs: one `auth.json` per serialized stream; Babysit already shares it through its sync.
+
+## Decided in review (2026-12-30)
+- A Codex/Antigravity thread whose login was removed is refused, never re-picked. Removing one in use is refused.
+- `session.logins[ agent ] = false` means none (all paused): the monitor must not lend this computer's own.
+- Every reader of a state volume passes `session.logins?.[ agent ]`: added Antigravity logins have their own volume.
+- Accepted: two OpenCode threads in one folder share `auth.json`, so the later one's lent Codex access token serves both (it is stripped before any write back). After a removal, another account added under the old name is not noticed.

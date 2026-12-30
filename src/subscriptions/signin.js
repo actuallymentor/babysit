@@ -54,6 +54,8 @@ const docker_stream = args => {
     const [ command, ...prefix ] = docker_command_prefix()
     const child = spawn( command, [ ...prefix, ...args ], { stdio: [ `pipe`, `pipe`, `pipe` ] } )
     child.stdin.on( `error`, () => {} )
+    // `close` follows, which ends the sign-in
+    child.on( `error`, error => log.debug( `Sign-in command failed: ${ error.message }` ) )
     return child
 }
 
@@ -152,7 +154,9 @@ const FLOWS = {
                 return { url, code: null }
             } )
         const finish = async code => {
-            await tmux( `send-keys`, `-t`, PANE, `-l`, code )
+            // Through stdin: arguments show up in process lists
+            await docker( [ `exec`, `-i`, `-u`, `node`, container, `tmux`, `load-buffer`, `-` ], { input: code } )
+            await tmux( `paste-buffer`, `-d`, `-t`, PANE )
             await tmux( `send-keys`, `-t`, PANE, `Enter` )
             const outcome = await until( text => token_in( text ) || /OAuth error|Invalid code/i.test( text ) && `refused` )
             if( !outcome || outcome === `refused` ) throw new Error( `Claude did not accept that code; start again for a new link` )
@@ -224,6 +228,11 @@ export const create_signins = ( {
 
             try {
                 await start_container( signin.container )
+                // Cancelled while it started: only now is there something to stop
+                if( signin.state !== `waiting` ) {
+                    stop_container( signin.container )
+                    throw new Error( signin.message )
+                }
                 const flow = flows[ agent ]( signin.container )
                 const { url, code } = await with_deadline( flow.link, LINK_TIMEOUT_MS, `The sign-in link did not come; try again` )
                 if( !LINKS[ agent ].test( url ) ) throw new Error( `Unexpected sign-in link` )

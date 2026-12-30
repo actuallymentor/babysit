@@ -11,7 +11,7 @@ import { collect_usage } from '../docker/assets/usage/command.mjs'
 import { CLAUDE_TOKEN_ENV, claude_api_route } from './claude_token.js'
 import { find_user, is_admin } from '../users/store.js'
 import { user_accounts_path } from '../users/files.js'
-import { DEFAULT_ACCOUNT, apply_ranking, pick_ranked, read_ranking } from '../subscriptions/rank.js'
+import { DEFAULT_ACCOUNT, apply_ranking, forget_ranked, pick_ranked, read_ranking } from '../subscriptions/rank.js'
 import { codex_account_logins } from '../subscriptions/logins.js'
 
 /*
@@ -281,7 +281,10 @@ const RESTART_PROBE_MAX_AGE_MS = 60_000
  */
 export const best_ranked_account = async ( { list = list_claude_accounts, probe = probe_accounts, owner } = {} ) => {
 
-    const accounts = active_accounts( list( { owner } ) )
+    const all = list( { owner } )
+    const accounts = active_accounts( all )
+    // Thrown before the restart closes anything: the launch would refuse it
+    if( all.length && !accounts.length ) throw new Error( `Every Claude subscription is paused; switch one on in Babysit Web › Settings › Subscriptions` )
     if( accounts.length < 2 ) return false
     return pick_account( await probe( accounts, { max_age_ms: RESTART_PROBE_MAX_AGE_MS } ) )?.name || false
 
@@ -436,8 +439,8 @@ export const account_usage_report = async ( { max_age_ms = ACCOUNT_USAGE_TTL_MS,
 }
 
 /**
- * collect_usage's `claude_accounts` hook: per-account entries with two or
- * more accounts, null (the single unchanged entry) otherwise.
+ * collect_usage's `claude_accounts` hook: per-account entries, null (the single
+ * unchanged entry) with only this computer's own token.
  * @param {Object} [options] - max_age_ms plus list/probe seams
  * @returns {Function} Async hook
  */
@@ -445,7 +448,7 @@ export const claude_account_entries = ( { max_age_ms = ACCOUNT_USAGE_TTL_MS, lis
 
     // A paused account is not probed: each reading costs a request on it
     const accounts = list()
-    if( accounts.length < 2 ) return null
+    if( accounts.every( ( { name, paused } ) => name === DEFAULT_ACCOUNT && !paused ) ) return null
 
     const { agents } = await account_usage_report( { max_age_ms, list: () => active_accounts( accounts ), probe } )
     return agents
@@ -507,6 +510,7 @@ export const cmd_auth_accounts = async ( cmd, {
     list = list_claude_accounts,
     usage = cached_account_usage,
     remove = remove_account,
+    forget = forget_ranked,
 } = {} ) => {
 
     if( cmd.account_verb === `remove` ) {
@@ -515,6 +519,7 @@ export const cmd_auth_accounts = async ( cmd, {
             return 1
         }
         const removed = remove( cmd.account_name )
+        if( removed ) forget( `claude`, cmd.account_name )
         output.write( removed ? `Removed Claude account "${ cmd.account_name }".\n` : `No Claude account named "${ cmd.account_name }".\n` )
         return removed ? 0 : 1
     }

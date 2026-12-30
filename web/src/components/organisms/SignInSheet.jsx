@@ -12,7 +12,7 @@ import { host, toast } from '../../modules/store.js'
 import { SUBSCRIPTION_AGENTS, name_problem } from '../../modules/subscriptions.js'
 
 // The host starts a container before it has a link
-const START_MS = 3 * 60_000
+const START_MS = 5 * 60_000
 const CODE_MS = 2 * 60_000
 const CHECK_EVERY_MS = 3_000
 

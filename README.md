@@ -290,7 +290,7 @@ Babysit Web › Settings › **Subscriptions** (admin): add, remove, pause and o
 | New thread | First in your order that is on and has ≥ 5% left | same | same; limits of added ones can't be read, so only the order counts |
 | Limit reached mid-thread | Moves to the next | Stays | Stays |
 | Paused | Running threads keep it until a limit or restart | Its threads keep it | Its threads keep it |
-| Removed | Running threads keep it until restarted | Its running threads are signed out | same |
+| Remove | Running threads keep it until restarted | Refused while a running thread uses it; closed threads need it added again under the same name | same |
 
 - "This computer" = the host's own login: can be paused and ordered; only a Claude token Babysit saved can be removed
 - Codex threads never change account: Codex encrypts its reasoning per organization, so another account may not be able to resume them

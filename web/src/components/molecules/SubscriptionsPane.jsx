@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
+import { Notice } from '../atoms/Notice.jsx'
 import { Switch } from '../atoms/Switch.jsx'
 import { SignInSheet } from '../organisms/SignInSheet.jsx'
 import { ask_host, confirm } from '../../modules/actions.js'
 import { AGENT_NAMES } from '../../modules/format.js'
-import { toast } from '../../modules/store.js'
-import { SUBSCRIPTION_AGENTS, left_of, reading_of, removal_text, reordered, subscription_label, subscription_line } from '../../modules/subscriptions.js'
+import { SUBSCRIPTION_AGENTS, left_of, reading_of, removal, reordered, subscription_label, subscription_line } from '../../modules/subscriptions.js'
 import { use_model } from '../../modules/triage.js'
 
 const Hint = styled.p`
@@ -57,13 +57,15 @@ const key_of = rows => JSON.stringify( rows.map( ( { agent, name, paused } ) => 
  * The host's list, with this page's own changes shown at once: they hold until
  * the host publishes its list again, and fall back when it refuses.
  * @param {Object[]} published - Fleet `subscriptions`
+ * @param {Function} report - Told what went wrong, or null once a new change starts
  * @returns {[ Object[], Function ]} Shown rows, and `change( next, request, label )`
  */
-const use_rows = published => {
+const use_rows = ( published, report ) => {
 
     const [ local, set_local ] = useState( null )
     const open = useRef( 0 )
     const seen = useRef( null )
+    const refused = useRef( false )
     const key = key_of( published )
     const latest = useRef( key )
     latest.current = key
@@ -77,16 +79,19 @@ const use_rows = published => {
         if( !open.current ) seen.current = latest.current
         open.current += 1
         set_local( next )
-        let refused = false
+        report( null )
         try {
             await ask_host( `subscription`, fields, label )
         } catch ( failure ) {
-            refused = true
-            toast( `${ label }: ${ failure.message }`, { error: true } )
+            refused.current = true
+            report( `${ label }: ${ failure.message }` )
         } finally {
             open.current -= 1
             // Done, but its list has not arrived yet: the effect above picks that up
-            if( refused || !open.current && latest.current !== seen.current ) set_local( null )
+            if( !open.current && ( refused.current || latest.current !== seen.current ) ) {
+                refused.current = false
+                set_local( null )
+            }
         }
     }
 
@@ -100,7 +105,13 @@ const use_rows = published => {
 export function SubscriptionsPane() {
 
     const { fleet, usage, all_sessions } = use_model()
-    const [ rows, change ] = use_rows( fleet.subscriptions )
+    // Said in here: on a phone this window covers the toasts
+    const [ problem, set_problem ] = useState( null )
+    const [ rows, change ] = use_rows( fleet.subscriptions, set_problem )
+    const said = useRef( null )
+    useEffect( () => {
+        if( problem ) said.current?.scrollIntoView( { block: `nearest` } )
+    }, [ problem ] )
     const [ adding, set_adding ] = useState( false )
     const [ drag, set_drag ] = useState( null )
     const [ over, set_over ] = useState( null )
@@ -140,12 +151,16 @@ export function SubscriptionsPane() {
     const remove = async subscription => {
         const { agent, name } = subscription
         const label = `Remove ${ AGENT_NAMES[ agent ] } ${ subscription_label( name ) }`
-        if( !await confirm( { title: `${ label }?`, body: removal_text( subscription, all_sessions ), action: `Remove`, danger: true } ) ) return
+        const { blocked, text } = removal( subscription, all_sessions )
+        if( blocked ) return set_problem( `${ label }: ${ text }` )
+        set_problem( null )
+        if( !await confirm( { title: `${ label }?`, body: text, action: `Remove`, danger: true } ) ) return
         change( rows.filter( row => row.agent !== agent || row.name !== name ), { op: `remove`, agent, name }, label )
     }
 
     return <>
         <Hint>A new thread uses the first one that is on and has quota left.</Hint>
+        { problem && <div ref={ said }><Notice $error role="alert">{ problem }</Notice></div> }
 
         <div ref={ list } style={ { display: `contents` } }>
             { SUBSCRIPTION_AGENTS.map( agent => [ agent, of_agent( agent ) ] ).filter( ( [ , group ] ) => group.length ).map( ( [ agent, group ] ) => {

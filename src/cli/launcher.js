@@ -11,7 +11,7 @@ import { parse_args } from './parse.js'
 // ones are never remembered, prefilled only from flags, --config or a fork's parent.
 import { all_devices, DEVICE_NAMES } from '../devices/kinds.js'
 import { FORK_NEGATABLE_FLAGS, MENU_ADVANCED_TOGGLES as ADVANCED_TOGGLES, MENU_LABELS as LABELS, MENU_TOGGLES as TOGGLES, flags_from_modifiers } from './registry.js'
-import { active_accounts, cached_account_usage, list_claude_accounts, probe_accounts } from './claude_accounts.js'
+import { active_accounts, cached_account_usage, list_claude_accounts, pick_account, probe_accounts } from './claude_accounts.js'
 import { fork_tree_prefixes, order_active_sessions, stored_by_tmux } from './list.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { default_fork_filesystem, merge_fork_flags } from './fork.js'
@@ -143,10 +143,8 @@ export const launch_menu = async ( {
         if( submit === `fork` ) return `‹ inherit ›  parent's account`
 
         // Auto previews the account the launch would pick
-        const best = account_names
-            .filter( name => typeof usage[ name ]?.headroom === `number` )
-            .reduce( ( top, name ) => !top || usage[ name ].headroom > usage[ top ].headroom ? name : top, null )
-        return `‹ auto ›  ${ best ? `most headroom → ${ best }, ${ used_text( usage[ best ] ) }` : `most headroom` }${ checking }`
+        const best = pick_account( account_names.map( name => ( { status: `ok`, ...usage[ name ], name } ) ) )?.name
+        return `‹ auto ›  ${ best ? `first with room → ${ best }, ${ used_text( usage[ best ] ) }` : `first with room` }${ checking }`
     }
 
     const visible_rows = () => [

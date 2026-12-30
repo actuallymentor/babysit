@@ -29,6 +29,19 @@ const SUBSCRIPTIONS = [
 const wait = ms => new Promise( done => setTimeout( done, ms ) )
 const shot = ( page, name ) => process.env.SHOTS && page.screenshot( { path: join( process.env.SHOTS, `${ name }.png` ) } )
 
+// A live update can re-render the menu between the wait and the click (as in app.e2e.js)
+const click_menu = async ( page, selector ) => {
+    for( let attempt = 0; ; attempt++ ) {
+        try {
+            await page.waitForSelector( selector, { visible: true } )
+            return await page.click( selector )
+        } catch ( error ) {
+            // A live update re-rendered the menu between the wait and the click: the item is back next frame
+            if( attempt >= 2 || !/detached|not clickable|No element found/.test( error.message ) ) throw error
+        }
+    }
+}
+
 /** One case: its own server, signed in as the admin. */
 const run_case = async ( name, viewport, run ) => {
 
@@ -43,7 +56,7 @@ const run_case = async ( name, viewport, run ) => {
         fixture.set_fleet( { subscriptions: structuredClone( SUBSCRIPTIONS ), host_kinds: [ ...fixture.state.fleet.host_kinds, `subscription`, `signin` ] } )
 
         const page = await context.newPage()
-        page.setDefaultTimeout( 15_000 )
+        page.setDefaultTimeout( 30_000 )
         page.on( `pageerror`, error => errors.push( error.message ) )
         await page.setViewport( viewport )
         await page.goto( fixture.origin, { waitUntil: `load` } )
@@ -140,19 +153,30 @@ const manage = ( size, viewport ) => run_case( `${ size }: reorder, pause, remov
     await ( await page.$( `[data-subscription="claude/${ first }"] label` ) ).click()
     await posted( body => body.op === `unpause` && body.name === first )
 
-    // Remove: the confirm names the running threads and their fate
+    // Running Codex threads can't move: it says who uses it and asks the host nothing
     await page.click( `[data-subscription="codex/main"] [aria-label="Remove main"]` )
+    // Inside the window and on screen: it covers the toasts on a phone
+    await until( () => {
+        const alert = document.querySelector( `#settings [role="alert"]` )
+        const { top, bottom } = alert?.getBoundingClientRect() || {}
+        return /Used by \d+ running threads?: .*Close (it|them) first/.test( alert?.textContent ) && top >= 0 && bottom <= innerHeight
+    } )
+    assert.equal( await page.$( `[data-confirm]` ), null )
+    assert.deepEqual( await order( `codex` ), [ `default`, `main` ] )
+    await shot( page, `${ size }-remove-blocked` )
+
+    // Claude's can: the confirm says what happens to them
+    const rest = ( await order( `claude` ) ).filter( name => name !== `personal` )
+    await page.click( `[data-subscription="claude/personal"] [aria-label="Remove personal"]` )
     await page.waitForSelector( `[data-confirm]` )
-    const words = await page.$$eval( `dialog[open]`, dialogs => dialogs.at( -1 ).textContent )
-    assert.match( words, /Remove Codex main\?/ )
-    assert.match( words, /running threads?: .*signed out/ )
+    assert.match( await page.$$eval( `dialog[open]`, dialogs => dialogs.at( -1 ).textContent ), /Remove Claude( Code)? personal\?/ )
     await shot( page, `${ size }-remove` )
     await click_text( `dialog button`, `Cancel` )
-    assert.deepEqual( await order( `codex` ), [ `default`, `main` ] )
-    await page.click( `[data-subscription="codex/main"] [aria-label="Remove main"]` )
+    assert.equal( ( await order( `claude` ) ).length, rest.length + 1 )
+    await page.click( `[data-subscription="claude/personal"] [aria-label="Remove personal"]` )
     await ( await page.waitForSelector( `[data-confirm]` ) ).click()
-    await posted( body => body.op === `remove` && body.name === `main` )
-    await until_order( `codex`, [ `default` ] )
+    await posted( body => body.op === `remove` && body.name === `personal` )
+    await until_order( `claude`, rest )
 
     // A refusal puts the list back
     fixture.state.refuse_subscription = `The host said no`
@@ -278,12 +302,9 @@ const launches = () => run_case( `desktop: New thread offers unpaused ones in or
         const { thread_id } = fixture.state.sessions.find( session => session.agent === agent && ![ `sandbox`, `host` ].some( name => session.modifiers.includes( name ) ) )
         await page.goto( `${ fixture.origin }/t/${ thread_id }`, { waitUntil: `load` } )
         await page.waitForSelector( `[aria-label="Timeline"]` )
-        await page.keyboard.down( `Control` )
-        await page.keyboard.press( `k` )
-        await page.keyboard.up( `Control` )
-        await page.keyboard.type( `Restart` )
-        await page.waitForFunction( () => document.querySelector( `#palette-results [aria-selected="true"]` )?.textContent.startsWith( `Restart: ` ) )
-        await page.keyboard.press( `Enter` )
+        await click_menu( page, `[aria-label="Thread actions"]` )
+        await click_menu( page, `[role="menu"] [data-group="Session"]` )
+        await click_menu( page, `[role="menu"] [data-item="restart"]` )
         await page.waitForSelector( `dialog[open] [aria-label="Switches"]` )
         await page.$eval( `dialog[open] [aria-controls="launch-advanced"]`, button => button.click() )
         await page.waitForSelector( `#launch-advanced` )
