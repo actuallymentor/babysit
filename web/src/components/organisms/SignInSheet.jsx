@@ -147,8 +147,10 @@ export function SignInSheet( { close, can_sign_in } ) {
             if( result.ref?.state === `waiting` && !running.current.gone ) set_sent( true )
             settle( result )
         } catch ( failure ) {
-            if( !failure.refused || running.current.gone ) throw failure
-            fail( failure.message )
+            if( running.current.gone ) return
+            // No answer yet: the host may have the code, so ask how it ended
+            if( failure.refused ) fail( failure.message )
+            else set_sent( true )
         }
     } )
 

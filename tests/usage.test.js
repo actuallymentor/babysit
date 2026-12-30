@@ -5,12 +5,14 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 import { discover_credentials } from '../src/docker/assets/usage/credentials.mjs'
-import { collect_usage, run_usage, format_usage } from '../src/docker/assets/usage/command.mjs'
+import { collect_usage as collect_all, run_usage, format_usage } from '../src/docker/assets/usage/command.mjs'
 import { relative_time, usage_color } from '../src/docker/assets/usage/format.mjs'
 import { claude_header_usage, claude_usage, codex_usage, openrouter_usage, provider_request } from '../src/docker/assets/usage/providers.mjs'
 import { read_codex_limits } from '../src/docker/assets/usage/codex.mjs'
 
 const no_codex = async () => null
+// The real `agy` takes seconds per call
+const collect_usage = options => collect_all( { agy_read: async () => ( { status: `unauthenticated`, limits: [] } ), ...options } )
 const response = data => new Response( JSON.stringify( data ), { status: 200 } )
 
 describe( `account usage`, () => {
@@ -169,7 +171,7 @@ describe( `account usage`, () => {
     } )
 
     it( `keeps exhausted quotas visible and names the fix for a dead setup-token`, async () => {
-        const read = status_headers => collect_usage( { codex_read: no_codex, agy_read: async () => ( { status: `unauthenticated`, limits: [] } ),
+        const read = status_headers => collect_usage( { codex_read: no_codex,
             credentials: { env: { CLAUDE_CODE_OAUTH_TOKEN: `long-lived` }, claude: {} },
             fetch_fn: async () => new Response( `secret body`, status_headers ),
         } ).then( report => report.agents.find( agent => agent.agent === `claude` ) )

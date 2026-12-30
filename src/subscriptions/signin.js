@@ -176,6 +176,7 @@ const FLOWS = {
  * The sign-ins under way. One per agent and name; a new one replaces it.
  * @param {Object} options
  * @param {Function} options.save - `( agent, name, login ) → Promise`: checks and stores what the CLI wrote
+ * @param {Function} [options.allow] - `( agent, name )`: throws when that name can't be taken
  * @param {Object} [options.flows] - Test seam
  * @param {Function} [options.start_container] - Test seam: `( name ) → Promise`
  * @param {Function} [options.stop_container] - Test seam: `( name ) → Promise`
@@ -183,6 +184,7 @@ const FLOWS = {
  */
 export const create_signins = ( {
     save,
+    allow = () => {},
     flows = FLOWS,
     // --rm and a sleeping main process: gone by itself after the TTL, also when this process dies
     start_container = name => docker( [ `run`, `-d`, `--rm`, `--name`, name, `--entrypoint`, `sleep`, get_image_name(), String( SIGNIN_TTL_MS / 1000 ) ], {}, 180_000 ),
@@ -219,6 +221,8 @@ export const create_signins = ( {
 
         /** Start one; resolves with the link to open. */
         async start( { agent, name } ) {
+
+            allow( agent, name )
 
             for( const other of signins.values() ) if( other.agent === agent && other.name === name ) settle( other, `failed`, `Replaced by a newer sign-in` )
 

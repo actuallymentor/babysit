@@ -571,6 +571,14 @@ describe( `user kinds`, () => {
         for( const text of receipts ) expect( text ).not.toContain( `one-time-secret` )
     } )
 
+    it( `removing a Claude subscription takes it from the colleagues who had it`, async () => {
+        const world = make_world( { users: [ { id: ADA, name: `Ada Lovelace`, grants: { folders: [], logins: [ `work`, `codex` ] } } ] } )
+        world.send( { kind: `subscription`, op: `remove`, agent: `claude`, name: `work` }, 1 )
+        await world.settle()
+        expect( world.receipt( 1 ).state ).toBe( `done` )
+        expect( read_users( { path: world.users_file } )[ 0 ].grants.logins ).toEqual( [ `codex` ] )
+    } )
+
     it( `a Codex subscription a running thread uses can't be removed; Claude's can`, async () => {
         const world = make_world( { records: [ { babysit_id: `a`, agent: `codex`, tmux_session: `a`, logins: { codex: `work` } }, { babysit_id: `b`, agent: `claude`, tmux_session: `b`, logins: { codex: `spare` } } ] } )
         world.live.add( `a` ).add( `b` )

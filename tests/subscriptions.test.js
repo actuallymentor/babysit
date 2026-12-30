@@ -6,7 +6,8 @@ import { join } from 'path'
 import { create_account_switcher } from '../src/babysit/account_switch.js'
 import { list_claude_accounts, refuse_unusable_account, resolve_launch_account, save_account } from '../src/cli/claude_accounts.js'
 import { folder_logins, latest_agent_session } from '../src/cli/start.js'
-import { drop_claude_token, has_managed_token, save_claude_token } from '../src/cli/claude_token.js'
+import { refuse_lookalike } from '../src/subscriptions/manage.js'
+import { adopt_managed_token, drop_claude_token, has_managed_token, save_claude_token } from '../src/cli/claude_token.js'
 import { setup_credentials } from '../src/credentials/index.js'
 import { get_agent } from '../src/agents/index.js'
 import { get_agent_state_mounts } from '../src/docker/run.js'
@@ -37,6 +38,22 @@ it( `resume without an id goes on with the folder's newest thread of that agent 
 
 it( `a Claude subscription can't have an agent's name: grants list both`, () => {
     expect( () => save_account( `codex`, `sk-ant-oat01-x`, { path: join( root, `accounts.json` ) } ) ).toThrow( `agent's name` )
+} )
+
+it( `names that differ in case only are one subscription`, () => {
+    expect( () => refuse_lookalike( `antigravity`, `Work`, [ `work` ] ) ).toThrow( `named work` )
+    expect( () => refuse_lookalike( `antigravity`, `work`, [ `work`, `home` ] ) ).not.toThrow()
+} )
+
+it( `a token saved to the rc later reaches a running process, a set one stays`, () => {
+    const path = join( root, `rc` )
+    save_claude_token( `sk-ant-oat01-new`, { path } )
+    const env = {}
+    adopt_managed_token( { path, env } )
+    expect( env ).toEqual( { CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat01-new` } )
+    const other = { CLAUDE_CODE_OAUTH_TOKEN: `own` }
+    adopt_managed_token( { path, env: other } )
+    expect( other.CLAUDE_CODE_OAUTH_TOKEN ).toBe( `own` )
 } )
 
 it( `a paused account is refused before a restart closes the thread`, () => {

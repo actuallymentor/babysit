@@ -45,6 +45,17 @@ export const has_managed_token = ( { path = join( homedir(), `.babysitrc` ), env
 }
 
 /**
+ * Take the managed token from the rc into an environment that has none (a long-running process).
+ * @param {Object} [options] - `{ path, env }`
+ */
+export const adopt_managed_token = ( { path = join( homedir(), `.babysitrc` ), env = process.env } = {} ) => {
+    if( env[ CLAUDE_TOKEN_ENV ] ) return
+    const lines = read_rc( path ).split( `\n` )
+    const found = lines.find( ( line, index ) => MANAGED_COMMENT.test( lines[ index - 1 ] || `` ) && MANAGED_EXPORT.test( line ) )
+    if( found ) env[ CLAUDE_TOKEN_ENV ] = found.slice( found.indexOf( `=` ) + 1 )
+}
+
+/**
  * Take Babysit's managed token block out of the rc, and the token out of this process.
  * A user's own assignment stays.
  * @param {Object} [options] - `{ path, env }`

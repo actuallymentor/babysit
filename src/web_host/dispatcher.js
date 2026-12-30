@@ -4,7 +4,7 @@ import { hostname } from 'os'
 import { join } from 'path'
 
 import { get_agent, has_accounts } from '../agents/index.js'
-import { change_subscription, save_subscription } from '../subscriptions/manage.js'
+import { change_subscription, refuse_lookalike, save_subscription } from '../subscriptions/manage.js'
 import { create_signins } from '../subscriptions/signin.js'
 import { dismiss_ask, read_asks, redeliver_ask, respond_ask } from '../asks/store.js'
 import { answers_pointer, mutate_artifact_index, read_artifact_index, remove_answers, remove_tree, write_answers } from '../artifacts/store.js'
@@ -39,7 +39,7 @@ import { add_login, save_user_profile, set_user_disabled } from './users.js'
 import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grants.js'
 import { USERS_DIR, prefs_path_for, user_accounts_path } from '../users/files.js'
 import { count_running_launches, disable_effects } from '../users/sessions.js'
-import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, users_path } from '../users/store.js'
+import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, read_users, users_path, write_users } from '../users/store.js'
 import { SETTINGS, apply_settings, settings_path, write_setting } from '../settings/store.js'
 import { log } from '../utils/log.js'
 import { create_voice } from '../voice/service.js'
@@ -542,7 +542,7 @@ export const create_dispatcher = ( {
         if( length ) refuse( `${ length } running ${ length === 1 ? `thread uses` : `threads use` } ${ name }. Close ${ length === 1 ? `it` : `them` } first, or pause ${ name }` )
     }
 
-    const signins = given_signins || create_signins( { save: async ( agent, name, login ) => {
+    const signins = given_signins || create_signins( { allow: refuse_lookalike, save: async ( agent, name, login ) => {
         // Again: a thread may have started on it while the provider's page was open
         if( agent === `antigravity` ) await refuse_in_use( { agent, name } )
         save_subscription( agent, name, login )
@@ -1365,6 +1365,10 @@ export const create_dispatcher = ( {
             // Running Codex and Antigravity threads can't move to another login. Claude's can
             if( request.op === `remove` && request.agent !== `claude` ) await refuse_in_use( request )
             const message = change_subscriptions( request )
+            // A later subscription with this name is not the one these colleagues were given
+            if( request.op === `remove` && request.agent === `claude` && read_users( users_store ).some( user => user.grants.logins.includes( request.name ) ) ) {
+                write_users( users => users.map( user => ( { ...user, grants: { ...user.grants, logins: user.grants.logins.filter( login => login !== request.name ) } } ) ), users_store )
+            }
             // Kept already: a failing publish is the next pass's to repeat
             await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Fleet not republished after a subscription change: ${ error.message }` ) )
             return { message }

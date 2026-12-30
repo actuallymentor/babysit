@@ -40,3 +40,4 @@ Anthropic: developers may not "collect, store, or intermediate" Claude logins; o
 - Removing Claude's own token also pauses `default`: running monitors keep the token in their env. `auth init` unpauses it.
 - Accepted: removing a login in the seconds a thread on it starts is not noticed; that thread must have it added again to resume.
 - Accepted: a thread whose removed Claude subscription hits its limit does not switch when only one other is left; a restart moves it.
+- Council, 4 rounds: averages 6 / 6.3 / 7.2 / 6.7. Accepted: an rc `OPENAI_API_KEY` stays in containers when Codex is paused (projects need it); a locked OS keyring reads as signed out; removing deletes Babysit's copy and revokes nothing at the provider; an unreadable `subscriptions.json` reads as nothing paused.

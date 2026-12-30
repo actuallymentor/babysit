@@ -293,6 +293,7 @@ Babysit Web › Settings › **Subscriptions** (admin): add, remove, pause and o
 | Remove | Running threads keep it until restarted | Refused while a running thread uses it; closed threads need it added again under the same name | same |
 
 - "This computer" = the host's own login: can be paused and ordered; only a Claude token Babysit saved can be removed
+- Remove deletes Babysit's copy; to end the login itself, revoke it at the provider
 - Codex threads never change account: Codex encrypts its reasoning per organization, so another account may not be able to resume them
 - Signing in runs the agent's own CLI in a throwaway container; the host's logins and keyring stay untouched
 - `--host` Codex threads always use this computer's login

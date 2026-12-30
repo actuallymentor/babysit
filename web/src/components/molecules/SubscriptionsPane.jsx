@@ -7,7 +7,7 @@ import { Switch } from '../atoms/Switch.jsx'
 import { SignInSheet } from '../organisms/SignInSheet.jsx'
 import { ask_host, confirm } from '../../modules/actions.js'
 import { AGENT_NAMES } from '../../modules/format.js'
-import { SUBSCRIPTION_AGENTS, left_of, reading_of, removal, reordered, subscription_label, subscription_line } from '../../modules/subscriptions.js'
+import { SUBSCRIPTION_AGENTS, launch_pick, left_of, reading_of, removal, reordered, subscription_label, subscription_line } from '../../modules/subscriptions.js'
 import { use_model } from '../../modules/triage.js'
 
 const Hint = styled.p`
@@ -164,15 +164,17 @@ export function SubscriptionsPane() {
 
         <div ref={ list } style={ { display: `contents` } }>
             { SUBSCRIPTION_AGENTS.map( agent => [ agent, of_agent( agent ) ] ).filter( ( [ , group ] ) => group.length ).map( ( [ agent, group ] ) => {
-                const first = group.find( ( { paused } ) => !paused )
+                // Passed over only when known to be low
+                const lefts = group.map( subscription => ( { subscription, left: left_of( reading_of( usage, subscription ) ) } ) )
+                const first = launch_pick( lefts.filter( ( { subscription } ) => !subscription.paused ), true )?.subscription
                 const many = group.length > 1
                 return <Group aria-label={ AGENT_NAMES[ agent ] } key={ agent }>
                     <h4>{ AGENT_NAMES[ agent ] }</h4>
                     <ol>
-                        { group.map( ( subscription, index ) => {
+                        { lefts.map( ( { subscription, left }, index ) => {
                             const { name, paused, removable } = subscription
                             const label = subscription_label( name )
-                            const line = subscription_line( subscription, { first: many && subscription === first, left: left_of( reading_of( usage, subscription ) ) } )
+                            const line = subscription_line( subscription, { first: many && subscription === first, left } )
                             return <Item
                                 $over={ drag?.agent === agent && over === name }
                                 $paused={ paused }
