@@ -108,7 +108,7 @@ export const make_connection = ( { url, wire, opened, lost, renewing, flushed } 
         // CLOSED: the server answered, and it was no. Anything else: the line broke
         stream.addEventListener( `error`, () => stream === source && give_up( { refused: stream.readyState === EventSource.CLOSED } ) )
 
-        on( `beat`, () => {} )
+        on( `beat`, ( { beat_ms: ms } ) => beat_ms = ms || beat_ms )
         wire( on )
     }
 

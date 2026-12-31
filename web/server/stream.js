@@ -115,8 +115,9 @@ export class StreamHub {
         // Ending is not enough: a compressor with nobody reading never finishes, nor frees its memory
         if( packed ) response.on( `close`, () => out.destroy() )
 
-        // A beat first: on a slow line it says "I am here" long before the snapshot is in
-        this.write( client, `retry: 3000\n\n${ frame( `beat`, {} ) }` )
+        // A beat first: on a slow line it says "I am here" long before the snapshot is in, and when to
+        // expect the next: a line that dies in between is noticed too
+        this.write( client, `retry: 3000\n\n${ frame( `beat`, { beat_ms: this.heartbeat_ms } ) }` )
         const facts = { generated_at: new Date().toISOString(), host: client.sent.host, beat_ms: this.heartbeat_ms }
         this.write( client, frame( `snapshot`, delta
             ? { ...facts, ...this.sessions_for( client, { overview } ) }

@@ -272,7 +272,12 @@ export function PromptsPane() {
             set_error( problem.message )
         }
     }, [] )
-    useEffect( () => void load(), [ load ] )
+    // Read again after every reconnect: another device may have changed them, and the stream never says
+    useEffect( () => {
+        load()
+        window.addEventListener( `babysit-live-open`, load )
+        return () => window.removeEventListener( `babysit-live-open`, load )
+    }, [ load ] )
 
     if( error && !bundled ) return <>
         <Notice $error role="alert">Could not load the prompts: { error }</Notice>

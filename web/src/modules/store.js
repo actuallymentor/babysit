@@ -8,6 +8,7 @@ import { chunks_of, decode } from '../../server/delta.js'
 import { empty_host_files, forget_thread, held_thread, host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
 import { make_connection } from './connection.js'
 import { drop_documents, forget_documents, renew_reads } from './held.js'
+import { clear_drafts } from '../hooks/use_draft.js'
 import { clear_drafts_of_threads } from './drafts.js'
 import { read_last_read } from './last_read.js'
 import { merge_sections } from './sections.js'
@@ -201,8 +202,9 @@ export const adopt_identity = found => {
         const live = Boolean( connection.active || poll_timer )
         if( read_storage( IDENTITY_KEY, `admin` ) !== id ) {
             forget_identity_data()
-            // An open sheet holds their words too
+            // An open sheet holds their words too, and so do texts kept for a reload
             reset_ui()
+            clear_drafts()
             if( live ) start_live()
         }
         write_storage( IDENTITY_KEY, id )

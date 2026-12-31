@@ -56,12 +56,13 @@ const Start = styled.button`
 export function ResetBar() {
 
     const { fleet, usage } = use_model()
+    const reads_only = use_store( state => state.role === `read` )
     const closed = use_store( state => state.closed_resets )
     const now = use_clock( at => Math.floor( at / 60_000 ) ) * 60_000
     const nudge = reset_nudge( { fleet, usage, closed, now } )
     const left = nudge && time_left( nudge.resets_at, now )
-    // Without folders to launch in (or before the host's answer is here) there is nothing to start
-    if( !left || !fleet?.roots?.length ) return null
+    // Without folders to launch in (or before the host's answer is here), or the right to, there is nothing to start
+    if( !left || reads_only || !fleet?.roots?.length ) return null
 
     return <Bar aria-label="Subscription about to reset" data-reset-bar role="region">
         <Hourglass aria-hidden="true" strokeWidth={ 1.5 } />
