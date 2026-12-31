@@ -113,7 +113,8 @@ still running. \`babysit --config FILE\` opens the menu with its values.
 --global writes ~/.babysitrc.yaml, asking Y/n before replacing one. Layers,
 last wins: defaults < ~/.babysitrc.yaml < babysit.yaml (or --config) < flags.
 config: and prompts: merge key by key; a workspace babysit: list replaces the
-global one. launch: stays per workspace.
+global one. launch: stays per workspace. Prompts saved in Babysit Web
+(Settings › Prompts) beat ~/.babysitrc.yaml, not babysit.yaml.
 
 Rules run top-down; the first match wins:
   on:      idle | literal text | /regex/flags (matched against the last 10 pane lines)
@@ -406,7 +407,8 @@ cache, images, stopped containers, clones per age policy) with estimates and
 free disk space; after deleting, reports the space actually freed.
 Docker: Babysit's own stopped containers and images no saved session needs
 (the current image, in-use images, and everything from other projects stay),
-and build cache unused for 7 days (BuildKit's cache is shared by all projects).
+and build cache unused for 72 hours (BuildKit's cache is shared by all projects).
+Keep it longer or shorter with prune: { build_cache_hours: 168 } in ~/.babysitrc.yaml.
 Networks and volumes are never touched. Clones: managed clone workspaces by age. Each part asks for
 its own confirmation.
 

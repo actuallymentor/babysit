@@ -13,6 +13,12 @@ import { mutate_json_store, read_json_store } from './json_store.js'
 /** Muted by default: loops that report nothing to do. The web has no default of its own. */
 export const DEFAULT_MUTED = `idle`
 
+/** The prompt menu of a new install. The first one is what the menu's one-tap button sends, so it changes nothing. */
+export const DEFAULT_SAVED_PROMPTS = [
+    { id: `default-remindme`, name: `remindme`, body: `I've been away from this thread for a while. Remind me what we were doing, what the current status is, and what is required to continue.` },
+    { id: `default-safeclose`, name: `safeclose`, body: `Can I safely close this thread without losing any work? If so, run babysit exit. If not tell me what we would lose.` },
+]
+
 export const default_prefs = () => ( {
     pins: [],
     labels: {},
@@ -25,7 +31,8 @@ export const default_prefs = () => ( {
     snooze: {},
     // Custom status report instructions; null = the default (protocol DEFAULT_REPORT_PROMPT)
     report_prompt: null,
-    prompts: [],
+    // The composer's prompt menu; deleting the defaults sticks (an empty list is stored)
+    prompts: DEFAULT_SAVED_PROMPTS.map( prompt => ( { ...prompt } ) ),
     last_prompt: null,
     last_launch_prompt: null,
     // Agent replies hidden from the web timeline: plain text (whole reply) or /regex/flags

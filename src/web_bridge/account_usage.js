@@ -13,6 +13,9 @@ export { ACCOUNT_USAGE_FILENAME }
 
 // Every monitor offers to refresh; the file's age and a lock make it one fetch per window.
 export const ACCOUNT_USAGE_REFRESH_MS = 5 * 60_000
+// Without a monitor the web dispatcher steps in: under the 15 min the web app trusts a reading,
+// and rarer, as a Claude reading costs a one-token request
+export const ACCOUNT_USAGE_IDLE_MS = 10 * 60_000
 const LOCK_STALE_MS = 2 * 60_000
 
 const MAX_TEXT = 200
@@ -74,12 +77,14 @@ const age_ms = ( path, now ) => {
  * host authentication lease. A failed refresh holds the lock until stale.
  * @param {Object} [options]
  * @param {string} [options.directory=WEB_BRIDGE_DIR] - Bridge root
+ * @param {number} [options.max_age_ms=ACCOUNT_USAGE_REFRESH_MS] - Leave a younger file alone
  * @param {Function} [options.collect=collect_usage] - Usage collector seam
  * @param {Function} [options.now=Date.now] - Clock seam
  * @returns {Promise<boolean>} Whether this call wrote a fresh file
  */
 export const refresh_account_usage = async ( {
     directory = WEB_BRIDGE_DIR,
+    max_age_ms = ACCOUNT_USAGE_REFRESH_MS,
     collect = collect_usage,
     now = Date.now,
 } = {} ) => {
@@ -88,7 +93,7 @@ export const refresh_account_usage = async ( {
     const path = join( state, ACCOUNT_USAGE_FILENAME )
     const lock_path = `${ path }.lock`
 
-    if( age_ms( path, now() ) < ACCOUNT_USAGE_REFRESH_MS ) return false
+    if( age_ms( path, now() ) < max_age_ms ) return false
 
     // A crashed monitor must not freeze usage forever. A missing lock is not stale.
     if( existsSync( lock_path ) && age_ms( lock_path, now() ) > LOCK_STALE_MS ) rmSync( lock_path, { force: true } )
@@ -114,7 +119,7 @@ export const refresh_account_usage = async ( {
     }
 
     // Another monitor may have refreshed between our age check and the lock.
-    if( age_ms( path, now() ) < ACCOUNT_USAGE_REFRESH_MS ) {
+    if( age_ms( path, now() ) < max_age_ms ) {
         release()
         return false
     }

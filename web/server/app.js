@@ -318,7 +318,7 @@ const serve_static = ( request, response, pathname, config ) => {
     response.end( payload )
 }
 
-const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system`, '/api/files': `files`, '/api/usage-stats': `usage_stats`, '/api/disk-map': `disk_map`, '/api/recent-threads': `recent_threads`, '/api/launch-queue': `launch_queue`, '/api/voice': `voice` }
+const HOST_DOCUMENTS = { '/api/asks': `asks`, '/api/fleet': `fleet`, '/api/prefs': `prefs`, '/api/results': `results`, '/api/artifacts': `artifacts`, '/api/system': `system`, '/api/files': `files`, '/api/usage-stats': `usage_stats`, '/api/disk-map': `disk_map`, '/api/prompts': `prompts`, '/api/recent-threads': `recent_threads`, '/api/launch-queue': `launch_queue`, '/api/voice': `voice` }
 const SESSION_ID = `([A-Za-z0-9-]+)`
 
 /**
@@ -338,7 +338,7 @@ const read_route = ( request, response, pathname, identity, { access, query, vie
     }
 
     if( pathname === `/api/stream` ) {
-        if( hub.add( request, response, view, revalidate, { delta: query.has( `delta` ) } ) ) return
+        if( hub.add( request, response, view, revalidate, { delta: query.has( `delta` ), tab: query.get( `tab` ) } ) ) return
         return json( response, 503, { error: `Too many open streams` }, { 'Retry-After': `5` }, request )
     }
 

@@ -61,6 +61,7 @@ curl -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/status
 | \`GET /api/files\` | \`{ files[] }\`: files you sent that the host still stores (name, size, sha256), last used first |
 | \`GET /api/usage-stats\` | Written tokens per hour, model, repo and person, last 90 days |
 | \`GET /api/disk-map\` | What fills the disk: folders by size, as last measured (admin only) |
+| \`GET /api/prompts\` | Babysit's bundled prompts and your versions of them (admin only) |
 | \`GET /api/recent-threads\` | The newest 30 threads and their owner |
 | \`GET /api/stream\` | Server-sent events, see below |
 | \`GET /api/me\` | \`{ role }\`, always \`read\` for API keys |
@@ -80,7 +81,7 @@ curl -N -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/stream
 | \`host\` | \`{ changed: { name: marker } }\`: refetch those host files |
 | \`thread:<id>\` | \`{ thread_id, marker }\`: refetch that thread |
 
-Heartbeat comments every 25 s. Proxies must not buffer (\`X-Accel-Buffering: no\` is sent).
+\`beat\` events every 15 s (\`beat_ms\` in the snapshot): none for a while means the connection is dead, reconnect. With \`?tab=ID\` a new stream replaces the last one of the same ID. Proxies must not buffer (\`X-Accel-Buffering: no\` is sent).
 
 \`views\`: \`{ needs: [ { session_id, thread_id, need } ], badge, cost: { thread_id: { tokens, share, percent } } }\`, needs ranked woke › question › ask › stuck › auth › done › dry › turn. \`woke\`: a snooze (prefs \`snooze: { thread_id: { until } }\`) ran out; it stays until the thread is opened. \`until: null\` has no end: the thread was dropped on Idle. Snoozed threads are left out until then.
 
@@ -107,7 +108,7 @@ Heartbeat comments every 25 s. Proxies must not buffer (\`X-Accel-Buffering: no\
 }
 \`\`\`
 
-Usage refreshes every 5 minutes on the host; container figures every 30 seconds.
+Usage refreshes every 5 minutes on the host (10 while no thread runs); container figures every 30 seconds.
 `
 
 /** How to read Babysit's JSON API with a read-only key. */

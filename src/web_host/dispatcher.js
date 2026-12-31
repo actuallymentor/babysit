@@ -40,6 +40,8 @@ import { KIND_POLICY, assert_kind_allowed, launch_refusal } from '../users/grant
 import { USERS_DIR, prefs_path_for, user_accounts_path } from '../users/files.js'
 import { count_running_launches, disable_effects } from '../users/sessions.js'
 import { ADMIN_ID, accept_invite, find_user, is_admin, owner_of, read_users, users_path, write_users } from '../users/store.js'
+import { change_prompt } from '../settings/prompt_catalog.js'
+import { prompts_path } from '../settings/prompt_store.js'
 import { SETTINGS, apply_settings, settings_path, write_setting } from '../settings/store.js'
 import { log } from '../utils/log.js'
 import { create_voice } from '../voice/service.js'
@@ -180,6 +182,8 @@ export const create_dispatcher = ( {
     // Babysit settings (src/settings/store.js); `settings_env` gets each change, so children see it
     settings_file = settings_path(),
     settings_env = process.env,
+    // The admin's own versions of Babysit's bundled prompts (src/settings/prompt_store.js)
+    prompts_file = prompts_path(),
     // Queued launches. `thread_facts` must throw, or say `problem`, rather than leave a thread out
     thread_facts = async () => ( { records: sessions(), live: await live_tmux(), problem: null } ),
     publish_launch_queue = () => {},
@@ -1278,6 +1282,13 @@ export const create_dispatcher = ( {
                 log.debug( `Fleet not republished after a setting: ${ error.message }` )
             }
             return { message: request.value ? `Saved ${ label }; new sessions get it` : `Cleared ${ label }; new sessions fall back to ~/.babysitrc` }
+        }
+
+        case `prompt`: {
+            const message = change_prompt( request.key, request.value, { path: prompts_file } )
+            // Before the receipt, so a panel opened next reads the new text
+            await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Prompts not republished: ${ error.message }` ) )
+            return { message }
         }
 
         // ── Queued launches ─────────────────────────────────────────

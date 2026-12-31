@@ -2,6 +2,7 @@ import { docker_command_prefix } from '../docker/run.js'
 import { list_claude_accounts, DEFAULT_ACCOUNT } from '../cli/claude_accounts.js'
 import { read_global_config } from '../babysit/yaml.js'
 import { run } from '../utils/exec.js'
+import { prompt_text } from '../settings/prompt_store.js'
 import { log } from '../utils/log.js'
 import { append_journal, read_thread_meta, update_thread_meta } from './journal.js'
 import { stamp_plan } from './plan.js'
@@ -59,6 +60,17 @@ export const summary_settings = ( { read_global = read_global_config } = {} ) =>
     }
 }
 
+// What each field should say: the admin can replace this part (Settings › Prompts › Catch-ups),
+// never the JSON shape above it
+export const SUMMARY_INSTRUCTIONS = `- substantial: false for non-events (acknowledgements, idle check-ins, "keep going", retries with no new outcome)
+- tldr: what changed in this stretch, one line, outcome first
+- now, needs, next: the catch-up for someone glancing at the thread asking "what did I miss?". One short plain sentence each:
+  - now: Right now, what the agent is doing, or what it is waiting for
+  - needs: From the person, the specific decision, answer or action needed from them; an empty string when nothing is needed from you
+  - next: Ahead, the remaining work, in one line
+  Rewrite them from scratch each time; the previous summary is context, not something to append to. No history recap, no lists, no project overview.
+- plan: the remaining steps, at most ${ MAX_PLAN }; prefer the agent's own todo list`
+
 /**
  * The summary is a catch-up, not an overview: "what did I miss?" when
  * walking into the meeting. Three sentences, rewritten fresh each time:
@@ -68,9 +80,10 @@ export const summary_settings = ( { read_global = read_global_config } = {} ) =>
  * @param {string|null} [input.summary] - Previous summary
  * @param {Object[]} [input.plan] - The agent's own todo list, when it keeps one
  * @param {boolean} [input.turn_end=false] - The agent just ended its turn (idle, waiting on the person)
+ * @param {string} [input.instructions=SUMMARY_INSTRUCTIONS] - What each field should say
  * @returns {string} Prompt
  */
-export const build_summary_prompt = ( { text, summary = null, plan = [], turn_end = false } ) => `You keep a busy person up to date on an autonomous coding agent's thread.
+export const build_summary_prompt = ( { text, summary = null, plan = [], turn_end = false, instructions = SUMMARY_INSTRUCTIONS } ) => `You keep a busy person up to date on an autonomous coding agent's thread.
 
 Previous summary: ${ summary || `(none yet)` }
 ${ plan?.length ? `Agent's own todo list:\n${ plan.map( item => `- [${ item.status }] ${ item.text }` ).join( `\n` ) }\n` : `` }Agent state: ${ turn_end ? `just finished its turn, now idle until the person replies or it is nudged` : `still working` }
@@ -83,14 +96,7 @@ ${ text.slice( -MAX_INPUT_CHARS ) }
 Reply with only JSON:
 {"substantial": true or false, "tldr": "<= ${ MAX_TLDR } chars", "now": "<= ${ MAX_WHERE } chars", "needs": "<= ${ MAX_WHERE } chars", "next": "<= ${ MAX_WHERE } chars", "plan": [{"text": "...", "status": "pending" | "active" | "done"}]}
 
-- substantial: false for non-events (acknowledgements, idle check-ins, "keep going", retries with no new outcome)
-- tldr: what changed in this stretch, one line, outcome first
-- now, needs, next: the catch-up for someone glancing at the thread asking "what did I miss?". One short plain sentence each:
-  - now: Right now, what the agent is doing, or what it is waiting for
-  - needs: From the person, the specific decision, answer or action needed from them; an empty string when nothing is needed from you
-  - next: Ahead, the remaining work, in one line
-  Rewrite them from scratch each time; the previous summary is context, not something to append to. No history recap, no lists, no project overview.
-- plan: the remaining steps, at most ${ MAX_PLAN }; prefer the agent's own todo list`
+${ instructions }`
 
 /**
  * Join the three catch-up sentences into the legacy one-paragraph summary.
@@ -282,7 +288,7 @@ export const create_summarizer = ( { thread_id, model, enabled = true, on_change
         const meta = read_thread_meta( thread_id, store )
         let verdict = null
         try {
-            verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan, turn_end: turn_end || idle } ) ) )
+            verdict = parse_summary( await model( build_summary_prompt( { text, summary: meta.summary, plan: meta.plan, turn_end: turn_end || idle, instructions: prompt_text( `summary`, SUMMARY_INSTRUCTIONS ) } ) ) )
             // `{ substantial: false }` alone parses, but there is nothing to show
             if( !verdict || !( verdict.summary || verdict.now || verdict.next ) ) throw new Error( `model answered without a summary` )
         } catch ( error ) {

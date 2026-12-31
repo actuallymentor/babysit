@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Bot, Check, ChevronDown, FolderGit2, FolderPlus, Folders, GitFork, Pencil, Plus, Search, Sparkles, X, Zap } from 'lucide-react'
+import { Bot, Check, ChevronDown, FolderGit2, FolderPlus, Folders, GitFork, Hourglass, Pencil, Plus, Search, Sparkles, X, Zap } from 'lucide-react'
 import { HeldClip, MicButton, OutgoingVoice, Recorder, use_can_speak } from '../molecules/VoiceMessage.jsx'
 import { NEW_THREAD, leave_place, read_spoken, send_clip, stop_recording, use_voice, with_mark } from '../../modules/voice.js'
 import styled from 'styled-components'
@@ -20,7 +20,8 @@ import { read_files, with_kept_files } from '../../modules/images.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
-import { launch_accounts, move_accounts, subscriptions_of } from '../../modules/subscriptions.js'
+import { OWN_LOGIN, launch_accounts, move_accounts, subscriptions_of } from '../../modules/subscriptions.js'
+import { time_left } from '../../modules/usage.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
 import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, toggled, when_label, when_of } from '../../modules/launch_when.js'
 import { EFFORTS, HOST_AGENTS, MODELS, MODEL_ID, default_of, effort_segments, launch_defaults, legacy_fields, mounts_of, options_of_fields, options_of_session, request_fields } from '../../modules/launch_options.js'
@@ -293,6 +294,21 @@ const Quick = styled.div`
     > button { border-radius: 999px 0 0 999px; flex-shrink: 1; max-width: 16rem; min-width: 0; padding-right: 0.625rem; }
     > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     > div > button { border-left: 0; border-radius: 0 999px 999px 0; width: 2rem; }
+`
+
+// Why this agent and account are picked already
+const UseUp = styled.p`
+    align-items: center;
+    background: var(--soft);
+    border-radius: 0.5rem;
+    display: flex;
+    font-size: 0.875rem;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+
+    svg { color: var(--primary); flex-shrink: 0; height: 1rem; width: 1rem; }
+    b { font-weight: 600; }
 `
 
 // Launch stays in view however long the sheet gets
@@ -1488,7 +1504,8 @@ function ModelPicker( { id, agent, value, change, placeholder, default_model = n
  * ▾ beside Launch queues it instead (after threads or pull requests close, or at a time);
  * the page stays put and the thread appears in the sidebar and board right away.
  * @param {Object} props
- * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+", or `{ queued }`, a queued launch to edit
+ * @param {Object} props.prefill - `{ repo_key? }` from a repo header "+", `{ queued }`, a queued launch to edit, or `{ use_up }`, the
+ *   subscription to start on before it resets (resets.js)
  */
 export function NewThreadSheet( { prefill } ) {
 
@@ -1515,13 +1532,13 @@ export function NewThreadSheet( { prefill } ) {
     const [ agents, set_agents ] = useState( () => {
         if( editing ) return editing.agents.map( ( { agent, model, effort } ) => ( { ...agent_entry( agent ), model: model || ``, effort: effort || `` } ) )
         const taken = group_rows.map( row => row.session?.agent )
-        return [ agent_entry( group ? AGENTS.find( value => !taken.includes( value ) ) || `claude` : `claude` ) ]
+        return [ agent_entry( group ? AGENTS.find( value => !taken.includes( value ) ) || `claude` : prefill?.use_up?.agent || `claude` ) ]
     } )
     // An edited one names its files in its message: they show as files, not as text
     const [ before ] = useState( () => read_files( editing?.launch.message || prefill?.message || `` ) )
     const [ message, set_message ] = useState( before.text )
     const kept_files = useState( () => before.files.map( ( file, index ) => ( { ...file, key: `${ index }-${ file.line }` } ) ) )
-    const [ options, set_options ] = useState( () => editing ? options_of_fields( editing.launch ) : launch_defaults() )
+    const [ options, set_options ] = useState( () => editing ? options_of_fields( editing.launch ) : { ...launch_defaults(), account: prefill?.use_up?.account || null } )
     const [ name, set_name ] = useState( () => editing?.launch.name || `` )
     const [ preset_id, set_preset_id ] = useState( () => editing?.launch.preset_id || null )
     // What it waits for (modules/launch_when.js); null launches now
@@ -1579,7 +1596,12 @@ export function NewThreadSheet( { prefill } ) {
     // An account belongs to one agent: only a single-agent launch can pick one
     // Codex on the host runtime always uses the computer's own login
     const own_login = Boolean( fleet?.subscriptions ) && options.host && agent === `codex`
+    // One without a name is the host's own login: picked by hand, the launch has to say so
     const accounts = several || own_login ? [] : launch_accounts( fleet, usage, agent )
+        .map( entry => entry.account ? entry : { ...entry, account: OWN_LOGIN, label: AGENT_NAMES[ agent ] } )
+    // Said for as long as that subscription is the one picked
+    const { use_up } = prefill || {}
+    const uses_up = use_up && !several && !own_login && agent === use_up.agent && options.account === use_up.account && time_left( use_up.resets_at )
     // Dispatchers before 2.38.0 refuse devices, host, ports and env keys
     const rich = Boolean( fleet?.host_features?.includes( `launch_options` ) )
     // Every preset: this repo's first, others labelled with their repo (picking one switches repo)
@@ -1603,7 +1625,8 @@ export function NewThreadSheet( { prefill } ) {
     const can_prompt = fleet?.host_features?.includes( `prompts` )
     const separate_prompt = Boolean( fleet?.host_features?.includes( `launch_prompt` ) )
     const last_prompt_id = separate_prompt ? prefs?.last_launch_prompt : prefs?.last_prompt
-    const current_prompt = prompts.find( prompt => prompt.id === last_prompt_id ) || prompts[ 0 ]
+    // The bundled ones (remindme, safeclose) are for a running thread: here they wait in the menu
+    const current_prompt = prompts.find( prompt => prompt.id === last_prompt_id ) || prompts.find( prompt => !prompt.id.startsWith( `default-` ) )
 
     // Another repo. Picked threads stay: they are the same threads. Its pull requests are
     // other ones, so picked numbers are asked for again; "all" follows the repo
@@ -1776,9 +1799,9 @@ export function NewThreadSheet( { prefill } ) {
     useEffect( () => away ? undefined : () => leave_place( NEW_THREAD ), [ away ] )
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
-    // Phones: one ⚡ that opens the list
-    const prompt_control = can_prompt && ( current_prompt
-        ? !desktop ? <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><Zap aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu> : <Quick>
+    // Phones, and before there is one to offer: one ⚡ that opens the list
+    const prompt_control = can_prompt && ( prompts.length
+        ? !desktop || !current_prompt ? <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><Zap aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu> : <Quick>
             <Button $quiet onClick={ () => use_prompt( current_prompt ) } title={ `Use “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
             <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu>
         </Quick>
@@ -1971,6 +1994,8 @@ export function NewThreadSheet( { prefill } ) {
                 { !desktop && <AgentField add={ can_group && !group ? add_agent : undefined } agents={ agents } busy={ busy } change={ change_agent } isolated={ isolated } remove={ remove_agent } tune={ can_tune } /> }
                 { has_remote && <RemoteStatus key={ known_repo.key } repo={ known_repo } /> }
             </Pair>
+
+            { uses_up && <UseUp data-use-up><Hourglass aria-hidden="true" strokeWidth={ 1.5 } /><span>Runs on <b>{ use_up.name }</b>: { use_up.left }% of its week left, resets in { uses_up }</span></UseUp> }
 
             { /* First message as a composer: the actual work, with prompts and agent in its bar */ }
             <OutgoingList><OutgoingVoice place={ NEW_THREAD } /></OutgoingList>

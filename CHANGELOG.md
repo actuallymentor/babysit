@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.88.0 — 2026-12-31
+
+Read and change every prompt Babysit brings along, see when subscriptions reset, and be back at once after a phone lock. `babysit prune` clears far more build cache. Web 0.113.0.
+
+### Added
+- Web: Settings › **Prompts** (admin) shows every text Babysit sends by itself: the opening prompt, what each switch adds, the nudges, and how threads are named and summarised. An (i) explains each one. Write your own version, or go back to the default for one or all. Start and switch texts reach new threads, nudges change once a thread restarts, the rest changes right away
+- Web: a new install has `remindme` and `safeclose` in the prompt menu. A menu you already saved stays as it is; Settings › Prompts › **Add defaults** adds them
+- Web: a bar above the board when a subscription's week resets within 24 hours with at least 25% left. **Start a thread** opens New thread with that subscription picked; × closes the bar until the next reset. One at a time, the earliest reset first; none for a paused subscription, while its 5-hour limit is (nearly) full, or when the numbers are over 15 minutes old
+- Web: under each account ring, when its week resets. An hourglass marks the ones worth using up
+- `prune: { build_cache_hours: 72 }` in `~/.babysitrc.yaml`: how long unused Docker build cache is kept. Only this global file counts, since every project on the host shares the cache. Anything but a positive whole number skips the Docker cleanup
+- README: a size limit for the build cache in Docker's own settings
+
+### Changed
+- Web: unlocking the phone opens a new live connection right away, on fresh network connections, instead of waiting for the old one. Tries that hang are given up after a few seconds, no longer 20
+- Web: short breaks no longer say "Offline". After a moment it says **Reconnecting…**, and **Offline** only after 6 seconds
+- Web: messages that waited for the connection go out as soon as it is back
+- Web: Settings › System shows CPU, memory, swap and disk as four rings, less than half as tall. Tap CPU or Memory for containers and the heaviest threads, Swap for its size, Disk for what fills it
+- Web: the side chat starts with "Catch me up"
+- Web: the Settings window is bigger on desktop
+- `babysit prune` clears build cache unused for 72 hours, was 7 days. On one busy host that is 487 GB instead of 59 GB. "Can go" in the web's disk window follows
+- Account limits are also read while no thread runs, every 10 minutes by the web dispatcher. A Claude login without a readable usage page costs one 1-token request per reading, as before
+- Host request `prompt`; `GET /api/prompts`. Prompts saved in the web beat `~/.babysitrc.yaml`; a project's `babysit.yaml` still wins
+- `/api/stream`: a `beat` event every 15 s (was a comment every 25 s), `beat_ms` in the snapshot, and `?tab=ID` to replace a page's previous stream
+
+### Fixed
+- Web: a connection that died without a word kept showing old data; now it is noticed within about 35 seconds while you read, and at once when you come back
+- Prompts and messages over 16 KB are typed whole; tmux refused them before
+- The clone and build cache sizes were only measured while `babysit watch` was open, so the web could show weeks-old numbers. The web service now measures them hourly too
+
 ## 2.87.0 — 2026-12-30
 
 Add, order, pause and remove subscriptions for Claude, Codex and Antigravity in the web app. Web 0.112.0.

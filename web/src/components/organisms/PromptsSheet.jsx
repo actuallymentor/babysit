@@ -3,20 +3,11 @@ import { Plus, Trash2 } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
+import { MAX_NAME, MAX_PROMPTS, menu_problem } from '../../modules/bundled_prompts.js'
 import { new_request_id } from '../../modules/data.js'
 import { patch_prefs, set_ui } from '../../modules/store.js'
 import { use_draft } from '../../hooks/use_draft.js'
 import { use_model } from '../../modules/triage.js'
-
-// Host limits (protocol.js): 32 prompts, 80-char names, bodies without control
-// or bidi characters. The whole list travels in one /api/host request, which
-// the web server caps at 17 KiB, so the list gets 16 KiB and the envelope the rest
-const MAX_PROMPTS = 32
-const MAX_NAME = 80
-const MAX_TOTAL_BYTES = 16 * 1_024
-const UNSAFE_BODY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
-const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2028\u2029]|\p{Cs}/u
-const bytes = text => new TextEncoder().encode( text ).length
 
 const List = styled.div`
     display: grid;
@@ -53,16 +44,6 @@ const Footer = styled.div`
 /** Cards worth saving: an untouched blank one is just dropped. */
 const filled = prompts => prompts.filter( prompt => prompt.name.trim() || prompt.body.trim() )
 
-/** What the host would refuse in the edited list, or `` when it can be saved. */
-const problem = prompts => {
-    if( prompts.length > MAX_PROMPTS ) return `At most ${ MAX_PROMPTS } prompts`
-    if( prompts.some( prompt => !prompt.name.trim() ) ) return `Every prompt needs a name`
-    if( prompts.some( prompt => !prompt.body.trim() ) ) return `Every prompt needs a body`
-    if( prompts.some( prompt => UNSAFE_NAME.test( prompt.name ) || UNSAFE_BODY.test( prompt.body ) ) ) return `Remove control or text-direction characters`
-    if( bytes( JSON.stringify( prompts ) ) > MAX_TOTAL_BYTES ) return `Prompts are too long in total (16 KB max)`
-    return ``
-}
-
 /**
  * Edit the saved prompts the composer quicksends. Edits stay local until Save,
  * which replaces the synced list on the host (every device sees it); the sheet
@@ -75,7 +56,7 @@ export function PromptsSheet() {
     const [ prompts, set_prompts ] = use_draft( `prompts`, prefs.prompts )
     const [ saving, set_saving ] = useState( false )
     const [ added, set_added ] = useState( null )
-    const error = problem( filled( prompts ) )
+    const error = menu_problem( filled( prompts ) )
 
     const close = () => set_ui( { prompts: false } )
     const change = ( id, field, value ) => set_prompts( current => current.map( prompt => prompt.id === id ? { ...prompt, [ field ]: value } : prompt ) )
@@ -89,11 +70,10 @@ export function PromptsSheet() {
     const save = async () => {
         if( error || saving ) return
         const clean = filled( prompts ).map( ( { id, name, body } ) => ( { id, name: name.trim(), body } ) )
-        // A deleted default falls back to the first prompt (thread and new-thread pills track separately;
-        // an unset new-thread pick stays null until the user picks one there)
+        // A deleted pick falls back to the first prompt; for new threads to none, where the
+        // sheet then chooses (thread and new-thread picks track separately)
         const last = clean.some( prompt => prompt.id === prefs.last_prompt ) ? prefs.last_prompt : clean[0]?.id || null
-        const last_launch = prefs.last_launch_prompt === null ? null
-            : clean.some( prompt => prompt.id === prefs.last_launch_prompt ) ? prefs.last_launch_prompt : clean[0]?.id || null
+        const last_launch = clean.some( prompt => prompt.id === prefs.last_launch_prompt ) ? prefs.last_launch_prompt : null
         const separate_launch = Boolean( fleet?.host_features?.includes( `launch_prompt` ) )
         set_saving( true )
         const accepted = await patch_prefs( {

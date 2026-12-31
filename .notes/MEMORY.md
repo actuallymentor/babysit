@@ -55,7 +55,7 @@
 | [UX_FIXES_DEC22.md](UX_FIXES_DEC22.md) | New thread size, repo list, `/` skills menu, phone header and Settings tabs: options page id, final picks, skill call syntax per agent | Before changing any of those |
 | [USAGE_STATS.md](USAGE_STATS.md) | Usage page: owner picks, how counting and attribution work, data findings | Before changing the Usage page or `src/usage_stats/` |
 | [MOBILE_THREAD_OPTIONS.md](MOBILE_THREAD_OPTIONS.md) | Roomier phone thread view (2.69.0): picks, measurements, what was checked on a real iPhone | Before changing the phone thread header, composer or card spacing |
-| [SLOW_CONNECTIONS.md](SLOW_CONNECTIONS.md) | Web app on slow connections: how to measure, what costs time, decisions | Before adding requests, bigger documents or dependencies to the web app |
+| [SLOW_CONNECTIONS.md](SLOW_CONNECTIONS.md) | Web app on slow connections and after a phone lock: how to measure, what costs time, decisions | Before adding requests, bigger documents or dependencies to the web app |
 | [LAUNCH_QUEUE_PLAN.md](LAUNCH_QUEUE_PLAN.md) | Launch queue (launch when threads close / PRs close / at a time): rules, architecture, decision page; built in 2.70.0 | Before changing queued launches |
 | [MULTI_REPO_LAUNCH.md](MULTI_REPO_LAUNCH.md) | New thread in several repos (2.81.0): what the user asked, rules, the host's 6-at-once limit | Before changing the repo picker or how New thread sends launches |
 | [VOICE_MESSAGES.md](VOICE_MESSAGES.md) | Voice messages: what the user picked, measured speech quality, agent audio support, iPhone behaviour, known limits | Before changing voice messages, speech to text or audio for agents |
@@ -68,7 +68,9 @@
 | [PUBLIC_BABYSIT.md](PUBLIC_BABYSIT.md) | Babysit for the public: relay design proven locally, must-dos before strangers, provider terms, decision page | Before building a relay, user addresses, passkeys, signed updates or a public launch |
 | [COPY_BLOCKS.md](COPY_BLOCKS.md) | Copy buttons on tables and quotes (2.83.0): options page id, picks, how it is built | Before changing MarkdownMessage or building copy buttons |
 | [USAGE_DISK.md](USAGE_DISK.md) | Account usage rings + disk window: picks, build facts, what is still unproven | Before changing account usage, the usage hover or building the disk window |
+| [USAGE_RESETS.md](USAGE_RESETS.md) | Host rings in Settings, reset times, the bar before a weekly limit resets (2.88.0): picks, rules, options page | Before changing the host block, reset times or the reset bar |
 | [PROJECT_LOGOS.md](PROJECT_LOGOS.md) | Project logos on board cards: picks, how it is built, which AI finds logos best | Before changing the card's left icon or building logo finding |
 | [BOARD_REPO_FILTER.md](BOARD_REPO_FILTER.md) | Filter the board by repository (built in 2.85.0): picks, promises, build notes | Before changing the board's repository filter |
 | [OUTDATED_MARKER.md](OUTDATED_MARKER.md) | Marker for threads on an old Babysit version: picks, promises, build notes (built in 2.86.0) | Before changing the old-version marker |
 | [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md) | Subscriptions per agent (2.87.0): ranking and pause rules, sign-in containers, wire contract, provider terms | Before touching account picking, `src/subscriptions/`, `signin`/`subscription` requests or Settings › Subscriptions |
+| [PROMPTS_PANEL.md](PROMPTS_PANEL.md) | Settings › Prompts and the default menu prompts (2.88.0): decisions, layers, what stays fixed | Before changing a bundled prompt, `src/settings/prompt_*` or the prompt menu's defaults |

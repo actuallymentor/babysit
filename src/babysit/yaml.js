@@ -31,9 +31,16 @@ const GLOBAL_HEADER = `# ~/.babysitrc.yaml
 # config: and prompts: merge key by key; a workspace babysit: list replaces this one.
 # launch: is per workspace and stays in babysit.yaml.`
 
+// Host-wide, so only the global file has it
+const GLOBAL_PRUNE = `# prune:
+#     # babysit prune clears Docker build cache no build has used for this many hours.
+#     # The whole host shares it, so a workspace babysit.yaml cannot set this.
+#     build_cache_hours: 72
+`
+
 const build_default_yaml = ( { initial_prompt = build_system_prompt( {} ), launch = default_launch(), global = false } = {} ) => `${ global ? GLOBAL_HEADER : LOCAL_HEADER }
 
-${ global ? `` : build_launch_yaml( launch ) }
+${ global ? GLOBAL_PRUNE : build_launch_yaml( launch ) }
 # config:
 #     # Prompt typed into the agent once it is ready. null or "" sends nothing.
 #     initial_prompt: |-
@@ -98,7 +105,7 @@ ${ comment_block( initial_prompt ) }
 # --loop replaces the idle rule's action with ./LOOP.md, ~/.agents/LOOP.md, or the loop prompt below.
 
 # Texts Babysit types into the agent on its own, each followed by Enter. Uncomment a key
-# to replace its text. Defaults: https://github.com/actuallymentor/babysit/blob/main/src/babysit/prompts.js
+# to replace its text. Settings › Prompts in Babysit Web beats ~/.babysitrc.yaml. Defaults: https://github.com/actuallymentor/babysit/blob/main/src/babysit/prompts.js
 #
 # prompts:
 #     loop: ...            --loop with no LOOP.md to type at idle
@@ -225,7 +232,8 @@ export const write_global_config = ( { path = GLOBAL_CONFIG_PATH, initial_prompt
     return path
 }
 
-const is_mapping = value => Boolean( value ) && typeof value === `object` && !Array.isArray( value )
+/** Whether a parsed yaml value is `key: value` pairs, not a list, text or number. */
+export const is_mapping = value => Boolean( value ) && typeof value === `object` && !Array.isArray( value )
 
 /**
  * Layer one yaml mapping over another: mappings merge key by key, anything
@@ -254,6 +262,7 @@ export const read_global_config = ( path = GLOBAL_CONFIG_PATH, { strict = false 
     if( !path || !existsSync( path ) ) return {}
     try {
         const parsed = parse( readFileSync( path, `utf-8` ) )
+        if( strict && parsed !== null && !is_mapping( parsed ) ) throw new Error( `expected key: value pairs` )
         return is_mapping( parsed ) ? parsed : {}
     } catch ( error ) {
         if( strict ) throw error
@@ -271,6 +280,8 @@ export const read_global_config = ( path = GLOBAL_CONFIG_PATH, { strict = false 
  * @param {string} [options.default_initial_prompt] - Prompt used when the file omits initial_prompt
  * @param {string|null} [options.config_path] - Explicit --config file
  * @param {string|null} [options.source_dir] - Clone source; a config inside it anchors its markdown to `dir` instead
+ * @param {Object} [options.web_prompts] - The admin's own prompts (Settings › Prompts), layered between the two files
+ * @param {boolean} [options.web_start] - They hold this session's opening prompt: it beats the global file's initial_prompt
  * @param {string|null} [options.global_path] - Global ~/.babysitrc.yaml, layered under the workspace file
  * @returns {{ config: Object, rules: Array }} Parsed config and rules
  */
@@ -278,6 +289,8 @@ export const load_config = ( dir = process.cwd(), {
     default_initial_prompt = build_system_prompt( {} ),
     config_path = null,
     source_dir = null,
+    web_prompts = {},
+    web_start = false,
     global_path = GLOBAL_CONFIG_PATH,
 } = {} ) => {
 
@@ -302,8 +315,10 @@ export const load_config = ( dir = process.cwd(), {
     ] ) )
 
     // Top-level `prompts:` overrides the texts babysit types to nudge agents
-    config.prompts = resolve_prompts( merge_layers( global.prompts, parsed.prompts ) )
-    if( !Object.hasOwn( raw_config, `initial_prompt` ) ) {
+    // (Settings › Prompts in Babysit Web beats the global file; a workspace beats both)
+    const web_nudges = Object.fromEntries( Object.entries( web_prompts ).filter( ( [ key ] ) => Object.hasOwn( DEFAULT_PROMPTS, key ) ) )
+    config.prompts = resolve_prompts( merge_layers( Object.keys( web_nudges ).length ? merge_layers( global.prompts, web_nudges ) : global.prompts, parsed.prompts ) )
+    if( !Object.hasOwn( web_start ? parsed.config || {} : raw_config, `initial_prompt` ) ) {
         config.initial_prompt = default_initial_prompt
     }
 

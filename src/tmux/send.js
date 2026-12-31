@@ -37,6 +37,9 @@ export const send_enter = async ( session_name, { runner = run } = {} ) => {
 
 }
 
+// At most 3500 characters of 4 bytes each; `u` keeps an emoji in one piece
+const PASTE_PIECES = /[^]{1,3500}/gu
+
 /**
  * Paste text through tmux's paste buffer.
  *
@@ -55,9 +58,12 @@ const paste_text = async ( session_name, text, { runner = run } = {} ) => {
 
     const buffer_name = make_buffer_name()
 
-    await run_tmux( runner, [ `set-buffer`, `-b`, buffer_name, `--`, text ] )
+    // Piece by piece: tmux refuses a command over 16 KB
+    const [ first = ``, ...more ] = text.match( PASTE_PIECES ) || []
+    await run_tmux( runner, [ `set-buffer`, `-b`, buffer_name, `--`, first ] )
 
     try {
+        for( const piece of more ) await run_tmux( runner, [ `set-buffer`, `-a`, `-b`, buffer_name, `--`, piece ] )
         await run_tmux( runner, [ `paste-buffer`, `-pr`, `-d`, `-b`, buffer_name, `-t`, session_name ] )
     } catch ( e ) {
         await run_tmux( runner, [ `delete-buffer`, `-b`, buffer_name ] ).catch( () => null )

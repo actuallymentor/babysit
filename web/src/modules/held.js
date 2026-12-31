@@ -121,12 +121,21 @@ export const forget_documents = () => {
 
 // ── Reading ─────────────────────────────────────────────────────────
 
-const fetch_document = async ( path, query_for ) => {
+// What every read on its way hangs on
+let line = new AbortController()
+
+/** The connection died under them: every read on its way starts over. */
+export const renew_reads = () => {
+    line.abort()
+    line = new AbortController()
+}
+
+const fetch_once = async ( path, query_for, signal ) => {
 
     const started = generation
     const held = await held_for( path )
     const query = query_for( held?.document )
-    const ask = headers => request( `${ path }${ query }`, { headers } )
+    const ask = headers => request( `${ path }${ query }`, { headers, stop: signal } )
 
     let { body, response } = await ask( held ? { 'X-Have': have_of( held.chunks ) } : {} )
     const check = response.headers.get( `X-Delta` )
@@ -143,6 +152,18 @@ const fetch_document = async ( path, query_for ) => {
 
 }
 
+// Whoever waits for a read never hears that its connection was replaced
+const fetch_document = async ( path, query_for ) => {
+    const started = generation
+    const { signal } = line
+    try {
+        return await fetch_once( path, query_for, signal )
+    } catch ( error ) {
+        if( !signal.aborted || started !== generation ) throw error
+        return fetch_document( path, query_for )
+    }
+}
+
 /**
  * Read one JSON document. Never twice at once: whoever asks while a read is on its
  * way shares the one after it, so a busy document can't pile up on a slow line.
@@ -153,8 +174,8 @@ const fetch_document = async ( path, query_for ) => {
 export const read_document = ( path, query_for = () => `` ) => {
 
     const started = generation
-    const line = running.get( path )
-    if( line ) return line.next ||= line.now.catch( () => {} ).then( () => {
+    const ahead = running.get( path )
+    if( ahead ) return ahead.next ||= ahead.now.catch( () => {} ).then( () => {
         if( started !== generation ) throw new Error( `Signed out meanwhile` )
         return read_document( path, query_for )
     } )

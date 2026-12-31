@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server usage and resets: pick how they look</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main class="page" id="page">
+    <header class="head">
+        <h1>Smaller server usage, and a nudge before a limit resets</h1>
+        <p><b>Five choices: one about CPU, memory and disk in Settings, four about using up a subscription before it resets.</b> The pictures are the real Babysit app with each option drawn in. Accounts and numbers in them are examples: Claude personal resets in 9 hours with 77% of its week unused.</p>
+        <details><summary>Good to know, whatever you pick</summary><ul>
+            <li>“77% left” is about the weekly limit for all models together, not a limit for one model. The 5-hour limit still applies, so you cannot use up a lot in the last hour. That is why the nudge has to come early, and why it waits while the 5-hour limit is full.</li>
+            <li>The nudge shows one subscription: the one that resets first. Once that one resets, drops below 25% left or is paused, the next one that qualifies takes over, or it is gone.</li>
+            <li>No nudge when the numbers are over 15 minutes old, or when a provider gives no reset time. Antigravity subscriptions you added yourself never get one: their limits are unknown.</li>
+            <li>Today Babysit only reads the limits while a thread runs. I will make it read them without one too, or a quiet day would show no nudge.</li>
+            <li>The hourglass is the sign, in the app’s normal color. Amber and red keep meaning “almost full”.</li>
+            <li>Colleagues only see it for Claude subscriptions you shared with them.</li>
+        </ul></details>
+    </header>
+</main>
+<footer class="bar"><span id="progress" role="status"></span><button id="copy">Copy all decisions</button></footer>
+<script src="page.js"></script>
+</body>
+</html>

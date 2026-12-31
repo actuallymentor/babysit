@@ -137,6 +137,18 @@ export const measure_disk = async () => {
     if( result?.state !== `done` ) throw new Error( result?.message || `the host has not answered yet` )
 }
 
+/** Whether this person may read and change Babysit's bundled prompts: they reach every thread, so the admin's. */
+export const can_edit_prompts = state => state.role === `write` && state.me?.admin !== false && Boolean( select_model( state ).fleet?.host_kinds?.includes( `prompt` ) )
+
+/**
+ * Replace a bundled prompt, or put its default back. Resolves once the host did, throws why not.
+ * @param {string} key - Prompt key, or `all` with null
+ * @param {string|null} value - New text; null resets
+ */
+export const change_prompt = async ( key, value ) => {
+    await ask_host( `prompt`, { key, ...value !== null && { value } }, `Prompt` )
+}
+
 /** Whether this person can have the host count usage now; older hosts only count every 10 minutes. */
 export const can_recount = state => state.role === `write` && Boolean( select_model( state ).fleet?.host_kinds?.includes( `count_usage` ) )
 

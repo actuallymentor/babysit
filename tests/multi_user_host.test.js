@@ -82,10 +82,11 @@ const make_world = ( { records = [], users = null } = {} ) => {
     const accounts_path = join( base, `claude-accounts.json` )
     const settings_file = join( base, `settings.json` )
     const settings_env = {}
+    const prompts_file = join( base, `prompts.json` )
 
     const dispatcher = create_dispatcher( {
         bridge_dir: bridge, host_root, threads_root, asks_root, artifacts_root, prefs_path,
-        users_file, users_lock_dir, users_root, accounts_path, settings_file, settings_env,
+        users_file, users_lock_dir, users_root, accounts_path, settings_file, settings_env, prompts_file,
         // Grant guards that ignore the real home (tests run anywhere)
         guarded: [ join( base, `guarded` ) ],
         roots: () => [ root ],
@@ -127,7 +128,7 @@ const make_world = ( { records = [], users = null } = {} ) => {
         await Promise.all( dispatcher.running.values() )
     }
 
-    const world = { base, bridge, paths, root, repo, other, users_file, users_lock_dir, users_root, sessions, ops, updates, live, host_root, threads_root, asks_root, artifacts_root, prefs_path, accounts_path, settings_file, settings_env, dispatcher, live_state, send, receipt, settle, results: null }
+    const world = { base, bridge, paths, root, repo, other, users_file, users_lock_dir, users_root, sessions, ops, updates, live, host_root, threads_root, asks_root, artifacts_root, prefs_path, accounts_path, settings_file, settings_env, prompts_file, dispatcher, live_state, send, receipt, settle, results: null }
     return world
 
 }
@@ -623,6 +624,20 @@ describe( `user kinds`, () => {
         expect( world.receipt( 2 ).message ).toBe( `Only the admin can do that` )
         expect( world.logo_changes ).toMatchObject( [ { op: `letter`, repo_key: `app` } ] )
         expect( world.fleet_published ).toBe( 1 )
+    } )
+
+    it( `prompt: only the admin replaces or resets a bundled prompt, published with the receipt`, async () => {
+        const world = make_world()
+        world.send( { kind: `prompt`, key: `loop`, value: `Go on` }, 1 )
+        world.send( { kind: `prompt`, key: `loop`, value: `Mine`, user: ADA }, 2 )
+        await world.settle()
+        expect( world.receipt( 1 ) ).toMatchObject( { state: `done`, message: `Saved Loop` } )
+        expect( world.receipt( 2 ).message ).toBe( `Only the admin can do that` )
+        expect( JSON.parse( readFileSync( world.prompts_file, `utf8` ) ).values ).toEqual( { loop: `Go on` } )
+        expect( world.fleet_published ).toBe( 1 )
+        world.send( { kind: `prompt`, key: `all` }, 3 )
+        await world.settle()
+        expect( JSON.parse( readFileSync( world.prompts_file, `utf8` ) ).values ).toEqual( {} )
     } )
 
     it( `setting: only the admin saves or clears a Babysit setting, never echoing the value`, async () => {

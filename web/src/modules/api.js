@@ -26,10 +26,10 @@ const BODY_MS = 60_000
 /**
  * One same-origin request: the parsed body along with its response.
  * @param {string} path - API path
- * @param {RequestInit} options - Fetch options; `signal` replaces the time limits
+ * @param {RequestInit} options - Fetch options; `signal` replaces the time limits, `stop` (a signal too) adds to them
  * @returns {Promise<{ body: Object, response: Response }>}
  */
-export const request = async ( path, options={} ) => {
+export const request = async ( path, { stop, ...options }={} ) => {
     const headers = options.body ? { 'Content-Type': `application/json`, ...options.headers } : options.headers
     const writing = Boolean( options.method ) && options.method !== `GET`
     if( writing ) writes++
@@ -37,6 +37,9 @@ export const request = async ( path, options={} ) => {
     const limit = new AbortController()
     const give_up = () => limit.abort( new DOMException( `The connection is too slow`, `TimeoutError` ) )
     let timer = setTimeout( give_up, ANSWER_MS )
+    const stop_now = () => limit.abort()
+    if( stop?.aborted ) stop_now()
+    stop?.addEventListener( `abort`, stop_now )
 
     // Counted until the body is in: the reply is what clears the composer
     try {
@@ -47,6 +50,7 @@ export const request = async ( path, options={} ) => {
         return { body: await parse_response( response ), response }
     } finally {
         clearTimeout( timer )
+        stop?.removeEventListener( `abort`, stop_now )
         if( writing ) writes--
     }
 }

@@ -385,7 +385,7 @@ const docker_rows = plan => {
         : `unknown`
 
     return [
-        [ `Docker build cache unused 7+ days`, cache ],
+        [ `Docker build cache unused ${ plan.build_cache_hours }+ hours`, cache ],
         [ `Babysit Docker images, ${ plan.images.length } unused`, image_estimate( plan ) ],
         [ `Babysit stopped containers, ${ plan.containers.length }`, `size not measured` ],
     ]
@@ -583,13 +583,13 @@ export const cmd_prune = async ( cmd, {
         if( docker_plan.error ) write_line( output, `Skipping Docker cleanup: ${ docker_plan.error.message }` )
         else {
             // Unknown is not zero: an unmeasured cache is named, never counted as 0 B
-            const { build_cache_bytes, build_cache_private_bytes, image_bytes, image_unique_bytes } = docker_plan
+            const { build_cache_hours, build_cache_bytes, build_cache_private_bytes, image_bytes, image_unique_bytes } = docker_plan
             const cache_known = Number.isFinite( build_cache_bytes )
             const low = cache_known && Number.isFinite( image_unique_bytes ) ? ( build_cache_private_bytes ?? 0 ) + image_unique_bytes : null
             const high = ( cache_known ? build_cache_bytes : 0 ) + image_bytes
             const estimate = `${ range_text( low, high ) }${ cache_known ? `` : ` plus build cache of unknown size` }`
             const clean_docker = /^(?:y|yes)$/i.test( ( await question(
-                `Prune Babysit's unused Docker containers and images, and build cache older than 7 days (${ estimate }; the cache is shared by all projects; nothing else is touched)? [y/N] `
+                `Prune Babysit's unused Docker containers and images, and build cache unused for ${ build_cache_hours } hours (${ estimate }; the cache is shared by all projects; nothing else is touched)? [y/N] `
             ) ).trim() )
 
             if( clean_docker ) {

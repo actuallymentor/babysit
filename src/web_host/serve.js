@@ -5,14 +5,17 @@ import { list_sessions } from '../tmux/session.js'
 import { inspect_stored_sessions, list_stored_sessions } from '../sessions/store.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { ACCOUNT_USAGE_IDLE_MS, refresh_account_usage } from '../web_bridge/account_usage.js'
 import { log } from '../utils/log.js'
 import { read_web_roots } from './authorize.js'
 import { build_catalog } from './catalog.js'
 import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
+import { published_prompts } from '../settings/prompt_catalog.js'
 import { published_settings } from '../settings/store.js'
 import { published_subscriptions } from '../subscriptions/manage.js'
+import { DISK_HEALTH_LOG, disk_health_due } from '../disk_health.js'
 import { create_disk_map } from './disk_map.js'
 import { create_logos } from './logos.js'
 import { create_publisher, retire_brief, retire_pictures } from './publisher.js'
@@ -44,6 +47,7 @@ const TICK_MS = 1_000
 const PUBLISH_MS = 3_000
 const PRUNE_MS = 60 * 60_000
 const UPDATE_CHECK_MS = 5 * 60_000
+const LIMITS_CHECK_MS = 60_000
 const ROOTS_TTL_MS = 5_000
 
 const sleep = ms => new Promise( resolve => setTimeout( resolve, ms ) )
@@ -89,6 +93,14 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     // Its own scope: the update restarts this service after new code, which must not kill the update
     const run_update = () => spawn_owned( [ ...command, `update` ], { scope, log_path: AUTO_UPDATE_LOG } )
 
+    // The clone and build cache sizes on the Machine card. A process of its own, after everyone
+    // else: it can take minutes, and stopping this service must not wait for it
+    let disk_check = null
+    const run_disk_check = () => disk_check ??= spawn_owned( [ `nice`, `-n`, `19`, ...command, `__disk-health` ], { scope, log_path: DISK_HEALTH_LOG } )
+        .then( code => code !== 0 && log.warn( `Measuring clones and build cache ended with ${ code ?? `no exit code (not started or killed)` }; see ${ DISK_HEALTH_LOG }` ) )
+        .catch( error => log.warn( `Measuring clones and build cache did not start: ${ error.message }` ) )
+        .finally( () => disk_check = null )
+
     // The roots file is read at most every few seconds, so edits apply quickly
     let roots_cache = { at: -Infinity, value: [] }
     const roots = () => {
@@ -112,6 +124,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
         settings: () => published_settings(),
+        prompts: () => published_prompts(),
         subscriptions: published_subscriptions,
         models: () => ( { codex: codex_models() } ),
         skills: create_skill_reader(),
@@ -174,6 +187,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     let published_at = -Infinity
     let pruned_at = -Infinity
     let update_checked_at = -Infinity
+    let limits_checked_at = -Infinity
     let waiting_notice = false
 
     try {
@@ -190,6 +204,12 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                         published_at = Date.now()
                         await publisher.publish_all()
                     }
+                    // Account limits when no thread's monitor reads them; never waited for
+                    if( Date.now() - limits_checked_at >= LIMITS_CHECK_MS ) {
+                        limits_checked_at = Date.now()
+                        refresh_account_usage( { directory: bridge_dir, max_age_ms: ACCOUNT_USAGE_IDLE_MS } )
+                            .catch( error => log.debug( `Account limits not read: ${ error.message }` ) )
+                    }
                 }
                 if( Date.now() - pruned_at >= PRUNE_MS ) {
                     pruned_at = Date.now()
@@ -202,6 +222,8 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                 // record keeps it hourly, whoever starts it)
                 if( Date.now() - update_checked_at >= UPDATE_CHECK_MS ) {
                     update_checked_at = Date.now()
+                    // Its shared record keeps this one hourly too, whoever measures
+                    if( disk_health_due() ) run_disk_check()
                     maybe_auto_update( { quiet: true, start_update: () => {
                         run_update()
                             .then( code => code !== 0 && log.warn( `Automatic babysit update ended with ${ code ?? `no exit code (not started or killed)` }; see ${ AUTO_UPDATE_LOG }` ) )

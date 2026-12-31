@@ -10,9 +10,11 @@ import { write_atomic_json } from './web_bridge/files.js'
 
 // What Babysit stores (clones, Docker build cache) is slow to measure: `du`
 // walks millions of files and `buildx du` waits on daemon locks. So it runs
-// hourly in the background and every `babysit watch` window shares one answer.
+// hourly in the background, from the web service or any `babysit watch` window,
+// and they all share one answer.
 // Free space is cheap (statfs) and read live on every frame.
 export const DISK_HEALTH_PATH = join( BABYSIT_DIR, `disk-health.json` )
+export const DISK_HEALTH_LOG = join( BABYSIT_DIR, `disk-health.log` )
 
 const CHECK_INTERVAL_MS = 60 * 60_000
 
@@ -32,7 +34,9 @@ export const CLEAR_FREE_RATIO = 0.20
 export const CRITICAL_FREE_BYTES = 10e9
 
 // Huge build caches stall launches while the daemon cleans them up; that
-// cost is absolute, not relative to the drive. Four times the 50 GB GC cap.
+// cost is absolute, not relative to the drive. The README recommends a daemon
+// cap well below this: Docker reads "200GB" as 215e9 bytes, so a cache kept at
+// that cap would warn forever with little for prune to clear.
 export const BUILD_CACHE_WARN_BYTES = 200e9
 
 /**
@@ -56,6 +60,15 @@ export const read_disk_health = ( path = DISK_HEALTH_PATH ) => {
 export const docker_in_use = () => command_exists( `docker` ) && list_stored_sessions().some( session => session_runtime( session ) === `docker` )
 
 /**
+ * Whether the last answer is over an hour old and nobody is measuring right now.
+ * @param {Object} [health] - From read_disk_health
+ * @param {number} [now] - Epoch milliseconds
+ * @returns {boolean}
+ */
+export const disk_health_due = ( health = read_disk_health(), now = Date.now() ) =>
+    now - ( health.checked_at ?? -Infinity ) >= CHECK_INTERVAL_MS && now - ( health.claimed_at ?? -Infinity ) >= CHECK_CLAIM_MS
+
+/**
  * Measure Babysit's storage when the last answer is over an hour old and no
  * other process is measuring right now. Never throws: each measurement that
  * fails keeps its previous value, and the next one is due after the claim.
@@ -73,9 +86,7 @@ export const refresh_disk_health = async ( {
 } = {} ) => {
 
     const health = read_disk_health( path )
-    const fresh = now() - ( health.checked_at ?? -Infinity ) < CHECK_INTERVAL_MS
-    const claimed = now() - ( health.claimed_at ?? -Infinity ) < CHECK_CLAIM_MS
-    if( fresh || claimed ) return health
+    if( !disk_health_due( health, now() ) ) return health
 
     const save = record => {
         try {
@@ -102,8 +113,29 @@ export const refresh_disk_health = async ( {
         clones_dir,
         clones_bytes: clones_bytes ?? health.clones_bytes ?? null,
         docker_root_dir: root_dir ?? health.docker_root_dir ?? null,
-        build_cache_bytes: cache?.total_bytes ?? health.build_cache_bytes ?? null,
+        // Without Docker sessions nobody measures it any more: an old size would look current
+        build_cache_bytes: docker ? cache?.total_bytes ?? health.build_cache_bytes ?? null : null,
     } )
+
+}
+
+/**
+ * Hidden entry point: `babysit __disk-health`, the web dispatcher's child. The record keeps
+ * the last known cache size when Docker does not answer; this says so, for the log.
+ * @param {Object} [options] - As refresh_disk_health
+ * @returns {Promise<number>} Exit code, 1 when the build cache could not be measured
+ */
+export const cmd_disk_health = async ( { measure_cache = measure_build_cache, ...options } = {} ) => {
+
+    let code = 0
+    const noted = () => measure_cache().catch( error => {
+        code = 1
+        console.error( `${ new Date().toISOString() } Build cache not measured: ${ error.message }` )
+        throw error
+    } )
+
+    await refresh_disk_health( { ...options, measure_cache: noted } )
+    return code
 
 }
 
@@ -157,7 +189,7 @@ export const disk_warnings = ( health = {}, { pressured = new Set(), seams } = {
     }
 
     if( health.build_cache_bytes > BUILD_CACHE_WARN_BYTES ) {
-        lines.push( `Docker build cache is ${ format_bytes( health.build_cache_bytes ) }: this slows down every launch. Run \`babysit prune\` to clear cache unused for 7 days.` )
+        lines.push( `Docker build cache is ${ format_bytes( health.build_cache_bytes ) }: this slows down every launch. Run \`babysit prune\` to clear what has not been used lately.` )
     }
 
     return { lines, pressured: now_pressured }

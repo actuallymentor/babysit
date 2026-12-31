@@ -1,3 +1,5 @@
+import { disk_size } from './format.js'
+
 const MIB = 1024 ** 2
 const GIB = 1024 ** 3
 const MINUTE = 60_000
@@ -39,6 +41,16 @@ export const reset_label = ( resets_at, now=Date.now() ) => {
     const minutes = Math.floor( ms % HOUR / MINUTE )
     const parts = days ? [ `${ days }d`, hours && `${ hours }h` ] : hours ? [ `${ hours }h`, minutes && `${ minutes }m` ] : [ `${ minutes }m` ]
     return `Resets in ${ parts.filter( Boolean ).join( ` ` ) }`
+}
+
+/** Time until a reset in few characters: `3d 2h`, `9h`, `45m`; null once it passed. */
+export const time_left = ( resets_at, now=Date.now() ) => {
+    const ms = Date.parse( resets_at ) - now
+    if( !( ms >= MINUTE ) ) return null
+    if( ms < HOUR ) return `${ Math.floor( ms / MINUTE ) }m`
+    if( ms < DAY ) return `${ Math.floor( ms / HOUR ) }h`
+    const hours = Math.floor( ms % DAY / HOUR )
+    return [ `${ Math.floor( ms / DAY ) }d`, hours && `${ hours }h` ].filter( Boolean ).join( ` ` )
 }
 
 /** Percent used, derived from remaining or numeric amounts (OpenRouter budgets) when not reported. */
@@ -89,7 +101,7 @@ const STATUS_TEXT = {
     unavailable: `Limits not exposed`,
 }
 
-const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
+export const AGENT_NAMES = { claude: `Claude`, codex: `Codex`, opencode: `OpenCode`, antigravity: `Antigravity` }
 
 /**
  * The limit with the least headroom across signed-in agents, for the
@@ -131,8 +143,9 @@ const login_key = agent => {
 /**
  * Account usage as rings: one per account, one more per model with its own limit.
  * @param {Object|null} usage - Snapshot usage
- * @returns {{ rings: Object[], notes: string[] }} Rings `{ id, name, sub, outer, inner, percent, facts }`: `outer` and `inner`
- *   are percentages or null, `percent` the fuller one, `facts` everything in words. Notes: accounts without a number
+ * @returns {{ rings: Object[], notes: string[] }} Rings `{ id, name, sub, outer, inner, percent, resets_at, general, logins, facts }`: `outer` and `inner`
+ *   are percentages or null, `percent` the fuller one, `resets_at` when the outer one resets, `general` whether it is
+ *   the account's week for all models, `logins` whose it is (`agent:account`), `facts` everything in words. Notes: accounts without a number
  */
 export const usage_rings = usage => {
 
@@ -181,6 +194,9 @@ export const usage_rings = usage => {
                 outer: outer?.percent ?? null,
                 inner: inner?.percent ?? null,
                 percent: Math.max( ...limits.map( limit => limit.percent ) ),
+                resets_at: outer?.resets_at || null,
+                general: !scope && Boolean( outer ),
+                logins: agents.map( entry => `${ entry.agent }:${ entry.account || `default` }` ),
                 facts: [
                     ...limits.map( limit => [ `${ limit.label } ${ format_percent( limit.percent ) }`, limit.resets_at && reset_label( limit.resets_at )?.replace( /^R/, `r` ) ].filter( Boolean ).join( `, ` ) ),
                     ...index === 0 ? amounts : [],
@@ -270,4 +286,60 @@ export const server_load_summary = ( system, now = Date.now() ) => {
         stale,
         tightest,
     }
+}
+
+const cores_label = cores => cores ? `${ cores } ${ cores === 1 ? `core` : `cores` }` : null
+
+/**
+ * The server as rings: CPU, memory, swap and disk, or what its containers use when
+ * the host does not measure itself (older hosts).
+ * @param {Object} status - `{ system, containers, rows }`
+ * @returns {Object[]} `{ key, name, percent, level, size, facts }`: `percent` null when unknown, `size` the
+ *   one amount under the ring, `facts` the rest in words
+ */
+export const host_rings = ( { system, containers, rows = [] } ) => {
+
+    const heaviest = heaviest_threads( rows ).map( row => `${ row.title || row.name } (${ container_label( row.session.container ) })` ).join( `, ` )
+    const shared = [
+        containers && `${ containers.sessions } ${ containers.sessions === 1 ? `container` : `containers` }${ containers.sampled < containers.sessions ? `, ${ containers.sampled } measured` : `` }`,
+        heaviest && `Heaviest threads: ${ heaviest }`,
+    ]
+    const ring = ( key, name, percent, size, facts ) => ( {
+        key, name, size,
+        percent: Number.isFinite( percent ) ? percent : null,
+        level: system_metric_level( key, percent ),
+        facts: facts.filter( Boolean ).join( ` · ` ),
+    } )
+
+    if( !system ) {
+        if( !containers ) return []
+        const { cpu_percent, host_cpus, host_memory_bytes, memory_bytes } = containers
+        const share = memory_bytes !== null && host_memory_bytes ? memory_bytes / host_memory_bytes * 100 : null
+        return [
+            ring( `cpu`, `CPU`, cpu_percent, cores_label( host_cpus ), shared ),
+            ring( `memory`, `Memory`, share, memory_bytes === null ? null : format_memory( memory_bytes ), [ host_memory_bytes && `of ${ format_memory( host_memory_bytes ) }`, ...shared ] ),
+        ]
+    }
+
+    const { cpu, memory, swap, disk } = system
+    const measured = part => part && Number.isFinite( part.percent )
+    return [
+        cpu && ring( `cpu`, `CPU`, cpu.percent, cores_label( cpu.cores ), [
+            cpu.load_avg && `Load ${ cpu.load_avg.map( value => value.toFixed( 1 ) ).join( `, ` ) }`,
+            Number.isFinite( containers?.cpu_percent ) && `containers ${ format_percent( containers.cpu_percent ) }`,
+            ...shared,
+        ] ),
+        measured( memory ) && ring( `memory`, `Memory`, memory.percent, format_memory( memory.used_bytes ), [
+            `${ format_memory( memory.used_bytes ) } of ${ format_memory( memory.total_bytes ) }`,
+            Number.isFinite( containers?.memory_bytes ) && `containers ${ format_memory( containers.memory_bytes ) }`,
+            ...shared,
+        ] ),
+        measured( swap ) && ring( `swap`, `Swap`, swap.percent, `of ${ format_memory( swap.total_bytes ) }`, [ `${ format_memory( swap.used_bytes ) } of ${ format_memory( swap.total_bytes ) }` ] ),
+        measured( disk ) && ring( `disk`, `Disk`, disk.percent, `${ disk_size( disk.free_bytes ) } free`, [
+            `${ disk_size( disk.free_bytes ) } free of ${ disk_size( disk.total_bytes ) }`,
+            Number.isFinite( disk.clones_bytes ) && `clones ${ disk_size( disk.clones_bytes ) }`,
+            Number.isFinite( disk.build_cache_bytes ) && `cache ${ disk_size( disk.build_cache_bytes ) }`,
+        ] ),
+    ].filter( Boolean )
+
 }

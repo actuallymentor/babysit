@@ -8,6 +8,7 @@ import { normalize_question } from './question.js'
 import { SECTION_IDS, normalize_section } from './sections.js'
 import { MODEL_ID } from './launch_options.js'
 import { normalize_disk_map } from './disk_map.js'
+import { normalize_prompts } from './bundled_prompts.js'
 import { normalize_recent, normalize_usage_stats } from './usage_stats.js'
 
 // Host cap on one message (src/web_bridge/protocol.js MAX_TEXT_BYTES): composer and launch
@@ -624,6 +625,9 @@ export const empty_host_files = names => land_host_files( { round: ++host_rounds
 
 /** What fills the disk; null before the first measurement, on older hosts and for colleagues. */
 export const load_disk_map = () => optional( `/api/disk-map`, normalize_disk_map )
+
+/** Babysit's bundled prompts for Settings › Prompts; null on older hosts and for colleagues. */
+export const load_prompts = () => optional( `/api/prompts`, normalize_prompts )
 
 /** Usage statistics, or null while the host has not published them. Big and slow-moving, so never part of the snapshot. */
 export const load_usage_stats = () => optional( `/api/usage-stats`, normalize_usage_stats )

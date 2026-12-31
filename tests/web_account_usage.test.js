@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSyn
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-import { ACCOUNT_USAGE_FILENAME, refresh_account_usage } from '../src/web_bridge/account_usage.js'
+import { ACCOUNT_USAGE_FILENAME, ACCOUNT_USAGE_IDLE_MS, refresh_account_usage } from '../src/web_bridge/account_usage.js'
 import { initialize_web_bridge } from '../src/web_bridge/init.js'
 
 const temporary_directories = []
@@ -34,6 +34,18 @@ afterEach( () => {
 } )
 
 describe( `web account usage`, () => {
+
+    it( `leaves a file younger than the caller's own limit alone`, async () => {
+        const { directory } = make_bridge()
+        const collect = async () => report
+        const refresh = ( minutes, options ) => refresh_account_usage( { directory, collect, now: () => Date.now() + minutes * 60_000, ...options } )
+
+        expect( await refresh( 0 ) ).toBe( true )
+        // Seven minutes on: a monitor reads again, the web dispatcher still waits
+        expect( await refresh( 7, { max_age_ms: ACCOUNT_USAGE_IDLE_MS } ) ).toBe( false )
+        expect( await refresh( 11, { max_age_ms: ACCOUNT_USAGE_IDLE_MS } ) ).toBe( true )
+        expect( await refresh( 7 ) ).toBe( true )
+    } )
 
     it( `writes an allowlisted document without host-only fields`, async () => {
         const { directory, path } = make_bridge()

@@ -87,9 +87,9 @@ const request_files = request_dir => readdirSync( request_dir ).filter( name => 
 const read_request = ( request_dir, name ) => JSON.parse( readFileSync( join( request_dir, name ), `utf8` ) )
 
 // Minimal SSE client: collects raw frames until closed
-const open_stream = ( origin, { cookie, headers={} }={} ) => new Promise( ( resolve, reject ) => {
-    const url = new URL( `${ origin }/api/stream` )
-    const request = http_request( { headers: { ... cookie ? { Cookie: cookie } : {} , ...headers }, host: url.hostname, path: url.pathname, port: url.port }, response => {
+const open_stream = ( origin, { cookie, headers={}, query=`` }={} ) => new Promise( ( resolve, reject ) => {
+    const url = new URL( `${ origin }/api/stream${ query }` )
+    const request = http_request( { headers: { ... cookie ? { Cookie: cookie } : {} , ...headers }, host: url.hostname, path: `${ url.pathname }${ url.search }`, port: url.port }, response => {
         const frames = []
         let buffer = ``
         response.setEncoding( `utf8` )
@@ -519,6 +519,44 @@ test( `uploads: the host's size limit applies, declared or not, and parallel upl
 
 // ── SSE ─────────────────────────────────────────────────────────────
 
+test( `stream: beats keep coming while other frames go out`, async () => {
+    const env = await start_server( { config: { stream_heartbeat_ms: 150, stream_tick_ms: 25 } } )
+    try {
+        const stream = await open_stream( env.origin, { cookie: await env.login() } )
+        // A thread the app isn't showing: its frames reach the page, but no listener
+        let revision = 0
+        const busy = setInterval( () => write_json( join( env.state_dir, `threads`, `thread-1.json` ), { entries: Array.from( { length: ++revision }, ( _, id ) => ( { id } ) ), protocol: 1, thread_id: `thread-1` } ), 30 )
+        await new Promise( done => setTimeout( done, 1_000 ) )
+        clearInterval( busy )
+        assert.ok( stream.frames.filter( is_event( `thread:thread-1` ) ).length > 10 )
+        assert.ok( stream.frames.filter( is_event( `beat` ) ).length >= 4 )
+        stream.close()
+    } finally {
+        env.stop()
+    }
+} )
+
+test( `stream: a page's new stream replaces its last one, and nobody else's`, async () => {
+    const env = await start_server( { config: { stream_max_clients: 2, stream_tick_ms: 25 } } )
+    try {
+        const cookie = await env.login()
+        const [ mine, other ] = await Promise.all( [ `mine`, `other` ].map( tab => open_stream( env.origin, { cookie, query: `?tab=${ tab }` } ) ) )
+        let other_ended = false
+        other.response.on( `end`, () => other_ended = true )
+        const ended = new Promise( done => mine.response.on( `end`, done ) )
+
+        // At the cap already: it takes the place of the old one
+        const again = await open_stream( env.origin, { cookie, query: `?tab=mine` } )
+        assert.equal( again.response.statusCode, 200 )
+        await ended
+        assert.equal( other_ended, false )
+        assert.equal( ( await fetch( `${ env.origin }/api/stream?tab=third`, { headers: { Cookie: cookie } } ) ).status, 503 )
+        for( const stream of [ again, other ] ) stream.close()
+    } finally {
+        env.stop()
+    }
+} )
+
 test( `stream: auth, headers, snapshot, change events, heartbeat`, async () => {
     const env = await start_server( { config: { stream_heartbeat_ms: 150, stream_tick_ms: 25 } } )
     try {
@@ -537,6 +575,8 @@ test( `stream: auth, headers, snapshot, change events, heartbeat`, async () => {
         assert.match( stream.response.headers[ `content-security-policy` ], /connect-src 'self'/ )
 
         const snapshot = event_data( await stream.wait_for( is_event( `snapshot` ) ) )
+        assert.ok( stream.frames.findIndex( is_event( `beat` ) ) < stream.frames.findIndex( is_event( `snapshot` ) ), `says it is there before anything big` )
+        assert.equal( event_data( stream.frames.find( is_event( `beat` ) ) ).beat_ms, 150, `and when to expect the next` )
         assert.equal( snapshot.sessions[ 0 ].session_id, `session-1` )
         assert.ok( snapshot.views )
         assert.ok( snapshot.host.fleet )
@@ -544,7 +584,8 @@ test( `stream: auth, headers, snapshot, change events, heartbeat`, async () => {
         assert.ok( snapshot.threads[ `thread-1` ] )
 
         // Nothing changed: heartbeats only
-        await stream.wait_for( frame => frame.startsWith( `: heartbeat` ) )
+        assert.equal( snapshot.beat_ms, 150 )
+        await stream.wait_for( is_event( `beat` ) )
         assert.equal( stream.frames.filter( is_event( `sessions` ) ).length, 0 )
         assert.equal( stream.frames.filter( is_event( `host` ) ).length, 0 )
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BookOpen, Download, EyeOff, Gauge, KeyRound, Keyboard, LayoutList, Link2, LogOut, Minus, Paperclip, Palette as PaletteIcon, Plus, RefreshCw, SlidersHorizontal, UserRound, Users, X } from 'lucide-react'
+import { BookOpen, Download, EyeOff, Gauge, KeyRound, Keyboard, LayoutList, Link2, LogOut, MessageSquareText, Minus, Paperclip, Palette as PaletteIcon, Plus, RefreshCw, SlidersHorizontal, UserRound, Users, X } from 'lucide-react'
 import styled, { keyframes } from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
@@ -10,11 +10,12 @@ import { Switch } from '../atoms/Switch.jsx'
 import { BabysitSettingsPane } from '../molecules/BabysitSettingsPane.jsx'
 import { HostUpdate } from '../molecules/HostUpdate.jsx'
 import { LoginsPane } from '../molecules/LoginsPane.jsx'
+import { PromptsPane } from '../molecules/PromptsPane.jsx'
 import { SubscriptionsPane } from '../molecules/SubscriptionsPane.jsx'
 import { Overview } from '../molecules/Overview.jsx'
 import { PublicLinksPane } from './Artifacts.jsx'
 import { SHORTCUTS } from './Overlays.jsx'
-import { can_switch_logos, change_logo } from '../../modules/actions.js'
+import { can_edit_prompts, can_switch_logos, change_logo } from '../../modules/actions.js'
 import { artifacts_on } from '../../modules/artifacts.js'
 import { patch_prefs, set_ui, toast, use_store } from '../../modules/store.js'
 import { MAX_PATTERNS, MAX_REGEX_TEXT, clean_patterns, pattern_error, pattern_matcher } from '../../modules/muted.js'
@@ -29,6 +30,8 @@ export const SETTINGS_SECTIONS = [
     [ `appearance`, `Appearance`, PaletteIcon, `Look` ],
     [ `lists`, `Lists`, LayoutList ],
     [ `muted`, `Muted`, EyeOff ],
+    // Admin, on hosts that let the web change them (see Settings)
+    [ `prompts`, `Prompts`, MessageSquareText ],
     // Only on dispatchers that store files, and for write keys (see Settings)
     [ `files`, `Files`, Paperclip ],
     [ `system`, `System`, Gauge ],
@@ -54,15 +57,15 @@ const Dialog = styled.dialog`
     border-radius: ${ ( { $desktop } ) => $desktop ? `0.875rem` : `0` };
     box-shadow: 0 18px 48px rgb(0 0 0 / 28%);
     color: var(--text);
-    height: ${ ( { $desktop } ) => $desktop ? `min(40rem, calc(100dvh - 4rem))` : `100dvh` };
+    height: ${ ( { $desktop } ) => $desktop ? `min(56rem, calc(100dvh - 4rem))` : `100dvh` };
     margin: auto;
     max-height: 100dvh;
     max-width: ${ ( { $desktop } ) => $desktop ? `calc(100vw - 2rem)` : `100vw` };
     overflow: hidden;
     padding: 0;
-    width: ${ ( { $desktop } ) => $desktop ? `56rem` : `100vw` };
+    width: ${ ( { $desktop } ) => $desktop ? `72rem` : `100vw` };
 
-    &[open] { animation: ${ rise } 220ms cubic-bezier(0.2, 0.8, 0.2, 1); display: grid; grid-template-columns: ${ ( { $desktop } ) => $desktop ? `12rem minmax(0, 1fr)` : `minmax(0, 1fr)` }; grid-template-rows: ${ ( { $desktop } ) => $desktop ? `minmax(0, 1fr)` : `auto auto minmax(0, 1fr)` }; }
+    &[open] { animation: ${ rise } 220ms cubic-bezier(0.2, 0.8, 0.2, 1); display: grid; grid-template-columns: ${ ( { $desktop } ) => $desktop ? `13rem minmax(0, 1fr)` : `minmax(0, 1fr)` }; grid-template-rows: ${ ( { $desktop } ) => $desktop ? `minmax(0, 1fr)` : `auto auto minmax(0, 1fr)` }; }
     &::backdrop { background: rgb(0 20 28 / 40%); }
     @media (prefers-reduced-motion: reduce) { &[open] { animation: none; } }
 `
@@ -552,7 +555,8 @@ function SettingsModal( { section, ...props } ) {
     const can_add_login = Boolean( fleet?.host_kinds?.includes( `login_add` ) )
     const admin = use_store( state => state.me?.admin !== false )
     const babysit_settings = admin && fleet?.host_kinds?.includes( `setting` ) && Array.isArray( fleet.settings ) ? fleet.settings : []
-    const shown = id => ( id !== `public` || artifacts_on( fleet ) ) && ( id !== `logins` || can_add_login ) && ( id !== `babysit` || babysit_settings.length > 0 ) && ( id !== `files` || admin && role === `write` && fleet?.host_features?.includes( `files` ) )
+    const prompts_editable = use_store( can_edit_prompts )
+    const shown = id => ( id !== `prompts` || prompts_editable ) && ( id !== `public` || artifacts_on( fleet ) ) && ( id !== `logins` || can_add_login ) && ( id !== `babysit` || babysit_settings.length > 0 ) && ( id !== `files` || admin && role === `write` && fleet?.host_features?.includes( `files` ) )
     const ranked = admin && role === `write` && Boolean( fleet?.subscriptions ) && fleet.host_kinds.includes( `subscription` )
     const sections = SETTINGS_SECTIONS.filter( ( [ id ] ) => shown( id ) ).map( section_of => ranked && section_of[ 0 ] === `logins` ? [ `logins`, `Subscriptions`, KeyRound, `Logins` ] : section_of )
     const current = sections.find( ( [ id ] ) => id === section ) || sections[ 0 ]
@@ -604,6 +608,7 @@ function SettingsModal( { section, ...props } ) {
             { id === `appearance` && <AppearancePane reading={ props.reading } /> }
             { id === `lists` && <ListsPane /> }
             { id === `muted` && <MutedPane /> }
+            { id === `prompts` && <PromptsPane /> }
             { id === `files` && <FilesPane /> }
             { id === `system` && <SystemPane /> }
             { id === `public` && <PublicLinksPane /> }

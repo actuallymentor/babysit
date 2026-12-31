@@ -4,13 +4,15 @@ import { get_boot_id } from '../sessions/lock.js'
 import { read_durable_exit } from '../sessions/transcript.js'
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
+import { join } from 'path'
 
 import { log } from '../utils/log.js'
 import { is_closing, is_host_session, load_session, session_original_workspace, session_workspace, update_session } from '../sessions/store.js'
 import { load_config } from '../babysit/yaml.js'
 import { approves_prompts } from '../agents/approval_bypass.js'
 import { get_agent, retired_agent_message } from '../agents/index.js'
-import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
+import { build_system_prompt, has_own_start, ensure_clone_safety_prompt } from '../modes/prompt.js'
+import { read_prompt_overrides } from '../settings/prompt_store.js'
 import { deliver_initial_prompt, release_initial_prompt_claim } from '../sessions/initial_prompt.js'
 import { credential_state_tmpfiles, session_credential_states, setup_credentials } from '../credentials/index.js'
 import { start_monitor } from '../babysit/monitor.js'
@@ -214,6 +216,7 @@ export const prompt_paths = ( session, { repo_names = workspace_repo_names, baby
         scratch: session.run_workspace,
         workspace_kind: kind,
         repos: kind === `workspace` && workspace ? repo_names( workspace ) : [],
+        texts: read_prompt_overrides( babysit_dir ? { path: join( babysit_dir, `prompts.json` ) } : {} ),
     }
 }
 
@@ -222,11 +225,17 @@ export const prompt_paths = ( session, { repo_names = workspace_repo_names, baby
  * @param {Object} session - Stored session metadata
  * @returns {{ config: Object, rules: Array }} Parsed config and rules
  */
-export const load_monitor_config = ( session = {} ) => load_config( session_workspace( session ), {
-    default_initial_prompt: build_system_prompt( mode_from_modifiers( session.modifiers ), prompt_paths( session ) ),
-    config_path: session.config_path || null,
-    source_dir: session.clone ? session_original_workspace( session ) : null,
-} )
+export const load_monitor_config = ( session = {} ) => {
+    const mode = mode_from_modifiers( session.modifiers )
+    const paths = prompt_paths( session )
+    return load_config( session_workspace( session ), {
+        default_initial_prompt: build_system_prompt( mode, paths ),
+        config_path: session.config_path || null,
+        source_dir: session.clone ? session_original_workspace( session ) : null,
+        web_prompts: paths.texts,
+        web_start: has_own_start( mode, paths.texts ),
+    } )
+}
 
 /**
  * Preserve a fresh auth result across a token rotation performed by the

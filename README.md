@@ -187,7 +187,7 @@ Status: `running` (foreground work), `waiting` (background shells/subagents), `i
 | `babysit restart <n\|id\|all>... [--force] [--detach] [--continue] [--account NAME]` | Close gracefully, resume on the current image. Needs an idle/waiting agent and captured session id (`--force` overrides). Claude moves to the account with most headroom. A single restart in a terminal opens the launch menu prefilled with the session's switches, to add or drop e.g. `--docker`/`--devices` |
 | `babysit freeze <n\|id\|all>...` / `unfreeze` | `docker pause` in place; host only. Ends at reboot; `close` unpauses |
 | `babysit archive [<n\|id>...] [--yes]` | Sink sessions to the bottom of the list (they keep running). No selectors: offers every grey-dot session. `open` un-archives |
-| `babysit prune [--list]` | Show reclaimable space; interactively prune Babysit's unused Docker images/containers, old build cache and managed clones |
+| `babysit prune [--list]` | Show reclaimable space; interactively prune Babysit's unused Docker images/containers, build cache unused for 72 hours ([configurable](#docker-build-cache)) and managed clones |
 | `babysit doctor --auth [agent] [--refresh]` | Real auth check (one prompt per agent); `--refresh` bypasses the 12h cache |
 | `babysit auth [status]` | Cached auth ages, checker state |
 | `babysit auth check [agent] [--force]` | Run the checker now |
@@ -534,7 +534,7 @@ docker compose -f examples/compose.web.yml up -d
 - Keep the bridge directory private (custom path: same absolute `BABYSIT_WEB_BRIDGE_DIR` for Babysit and Compose). The companion has no Docker/tmux/home access
 - Login lasts 30 days (`BABYSIT_WEB_SESSION_TTL_MS`); token rotation and logout end sessions
 - Turn on HTTP/2 in the proxy (nginx: `http2 on`): requests then share one connection, which shows on slow lines
-- Live updates use SSE (`GET /api/stream`): the proxy must not buffer it (`X-Accel-Buffering: no` is sent; nginx `proxy_buffering off`) and needs a long read timeout (`proxy_read_timeout 1h`); a heartbeat comment goes out every 25 s. Max 16 streams (`BABYSIT_WEB_STREAM_MAX_CLIENTS`); the app falls back to polling when the stream fails
+- Live updates use SSE (`GET /api/stream`): the proxy must not buffer it (`X-Accel-Buffering: no` is sent; nginx `proxy_buffering off`) and needs a long read timeout (`proxy_read_timeout 1h`); a `beat` event goes out every 15 s (`BABYSIT_WEB_STREAM_HEARTBEAT_MS`); without one for a while the app reconnects. Max 16 streams (`BABYSIT_WEB_STREAM_MAX_CLIENTS`); the app falls back to polling when the stream fails
 - After upgrades, restart old sessions to load the new version; Babysit Web marks them with an arrow (**Old version** in the thread, a click opens Restart)
 
 **Allow launches** (no roots = the web can't launch, resume, recover or restart; close, freeze, rename still work):
@@ -591,9 +591,11 @@ Disabling someone freezes their running sessions, pauses their queues and ends t
 | Safe to close? | After two quiet minutes the thread header's Close icon (and its ⋯ Close…) shows green safe · amber unsure · pink would lose work · grey not checked/busy; tooltip + Close dialog list why. Facts first: git in the clone (in the container: uncommitted, unpushed beyond what the clone started with, stashes, merge/rebase), queued messages; then, only if clean, the side chat's model checks for promised unfinished work. Sandboxes, loops, open asks and unreadable state stay amber |
 | Close when safe | Close asks **Cancel · When safe · Close now** (single, bulk and group). When safe marks the thread ("Closes when safe" badge) and it closes itself once the check above is green and a fresh look at git, queue, asks and incoming messages agrees; Close then offers **Keep open**. Follow-up messages keep the mark, a restart or resume drops it. Loops and sandboxes never read as safe, so they stay open. Needs a session started on 2.70+ |
 | Archive | Close + keep: the session stops, clone/transcript/queue stay (prune skips them). Archive drawer shows clone size; **Wake** resumes (optionally with a first message), or schedule a wake time; **Unarchive** moves it to History |
-| Side chat | On demand, never automatic: a chat with the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) over the journal, plan and queue. Opens as a modal from the header (bot-chat icon) without asking anything: the input starts on the editable default question. Sent unchanged it writes the status report (done · now · needs you · next); edited, it answers your question. Follow-ups carry the chat; ✎ New chat starts over; reopening keeps the chat. **Outdated** pill (header icon + modal, one click for a new one) once the thread moves on: a plan step, a finished turn, or needs-you/stuck changes. ⚙ in the modal edits the prompt's tone/focus instructions (host prefs, all threads + devices; records + sections stay code-owned; Reset to default). Never typed into the session |
+| Side chat | On demand, never automatic: a chat with the thread's workhorse model (Claude Opus · `gpt-6.2-sol`) over the journal, plan and queue. Opens as a modal from the header (bot-chat icon) without asking anything: the input starts on "Catch me up", which you can edit. Sent unchanged it writes the status report (done · now · needs you · next); edited, it answers your question. Follow-ups carry the chat; ✎ New chat starts over; reopening keeps the chat. **Outdated** pill (header icon + modal, one click for a new one) once the thread moves on: a plan step, a finished turn, or needs-you/stuck changes. ⚙ in the modal edits the prompt's tone/focus instructions (host prefs, all threads + devices; records + sections stay code-owned; Reset to default). Never typed into the session |
+| Prompts | Settings › Prompts (admin): every text Babysit sends on its own (opening prompt, per-switch texts, nudges, names, catch-ups) with an (i) that explains it. Write your own or **Reset to default**; start and switch texts reach new threads, nudges change on restart, the rest right away. Beats `~/.babysitrc.yaml`, not a project's `babysit.yaml`. The composer's ⚡ menu starts with `remindme` and `safeclose` on a new install |
 | Usage | Chart icon beside Settings: tokens your agents wrote per day, by hour of the week and ranked, by model, repo or user, in tokens or estimated API cost (7/30/90 days, recounted every 10 min at prices fetched daily from models.dev, or at once with new prices by the refresh button; needs the transcript archive), plus the newest 30 threads with who started them. Counts for the thread's owner; colleagues see only their own |
-| Account limits | A ring per account (and per model with its own limit), in Settings › System and in the card the sidebar's usage line and server button share. Outer ring the week, inner ring 5 hours, the number is the fuller one; amber above 80%, red at the limit. Point at or tap a ring for exact numbers, resets and credits. Agents on the same login share a ring |
+| Account limits | A ring per account (and per model with its own limit), in Settings › System and in the card the sidebar's usage line and server button share. Outer ring the week, inner ring 5 hours, the number is the fuller one; amber above 80%, red at the limit. Below it, when the week resets, with an hourglass when that is within 24 h and at least 25% is left. Point at or tap a ring for exact numbers, resets and credits. Agents on the same login share a ring. Read every 5 min by running threads, every 10 min without one |
+| Use it up | A bar above the board for the subscription that resets first among those with an hourglass (not paused, at most 95% of its 5 hours used, numbers under 15 min old): **Start a thread** opens New thread with it picked, × closes the bar until the next reset (per device). Colleagues: only Claude logins shared with them |
 | Disk space | Click Disk in that card or in Settings › System (or the sidebar button when it warns about the disk): folders as blocks by size, a tap zooms in. Whole disk: thread copies by thread name, Docker (its own count), your `web.roots`, home, system; what the service's user cannot read is "Not measured". "Can go" is what `babysit prune` clears by default. Measured at low priority when you open it and the last time is over an hour ago, or with ⟳; minutes on a big disk. Admin only |
 | Keys | `j`/`k` move, `e` done → next, `c` new, `n` note, `/` search, `⌘K` palette, `⌘B` board (Ctrl off Mac), `?` help; `⌘S`/`⌘Enter` launches from the new-thread sheet |
 
@@ -691,6 +693,28 @@ Excluded variables never enter the container: it gets a filtered copy of the rc,
 
 - `BABYSIT_HOME` must be absolute; set it on the host, export matching values for Compose, rerun `recover init` after changing
 - Image ships agent CLIs, Chrome/Puppeteer/Playwright (`chromium` = Chrome), ffmpeg, ImageMagick, psql, CMake, adb/fastboot, uiautomator2, pymobiledevice3; `babysit update` refreshes it and reports the version
+
+### Docker build cache
+
+Shared by every project on the host. `babysit prune` clears what no build used for 72 hours, after asking. To keep it longer or shorter:
+
+```yaml
+# ~/.babysitrc.yaml (host-wide: a project's babysit.yaml cannot set it)
+prune:
+    build_cache_hours: 168
+```
+
+Use multiples of 24: Docker reports ages in whole days, so in between the estimate shows less than what is cleared.
+
+To stop it growing between prunes, set a limit in Docker itself (`/etc/docker/daemon.json`; Docker before 28 calls it `defaultKeepStorage`):
+
+```json
+{ "builder": { "gc": { "enabled": true, "defaultMaxUsedSpace": "150GB" } } }
+```
+
+- Only for Docker's own builder, which cleans up now and then: the cache can grow past it for a while
+- Applies after a Docker restart, which stops running containers unless `live-restore` is on
+- Stay under 180GB: `babysit watch` warns above 200 GB, and Docker counts in 1024s, so its `200GB` is really 215 GB
 
 ## Develop
 

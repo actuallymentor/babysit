@@ -34,8 +34,8 @@ const USAGE_STATUSES = [ `ok`, `unavailable`, `unauthenticated`, `error` ]
 const OUTDATED_MONITOR = `This session runs an older babysit that cannot take web actions. Restart it on the host to enable them.`
 
 const HOST_FILES = [ `fleet`, `prefs`, `asks`, `results`, `artifacts`, `system`, `files`, `launch_queue`, `voice` ]
-// Read when a page asks, never announced on the stream: only the Usage page and the disk window need them
-const QUIET_FILES = [ `usage_stats`, `recent_threads`, `disk_map` ]
+// Read when a page asks, never announced on the stream: only the Usage page, the disk window and Settings › Prompts need them
+const QUIET_FILES = [ `usage_stats`, `recent_threads`, `disk_map`, `prompts` ]
 // A colleague's own prefs (the admin keeps prefs.json)
 const USER_PREFS_FILE = /^prefs-u_[a-f0-9]{12}$/
 const OWNER = /^(admin|u_[a-f0-9]{12})$/

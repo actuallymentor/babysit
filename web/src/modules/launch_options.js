@@ -27,7 +27,7 @@ export const DNS = [
 export const HINTS = {
     yolo: `Skip permission prompts`,
     clone: `Work in a fresh durable copy; the original is read-only`,
-    loop: `Repeat on idle: LOOP.md or "Keep going"`,
+    loop: `Repeat on idle: LOOP.md or the loop prompt`,
     docker: `Host Docker socket: sibling containers`,
     devices: `Pick device kinds: Android, iOS, Mac, Windows`,
     adb: `Android devices over network adb`,
