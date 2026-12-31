@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { reset_nudge, resets_soon } from '../src/modules/resets.js'
-import { host_rings, time_left, usage_rings } from '../src/modules/usage.js'
+import { reset_nudge, use_up_list } from '../src/modules/resets.js'
+import { host_rings, time_left } from '../src/modules/usage.js'
 
 const NOW = Date.parse( `2030-01-01T12:00:00Z` )
 const HOUR = 3_600_000
@@ -34,13 +34,15 @@ test( `nudge: the earliest reset among the subscriptions a launch may pick`, () 
     // Closed: the next one, also when the provider's stamp moved a second; a week later it is back
     assert.equal( pick( all, { closed: { 'codex:default': new Date( NOW + 3 * HOUR + 1_000 ).toISOString() } } ).name, `Claude personal` )
     assert.equal( pick( all, { closed: { 'codex:default': at( 3 - 168 ) } } ).name, `Codex` )
+    assert.deepEqual( use_up_list( { fleet: all, usage, now: NOW } ).map( ( { key } ) => key ), [ `codex:default`, `claude:personal`, `claude:work` ] )
     // Old numbers say nothing
+    assert.equal( pick( all, { usage: { ...usage, stale: true } } ), null )
     assert.equal( reset_nudge( { fleet: all, usage: { ...usage, fetched_at: at( -0.5 ) }, now: NOW } ), null )
     assert.equal( reset_nudge( { fleet: all, usage: null, now: NOW } ), null )
 } )
 
 test( `nudge: only for the general week, in its last day, with a quarter left and room in the 5 hours`, () => {
-    const soon = ( ...limits ) => usage_rings( usage_of( login( `claude`, `work`, ...limits ) ) ).rings.some( ring => resets_soon( ring, NOW ) )
+    const soon = ( ...limits ) => Boolean( reset_nudge( { fleet: fleet_of( `antigravity:default` ), usage: usage_of( login( `antigravity`, null, ...limits ) ), now: NOW } ) )
     assert.equal( soon( limit( `seven_day`, 75, 24 ) ), true )
     assert.equal( soon( limit( `seven_day`, 76, 24 ) ), false )
     assert.equal( soon( limit( `seven_day`, 10, 25 ) ), false )
@@ -49,13 +51,20 @@ test( `nudge: only for the general week, in its last day, with a quarter left an
     assert.equal( soon( limit( `five_hour`, 96, 2 ), limit( `seven_day`, 10, 5 ) ), false )
     assert.equal( soon( limit( `five_hour`, 10, 2 ) ), false )
     assert.equal( soon( limit( `weekly_scoped / Fable`, 10, 5 ) ), false )
+    // The last minute: too late, and it must not hide the next one
+    assert.equal( soon( limit( `seven_day`, 10, 0.01 ) ), false )
     // Antigravity's second pool has no reset
     assert.equal( soon( limit( `Weekly Limit Remaining / weekly`, 22, 2 ), limit( `Weekly Limit Remaining / weekly`, 0, null ) ), true )
+    // A full second pool: the new thread may land in it
+    assert.equal( soon( limit( `Weekly Limit Remaining / weekly`, 22, 2 ), limit( `Weekly Limit Remaining / weekly`, 100, 90 ) ), false )
 } )
 
 test( `a colleague's nudge is about the Claude logins shared with them`, () => {
     const usage = usage_of( login( `codex`, null, limit( `codex / 10080 min`, 5, 3 ) ), login( `claude`, `work`, limit( `seven_day`, 40, 20 ) ) )
     assert.equal( reset_nudge( { fleet: {}, usage, now: NOW } ).key, `claude:work` )
+    // The unnamed one is launched by name: left out, the host would take a login of their own first
+    const { account, name } = reset_nudge( { fleet: {}, usage: usage_of( login( `claude`, null, limit( `seven_day`, 40, 20 ) ) ), now: NOW } )
+    assert.deepEqual( [ account, name ], [ `default`, `Claude` ] )
 } )
 
 test( `host rings: one amount under each, the rest in words; containers alone on older hosts`, () => {

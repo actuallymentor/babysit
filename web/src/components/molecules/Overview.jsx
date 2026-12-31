@@ -101,7 +101,7 @@ function AccountUsage( { usage } ) {
                 </SectionHeading>
             </summary>
 
-            { !usage && <Muted>Limits appear once a session monitor refreshes them, every 5 minutes.</Muted> }
+            { !usage && <Muted>Limits appear a few minutes after Babysit first reads them.</Muted> }
             { usage && agents.length === 0 && <Muted>No signed-in agents on the host.</Muted> }
 
             { agents.length > 0 && <Card><UsageRings usage={ usage } /></Card> }

@@ -1,4 +1,4 @@
-import { SUBSCRIPTION_AGENTS, OWN_LOGIN, launch_accounts } from './subscriptions.js'
+import { SUBSCRIPTION_AGENTS, OWN_LOGIN, launch_accounts, subscription_label } from './subscriptions.js'
 import { AGENT_NAMES, usage_rings } from './usage.js'
 
 /**
@@ -7,16 +7,15 @@ import { AGENT_NAMES, usage_rings } from './usage.js'
  */
 
 const SOON_MS = 24 * 60 * 60_000
+// Its last minute is too late for a prompt, and has no words (time_left)
+const MIN_MS = 60_000
 const MIN_LEFT = 25
-// Fuller than this, the 5-hour limit would refuse the prompt now: launches skip it too (subscriptions.js)
-const MAX_INNER = 95
+// Fuller than this, a limit stops a big prompt almost at once: launches skip it too (subscriptions.js)
+const FULL = 95
 // Older readings may hide what was used since
 const FRESH_MS = 15 * 60_000
 // Providers report one reset a little differently each time
 const SAME_RESET_MS = 60 * 60_000
-
-/** Whether the limits were read recently enough to act on. */
-export const is_fresh = ( usage, now = Date.now() ) => now - Date.parse( usage?.fetched_at ) <= FRESH_MS
 
 /**
  * Whether a ring's week resets soon with much of it left.
@@ -24,41 +23,47 @@ export const is_fresh = ( usage, now = Date.now() ) => now - Date.parse( usage?.
  * @param {number} [now=Date.now()] - Epoch ms
  * @returns {boolean}
  */
-export const resets_soon = ( { general, outer, inner, resets_at }, now = Date.now() ) => {
+export const resets_soon = ( { general, outer, resets_at }, now = Date.now() ) => {
     const ms = Date.parse( resets_at ) - now
-    return general && ms > 0 && ms <= SOON_MS && 100 - outer >= MIN_LEFT && ( inner ?? 0 ) <= MAX_INNER
+    return general && ms >= MIN_MS && ms <= SOON_MS && 100 - outer >= MIN_LEFT
 }
 
 /**
- * The subscription to use up first: the earliest reset among those a launch may
- * pick, without the ones closed on this device.
- * @param {Object} context - `{ fleet, usage, closed, now }`, `closed` = `{ key: resets_at }`
- * @returns {{ key: string, agent: string, account: string|null, name: string, left: number, resets_at: string }|null}
+ * The subscriptions to use up, earliest reset first: only those a launch may pick now.
+ * @param {Object} context - `{ fleet, usage, now }`
+ * @returns {Object[]} `{ key, agent, account, name, left, resets_at }`
  */
-export const reset_nudge = ( { fleet, usage, closed = {}, now = Date.now() } ) => {
+export const use_up_list = ( { fleet, usage, now = Date.now() } ) => {
 
-    if( !is_fresh( usage, now ) ) return null
+    if( !usage || usage.stale || !( now - Date.parse( usage.fetched_at ) <= FRESH_MS ) ) return []
 
-    const found = SUBSCRIPTION_AGENTS.flatMap( agent => {
+    return SUBSCRIPTION_AGENTS.flatMap( agent => {
         const accounts = launch_accounts( fleet, usage, agent )
         return accounts.flatMap( entry => {
-            const ring = usage_rings( { agents: [ entry ] } ).rings.find( candidate => resets_soon( candidate, now ) )
-            if( !ring ) return []
-            // A lone login of this computer needs no name
-            const alone = accounts.length === 1 && ( entry.account || OWN_LOGIN ) === OWN_LOGIN
+            const general = usage_rings( { agents: [ entry ] } ).rings.filter( ring => ring.general )
+            const ring = general.find( candidate => resets_soon( candidate, now ) )
+            // Antigravity has two pools: a new thread may land in the full one
+            if( !ring || general.some( ( { percent } ) => percent > FULL ) ) return []
+            // One without a name is this computer's own login. Naming it keeps the launch on it
+            const account = entry.account || OWN_LOGIN
+            const alone = accounts.length === 1 && account === OWN_LOGIN
             return [ {
-                key: `${ agent }:${ entry.account || OWN_LOGIN }`,
+                key: `${ agent }:${ account }`,
                 agent,
-                account: entry.account || null,
-                name: alone ? AGENT_NAMES[ agent ] : `${ AGENT_NAMES[ agent ] } ${ entry.account || OWN_LOGIN }`,
+                account,
+                name: alone ? AGENT_NAMES[ agent ] : account === OWN_LOGIN ? `${ AGENT_NAMES[ agent ] } (${ subscription_label( account ).toLowerCase() })` : `${ AGENT_NAMES[ agent ] } ${ account }`,
                 left: Math.floor( 100 - ring.outer ),
                 resets_at: ring.resets_at,
             } ]
         } )
-    } )
-
-    return found
-        .filter( ( { key, resets_at } ) => !( Math.abs( Date.parse( closed[ key ] ) - Date.parse( resets_at ) ) < SAME_RESET_MS ) )
-        .sort( ( first, second ) => Date.parse( first.resets_at ) - Date.parse( second.resets_at ) )[ 0 ] || null
+    } ).sort( ( first, second ) => Date.parse( first.resets_at ) - Date.parse( second.resets_at ) )
 
 }
+
+/**
+ * The one the bar is about: the first to use up that was not closed on this device.
+ * @param {Object} context - As use_up_list, plus `closed` = `{ key: resets_at }`
+ * @returns {Object|null}
+ */
+export const reset_nudge = ( { closed = {}, ...context } ) => use_up_list( context )
+    .find( ( { key, resets_at } ) => !( Math.abs( Date.parse( closed[ key ] ) - Date.parse( resets_at ) ) < SAME_RESET_MS ) ) || null

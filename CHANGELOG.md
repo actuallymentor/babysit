@@ -5,7 +5,7 @@
 See when each subscription resets, and get a nudge to use up what is left. Web 0.113.0.
 
 ### Added
-- Web: a bar above the board when a subscription's week resets within 24 hours with at least 25% left. **Start a thread** opens New thread with that subscription picked; × closes the bar until the next reset. One at a time, the earliest reset first; none for a paused subscription, while its 5-hour limit is full, or when the numbers are over 15 minutes old
+- Web: a bar above the board when a subscription's week resets within 24 hours with at least 25% left. **Start a thread** opens New thread with that subscription picked; × closes the bar until the next reset. One at a time, the earliest reset first; none for a paused subscription, while its 5-hour limit is (nearly) full, or when the numbers are over 15 minutes old
 - Web: under each account ring, when its week resets. An hourglass marks the ones worth using up
 
 ### Changed

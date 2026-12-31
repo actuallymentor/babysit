@@ -143,9 +143,9 @@ const login_key = agent => {
 /**
  * Account usage as rings: one per account, one more per model with its own limit.
  * @param {Object|null} usage - Snapshot usage
- * @returns {{ rings: Object[], notes: string[] }} Rings `{ id, name, sub, outer, inner, percent, resets_at, general, facts }`: `outer` and `inner`
+ * @returns {{ rings: Object[], notes: string[] }} Rings `{ id, name, sub, outer, inner, percent, resets_at, general, logins, facts }`: `outer` and `inner`
  *   are percentages or null, `percent` the fuller one, `resets_at` when the outer one resets, `general` whether it is
- *   the account's week for all models, `facts` everything in words. Notes: accounts without a number
+ *   the account's week for all models, `logins` whose it is (`agent:account`), `facts` everything in words. Notes: accounts without a number
  */
 export const usage_rings = usage => {
 
@@ -196,6 +196,7 @@ export const usage_rings = usage => {
                 percent: Math.max( ...limits.map( limit => limit.percent ) ),
                 resets_at: outer?.resets_at || null,
                 general: !scope && Boolean( outer ),
+                logins: agents.map( entry => `${ entry.agent }:${ entry.account || `default` }` ),
                 facts: [
                     ...limits.map( limit => [ `${ limit.label } ${ format_percent( limit.percent ) }`, limit.resets_at && reset_label( limit.resets_at )?.replace( /^R/, `r` ) ].filter( Boolean ).join( `, ` ) ),
                     ...index === 0 ? amounts : [],

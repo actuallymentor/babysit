@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Hourglass } from 'lucide-react'
 import styled from 'styled-components'
 import { Ring, RingFacts, Rings } from '../atoms/Rings.jsx'
-import { is_fresh, resets_soon } from '../../modules/resets.js'
+import { resets_soon, use_up_list } from '../../modules/resets.js'
+import { use_model } from '../../modules/triage.js'
 import { time_left, usage_rings, usage_tone } from '../../modules/usage.js'
 import { use_clock } from '../../hooks/use_clock.js'
 
@@ -25,6 +26,14 @@ const Reset = styled.em`
 
     &[data-soon] { padding: 0 0.4rem; background: var(--soft); color: var(--primary); font-weight: 700; }
     && svg { flex-shrink: 0; height: 0.8125rem; width: 0.8125rem; }
+    i { font-style: normal; }
+
+    /* Small phones: three labels side by side need the room */
+    @media (max-width: 24rem) {
+        font-size: 0.75rem;
+        &[data-soon] { padding: 0 0.25rem; }
+        i { display: none; }
+    }
 `
 
 const arc = percent => percent === null ? null : { percent, color: usage_tone( percent ) }
@@ -41,7 +50,9 @@ export function UsageRings( { usage, narrow = false } ) {
 
     const now = use_clock( at => Math.floor( at / 60_000 ) ) * 60_000
     const { rings, notes } = usage_rings( usage )
-    const fresh = is_fresh( usage, now )
+    // The hourglass and the board's bar follow one rule
+    const { fleet } = use_model()
+    const usable = use_up_list( { fleet, usage, now } ).map( ( { key } ) => key )
     const [ pointed, set_pointed ] = useState( null )
     const [ picked, set_picked ] = useState( null )
     const shown = rings.find( ( { id } ) => id === ( pointed || picked ) )
@@ -51,7 +62,7 @@ export function UsageRings( { usage, narrow = false } ) {
             { rings.map( ring => {
                 const { id, name, sub, outer, inner, percent, resets_at, facts } = ring
                 const left = resets_at && time_left( resets_at, now )
-                const soon = fresh && resets_soon( ring, now )
+                const soon = ring.logins.some( login => usable.includes( login ) ) && resets_soon( ring, now )
                 return <button
                     aria-label={ `${ [ name, sub ].filter( Boolean ).join( ` ` ) }: ${ facts }` }
                     aria-pressed={ picked === id }
@@ -65,7 +76,7 @@ export function UsageRings( { usage, narrow = false } ) {
                 >
                     <Ring arcs={ [ arc( outer ), arc( inner ) ] } percent={ percent } />
                     <span><b>{ name }</b>{ sub && <small>{ sub }</small> }</span>
-                    { left && <Reset data-soon={ soon || undefined }>{ soon && <Hourglass aria-hidden="true" strokeWidth={ 1.75 } /> }resets in { left }</Reset> }
+                    { left && <Reset data-soon={ soon || undefined }>{ soon && <Hourglass aria-hidden="true" strokeWidth={ 1.75 } /> }<span>resets <i>in </i>{ left }</span></Reset> }
                 </button>
             } ) }
         </Rings> }

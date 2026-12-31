@@ -107,7 +107,7 @@ Heartbeat comments every 25 s. Proxies must not buffer (\`X-Accel-Buffering: no\
 }
 \`\`\`
 
-Usage refreshes every 5 minutes on the host; container figures every 30 seconds.
+Usage refreshes every 5 minutes on the host (10 while no thread runs); container figures every 30 seconds.
 `
 
 /** How to read Babysit's JSON API with a read-only key. */
