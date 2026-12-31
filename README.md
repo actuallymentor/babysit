@@ -187,7 +187,7 @@ Status: `running` (foreground work), `waiting` (background shells/subagents), `i
 | `babysit restart <n\|id\|all>... [--force] [--detach] [--continue] [--account NAME]` | Close gracefully, resume on the current image. Needs an idle/waiting agent and captured session id (`--force` overrides). Claude moves to the account with most headroom. A single restart in a terminal opens the launch menu prefilled with the session's switches, to add or drop e.g. `--docker`/`--devices` |
 | `babysit freeze <n\|id\|all>...` / `unfreeze` | `docker pause` in place; host only. Ends at reboot; `close` unpauses |
 | `babysit archive [<n\|id>...] [--yes]` | Sink sessions to the bottom of the list (they keep running). No selectors: offers every grey-dot session. `open` un-archives |
-| `babysit prune [--list]` | Show reclaimable space; interactively prune Babysit's unused Docker images/containers, old build cache and managed clones |
+| `babysit prune [--list]` | Show reclaimable space; interactively prune Babysit's unused Docker images/containers, build cache unused for 72 hours ([configurable](#docker-build-cache)) and managed clones |
 | `babysit doctor --auth [agent] [--refresh]` | Real auth check (one prompt per agent); `--refresh` bypasses the 12h cache |
 | `babysit auth [status]` | Cached auth ages, checker state |
 | `babysit auth check [agent] [--force]` | Run the checker now |
@@ -693,6 +693,28 @@ Excluded variables never enter the container: it gets a filtered copy of the rc,
 
 - `BABYSIT_HOME` must be absolute; set it on the host, export matching values for Compose, rerun `recover init` after changing
 - Image ships agent CLIs, Chrome/Puppeteer/Playwright (`chromium` = Chrome), ffmpeg, ImageMagick, psql, CMake, adb/fastboot, uiautomator2, pymobiledevice3; `babysit update` refreshes it and reports the version
+
+### Docker build cache
+
+Shared by every project on the host. `babysit prune` clears what no build used for 72 hours, after asking. To keep it longer or shorter:
+
+```yaml
+# ~/.babysitrc.yaml (host-wide: a project's babysit.yaml cannot set it)
+prune:
+    build_cache_hours: 168
+```
+
+Use multiples of 24: Docker reports ages in whole days, so in between the estimate shows less than what is cleared.
+
+To stop it growing between prunes, set a limit in Docker itself (`/etc/docker/daemon.json`; Docker before 28 calls it `defaultKeepStorage`):
+
+```json
+{ "builder": { "gc": { "enabled": true, "defaultMaxUsedSpace": "150GB" } } }
+```
+
+- Only for Docker's own builder, which cleans up now and then: the cache can grow past it for a while
+- Applies after a Docker restart, which stops running containers unless `live-restore` is on
+- Stay under 180GB: `babysit watch` warns above 200 GB, and Docker counts in 1024s, so its `200GB` is really 215 GB
 
 ## Develop
 

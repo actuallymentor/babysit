@@ -37,7 +37,7 @@ import {
 } from '../src/cli/prune.js'
 import { load_session, save_session, update_session } from '../src/sessions/store.js'
 import { list_sessions } from '../src/tmux/session.js'
-import { plan_docker_prune, prune_unused_docker } from '../src/docker/prune.js'
+import { build_cache_hours, plan_docker_prune, prune_unused_docker } from '../src/docker/prune.js'
 
 const DAY_MS = 24 * 60 * 60 * 1_000
 
@@ -149,6 +149,7 @@ describe( `Docker cleanup`, () => {
                     return `x  true  3GB  9 days ago\ny  true  1GB*  9 days ago\nTotal: 5GB`
                 },
                 shared_sizes: async () => new Map( [ [ `sha256:free`, 1.5e9 ], [ `sha256:busy`, 1.5e9 ] ] ),
+                cache_hours: () => 72,
             } )
 
             expect( plan ).toEqual( {
@@ -156,11 +157,52 @@ describe( `Docker cleanup`, () => {
                 images: [ { id: `sha256:free`, bytes: 2e9 } ],
                 image_bytes: 2e9,
                 image_unique_bytes: 0.5e9,
+                build_cache_hours: 72,
                 build_cache_bytes: 4e9,
                 build_cache_private_bytes: 3e9,
                 build_cache_total_bytes: 5e9,
             } )
             expect( calls.some( ( [ , verb ] ) => verb === `rm` || verb === `prune` ) ).toBe( false )
+        } finally {
+            rmSync( directory, { recursive: true, force: true } )
+        }
+
+    } )
+
+    it( `reads how long build cache is kept from the global config, and refuses to guess`, async () => {
+
+        const directory = mkdtempSync( join( tmpdir(), `babysit-docker-hours-` ) )
+        const config_path = join( directory, `.babysitrc.yaml` )
+        const hours_of = yaml => {
+            writeFileSync( config_path, yaml )
+            return build_cache_hours( { config_path } )
+        }
+
+        try {
+            expect( build_cache_hours( { config_path } ) ).toBe( 72 )
+            expect( hours_of( `web:\n  roots: []\n` ) ).toBe( 72 )
+            expect( hours_of( `prune:\n` ) ).toBe( 72 )
+            expect( hours_of( `prune:\n  build_cache_hours: 168\n` ) ).toBe( 168 )
+
+            for( const wrong of [ `0`, `-24`, `1.5`, `72h`, `"72"`, `true`, `` ] ) {
+                expect( () => hours_of( `prune:\n  build_cache_hours: ${ wrong }\n` ) ).toThrow( `must be a positive whole number of hours` )
+            }
+            for( const wrong of [ `168`, `168h`, `[ 168 ]`, `[ { build_cache_hours: 168 } ]`, `{ cache_hours: 168 }`, `{build_cache_hours:168}` ] ) {
+                expect( () => hours_of( `prune: ${ wrong }\n` ) ).toThrow( `takes only build_cache_hours` )
+            }
+            for( const wrong of [ `- prune`, `false`, `0` ] ) expect( () => hours_of( `${ wrong }\n` ) ).toThrow( `~/.babysitrc.yaml is unreadable` )
+            expect( hours_of( `# only comments\n` ) ).toBe( 72 )
+            expect( () => hours_of( `prune: [` ) ).toThrow( `~/.babysitrc.yaml is unreadable` )
+
+            // One that makes no sense stops the cleanup before Docker hears of it
+            let calls = 0
+            await expect( plan_docker_prune( {
+                sessions_dir: directory,
+                command_prefix: [ `docker` ],
+                run_command: async () => calls++,
+                cache_hours: () => hours_of( `prune:\n  build_cache_hours: 0\n` ),
+            } ) ).rejects.toThrow( `must be a positive whole number of hours` )
+            expect( calls ).toBe( 0 )
         } finally {
             rmSync( directory, { recursive: true, force: true } )
         }
@@ -179,6 +221,7 @@ describe( `Docker cleanup`, () => {
                 command_prefix: [ `docker` ],
                 measure_cache: async () => null,
                 shared_sizes: async () => null,
+                cache_hours: () => 72,
                 run_command: async ( command, args ) => {
                     if( args[0] === `container` ) return ``
                     return [
@@ -202,11 +245,13 @@ describe( `Docker cleanup`, () => {
 
         const directory = mkdtempSync( join( tmpdir(), `babysit-docker-stale-` ) )
         const removed = []
+        const filters = []
 
         try {
             const plan = {
                 containers: [ { id: `c-old`, name: `old` }, { id: `c-new`, name: `new` } ],
                 images: [ { id: `sha256:old`, bytes: 1 }, { id: `sha256:new`, bytes: 1 } ],
+                build_cache_hours: 100,
             }
             // Saved while prune waited for the y/N answer
             save_session( { babysit_id: `late`, container_id: `c-new`, image_id: `sha256:new` }, { directory } )
@@ -217,11 +262,14 @@ describe( `Docker cleanup`, () => {
                 command_prefix: [ `docker` ],
                 run_command: async ( command, args ) => {
                     if( args[1] === `rm` ) removed.push( args[2] )
+                    if( args[1] === `prune` ) filters.push( args.at( -1 ) )
                     return ``
                 },
             } )
 
             expect( removed ).toEqual( [ `c-old`, `sha256:old` ] )
+            // The age that was confirmed, whatever the config says by now
+            expect( filters ).toEqual( [ `until=100h` ] )
         } finally {
             rmSync( directory, { recursive: true, force: true } )
         }
@@ -820,7 +868,7 @@ describe( `prune command interaction`, () => {
     }
 
     // Nothing to reclaim from Docker, and no real daemon or disk is consulted
-    const docker_plan = { containers: [], images: [], image_bytes: 0, build_cache_bytes: 0, build_cache_total_bytes: 0 }
+    const docker_plan = { containers: [], images: [], image_bytes: 0, build_cache_hours: 72, build_cache_bytes: 0, build_cache_total_bytes: 0 }
     const offline = {
         plan_docker: async () => docker_plan,
         measure_directory: async () => 0,
@@ -869,6 +917,7 @@ describe( `prune command interaction`, () => {
                 images: [ { id: `sha256:a`, bytes: 9e9 } ],
                 image_bytes: 9e9,
                 image_unique_bytes: 3e9,
+                build_cache_hours: 72,
                 build_cache_bytes: 180e9,
                 build_cache_private_bytes: 100e9,
                 build_cache_total_bytes: 240e9,
@@ -882,12 +931,14 @@ describe( `prune command interaction`, () => {
         } )
 
         const text = rendered()
-        expect( text ).toMatch( /Docker build cache unused 7\+ days\s+100 GB to 180 GB of 240 GB/ )
+        expect( text ).toMatch( /Docker build cache unused 72\+ hours\s+100 GB to 180 GB of 240 GB/ )
         expect( text ).toMatch( /Babysit Docker images, 1 unused\s+3.0 GB to 9.0 GB/ )
         expect( text ).toMatch( /Clones unused 30\+ days\s+1 clone, 2.0 kB/ )
         expect( text ).toMatch( /Interrupted prune leftovers\s+6.0 GB/ )
         expect( text ).toContain( `1. Unused for 30 days (default): 1 clone, 2.0 kB` )
         expect( prompts[0] ).toContain( `103 GB to 189 GB` )
+        expect( prompts[0] ).toContain( `build cache unused for 72 hours` )
+        expect( prompts[0] ).toContain( `shared by all projects` )
         // Nothing was deleted, so nothing claims to be freed
         expect( text ).not.toContain( `Freed` )
 

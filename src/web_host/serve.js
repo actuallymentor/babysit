@@ -15,6 +15,7 @@ import { read_mounts } from '../mounts/store.js'
 import { published_prompts } from '../settings/prompt_catalog.js'
 import { published_settings } from '../settings/store.js'
 import { published_subscriptions } from '../subscriptions/manage.js'
+import { DISK_HEALTH_LOG, disk_health_due } from '../disk_health.js'
 import { create_disk_map } from './disk_map.js'
 import { create_logos } from './logos.js'
 import { create_publisher, retire_brief, retire_pictures } from './publisher.js'
@@ -91,6 +92,14 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
 
     // Its own scope: the update restarts this service after new code, which must not kill the update
     const run_update = () => spawn_owned( [ ...command, `update` ], { scope, log_path: AUTO_UPDATE_LOG } )
+
+    // The clone and build cache sizes on the Machine card. A process of its own, after everyone
+    // else: it can take minutes, and stopping this service must not wait for it
+    let disk_check = null
+    const run_disk_check = () => disk_check ??= spawn_owned( [ `nice`, `-n`, `19`, ...command, `__disk-health` ], { scope, log_path: DISK_HEALTH_LOG } )
+        .then( code => code !== 0 && log.warn( `Measuring clones and build cache ended with ${ code ?? `no exit code (not started or killed)` }; see ${ DISK_HEALTH_LOG }` ) )
+        .catch( error => log.warn( `Measuring clones and build cache did not start: ${ error.message }` ) )
+        .finally( () => disk_check = null )
 
     // The roots file is read at most every few seconds, so edits apply quickly
     let roots_cache = { at: -Infinity, value: [] }
@@ -213,6 +222,8 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                 // record keeps it hourly, whoever starts it)
                 if( Date.now() - update_checked_at >= UPDATE_CHECK_MS ) {
                     update_checked_at = Date.now()
+                    // Its shared record keeps this one hourly too, whoever measures
+                    if( disk_health_due() ) run_disk_check()
                     maybe_auto_update( { quiet: true, start_update: () => {
                         run_update()
                             .then( code => code !== 0 && log.warn( `Automatic babysit update ended with ${ code ?? `no exit code (not started or killed)` }; see ${ AUTO_UPDATE_LOG }` ) )

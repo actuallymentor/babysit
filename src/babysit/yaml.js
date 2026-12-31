@@ -31,9 +31,16 @@ const GLOBAL_HEADER = `# ~/.babysitrc.yaml
 # config: and prompts: merge key by key; a workspace babysit: list replaces this one.
 # launch: is per workspace and stays in babysit.yaml.`
 
+// Host-wide, so only the global file has it
+const GLOBAL_PRUNE = `# prune:
+#     # babysit prune clears Docker build cache no build has used for this many hours.
+#     # The whole host shares it, so a workspace babysit.yaml cannot set this.
+#     build_cache_hours: 72
+`
+
 const build_default_yaml = ( { initial_prompt = build_system_prompt( {} ), launch = default_launch(), global = false } = {} ) => `${ global ? GLOBAL_HEADER : LOCAL_HEADER }
 
-${ global ? `` : build_launch_yaml( launch ) }
+${ global ? GLOBAL_PRUNE : build_launch_yaml( launch ) }
 # config:
 #     # Prompt typed into the agent once it is ready. null or "" sends nothing.
 #     initial_prompt: |-
@@ -225,7 +232,8 @@ export const write_global_config = ( { path = GLOBAL_CONFIG_PATH, initial_prompt
     return path
 }
 
-const is_mapping = value => Boolean( value ) && typeof value === `object` && !Array.isArray( value )
+/** Whether a parsed yaml value is `key: value` pairs, not a list, text or number. */
+export const is_mapping = value => Boolean( value ) && typeof value === `object` && !Array.isArray( value )
 
 /**
  * Layer one yaml mapping over another: mappings merge key by key, anything
@@ -254,6 +262,7 @@ export const read_global_config = ( path = GLOBAL_CONFIG_PATH, { strict = false 
     if( !path || !existsSync( path ) ) return {}
     try {
         const parsed = parse( readFileSync( path, `utf-8` ) )
+        if( strict && parsed !== null && !is_mapping( parsed ) ) throw new Error( `expected key: value pairs` )
         return is_mapping( parsed ) ? parsed : {}
     } catch ( error ) {
         if( strict ) throw error

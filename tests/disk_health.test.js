@@ -7,6 +7,8 @@ import { join } from 'path'
 import { directory_bytes, format_bytes, group_by_filesystem } from '../src/disk.js'
 import {
     BUILD_CACHE_WARN_BYTES,
+    cmd_disk_health,
+    disk_health_due,
     disk_warnings,
     read_disk_health,
     refresh_disk_health,
@@ -49,8 +51,13 @@ describe( `disk usage parsing`, () => {
         expect( parse_docker_age( `soon` ) ).toBeNull()
     } )
 
-    it( `sums reclaimable build cache unused for seven days`, () => {
-        expect( parse_build_cache( BUILDX_DU ) ).toEqual( { total_bytes: 120_600_000_000, prunable_bytes: 15_659_000_000, private_prunable_bytes: 7_829_000_000 } )
+    it( `sums reclaimable build cache unused for 72 hours, or as long as asked`, () => {
+        // The rows of 13 days, 2 weeks and 4 days; the hour-old one stays
+        expect( parse_build_cache( BUILDX_DU ) ).toEqual( { total_bytes: 120_600_000_000, prunable_bytes: 27_439_000_000, private_prunable_bytes: 19_609_000_000 } )
+        expect( parse_build_cache( BUILDX_DU, 168 ) ).toEqual( { total_bytes: 120_600_000_000, prunable_bytes: 15_659_000_000, private_prunable_bytes: 7_829_000_000 } )
+        // Docker prints 72 to 96 hours as "3 days ago"
+        const row = age => parse_build_cache( `x  true  1GB  ${ age }` ).prunable_bytes
+        expect( [ row( `2 days ago` ), row( `3 days ago` ) ] ).toEqual( [ 0, 1e9 ] )
         expect( parse_build_cache( `` ) ).toEqual( { total_bytes: null, prunable_bytes: 0, private_prunable_bytes: 0 } )
     } )
 
@@ -117,16 +124,51 @@ describe( `disk health`, () => {
         expect( read_disk_health( path ).checked_at ).toBe( clock )
     } )
 
+    it( `is due without an answer or after an hour, never while someone measures`, () => {
+        const minutes = count => count * 60_000
+        expect( disk_health_due( {}, 0 ) ).toBe( true )
+        expect( disk_health_due( { checked_at: 0 }, minutes( 59 ) ) ).toBe( false )
+        expect( disk_health_due( { checked_at: 0 }, minutes( 60 ) ) ).toBe( true )
+        expect( disk_health_due( { checked_at: 0, claimed_at: minutes( 60 ) }, minutes( 61 ) ) ).toBe( false )
+        expect( disk_health_due( { checked_at: 0, claimed_at: minutes( 60 ) }, minutes( 75 ) ) ).toBe( true )
+    } )
+
+    it( `fails out loud when Docker does not answer, and keeps the last size`, async () => {
+        const path = join( temp_dir(), `disk-health.json` )
+        writeFileSync( path, JSON.stringify( { checked_at: 0, build_cache_bytes: 52e9, docker_root_dir: `/docker` } ) )
+        const seams = { measure_directory: async () => 0, uses_docker: () => true, path }
+
+        const said = []
+        const { error } = console
+        console.error = line => said.push( line )
+        try {
+            expect( await cmd_disk_health( { ...seams, measure_cache: async () => {
+                throw new Error( `timed out` )
+            } } ) ).toBe( 1 )
+        } finally {
+            console.error = error
+        }
+        expect( said.join() ).toContain( `Build cache not measured: timed out` )
+        expect( read_disk_health( path ).build_cache_bytes ).toBe( 52e9 )
+
+        writeFileSync( path, `{}` )
+        expect( await cmd_disk_health( { ...seams, find_root_dir: async () => null, measure_cache: async () => ( { total_bytes: 550e9 } ) } ) ).toBe( 0 )
+        expect( read_disk_health( path ).build_cache_bytes ).toBe( 550e9 )
+    } )
+
     it( `skips Docker on a machine without Docker sessions`, async () => {
         let docker_calls = 0
+        // Left from when it still had some: an old size must not get a new date
+        const path = join( temp_dir(), `disk-health.json` )
+        writeFileSync( path, JSON.stringify( { checked_at: 0, build_cache_bytes: 52e9 } ) )
         const health = await refresh_disk_health( {
             measure_cache: async () => docker_calls++,
             find_root_dir: async () => docker_calls++,
             measure_directory: async () => 40e9,
             uses_docker: () => false,
             clones_dir: `/clones`,
-            now: () => 0,
-            path: join( temp_dir(), `disk-health.json` ),
+            now: () => 3_600_000,
+            path,
         } )
         expect( docker_calls ).toBe( 0 )
         expect( health ).toMatchObject( { clones_bytes: 40e9, docker_root_dir: null, build_cache_bytes: null } )

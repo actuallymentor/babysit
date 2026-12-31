@@ -641,3 +641,6 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - **A bundled prompt gets a row in `src/settings/prompt_catalog.js`** and its key in `PROMPT_KEYS` (both protocol copies); its sender reads the override with `prompt_text( key, DEFAULT )`.
 - **tmux refuses a command over ~16 KB** (`command too long`): `send_text` fills the paste buffer in pieces (`set-buffer -a`).
 - **Toasts are hidden behind Settings** (a modal dialog in the top layer; fully on phones): say errors inside the pane.
+- **Build cache age (2.88.0):** one setting, `prune.build_cache_hours` in `~/.babysitrc.yaml`, on purpose no CLI flag: the web's "can go", the prune table and the delete must agree. The delete uses the hours of the confirmed plan, never the config re-read. A bad value throws (skips Docker cleanup), never falls back: 72 could delete cache someone meant to keep.
+- **Docker's `"200GB"` cap is 215e9 bytes** (`units.RAMInBytes`), above `BUILD_CACHE_WARN_BYTES`: a cache held at that cap warns forever. README recommends 150GB. `defaultMaxUsedSpace` exists since Docker 28.
+- **`disk-health.json` was only refreshed by an open `babysit watch`** (52 GB shown, 550 real). Since 2.88.0 the web dispatcher starts `babysit __disk-health` as an owned child: `du` inside the service would hold up its shutdown.

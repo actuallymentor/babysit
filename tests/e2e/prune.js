@@ -153,9 +153,28 @@ try {
         `image ls --all --no-trunc --format {{.ID}}\t{{.Size}}\t{{.Repository}}\t{{.Tag}}`,
         `container ls --all --no-trunc --quiet`,
         `buildx du --builder default`,
-        `builder prune --force --all --filter until=168h`,
+        `builder prune --force --all --filter until=72h`,
     ] )
     console.log( `PASS confirmed Docker cleanup inspects resources and prunes only Babysit's images/containers and old build cache (no networks, no volumes)` )
+
+    // The owner's own age for build cache, from the question to the command
+    const config = join( root, `.babysitrc.yaml` )
+    writeFileSync( config, `prune:\n  build_cache_hours: 168\n` )
+    writeFileSync( docker_calls, `` )
+    const configured = await interactive( [
+        [ `nothing else is touched)? [y/N] `, `yes` ],
+        [ `Choose [1]: `, `` ],
+    ] )
+    assert.match( configured, /Docker build cache unused 168\+ hours/ )
+    assert.match( configured, /build cache unused for 168 hours \(.*shared by all projects/ )
+    assert.match( readFileSync( docker_calls, `utf8` ), /builder prune --force --all --filter until=168h$/m )
+
+    writeFileSync( config, `prune:\n  build_cache_hours: 72h\n` )
+    writeFileSync( docker_calls, `` )
+    const refused = await interactive( [ [ `Choose [1]: `, `` ] ] )
+    assert.match( refused, /Skipping Docker cleanup: prune\.build_cache_hours .* must be a positive whole number of hours, not "72h"/ )
+    assert.doesNotMatch( readFileSync( docker_calls, `utf8` ), /\brm\b|prune/ )
+    console.log( `PASS prune.build_cache_hours sets the build cache age, and a wrong one clears nothing` )
 } finally {
     release_lock?.()
     await tmux( [ `kill-server` ] ).catch( () => {} )
