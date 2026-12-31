@@ -1286,7 +1286,7 @@ export const create_dispatcher = ( {
 
         case `prompt`: {
             const message = change_prompt( request.key, request.value, { path: prompts_file } )
-            // The panel reads the document right after this receipt
+            // Before the receipt, so a panel opened next reads the new text
             await Promise.resolve().then( publish_fleet ).catch( error => log.debug( `Prompts not republished: ${ error.message }` ) )
             return { message }
         }

@@ -32,7 +32,7 @@ const after_marker = ( marker, text ) => text.slice( marker.length + 1 )
 
 // What `{name}` stands for in the texts that use it
 const PLACEHOLDERS = {
-    workspace: `the folder the agent works in`,
+    workspace: `the project's folder (in the opening prompt of a mudbox or sandbox: its temporary folder)`,
     original: `the folder the clone was made from`,
     scratch: `the temporary folder of a mudbox or sandbox session`,
     repos: `the names of the repositories in the folder`,
@@ -66,8 +66,8 @@ const CATALOG = {
     colleague: [ SWITCHES, `Colleague without your GitHub login`, `Tells a colleague's agent how it may hand in work. The limits themselves are enforced; this text only explains them. Always sent to those threads.`, colleague ],
     colleague_github: [ SWITCHES, `Colleague with your GitHub login`, `Tells the agent of a colleague you gave the host's GitHub login where it may push. The login itself is what gives access; this text only explains it. Always sent to those threads.`, colleague_github ],
 
-    watchdog: [ NUDGES, `Stalled agent`, `Typed when an agent went quiet halfway through and the stall check below says it won't continue by itself.`, DEFAULT_PROMPTS.watchdog ],
-    check_in: [ NUDGES, `Waiting on background work`, `Typed now and then (every 15 minutes at first, unless babysit.yaml says otherwise) while an agent waits on its own background work, so that work that hangs or finished unnoticed gets found.`, DEFAULT_PROMPTS.check_in ],
+    watchdog: [ NUDGES, `Stalled agent`, `Typed when an agent went quiet halfway through and the stall check below says it won't continue by itself. Keep asking for a reply of only "idle": Babysit leaves that answer out of the timeline.`, DEFAULT_PROMPTS.watchdog ],
+    check_in: [ NUDGES, `Waiting on background work`, `Typed now and then (every 15 minutes at first, unless babysit.yaml says otherwise) while an agent waits on its own background work, so that work that hangs or finished unnoticed gets found. Keep asking for a reply of only "idle": Babysit then asks less often and leaves the answer out of the timeline.`, DEFAULT_PROMPTS.check_in ],
     loop: [ NUDGES, `Loop`, `Typed whenever a thread with the loop switch goes idle. A LOOP.md in the project or in ~/.agents is used instead when there is one. A loop that already runs keeps its text: change it in the thread's queue, or switch the loop off and on.`, DEFAULT_PROMPTS.loop ],
     recovery: [ NUDGES, `After a crash or restart`, `The first message to a thread that was interrupted and has been resumed.`, DEFAULT_PROMPTS.recovery ],
     account_switch: [ NUDGES, `After switching account`, `Typed when a Claude account reached its limit and Babysit moved the thread to another one.`, DEFAULT_PROMPTS.account_switch ],
@@ -120,7 +120,7 @@ export const published_prompts = ( { path = prompts_path(), yaml_path } = {} ) =
         prompts: [
             ...PROMPT_KEYS.map( key => {
                 const from_yaml = yaml_text( key )
-                return { ...entry_of( key, CATALOG[ key ] ), ...from_yaml && { text: from_yaml, from_yaml: true }, custom: custom[ key ] ?? null }
+                return { ...entry_of( key, CATALOG[ key ] ), ...from_yaml && { text: from_yaml, from_yaml: true, bundled: DEFAULT_PROMPTS[ key ] }, custom: custom[ key ] ?? null }
             } ),
             ...Object.entries( LOCKED ).map( ( [ key, row ] ) => ( { ...entry_of( key, row ), custom: null, locked: true } ) ),
         ],

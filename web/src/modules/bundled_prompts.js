@@ -1,9 +1,30 @@
 /**
- * Settings › Prompts: `GET /api/prompts` checked, and what a reset would do. Pure.
+ * Settings › Prompts: `GET /api/prompts` checked, what a reset would do, and the
+ * prompt menu's limits. Pure.
  */
 
 const text = value => typeof value === `string` ? value : ``
 const list = value => Array.isArray( value ) ? value : []
+
+// Host limits (protocol.js): 32 prompts, 80-char names, bodies without control
+// or bidi characters. The whole list travels in one /api/host request, which
+// the web server caps at 17 KiB, so the list gets 16 KiB and the envelope the rest
+export const MAX_PROMPTS = 32
+export const MAX_NAME = 80
+const MAX_TOTAL_BYTES = 16 * 1_024
+const UNSAFE_BODY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
+const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2028\u2029]|\p{Cs}/u
+const bytes = text => new TextEncoder().encode( text ).length
+
+/** What the host would refuse in a prompt menu, or `` when it can be saved. */
+export const menu_problem = prompts => {
+    if( prompts.length > MAX_PROMPTS ) return `At most ${ MAX_PROMPTS } prompts`
+    if( prompts.some( prompt => !prompt.name.trim() ) ) return `Every prompt needs a name`
+    if( prompts.some( prompt => !prompt.body.trim() ) ) return `Every prompt needs a body`
+    if( prompts.some( prompt => UNSAFE_NAME.test( prompt.name ) || UNSAFE_BODY.test( prompt.body ) ) ) return `Remove control or text-direction characters`
+    if( bytes( JSON.stringify( prompts ) ) > MAX_TOTAL_BYTES ) return `Prompts are too long in total (16 KB max)`
+    return ``
+}
 
 /**
  * @param {Object|null} raw - Body of `/api/prompts`, null before the host published it
@@ -18,6 +39,8 @@ export const normalize_prompts = raw => raw ? {
         // What a reset goes back to: the bundled text, or the host's ~/.babysitrc.yaml
         text: prompt.text,
         from_yaml: prompt.from_yaml === true,
+        // Babysit's own text, also when that file has another one
+        bundled: text( prompt.bundled ) || prompt.text,
         custom: text( prompt.custom ) || null,
         locked: prompt.locked === true,
         placeholders: list( prompt.placeholders ).map( ( { name, meaning } ) => ( { name: text( name ), meaning: text( meaning ) } ) ),

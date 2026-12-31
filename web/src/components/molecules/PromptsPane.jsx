@@ -5,7 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { change_prompt, confirm } from '../../modules/actions.js'
-import { by_group, stored_prompt, with_saved_defaults } from '../../modules/bundled_prompts.js'
+import { by_group, menu_problem, stored_prompt, with_saved_defaults } from '../../modules/bundled_prompts.js'
 import { load_prompts } from '../../modules/data.js'
 import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS } from '../../modules/report_prompt.js'
 import { patch_prefs, set_ui, toast } from '../../modules/store.js'
@@ -15,7 +15,6 @@ import { clear_drafts, keep, kept } from '../../hooks/use_draft.js'
 // What the host refuses (protocol valid_prompt_override): said here, before Save
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 const MAX_BYTES = 12 * 1_024
-const MAX_MENU = 32
 
 // An edit is kept in this tab until it is saved, also when Settings closes: `{ base, text }`,
 // `base` being the saved text it started from
@@ -114,12 +113,26 @@ const Names = styled.dl`
     dd { margin: 0; }
 `
 
+const Original = styled.p`
+    background: var(--background);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    margin: 0.5rem 0 0;
+    max-height: 20rem;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: 0.625rem 0.75rem;
+    white-space: pre-wrap;
+`
+
 // The side chat's instructions live in the person's own preferences; here they read like the others
 const SIDE_CHAT = {
     key: `side_chat`,
     label: `Side chat`,
     hint: `How the side chat answers: tone, focus and language, for all threads on all your devices. Only yours: colleagues have their own. The thread's records are always added. It is the same text as behind the gear in the side chat.`,
     text: DEFAULT_REPORT_PROMPT,
+    bundled: DEFAULT_REPORT_PROMPT,
     placeholders: [],
     max: MAX_REPORT_PROMPT_CHARACTERS,
 }
@@ -138,6 +151,10 @@ function Explained( { prompt, close } ) {
             <Names>{ prompt.placeholders.map( ( { name, meaning } ) => <div key={ name } style={ { display: `contents` } }><dt>{ `{${ name }}` }</dt><dd>{ meaning }</dd></div> ) }</Names>
         </> }
         { prompt.from_yaml && <Hint>The default shown comes from ~/.babysitrc.yaml on the host. A text saved here is used instead of it.</Hint> }
+        { ( prompt.custom !== null || prompt.from_yaml ) && <details>
+            <summary>Babysit&apos;s own text</summary>
+            <Original>{ prompt.bundled }</Original>
+        </details> }
         <Row style={ { justifyContent: `flex-end` } }><Button data-autofocus onClick={ close } type="button">Got it</Button></Row>
     </Sheet>
 }
@@ -196,20 +213,20 @@ function PromptItem( { prompt, save } ) {
     }
 
     const id = `prompt-${ key }`
-    return <Item data-prompt={ key }>
+    return <Item data-prompt={ key } data-unsaved={ saving || undefined }>
         <header>
             <button aria-controls={ id } aria-expanded={ open } onClick={ () => set_open( value => !value ) } type="button">
                 <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
                 <span>
                     { label }
                     { custom !== null && <Pill>Custom</Pill> }
-                    { edited !== null && <Pill $warning>Unsaved</Pill> }
+                    { !same && <Pill $warning>Unsaved</Pill> }
                 </span>
             </button>
             <Button $bare $icon aria-label={ `What ${ label } does` } onClick={ () => set_explained( true ) } title="What this does" type="button"><Info aria-hidden="true" strokeWidth={ 1.5 } /></Button>
         </header>
         { open && <form id={ id } onSubmit={ submit }>
-            <textarea aria-label={ label } onChange={ event => edit( event.target.value ) } readOnly={ locked || saving } value={ shown } />
+            <textarea aria-label={ label } onChange={ event => edit( event.target.value ) } readOnly={ locked || saving } rows={ 8 } value={ shown } />
             { problem && <Notice $error role="alert">{ problem }</Notice> }
             { locked
                 ? <Hint>Not editable: closing a thread safely depends on it.</Hint>
@@ -272,12 +289,12 @@ export function PromptsPane() {
     const save_side_chat = value => patch_prefs( { report_prompt: value } )
 
     const reset_all = async () => {
-        const sure = await confirm( { title: `Reset every prompt?`, body: `Your versions of the prompts on this page are deleted and the defaults come back. Your prompt menu stays as it is.`, action: `Reset all`, danger: true } )
+        const sure = await confirm( { title: `Reset every prompt?`, body: `Your versions of the prompts on this page are deleted, unsaved edits too, and the defaults come back. Your prompt menu stays as it is.`, action: `Reset all`, danger: true } )
         if( !sure ) return
         set_resetting( true )
         try {
-            if( side_chat.custom !== null && !await save_side_chat( null ) ) return
             if( own_texts ) await save_bundled( `all` )( null )
+            if( side_chat.custom !== null && !await save_side_chat( null ) ) return
             clear_drafts( DRAFTS )
             set_round( count => count + 1 )
         } catch ( failure ) {
@@ -296,7 +313,7 @@ export function PromptsPane() {
             <h4>Prompt menu and side chat</h4>
             <Row style={ { marginBottom: `0.5rem` } }>
                 <Hint style={ { flex: 1, minWidth: `14rem` } }>Prompt menu: { prefs.prompts.map( ( { name } ) => name ).join( `, ` ) || `empty` }</Hint>
-                { menu && <Button $quiet disabled={ menu.length > MAX_MENU } onClick={ () => patch_prefs( { prompts: menu } ) } title={ menu.length > MAX_MENU ? `The menu holds ${ MAX_MENU } prompts at most: delete some first` : `Adds the bundled ones that are missing; yours stay as they are` } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Add defaults</Button> }
+                { menu && <Button $quiet disabled={ Boolean( menu_problem( menu ) ) } onClick={ () => patch_prefs( { prompts: menu } ) } title={ menu_problem( menu ) || `Adds the bundled ones that are missing; yours stay as they are` } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Add defaults</Button> }
                 <Button $quiet onClick={ () => set_ui( { prompts: true } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } />Edit menu</Button>
             </Row>
             <PromptItem key={ `side_chat-${ round }` } prompt={ side_chat } save={ save_side_chat } />
@@ -307,7 +324,7 @@ export function PromptsPane() {
             { prompts.map( prompt => <PromptItem key={ `${ prompt.key }-${ round }` } prompt={ prompt } save={ save_bundled( prompt.key ) } /> ) }
         </Group> ) }
 
-        <Row><Button $quiet disabled={ !customized || resetting } onClick={ reset_all } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />{ resetting ? `Resetting…` : `Reset all to defaults` }</Button></Row>
+        <Row data-unsaved={ resetting || undefined }><Button $quiet disabled={ !customized || resetting } onClick={ reset_all } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />{ resetting ? `Resetting…` : `Reset all to defaults` }</Button></Row>
     </>
 
 }

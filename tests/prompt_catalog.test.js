@@ -90,7 +90,7 @@ describe( `prompt catalogue`, () => {
         const yaml_path = join( make_directory(), `rc.yaml` )
         writeFileSync( yaml_path, `prompts:\n    loop: From the file\nconfig:\n    initial_prompt: Mine\n` )
         const found = published_prompts( { path: `/nonexistent/prompts.json`, yaml_path } )
-        expect( found.prompts.find( ( { key } ) => key === `loop` ) ).toMatchObject( { text: `From the file`, from_yaml: true, custom: null } )
+        expect( found.prompts.find( ( { key } ) => key === `loop` ) ).toMatchObject( { text: `From the file`, bundled: DEFAULT_PROMPTS.loop, from_yaml: true, custom: null } )
         expect( found.own_start ).toBe( true )
         // A typo in it never takes the page down
         writeFileSync( yaml_path, `prompts: [ : nope` )

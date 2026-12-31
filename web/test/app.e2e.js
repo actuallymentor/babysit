@@ -1060,7 +1060,7 @@ try {
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         // What 2.41.1 kept for an ask an update reload cut off: the bubble, no answer, no flag
-        await page.evaluate( () => sessionStorage.setItem( `babysit-keep:report:bs-ask`, JSON.stringify( [ { role: `user`, text: `Catch me up` } ] ) ) )
+        await page.evaluate( () => sessionStorage.setItem( `babysit-keep:report:bs-ask`, JSON.stringify( [ { role: `user`, text: `What's going on in this thread?` } ] ) ) )
         await page.evaluate( () => sessionStorage.setItem( `babysit-keep:modal:th-ask`, JSON.stringify( `report` ) ) )
         // As an update reload leaves it (a plain reload starts fresh)
         await page.evaluate( () => sessionStorage.setItem( `babysit-resume`, JSON.stringify( { at: Date.now(), path: location.pathname, ui: {}, scroll: {}, focus: null } ) ) )

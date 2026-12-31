@@ -6,7 +6,7 @@ Read and change every prompt Babysit brings along. Web 0.113.0.
 
 ### Added
 - Web: Settings › **Prompts** (admin) shows every text Babysit sends by itself: the opening prompt, what each switch adds, the nudges, and how threads are named and summarised. An (i) explains each one. Write your own version, or go back to the default for one or all. Start and switch texts reach new threads, nudges change once a thread restarts, the rest changes right away
-- Web: a new install has `remindme` and `safeclose` in the prompt menu. On an existing one, Settings › Prompts › **Add defaults** adds them
+- Web: a new install has `remindme` and `safeclose` in the prompt menu. A menu you already saved stays as it is; Settings › Prompts › **Add defaults** adds them
 
 ### Changed
 - Web: the side chat starts with "Catch me up"
