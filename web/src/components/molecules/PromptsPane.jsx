@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ChevronDown, Info, Pencil, RotateCcw } from 'lucide-react'
+import { ChevronDown, Info, Pencil, Plus, RotateCcw } from 'lucide-react'
 import styled from 'styled-components'
 import { Button } from '../atoms/Button.jsx'
 import { Notice } from '../atoms/Notice.jsx'
 import { Sheet } from '../atoms/Sheet.jsx'
 import { change_prompt, confirm } from '../../modules/actions.js'
-import { by_group, menu_problem, stored_prompt, with_saved_defaults } from '../../modules/bundled_prompts.js'
+import { UNSAFE_BODY, by_group, menu_problem, stored_prompt, with_saved_defaults } from '../../modules/bundled_prompts.js'
 import { load_prompts } from '../../modules/data.js'
 import { DEFAULT_REPORT_PROMPT, MAX_REPORT_PROMPT_CHARACTERS } from '../../modules/report_prompt.js'
-import { patch_prefs, set_ui, toast } from '../../modules/store.js'
+import { patch_prefs, set_ui } from '../../modules/store.js'
 import { use_model } from '../../modules/triage.js'
 import { clear_drafts, keep, kept } from '../../hooks/use_draft.js'
 
-// What the host refuses (protocol valid_prompt_override): said here, before Save
-const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
+// The host's limit per prompt (protocol MAX_PROMPT_OVERRIDE_BYTES): said here, before Save
 const MAX_BYTES = 12 * 1_024
 
 // An edit is kept in this tab until it is saved, also when Settings closes: `{ base, text }`,
@@ -137,7 +136,7 @@ const SIDE_CHAT = {
     max: MAX_REPORT_PROMPT_CHARACTERS,
 }
 
-const problem_of = ( draft, max ) => !draft.trim() ? `Write something, or discard the edit.` : UNSAFE.test( draft ) ? `Remove the invisible control characters (often pasted along) before saving.`
+const problem_of = ( draft, max ) => !draft.trim() ? `Write something, or discard the edit.` : UNSAFE_BODY.test( draft ) ? `Remove the invisible control characters (often pasted along) before saving.`
     : max ? draft.trim().length > max ? `Too long: ${ max.toLocaleString() } characters at most.` : null
         : new TextEncoder().encode( draft.trim() ).length > MAX_BYTES ? `Too long: 12 KB at most.`
             : null
@@ -163,7 +162,7 @@ function Explained( { prompt, close } ) {
  * One prompt: closed, a row with its name; open, its text to edit.
  * @param {Object} props
  * @param {Object} props.prompt - Normalized (modules/bundled_prompts.js)
- * @param {Function} props.save - async ( text | null ) => boolean; null goes back to the default. False = refused and already said, else throws why not
+ * @param {Function} props.save - async ( text | null ) => boolean; null goes back to the default. False = refused, else throws why not
  */
 function PromptItem( { prompt, save } ) {
 
@@ -172,6 +171,8 @@ function PromptItem( { prompt, save } ) {
     const [ open, set_open ] = useState( false )
     const [ explained, set_explained ] = useState( false )
     const [ saving, set_saving ] = useState( false )
+    // Said in the row: Settings covers the toasts
+    const [ failure, set_failure ] = useState( null )
     // null = untouched. An edit kept from before the saved text changed (another device) is dropped
     const [ draft, set_draft ] = useState( () => {
         const edit = kept( DRAFTS + key )
@@ -187,17 +188,19 @@ function PromptItem( { prompt, save } ) {
         const next = text === saved ? null : { base: saved, text }
         keep( DRAFTS + key, next )
         set_draft( next )
+        set_failure( null )
     }
 
     const store = async value => {
         set_saving( true )
+        set_failure( null )
         try {
-            if( !await save( value ) ) return
+            if( !await save( value ) ) throw new Error( `the host refused it` )
             keep( DRAFTS + key, null )
             set_draft( null )
         } catch ( error ) {
             // The edit stays: Save tries again
-            toast( `${ label } not saved: ${ error.message }`, { error: true } )
+            set_failure( error.message )
         } finally {
             set_saving( false )
         }
@@ -213,7 +216,7 @@ function PromptItem( { prompt, save } ) {
     }
 
     const id = `prompt-${ key }`
-    return <Item data-prompt={ key } data-unsaved={ saving || undefined }>
+    return <Item data-prompt={ key } data-unsaved={ saving || !same || undefined }>
         <header>
             <button aria-controls={ id } aria-expanded={ open } onClick={ () => set_open( value => !value ) } type="button">
                 <ChevronDown aria-hidden="true" strokeWidth={ 1.5 } />
@@ -228,6 +231,7 @@ function PromptItem( { prompt, save } ) {
         { open && <form id={ id } onSubmit={ submit }>
             <textarea aria-label={ label } onChange={ event => edit( event.target.value ) } readOnly={ locked || saving } rows={ 8 } value={ shown } />
             { problem && <Notice $error role="alert">{ problem }</Notice> }
+            { failure && <Notice $error role="alert">Not saved: { failure }</Notice> }
             { locked
                 ? <Hint>Not editable: closing a thread safely depends on it.</Hint>
                 : <footer>
@@ -253,6 +257,7 @@ export function PromptsPane() {
     const [ bundled, set_bundled ] = useState( null )
     const [ error, set_error ] = useState( null )
     const [ resetting, set_resetting ] = useState( false )
+    const [ failure, set_failure ] = useState( null )
     // Remounts the rows after a full reset, without their drafts
     const [ round, set_round ] = useState( 0 )
 
@@ -263,8 +268,8 @@ export function PromptsPane() {
             if( !found ) throw new Error( `the host has not sent them yet` )
             set_bundled( found )
             set_error( null )
-        } catch ( failure ) {
-            set_error( failure.message )
+        } catch ( problem ) {
+            set_error( problem.message )
         }
     }, [] )
     useEffect( () => void load(), [ load ] )
@@ -276,6 +281,8 @@ export function PromptsPane() {
     if( !bundled ) return <Hint>Loading…</Hint>
 
     const side_chat = { ...SIDE_CHAT, custom: prefs.report_prompt?.trim() || null }
+    // Then nothing of that file's initial_prompt is left in use
+    const both_starts = bundled.prompts.filter( ( { key, custom } ) => [ `start`, `start_host` ].includes( key ) && custom !== null ).length === 2
     const own_texts = bundled.prompts.some( prompt => prompt.custom !== null )
     const customized = side_chat.custom !== null || own_texts
     const menu = with_saved_defaults( prefs.prompts, bundled.saved_defaults )
@@ -288,17 +295,24 @@ export function PromptsPane() {
     }
     const save_side_chat = value => patch_prefs( { report_prompt: value } )
 
+    const add_defaults = async () => {
+        set_failure( null )
+        if( !await patch_prefs( { prompts: menu } ) ) set_failure( `The prompt menu was not saved: the host refused it` )
+    }
+
     const reset_all = async () => {
         const sure = await confirm( { title: `Reset every prompt?`, body: `Your versions of the prompts on this page are deleted, unsaved edits too, and the defaults come back. Your prompt menu stays as it is.`, action: `Reset all`, danger: true } )
         if( !sure ) return
         set_resetting( true )
+        set_failure( null )
         try {
-            if( own_texts ) await save_bundled( `all` )( null )
-            if( side_chat.custom !== null && !await save_side_chat( null ) ) return
+            // Also when this page shows none: another device may have saved one since
+            await save_bundled( `all` )( null )
+            if( side_chat.custom !== null && !await save_side_chat( null ) ) throw new Error( `the host refused the side chat` )
             clear_drafts( DRAFTS )
             set_round( count => count + 1 )
-        } catch ( failure ) {
-            toast( `Not reset: ${ failure.message }`, { error: true } )
+        } catch ( problem ) {
+            set_failure( `Not reset: ${ problem.message }` )
         } finally {
             set_resetting( false )
         }
@@ -306,14 +320,14 @@ export function PromptsPane() {
 
     return <>
         <Hint>The texts Babysit sends to agents and models. Start and switch texts reach new threads. Nudges change once a thread restarts. The rest changes right away. A project&apos;s own babysit.yaml still wins.</Hint>
-        { bundled.problem && <Notice $error role="alert">Your versions are not in use and nothing can be saved: { bundled.problem }</Notice> }
-        { bundled.own_start && <Notice $warning>~/.babysitrc.yaml on the host has its own initial_prompt, which replaces the start and switch texts below, except those that say “Always sent”. An opening prompt you save here is used instead of it.</Notice> }
+        { bundled.problem && <Notice $error role="alert">Your versions are not in use and these prompts can&apos;t be saved: { bundled.problem }</Notice> }
+        { bundled.own_start && !both_starts && <Notice $warning>~/.babysitrc.yaml on the host has its own initial_prompt, which replaces the start and switch texts below, except those that say “Always sent”. An opening prompt you save here is used instead of it, for threads with or without a container separately.</Notice> }
 
         <Group aria-label="Prompt menu and side chat">
             <h4>Prompt menu and side chat</h4>
             <Row style={ { marginBottom: `0.5rem` } }>
                 <Hint style={ { flex: 1, minWidth: `14rem` } }>Prompt menu: { prefs.prompts.map( ( { name } ) => name ).join( `, ` ) || `empty` }</Hint>
-                { menu && <Button $quiet disabled={ Boolean( menu_problem( menu ) ) } onClick={ () => patch_prefs( { prompts: menu } ) } title={ menu_problem( menu ) || `Adds the bundled ones that are missing; yours stay as they are` } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Add defaults</Button> }
+                { menu && <Button $quiet disabled={ Boolean( menu_problem( menu ) ) } onClick={ add_defaults } title={ menu_problem( menu ) || `Adds the bundled ones that are missing; yours stay as they are` } type="button"><Plus aria-hidden="true" strokeWidth={ 1.5 } />Add defaults</Button> }
                 <Button $quiet onClick={ () => set_ui( { prompts: true } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } />Edit menu</Button>
             </Row>
             <PromptItem key={ `side_chat-${ round }` } prompt={ side_chat } save={ save_side_chat } />
@@ -324,6 +338,7 @@ export function PromptsPane() {
             { prompts.map( prompt => <PromptItem key={ `${ prompt.key }-${ round }` } prompt={ prompt } save={ save_bundled( prompt.key ) } /> ) }
         </Group> ) }
 
+        { failure && <Notice $error role="alert">{ failure }</Notice> }
         <Row data-unsaved={ resetting || undefined }><Button $quiet disabled={ !customized || resetting } onClick={ reset_all } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />{ resetting ? `Resetting…` : `Reset all to defaults` }</Button></Row>
     </>
 

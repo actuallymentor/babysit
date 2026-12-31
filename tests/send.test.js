@@ -36,6 +36,21 @@ describe( `send_text`, () => {
 
     } )
 
+    it( `sends a long text in pieces tmux accepts, in one paste`, async () => {
+
+        const { calls, runner, wait_fn } = collect_calls()
+        const prompt = `😀 long\n`.repeat( 5_000 )
+
+        await send_text( `session`, prompt, { runner, wait_fn } )
+
+        const pieces = calls.filter( ( { args } ) => args.includes( `set-buffer` ) ).map( ( { args } ) => args )
+        expect( pieces.map( args => args.at( -1 ) ).join( `` ) ).toBe( prompt )
+        expect( pieces.every( args => Buffer.byteLength( args.at( -1 ) ) <= 14_000 ) ).toBe( true )
+        expect( pieces.map( args => args.includes( `-a` ) ) ).toEqual( pieces.map( ( _, index ) => index > 0 ) )
+        expect( calls.filter( ( { args } ) => args.includes( `paste-buffer` ) ).length ).toBe( 1 )
+
+    } )
+
     it( `keeps dash-prefixed text separate from tmux options`, async () => {
 
         const { calls, runner, wait_fn } = collect_calls()

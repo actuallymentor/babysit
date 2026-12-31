@@ -639,3 +639,5 @@ Keep only pitfalls that remain relevant to the current implementation. Numbers a
 - Docker e2e from inside a container: run `tests/e2e/run.js` in a container that mounts `BABYSIT_HOST_WORKSPACE` at the same path plus the `node_modules` volume, as uid 1000 with `LANG=C.UTF-8` (else the tmux label check fails).
 - **A new `state/host/*.json` document must be on three lists**: `HOST_FILES` in `src/web_bridge/publish.js` (missing there throws inside `publish_all`, so the whole board stops updating), `HOST_FILES`/`QUIET_FILES` in `web/server/bridge.js`, `HOST_DOCUMENTS` in `web/server/app.js`. Tests with a mocked `publish` and the fixture server don't notice; go through the real publisher once.
 - **A bundled prompt gets a row in `src/settings/prompt_catalog.js`** and its key in `PROMPT_KEYS` (both protocol copies); its sender reads the override with `prompt_text( key, DEFAULT )`.
+- **tmux refuses a command over ~16 KB** (`command too long`): `send_text` fills the paste buffer in pieces (`set-buffer -a`).
+- **Toasts are hidden behind Settings** (a modal dialog in the top layer; fully on phones): say errors inside the pane.

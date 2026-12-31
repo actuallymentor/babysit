@@ -12,7 +12,7 @@ const list = value => Array.isArray( value ) ? value : []
 export const MAX_PROMPTS = 32
 export const MAX_NAME = 80
 const MAX_TOTAL_BYTES = 16 * 1_024
-const UNSAFE_BODY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
+export const UNSAFE_BODY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2028\u2029]|\p{Cs}/u
 const bytes = text => new TextEncoder().encode( text ).length
 
@@ -43,7 +43,7 @@ export const normalize_prompts = raw => raw ? {
         bundled: text( prompt.bundled ) || prompt.text,
         custom: text( prompt.custom ) || null,
         locked: prompt.locked === true,
-        placeholders: list( prompt.placeholders ).map( ( { name, meaning } ) => ( { name: text( name ), meaning: text( meaning ) } ) ),
+        placeholders: list( prompt.placeholders ).filter( Boolean ).map( ( { name, meaning } ) => ( { name: text( name ), meaning: text( meaning ) } ) ),
     } ) ),
     // ~/.babysitrc.yaml brings its own opening prompt: the bundled start texts are not sent
     own_start: raw.own_start === true,
