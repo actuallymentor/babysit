@@ -4,7 +4,7 @@ Asked (2026-12-31): side chat opener "Catch me up"; `safeclose` + `remindme` as 
 
 - The texts of `safeclose`/`remindme` came from the owner's own sent messages (68× and 4×, word for word the same), not from the live prefs: no server access in that session
 - `remindme` is first on purpose: on desktop the menu's button sends the first prompt in one click, and `safeclose` can end the session
-- Only new installs get them by themselves. An existing store already holds a list (often empty), which can't be told from "deleted them": **Restore defaults** in the panel adds them
+- Only new installs get them by themselves. An existing store already holds a list (often empty), which can't be told from "deleted them": **Add defaults** in the panel adds them
 - Host-wide and admin only, like Settings › Babysit: colleagues' threads use the admin's texts. The side chat text stays per person (prefs `report_prompt`), shown in the panel too
 - Nudge layers: default < ~/.babysitrc.yaml < web < workspace yaml. The panel shows the yaml's text as "default" when it has one
 - Not changeable: the marker line (transcript readers), model prompts' data and answer format, the safe-to-close criteria (earlier owner decision: a person's text never steers that check; shown read-only). Not listed: the "respond with just ok" login probe

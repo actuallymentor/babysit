@@ -124,8 +124,8 @@ const SIDE_CHAT = {
     max: MAX_REPORT_PROMPT_CHARACTERS,
 }
 
-const problem_of = ( draft, max ) => !draft.trim() ? `Write something, or go back to the default.` : UNSAFE.test( draft ) ? `Remove the invisible control characters (often pasted along) before saving.`
-    : max && draft.trim().length > max ? `Too long: ${ max.toLocaleString() } characters at most.`
+const problem_of = ( draft, max ) => !draft.trim() ? `Write something, or discard the edit.` : UNSAFE.test( draft ) ? `Remove the invisible control characters (often pasted along) before saving.`
+    : max ? draft.trim().length > max ? `Too long: ${ max.toLocaleString() } characters at most.` : null
         : new TextEncoder().encode( draft.trim() ).length > MAX_BYTES ? `Too long: 12 KB at most.`
             : null
 
@@ -155,7 +155,7 @@ function PromptItem( { prompt, save } ) {
     const [ open, set_open ] = useState( false )
     const [ explained, set_explained ] = useState( false )
     const [ saving, set_saving ] = useState( false )
-    // null = untouched. An edit of a text that changed since (another device) is dropped, never saved over it
+    // null = untouched. An edit kept from before the saved text changed (another device) is dropped
     const [ draft, set_draft ] = useState( () => {
         const edit = kept( DRAFTS + key )
         return edit?.base === saved ? edit : null
@@ -163,6 +163,8 @@ function PromptItem( { prompt, save } ) {
     const edited = draft?.base === saved && draft.text !== saved ? draft.text : null
     const shown = edited ?? saved
     const problem = edited === null ? null : problem_of( edited, max )
+    // Only spaces around it, or typed back to the default: nothing to save
+    const same = edited === null || stored_prompt( edited, prompt.text ) === custom
 
     const edit = text => {
         const next = text === saved ? null : { base: saved, text }
@@ -186,7 +188,11 @@ function PromptItem( { prompt, save } ) {
 
     const submit = event => {
         event.preventDefault()
-        if( edited !== null && !problem && !saving ) store( stored_prompt( edited, prompt.text ) )
+        if( !same && !problem && !saving ) store( stored_prompt( edited, prompt.text ) )
+    }
+
+    const reset = async () => {
+        if( await confirm( { title: `Reset ${ label }?`, body: `Your version is deleted and the default comes back.`, action: `Reset`, danger: true } ) ) await store( null )
     }
 
     const id = `prompt-${ key }`
@@ -208,10 +214,10 @@ function PromptItem( { prompt, save } ) {
             { locked
                 ? <Hint>Not editable: closing a thread safely depends on it.</Hint>
                 : <footer>
-                    <Button $quiet disabled={ saving || custom === null } onClick={ () => store( null ) } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Reset to default</Button>
+                    <Button $quiet disabled={ saving || custom === null } onClick={ reset } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Reset to default</Button>
                     <div>
                         <Button $quiet disabled={ saving || edited === null } onClick={ () => edit( saved ) } type="button">Discard</Button>
-                        <Button disabled={ saving || edited === null || Boolean( problem ) } type="submit">{ saving ? `Saving…` : `Save` }</Button>
+                        <Button disabled={ saving || same || Boolean( problem ) } type="submit">{ saving ? `Saving…` : `Save` }</Button>
                     </div>
                 </footer> }
         </form> }
@@ -246,21 +252,21 @@ export function PromptsPane() {
     }, [] )
     useEffect( () => void load(), [ load ] )
 
-    const failed = error && <>
+    if( error && !bundled ) return <>
         <Notice $error role="alert">Could not load the prompts: { error }</Notice>
         <Row><Button $quiet onClick={ load } type="button">Try again</Button></Row>
     </>
-    if( !bundled ) return failed || <Hint>Loading…</Hint>
+    if( !bundled ) return <Hint>Loading…</Hint>
 
     const side_chat = { ...SIDE_CHAT, custom: prefs.report_prompt?.trim() || null }
-    const customized = side_chat.custom !== null || bundled.prompts.some( prompt => prompt.custom !== null )
+    const own_texts = bundled.prompts.some( prompt => prompt.custom !== null )
+    const customized = side_chat.custom !== null || own_texts
     const menu = with_saved_defaults( prefs.prompts, bundled.saved_defaults )
 
+    // The host confirmed it: shown as saved without reading everything again
     const save_bundled = key => async value => {
         await change_prompt( key, value )
-        // Saved: shown right away, also when reading it back fails
-        set_bundled( now => ( { ...now, prompts: now.prompts.map( prompt => prompt.key === key ? { ...prompt, custom: value } : prompt ) } ) )
-        await load()
+        set_bundled( now => ( { ...now, prompts: now.prompts.map( prompt => key === `all` || prompt.key === key ? { ...prompt, custom: value } : prompt ) } ) )
         return true
     }
     const save_side_chat = value => patch_prefs( { report_prompt: value } )
@@ -270,10 +276,9 @@ export function PromptsPane() {
         if( !sure ) return
         set_resetting( true )
         try {
-            await change_prompt( `all`, null )
+            if( side_chat.custom !== null && !await save_side_chat( null ) ) return
+            if( own_texts ) await save_bundled( `all` )( null )
             clear_drafts( DRAFTS )
-            if( side_chat.custom !== null ) await save_side_chat( null )
-            await load()
             set_round( count => count + 1 )
         } catch ( failure ) {
             toast( `Not reset: ${ failure.message }`, { error: true } )
@@ -283,16 +288,15 @@ export function PromptsPane() {
     }
 
     return <>
-        <Hint>The texts Babysit sends to agents and models. Start and switch texts reach new threads. Nudges change once a thread restarts. The rest changes right away.</Hint>
-        { failed }
+        <Hint>The texts Babysit sends to agents and models. Start and switch texts reach new threads. Nudges change once a thread restarts. The rest changes right away. A project&apos;s own babysit.yaml still wins.</Hint>
         { bundled.problem && <Notice $error role="alert">Your versions are not in use and nothing can be saved: { bundled.problem }</Notice> }
-        { bundled.own_start && <Notice $warning>~/.babysitrc.yaml on the host has its own initial_prompt, which replaces the start and switch texts below. Only those that say “Always sent” are still added.</Notice> }
+        { bundled.own_start && <Notice $warning>~/.babysitrc.yaml on the host has its own initial_prompt, which replaces the start and switch texts below, except those that say “Always sent”. An opening prompt you save here is used instead of it.</Notice> }
 
         <Group aria-label="Prompt menu and side chat">
             <h4>Prompt menu and side chat</h4>
             <Row style={ { marginBottom: `0.5rem` } }>
                 <Hint style={ { flex: 1, minWidth: `14rem` } }>Prompt menu: { prefs.prompts.map( ( { name } ) => name ).join( `, ` ) || `empty` }</Hint>
-                { menu && <Button $quiet disabled={ menu.length > MAX_MENU } onClick={ () => patch_prefs( { prompts: menu } ) } title={ menu.length > MAX_MENU ? `The menu holds ${ MAX_MENU } prompts at most: delete some first` : `Adds the bundled ones that are missing; yours stay as they are` } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Restore defaults</Button> }
+                { menu && <Button $quiet disabled={ menu.length > MAX_MENU } onClick={ () => patch_prefs( { prompts: menu } ) } title={ menu.length > MAX_MENU ? `The menu holds ${ MAX_MENU } prompts at most: delete some first` : `Adds the bundled ones that are missing; yours stay as they are` } type="button"><RotateCcw aria-hidden="true" strokeWidth={ 1.5 } />Add defaults</Button> }
                 <Button $quiet onClick={ () => set_ui( { prompts: true } ) } type="button"><Pencil aria-hidden="true" strokeWidth={ 1.5 } />Edit menu</Button>
             </Row>
             <PromptItem key={ `side_chat-${ round }` } prompt={ side_chat } save={ save_side_chat } />

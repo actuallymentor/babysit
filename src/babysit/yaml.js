@@ -272,6 +272,7 @@ export const read_global_config = ( path = GLOBAL_CONFIG_PATH, { strict = false 
  * @param {string|null} [options.config_path] - Explicit --config file
  * @param {string|null} [options.source_dir] - Clone source; a config inside it anchors its markdown to `dir` instead
  * @param {Object} [options.web_prompts] - The admin's own prompts (Settings › Prompts), layered between the two files
+ * @param {boolean} [options.web_start] - They hold this session's opening prompt: it beats the global file's initial_prompt
  * @param {string|null} [options.global_path] - Global ~/.babysitrc.yaml, layered under the workspace file
  * @returns {{ config: Object, rules: Array }} Parsed config and rules
  */
@@ -280,6 +281,7 @@ export const load_config = ( dir = process.cwd(), {
     config_path = null,
     source_dir = null,
     web_prompts = {},
+    web_start = false,
     global_path = GLOBAL_CONFIG_PATH,
 } = {} ) => {
 
@@ -306,8 +308,8 @@ export const load_config = ( dir = process.cwd(), {
     // Top-level `prompts:` overrides the texts babysit types to nudge agents
     // (Settings › Prompts in Babysit Web beats the global file; a workspace beats both)
     const web_nudges = Object.fromEntries( Object.entries( web_prompts ).filter( ( [ key ] ) => Object.hasOwn( DEFAULT_PROMPTS, key ) ) )
-    config.prompts = resolve_prompts( merge_layers( merge_layers( global.prompts, web_nudges ), parsed.prompts ) )
-    if( !Object.hasOwn( raw_config, `initial_prompt` ) ) {
+    config.prompts = resolve_prompts( merge_layers( Object.keys( web_nudges ).length ? merge_layers( global.prompts, web_nudges ) : global.prompts, parsed.prompts ) )
+    if( !Object.hasOwn( web_start ? parsed.config || {} : raw_config, `initial_prompt` ) ) {
         config.initial_prompt = default_initial_prompt
     }
 

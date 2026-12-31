@@ -5,7 +5,7 @@ import { join } from 'path'
 
 import { DEFAULT_PROMPTS } from '../src/babysit/prompts.js'
 import { load_config } from '../src/babysit/yaml.js'
-import { build_system_prompt, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
+import { build_system_prompt, has_own_start, ensure_clone_safety_prompt } from '../src/modes/prompt.js'
 import { change_prompt, published_prompts } from '../src/settings/prompt_catalog.js'
 import { fill_prompt, prompt_text, read_prompt_overrides, write_prompt_overrides } from '../src/settings/prompt_store.js'
 import { DOCKER_PROMPT_MARKER, HOST_PROMPT_MARKER } from '../src/system_prompt/index.js'
@@ -71,6 +71,12 @@ describe( `prompt catalogue`, () => {
         const texts = { start_host: `Work in {workspace}. {protection}`, host_open: `Careful.`, host_guarded: `Fenced to {scratch}.`, clone_host: `Copy of {original}.` }
         expect( build_system_prompt( { host: true, clone: true }, { ...PATHS, workspace_kind: `repo`, texts } ) ).toBe( `${ HOST_PROMPT_MARKER } Work in /home/me/app. Careful.\n\nCopy of /home/me/original.` )
         expect( build_system_prompt( { host: true, sandbox: true }, { ...PATHS, texts } ) ).toStartWith( `${ HOST_PROMPT_MARKER } Work in /tmp/scratch. Fenced to /tmp/scratch.` )
+        // Left out of an own opening prompt, the protection text still goes along, once
+        for( const mode of [ { host: true }, { host: true, sandbox: true } ] ) {
+            const own = build_system_prompt( mode, { ...PATHS, workspace_kind: `repo`, texts: { start_host: `Hi.`, host_open: `Careful.`, host_guarded: `Careful.` } } )
+            expect( own ).toStartWith( `${ HOST_PROMPT_MARKER } Hi.\n\nCareful.` )
+            expect( own.split( `Careful.` ).length ).toBe( 2 )
+        }
         // Safety texts ride along on a custom launch prompt in the admin's words, once
         expect( ensure_clone_safety_prompt( `Mine.`, { clone: true }, { texts: { clone: `Leave it.` } } ) ).toBe( `Mine.\n\nLeave it.` )
         expect( ensure_clone_safety_prompt( `Leave it.`, { clone: true }, { texts: { clone: `Leave it.` } } ) ).toBe( `Leave it.` )
@@ -142,6 +148,14 @@ describe( `prompt overrides`, () => {
         writeFileSync( join( directory, `babysit.yaml` ), `prompts:\n    loop: workspace\n` )
         const { config } = load_config( directory, { global_path, web_prompts: { loop: `web`, recovery: `web`, yolo: `not a nudge` } } )
         expect( config.prompts ).toEqual( { ...DEFAULT_PROMPTS, watchdog: `global`, recovery: `web`, loop: `workspace` } )
+
+        // The opening prompt too: an own one in the web beats the global file, not the workspace
+        const start = options => load_config( directory, { global_path, default_initial_prompt: `built`, ...options } ).config.initial_prompt
+        writeFileSync( global_path, `config:\n    initial_prompt: global\n` )
+        expect( [ start( {} ), start( { web_start: true } ) ] ).toEqual( [ `global`, `built` ] )
+        writeFileSync( join( directory, `babysit.yaml` ), `config:\n    initial_prompt: workspace\n` )
+        expect( start( { web_start: true } ) ).toBe( `workspace` )
+        expect( [ has_own_start( {}, { start: `x` } ), has_own_start( { host: true }, { start: `x` } ) ] ).toEqual( [ true, false ] )
     } )
 
     it( `background helpers keep their data and answer format around the admin's text`, () => {

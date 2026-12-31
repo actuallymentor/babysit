@@ -1603,7 +1603,8 @@ export function NewThreadSheet( { prefill } ) {
     const can_prompt = fleet?.host_features?.includes( `prompts` )
     const separate_prompt = Boolean( fleet?.host_features?.includes( `launch_prompt` ) )
     const last_prompt_id = separate_prompt ? prefs?.last_launch_prompt : prefs?.last_prompt
-    const current_prompt = prompts.find( prompt => prompt.id === last_prompt_id ) || prompts[ 0 ]
+    // The bundled ones (remindme, safeclose) are for a running thread: here they wait in the menu
+    const current_prompt = prompts.find( prompt => prompt.id === last_prompt_id ) || prompts.find( prompt => !prompt.id.startsWith( `default-` ) )
 
     // Another repo. Picked threads stay: they are the same threads. Its pull requests are
     // other ones, so picked numbers are asked for again; "all" follows the repo
@@ -1776,9 +1777,9 @@ export function NewThreadSheet( { prefill } ) {
     useEffect( () => away ? undefined : () => leave_place( NEW_THREAD ), [ away ] )
 
     // Saved prompt control: the pill + ▾ once any exist, else a button to make one
-    // Phones: one ⚡ that opens the list
-    const prompt_control = can_prompt && ( current_prompt
-        ? !desktop ? <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><Zap aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu> : <Quick>
+    // Phones, and before there is one to offer: one ⚡ that opens the list
+    const prompt_control = can_prompt && ( prompts.length
+        ? !desktop || !current_prompt ? <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><Zap aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu> : <Quick>
             <Button $quiet onClick={ () => use_prompt( current_prompt ) } title={ `Use “${ current_prompt.name }”` } type="button"><Zap aria-hidden="true" strokeWidth={ 1.5 } /><span>{ current_prompt.name }</span></Button>
             <InlineMenu align="left" button={ { $icon: true, 'aria-label': `Saved prompts` } } items={ prompt_items } label="Saved prompts" up><ChevronDown aria-hidden="true" strokeWidth={ 1.5 } /></InlineMenu>
         </Quick>

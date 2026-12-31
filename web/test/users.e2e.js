@@ -393,13 +393,16 @@ try {
         assert.match( replaced.body.value, /Now: / )
         await page.waitForFunction( selector => document.querySelector( `${ selector } header span span` )?.textContent === `Custom`, {}, loop )
         await click_text( page, `${ loop } button`, `Reset to default` )
+        await page.waitForSelector( `[data-confirm]` )
+        await new Promise( resolve => setTimeout( resolve, 500 ) )
+        await page.click( `[data-confirm]` )
         await posted( request => request.body?.kind === `prompt` && request.body.key === `loop` && !( `value` in request.body ) )
         await page.waitForFunction( selector => !document.querySelector( `${ selector } header span span` ), {}, loop )
         // The one that guards against losing work can be read, not changed
         await page.click( `dialog#settings [data-prompt="close_check"] header > button` )
         assert.equal( await page.$eval( `dialog#settings [data-prompt="close_check"] textarea`, node => node.readOnly ), true )
         // The bundled menu prompts come back with one click
-        await click_text( page, `dialog#settings button`, `Restore defaults` )
+        await click_text( page, `dialog#settings button`, `Add defaults` )
         const restored = await posted( request => request.body?.kind === `prefs` && request.body.patch?.prompts )
         assert.deepEqual( restored.body.patch.prompts.map( ( { name } ) => name ).slice( -2 ), [ `remindme`, `safeclose` ] )
         await page.keyboard.press( `Escape` )

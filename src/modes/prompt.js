@@ -24,7 +24,9 @@ const fragments_of = ( { workspace, original, scratch, repos, texts = {} } ) => 
             // A restricted launch works in its scratch dir, so that is its workspace
             const here = guarded ? scratch : workspace
             const protection = guarded ? guard_rails() : say( `host_open`, () => host_unguarded )
-            return marked( HOST_PROMPT_MARKER, `start_host`, () => base_host( here, { protection } ), { workspace: here, protection } )
+            // An own text that leaves {protection} out still gets it, at the end
+            const kept = !texts.start_host || texts.start_host.includes( `{protection}` ) ? `` : `\n\n${ protection }`
+            return marked( HOST_PROMPT_MARKER, `start_host`, () => base_host( here, { protection } ), { workspace: here, protection } ) + kept
         },
         guard_rails,
         mudbox_host: () => say( `mudbox_host`, () => mudbox_host( scratch, workspace ) ),
@@ -48,6 +50,14 @@ const fragments_of = ( { workspace, original, scratch, repos, texts = {} } ) => 
 // In a container the project is mounted at fixed places: `{workspace}` in an admin's text
 // must not name the host folder there
 const as_agent_sees = ( mode, paths ) => mode.host ? paths : { ...paths, workspace: `/workspace`, original: `/original`, scratch: `/workspace` }
+
+/**
+ * Whether the admin wrote their own opening prompt for this kind of session.
+ * @param {Object} mode - Mode flags
+ * @param {Object} [texts] - The admin's own prompt texts
+ * @returns {boolean}
+ */
+export const has_own_start = ( mode, texts = {} ) => Boolean( texts[ mode.host ? `start_host` : `start` ] )
 
 /**
  * Build the full system prompt based on active mode flags

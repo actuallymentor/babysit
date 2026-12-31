@@ -146,9 +146,7 @@ export const can_edit_prompts = state => state.role === `write` && state.me?.adm
  * @param {string|null} value - New text; null resets
  */
 export const change_prompt = async ( key, value ) => {
-    const { request_id } = await host( `prompt`, { key, ...value !== null && { value } }, `Prompt`, { queue: false, follow: false } )
-    const result = await wait_for_result( request_id )
-    if( result?.state !== `done` ) throw new Error( result?.message || `the host has not answered yet` )
+    await ask_host( `prompt`, { key, ...value !== null && { value } }, `Prompt` )
 }
 
 /** Whether this person can have the host count usage now; older hosts only count every 10 minutes. */

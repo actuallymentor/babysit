@@ -43,10 +43,10 @@ const CATALOG = {
 
     start: [ START, `Opening prompt`, `The first thing every agent in a container reads: where it works, which tools it has and the babysit commands it can run. The switches below add their text after it.`, after_marker( DOCKER_PROMPT_MARKER, base ) ],
     start_host: [ START, `Opening prompt, without a container`, `The first thing an agent reads in a thread started with --host, which runs directly on your computer instead of in a container.`, after_marker( HOST_PROMPT_MARKER, base_host( `{workspace}`, { protection: `{protection}` } ) ) ],
-    host_open: [ START, `On this computer: open`, `Part of the opening prompt of a --host thread that nothing isolates: tells the agent to be careful with your files. Sent where that prompt says {protection}.`, host_unguarded ],
+    host_open: [ START, `On this computer: open`, `Part of the opening prompt of a --host thread that nothing isolates: tells the agent to be careful with your files. It goes where that prompt says {protection}, or at its end.`, host_unguarded ],
     host_guarded: [ START, `On this computer: guarded`, `Part of the opening prompt of a --host thread in mudbox or sandbox mode: explains what the sandbox blocks. Always sent in those modes.`, host_guard_rails( `{scratch}` ) ],
     workspace: [ START, `Folder with several repositories`, `Added when a thread starts in a folder that holds repositories instead of in one: names them and explains how to reach the other threads there.`, workspace_prompt( [ `{repos}` ] ) ],
-    fork: [ START, `Fork handoff`, `Opens the summary a forked thread reads when it can't take over the conversation itself. The earlier requests, replies and files follow it.`, HANDOFF_INTRO ],
+    fork: [ START, `Fork handoff`, `Opens the summary a forked thread reads when it can't take over the conversation itself. The earlier requests, replies and files follow it. Always sent to those forks.`, HANDOFF_INTRO ],
 
     yolo: [ SWITCHES, `YOLO`, `Tells the agent to work on its own: decide, skip confirmations and commit. The switch itself also skips permission questions; this text doesn't change that.`, yolo ],
     clone: [ SWITCHES, `Clone`, `Tells the agent it works in a copy and must leave the original alone unless asked. Always sent to clones, because the original can be written to.`, clone ],
@@ -63,12 +63,12 @@ const CATALOG = {
     read_transcripts: [ SWITCHES, `Reading transcripts`, `Explains where the saved conversations of other threads are and how to search them (--read-transcripts). Always sent with that switch.`, read_transcripts ],
     no_host_files: [ SWITCHES, `Without your AGENTS.md`, `Tells the agent that your own instructions, skills and preferences were left out (--ignore-host-agents-md).`, host_agent_context_ignored ],
     clone_readonly: [ SWITCHES, `Colleague's clone`, `Replaces the Clone text in a colleague's thread, where the original can't be written to. Always sent to those threads.`, clone_readonly ],
-    colleague: [ SWITCHES, `Colleague without your GitHub login`, `Tells a colleague's agent how it may hand in work. The limits themselves are enforced; this text only explains them.`, colleague ],
-    colleague_github: [ SWITCHES, `Colleague with your GitHub login`, `Tells the agent of a colleague you gave the host's GitHub login where it may push. The login itself is what gives access; this text only explains it.`, colleague_github ],
+    colleague: [ SWITCHES, `Colleague without your GitHub login`, `Tells a colleague's agent how it may hand in work. The limits themselves are enforced; this text only explains them. Always sent to those threads.`, colleague ],
+    colleague_github: [ SWITCHES, `Colleague with your GitHub login`, `Tells the agent of a colleague you gave the host's GitHub login where it may push. The login itself is what gives access; this text only explains it. Always sent to those threads.`, colleague_github ],
 
     watchdog: [ NUDGES, `Stalled agent`, `Typed when an agent went quiet halfway through and the stall check below says it won't continue by itself.`, DEFAULT_PROMPTS.watchdog ],
-    check_in: [ NUDGES, `Waiting on background work`, `Typed every 15 minutes while an agent waits on its own background work, so that work that hangs or finished unnoticed gets found.`, DEFAULT_PROMPTS.check_in ],
-    loop: [ NUDGES, `Loop`, `Typed whenever a thread with the loop switch goes idle. A LOOP.md in the project or in ~/.agents is used instead when there is one. A loop that already runs keeps its text: change it in the thread's queue.`, DEFAULT_PROMPTS.loop ],
+    check_in: [ NUDGES, `Waiting on background work`, `Typed now and then (every 15 minutes at first, unless babysit.yaml says otherwise) while an agent waits on its own background work, so that work that hangs or finished unnoticed gets found.`, DEFAULT_PROMPTS.check_in ],
+    loop: [ NUDGES, `Loop`, `Typed whenever a thread with the loop switch goes idle. A LOOP.md in the project or in ~/.agents is used instead when there is one. A loop that already runs keeps its text: change it in the thread's queue, or switch the loop off and on.`, DEFAULT_PROMPTS.loop ],
     recovery: [ NUDGES, `After a crash or restart`, `The first message to a thread that was interrupted and has been resumed.`, DEFAULT_PROMPTS.recovery ],
     account_switch: [ NUDGES, `After switching account`, `Typed when a Claude account reached its limit and Babysit moved the thread to another one.`, DEFAULT_PROMPTS.account_switch ],
 
