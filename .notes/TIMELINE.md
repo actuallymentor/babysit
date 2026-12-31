@@ -588,3 +588,4 @@
 - 2026-12-29: 2.86.0 / web 0.111.0: an arrow marks threads on an older Babysit than their host; options page and build the same day, see OUTDATED_MARKER.md
 - 2026-12-29: monstermerge of #147 (2.85.0) and of #148 (2.86.0), which opened during the run; no clashes, no open issue resolved by either
 - 2026-12-30: 2.87.0 / web 0.112.0: subscriptions for Claude, Codex and Antigravity added, ordered, paused and removed in the web app. Launches go by the owner's order (first with 5% left), no longer by most left. Codex and Antigravity threads never change login
+- 2026-12-31: 2.88.0 / web 0.113.0: host usage as rings, reset times under account rings, a bar above the board before a week resets with much left; options page and build the same day, see USAGE_RESETS.md

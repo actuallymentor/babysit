@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.88.0 — 2026-12-31
+
+See when each subscription resets, and get a nudge to use up what is left. Web 0.113.0.
+
+### Added
+- Web: a bar above the board when a subscription's week resets within 24 hours with at least 25% left. **Start a thread** opens New thread with that subscription picked; × closes the bar until the next reset. One at a time, the earliest reset first; none for a paused subscription, while its 5-hour limit is full, or when the numbers are over 15 minutes old
+- Web: under each account ring, when its week resets. An hourglass marks the ones worth using up
+
+### Changed
+- Web: Settings › System shows CPU, memory, swap and disk as four rings, less than half as tall. Tap Disk for what fills it, any other ring for load, containers and the heaviest threads
+- Account limits are also read while no thread runs, every 10 minutes by the web dispatcher. A Claude login without a readable usage page costs one 1-token request per reading, as before
+
 ## 2.87.0 — 2026-12-30
 
 Add, order, pause and remove subscriptions for Claude, Codex and Antigravity in the web app. Web 0.112.0.

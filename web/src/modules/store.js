@@ -16,6 +16,7 @@ const SNAPSHOT_KEY = `babysit-snapshot`
 const OUTBOX_KEY = `babysit-outbox`
 const ALL_USERS_KEY = `babysit-all-users`
 const REPO_FILTER_KEY = `babysit-repo-filter`
+const CLOSED_RESETS_KEY = `babysit-closed-resets`
 // Who the cached snapshot and outbox belong to (missing: the admin, caches from before multi-user)
 const IDENTITY_KEY = `babysit-identity`
 // The last `/api/me`: the app opens as that person, and corrects itself if the server disagrees
@@ -97,6 +98,8 @@ let state = {
     all_users: read_storage( ALL_USERS_KEY, true ) !== false,
     // Repositories ticked in the board's filter, by display name (per device); none shows all
     repo_filter: [ read_storage( REPO_FILTER_KEY, [] ) ].flat().filter( name => typeof name === `string` && name ),
+    // Reset bars closed on this device: subscription → the reset it was about
+    closed_resets: read_storage( CLOSED_RESETS_KEY, {} ),
     // An update reload puts back the overlays that were open (see resume.js)
     ui: { ...ui_defaults(), ...take_resume_ui() },
 }
@@ -159,8 +162,8 @@ export const forget_identity_data = () => {
     clear_drafts_of_threads()
     clearTimeout( save_timer )
     stop_live()
-    // The board's filter too: it names their repositories
-    for( const key of [ SNAPSHOT_KEY, OUTBOX_KEY, IDENTITY_KEY, ME_KEY, REPO_FILTER_KEY ] ) {
+    // The board's filter and closed bars too: they name their repositories and subscriptions
+    for( const key of [ SNAPSHOT_KEY, OUTBOX_KEY, IDENTITY_KEY, ME_KEY, REPO_FILTER_KEY, CLOSED_RESETS_KEY ] ) {
         try {
             localStorage.removeItem( key )
         } catch { /* Private mode: nothing was stored */ }
@@ -170,7 +173,7 @@ export const forget_identity_data = () => {
     sent_previews.clear()
     whole_threads.clear()
     thread_lru.length = 0
-    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [], toasts: [], repo_filter: [] } )
+    set_state( { snapshot: null, loaded: false, artifacts_fresh: false, stale: false, received_at: 0, threads: {}, details: {}, prefs_patch: {}, overrides: {}, outbox: [], follows: {}, launches: [], toasts: [], repo_filter: [], closed_resets: {} } )
 }
 
 // Older than this, the server is asked first
@@ -240,6 +243,13 @@ export const set_all_users = on => {
 export const set_repo_filter = names => {
     write_storage( REPO_FILTER_KEY, names )
     set_state( { repo_filter: names } )
+}
+
+/** Close the bar about a subscription's reset, until its next one: kept per device. */
+export const close_reset = ( { key, resets_at } ) => {
+    const closed_resets = { ...state.closed_resets, [ key ]: resets_at }
+    write_storage( CLOSED_RESETS_KEY, closed_resets )
+    set_state( { closed_resets } )
 }
 
 /** Merge into the UI slice (dialogs, palette, selection). */
