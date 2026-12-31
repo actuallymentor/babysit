@@ -17,6 +17,8 @@ const FRESH_MS = 15 * 60_000
 // Providers report one reset a little differently each time
 const SAME_RESET_MS = 60 * 60_000
 
+const by_reset = ( first, second ) => Date.parse( first.resets_at ) - Date.parse( second.resets_at )
+
 /**
  * Whether a ring's week resets soon with much of it left.
  * @param {Object} ring - From usage_rings
@@ -40,10 +42,11 @@ export const use_up_list = ( { fleet, usage, now = Date.now() } ) => {
     return SUBSCRIPTION_AGENTS.flatMap( agent => {
         const accounts = launch_accounts( fleet, usage, agent )
         return accounts.flatMap( entry => {
-            const general = usage_rings( { agents: [ entry ] } ).rings.filter( ring => ring.general )
-            const ring = general.find( candidate => resets_soon( candidate, now ) )
-            // Antigravity has two pools: a new thread may land in the full one
-            if( !ring || general.some( ( { percent } ) => percent > FULL ) ) return []
+            // Antigravity has two pools and a new thread may land in either: all that count down must
+            // qualify. Untouched ones have no reset yet
+            const pools = usage_rings( { agents: [ entry ] } ).rings.filter( ring => ring.general && ring.resets_at )
+            if( !pools.length || !pools.every( pool => resets_soon( pool, now ) && pool.percent <= FULL ) ) return []
+            const [ ring ] = pools.sort( by_reset )
             // One without a name is this computer's own login. Naming it keeps the launch on it
             const account = entry.account || OWN_LOGIN
             const alone = accounts.length === 1 && account === OWN_LOGIN
@@ -56,7 +59,7 @@ export const use_up_list = ( { fleet, usage, now = Date.now() } ) => {
                 resets_at: ring.resets_at,
             } ]
         } )
-    } ).sort( ( first, second ) => Date.parse( first.resets_at ) - Date.parse( second.resets_at ) )
+    } ).sort( by_reset )
 
 }
 

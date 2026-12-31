@@ -20,7 +20,7 @@ import { read_files, with_kept_files } from '../../modules/images.js'
 import { MAX_REQUEST_BYTES, MAX_TEXT_BYTES, UNSAFE_TEXT, host_op, launch_ref, new_request_id } from '../../modules/data.js'
 import { close_sheet, expect_launch, forget_voice_launch, launch, patch_prefs, put_sheet_away, set_ui, toast } from '../../modules/store.js'
 import { queue_launch } from '../../modules/actions.js'
-import { launch_accounts, move_accounts, subscriptions_of } from '../../modules/subscriptions.js'
+import { OWN_LOGIN, launch_accounts, move_accounts, subscriptions_of } from '../../modules/subscriptions.js'
 import { time_left } from '../../modules/usage.js'
 import { use_name_of } from '../molecules/QueuedThread.jsx'
 import { RIGHT_AWAY, draft_of, draft_when, missing_from, moved_on, toggled, when_label, when_of } from '../../modules/launch_when.js'
@@ -1596,7 +1596,9 @@ export function NewThreadSheet( { prefill } ) {
     // An account belongs to one agent: only a single-agent launch can pick one
     // Codex on the host runtime always uses the computer's own login
     const own_login = Boolean( fleet?.subscriptions ) && options.host && agent === `codex`
+    // One without a name is the host's own login: picked by hand, the launch has to say so
     const accounts = several || own_login ? [] : launch_accounts( fleet, usage, agent )
+        .map( entry => entry.account ? entry : { ...entry, account: OWN_LOGIN, label: AGENT_NAMES[ agent ] } )
     // Said for as long as that subscription is the one picked
     const { use_up } = prefill || {}
     const uses_up = use_up && !several && !own_login && agent === use_up.agent && options.account === use_up.account && time_left( use_up.resets_at )

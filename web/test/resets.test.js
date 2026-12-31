@@ -55,8 +55,10 @@ test( `nudge: only for the general week, in its last day, with a quarter left an
     assert.equal( soon( limit( `seven_day`, 10, 0.01 ) ), false )
     // Antigravity's second pool has no reset
     assert.equal( soon( limit( `Weekly Limit Remaining / weekly`, 22, 2 ), limit( `Weekly Limit Remaining / weekly`, 0, null ) ), true )
+    // The second pool resets days later: the new thread may burn that one
+    assert.equal( soon( limit( `Weekly Limit Remaining / weekly`, 5, 2 ), limit( `Weekly Limit Remaining / weekly`, 70, 90 ) ), false )
     // A full second pool: the new thread may land in it
-    assert.equal( soon( limit( `Weekly Limit Remaining / weekly`, 22, 2 ), limit( `Weekly Limit Remaining / weekly`, 100, 90 ) ), false )
+    assert.equal( soon( limit( `Weekly Limit Remaining / weekly`, 22, 2 ), limit( `Weekly Limit Remaining / weekly`, 100, 3 ) ), false )
 } )
 
 test( `a colleague's nudge is about the Claude logins shared with them`, () => {

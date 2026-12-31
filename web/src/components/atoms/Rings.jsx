@@ -28,7 +28,7 @@ export const Rings = styled.div`
     > button:hover, > button[aria-pressed='true'], > button[aria-expanded='true'] { background: var(--hover); }
     > button:focus-visible { box-shadow: 0 0 0 3px var(--halo); outline: none; }
 
-    svg { height: 4rem; width: 4rem; }
+    svg { aspect-ratio: 1; max-width: 100%; width: 4rem; }
     text { fill: var(--text); font: 700 14px 'Nunito Variable', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
     button > span { display: grid; font-size: 0.8125rem; line-height: 1.3; max-width: 100%; overflow-wrap: anywhere; }
     b { font-weight: 600; }

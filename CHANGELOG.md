@@ -9,7 +9,7 @@ See when each subscription resets, and get a nudge to use up what is left. Web 0
 - Web: under each account ring, when its week resets. An hourglass marks the ones worth using up
 
 ### Changed
-- Web: Settings › System shows CPU, memory, swap and disk as four rings, less than half as tall. Tap Disk for what fills it, any other ring for load, containers and the heaviest threads
+- Web: Settings › System shows CPU, memory, swap and disk as four rings, less than half as tall. Tap CPU or Memory for containers and the heaviest threads, Swap for its size, Disk for what fills it
 - Account limits are also read while no thread runs, every 10 minutes by the web dispatcher. A Claude login without a readable usage page costs one 1-token request per reading, as before
 
 ## 2.87.0 — 2026-12-30

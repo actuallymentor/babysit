@@ -45,7 +45,7 @@ const Link = styled.b`color: var(--primary);`
 
 /**
  * The server in four rings. Tapping Disk shows what fills it (for who may see that),
- * any other ring its load, containers and heaviest threads.
+ * CPU and memory their containers and heaviest threads.
  */
 function Host( { status: { containers, system, rows } } ) {
 

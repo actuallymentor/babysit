@@ -4,6 +4,8 @@
 - Rules live in `web/src/modules/resets.js`. A nudge only names what `launch_accounts` offers, so paused logins and what a colleague cannot pick drop out by themselves.
 - Providers' `resets_at` moves a little per reading: a closed bar matches within an hour, never exactly.
 - Limits without a thread: `serve.js` asks `refresh_account_usage` with a 10 min age limit; monitors keep 5 min, so they win when a thread runs.
+- Council on the code: 7.3 → 7.0; simple points fixed each round. Left on purpose: Claude readings can be 5 min older than the report; the bar hides at 96% of the 5 hours; New thread's note keeps the percentage from when it opened; a reading of the CLI's `/login` stands for a lone setup-token.
+- Not checked: whether the 1-token Claude reading starts a 5-hour window on an idle account.
 
 # How it got here
 
