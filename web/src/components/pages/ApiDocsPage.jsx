@@ -81,7 +81,7 @@ curl -N -H "Authorization: Bearer $BABYSIT_KEY" ${ origin }/api/stream
 | \`host\` | \`{ changed: { name: marker } }\`: refetch those host files |
 | \`thread:<id>\` | \`{ thread_id, marker }\`: refetch that thread |
 
-Heartbeat comments every 25 s. Proxies must not buffer (\`X-Accel-Buffering: no\` is sent).
+\`beat\` events every 15 s (\`beat_ms\` in the snapshot): none for a while means the connection is dead, reconnect. With \`?tab=ID\` a new stream replaces the last one of the same ID. Proxies must not buffer (\`X-Accel-Buffering: no\` is sent).
 
 \`views\`: \`{ needs: [ { session_id, thread_id, need } ], badge, cost: { thread_id: { tokens, share, percent } } }\`, needs ranked woke › question › ask › stuck › auth › done › dry › turn. \`woke\`: a snooze (prefs \`snooze: { thread_id: { until } }\`) ran out; it stays until the thread is opened. \`until: null\` has no end: the thread was dropped on Idle. Snoozed threads are left out until then.
 

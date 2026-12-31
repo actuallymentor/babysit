@@ -6,7 +6,8 @@
 import { useSyncExternalStore } from 'react'
 import { chunks_of, decode } from '../../server/delta.js'
 import { empty_host_files, forget_thread, held_thread, host_op, load_host_files, load_session, load_snapshot, load_thread, normalize_artifacts, normalize_prefs, normalize_status, send_op } from './data.js'
-import { drop_documents, forget_documents } from './held.js'
+import { make_connection } from './connection.js'
+import { drop_documents, forget_documents, renew_reads } from './held.js'
 import { clear_drafts_of_threads } from './drafts.js'
 import { read_last_read } from './last_read.js'
 import { merge_sections } from './sections.js'
@@ -23,7 +24,6 @@ const IDENTITY_KEY = `babysit-identity`
 const ME_KEY = `babysit-me`
 const POLL_MS = 3_000
 const RETRY_MS = 5_000
-const STREAM_RETRY_MS = 30_000
 const STALE_MS = 12_000
 const FOLLOW_MS = 60_000
 const OVERRIDE_MS = 20_000
@@ -69,6 +69,8 @@ let state = {
     // The artifact list came from the host, not the cache: a missing id really is missing
     artifacts_fresh: false,
     stale: Boolean( cached ),
+    // Since when: a moment is no reason to say Offline
+    stale_since: Date.now(),
     received_at: 0,
     transport: `connecting`,
     threads: {},
@@ -196,7 +198,7 @@ export const adopt_identity = found => {
     const id = found?.user?.id
     if( id ) {
         // The app may be open already, on the last person's word
-        const live = Boolean( source || poll_timer )
+        const live = Boolean( connection.active || poll_timer )
         if( read_storage( IDENTITY_KEY, `admin` ) !== id ) {
             forget_identity_data()
             // An open sheet holds their words too
@@ -299,8 +301,8 @@ const accept = partial => {
 
 // ── Live connection ─────────────────────────────────────────────────
 
-let source = null
-let stream_timer = null
+const mark_stale = () => state.stale || set_state( { stale: true, stale_since: Date.now() } )
+
 let poll_timer = null
 let started = false
 const thread_listeners = new Map()
@@ -347,8 +349,8 @@ const poll = async () => {
         refresh_details( status.sessions, { force: true } )
         for( const thread_id of thread_watchers.keys() ) refresh_thread( thread_id )
     } catch ( error ) {
-        if( error.status_code === 401 ) return
-        set_state( { stale: true } )
+        // Too late to matter when the stream took over meanwhile
+        if( error.status_code !== 401 && poll_timer ) mark_stale()
     }
 }
 
@@ -359,12 +361,15 @@ const start_polling = () => {
     poll_timer = setInterval( poll, POLL_MS )
 }
 
+const stop_polling = () => {
+    clearInterval( poll_timer )
+    poll_timer = null
+}
+
 // A `thread:<id>` frame only says the doc moved; the doc itself is fetched
 const listen_thread = thread_id => {
-    if( !source || thread_listeners.has( thread_id ) ) return
-    const handler = () => refresh_thread( thread_id )
-    thread_listeners.set( thread_id, handler )
-    source.addEventListener( `thread:${ thread_id }`, handler )
+    if( !connection.active || thread_listeners.has( thread_id ) ) return
+    thread_listeners.set( thread_id, connection.on( `thread:${ thread_id }`, () => refresh_thread( thread_id ) ) )
 }
 
 // Session frames carry no container totals; keep the last ones
@@ -381,52 +386,44 @@ const accept_sessions = data => {
  * @param {Object} [markers] - The version of each that made us ask
  */
 const accept_host = ( names, markers = {} ) => Promise.all( names.map( async name => {
-    const live = source
+    const { round } = connection
     try {
         // A null marker: there is no such document (any more), asking would only bring a 404
         const files = markers[ name ] === null ? empty_host_files( [ name ] ) : await load_host_files( [ name ] )
         accept( { ...files, ...name in markers && name in files && { markers: { ...state.snapshot?.markers, [ name ]: markers[ name ] } } } )
     } catch ( error ) {
         // A newer connection has asked for its own by now
-        if( error.status_code === 401 || source !== live ) return
-        set_state( { stale: true } )
+        if( error.status_code === 401 || connection.round !== round ) return
+        mark_stale()
         // The stream names a version once: ask again, as long as it is the same connection
-        if( name in markers ) setTimeout( () => live && source === live && accept_host( [ name ], markers ), RETRY_MS )
+        if( name in markers ) setTimeout( () => connection.active && connection.round === round && accept_host( [ name ], markers ), RETRY_MS )
     }
 } ) )
 
 const CORE_HOSTS = [ `fleet`, `asks`, `prefs`, `results`, `artifacts` ]
 
-const start_stream = () => {
+// Tries that fail before polling bridges the gap: most drops are over sooner
+const POLL_AFTER_TRIES = 2
 
-    if( typeof EventSource === `undefined` ) return start_polling()
+// What every new stream listens to
+const wire_stream = on => {
 
-    let opened = false
     // Session frames build on the one before (server/delta.js)
     let held = []
-    source = new EventSource( `/api/stream?delta` )
-    const stream = source
-    const on = ( type, handler ) => source.addEventListener( type, event => handler( JSON.parse( event.data || `{}` ) ) )
 
     const whole = data => {
         if( !data.delta ) return data
         const next = decode( data.delta.body, data.delta.check, held )
         held = next?.chunks || []
-        // It doesn't add up: a new connection starts from a whole list, after a breath
-        if( !next && stream === source ) {
-            stop_live()
-            stream_timer = setTimeout( () => !source && start_stream(), RETRY_MS )
-        }
+        // It doesn't add up: a new connection starts from a whole list
+        if( !next ) connection.give_up()
         return next && { ...data, ...next.document }
     }
-
-    // Nothing on screen yet: don't wait a round trip for the first `snapshot`. It asks for
-    // these again (they may be older than its markers), which costs next to nothing by then
-    if( !state.snapshot?.markers ) accept_host( CORE_HOSTS )
 
     // snapshot: sessions inline, host files by marker; host: names that moved
     on( `snapshot`, frame => {
         held = []
+        connection.expect_beat( frame.beat_ms )
         const data = whole( frame )
         if( !data ) return
         accept_sessions( data )
@@ -449,80 +446,85 @@ const start_stream = () => {
         accept_host( Object.keys( changed ), changed )
     } )
 
-    source.addEventListener( `open`, () => {
-        opened = true
+    thread_listeners.clear()
+    for( const thread_id of thread_watchers.keys() ) listen_thread( thread_id )
+
+}
+
+const connection = make_connection( {
+
+    // `tab`: a new stream replaces this page's last one, which the server may not know is dead
+    url: `/api/stream?delta&tab=${ Math.random().toString( 36 ).slice( 2 ) }`,
+    wire: wire_stream,
+
+    opened: ( { recovered } ) => {
+        // Reads from before hang on the line that failed: the snapshot's own would queue behind them
+        if( recovered ) renew_reads()
         // A (re)connect often follows a redeploy: let the PWA look for a new shell
         window.dispatchEvent( new Event( `babysit-live-open` ) )
         set_state( { transport: `sse` } )
-        clearInterval( poll_timer )
-        poll_timer = null
-    } )
+        stop_polling()
+        retry_outbox()
+    },
 
-    // A stream that never opened (old server, buffering proxy) means polling,
-    // and another try later; a dropped one reconnects by itself while polling bridges the gap
-    source.addEventListener( `error`, () => {
-        if( !opened || source.readyState === EventSource.CLOSED ) {
-            source.close()
-            source = null
-            thread_listeners.clear()
-            // Polling for now; a server that was restarting has its stream back later
-            stream_timer = setTimeout( () => !source && start_stream(), STREAM_RETRY_MS )
-            return start_polling()
-        }
-        set_state( { stale: true } )
-        start_polling()
-    } )
+    // A server that refuses streams, or a proxy that swallows them, means polling meanwhile
+    lost: ( { tries, refused } ) => {
+        // While polling, the polls say how it goes
+        if( !poll_timer ) mark_stale()
+        if( refused || tries >= POLL_AFTER_TRIES ) start_polling()
+    },
 
-    for( const thread_id of thread_watchers.keys() ) listen_thread( thread_id )
+    // A new start: how long it was broken in somebody's pocket says nothing
+    renewing: () => set_state( { stale: true, stale_since: Date.now() } ),
 
+    // Reads that left before the phone slept won't be answered, and new ones would wait behind them
+    flushed: () => {
+        renew_reads()
+        if( poll_timer ) poll()
+    },
+
+} )
+
+const start_stream = () => {
+    if( typeof EventSource === `undefined` ) return start_polling()
+
+    connection.connect()
+    // Nothing on screen yet: don't wait a round trip for the first `snapshot`. It asks for
+    // these again (they may be older than its markers), which costs next to nothing by then
+    if( !state.snapshot?.markers ) accept_host( CORE_HOSTS )
 }
 
 // Close the stream and polling: the next start_live (the next sign-in) reconnects
 // as whoever is signed in then, so no frame of the last person's view lands after
 function stop_live() {
-    clearTimeout( stream_timer )
-    source?.close()
-    source = null
+    connection.close()
     thread_listeners.clear()
-    clearInterval( poll_timer )
-    poll_timer = null
+    stop_polling()
 }
 
 /** Open the live connection once per page; idempotent. After stop_live it reconnects. */
 export const start_live = () => {
 
     if( started ) {
-        if( !source && !poll_timer ) start_stream()
+        if( !connection.active && !poll_timer ) start_stream()
         return
     }
     started = true
 
     start_stream()
+    if( typeof EventSource !== `undefined` ) connection.watch()
     state.outbox.forEach( remember_queued )
     retry_outbox()
 
-    // A snapshot older than STALE_MS is marked stale even if no error fired
+    // A snapshot older than STALE_MS is marked stale even if no error fired. Hidden, nobody polls
     setInterval( () => {
-        if( state.received_at && Date.now() - state.received_at > STALE_MS && !state.stale && state.transport !== `sse` ) set_state( { stale: true } )
+        if( document.visibilityState !== `visible` ) return
+        if( state.received_at && Date.now() - state.received_at > STALE_MS && state.transport !== `sse` ) mark_stale()
     }, 2_000 )
-    setInterval( retry_outbox, RETRY_MS )
-    window.addEventListener( `online`, () => {
-        retry_outbox()
-        poll()
-    } )
-    // Only poll on tab focus when SSE isn't live, is stale, or the tab was hidden
-    // long enough (>30s) that a laptop sleep / mobile suspend may have left a half-open socket.
-    let hidden_at = 0
-    document.addEventListener( `visibilitychange`, () => {
-        if( document.visibilityState !== `visible` ) {
-            hidden_at = Date.now()
-            return
-        }
-        const slept = hidden_at > 0 && Date.now() - hidden_at > 30_000
-        hidden_at = 0
-        const sse_healthy = state.transport === `sse` && !state.stale && source?.readyState === EventSource.OPEN
-        if( !sse_healthy || slept ) poll()
-    } )
+    // Not into a dead line: one send that hangs there holds up the rest
+    setInterval( () => {
+        if( connection.live || !state.stale ) retry_outbox()
+    }, RETRY_MS )
 
 }
 
@@ -543,6 +545,7 @@ export const load_older = async thread_id => {
 
 /** Fetch one thread document; keeps the old copy on failure. */
 export const refresh_thread = async thread_id => {
+    const { round } = connection
     try {
         // Nothing to read yet: this browser's copy first, still `stale`
         if( !state.threads[ thread_id ]?.doc ) {
@@ -560,6 +563,8 @@ export const refresh_thread = async thread_id => {
         set_thread( thread_id, { doc, error: null, stale: !thread_watchers.has( thread_id ) } )
     } catch ( error ) {
         if( !thread_watchers.has( thread_id ) && !thread_lru.includes( thread_id ) ) return
+        // Asked on a connection that is no more: the new one asks again
+        if( connection.round !== round ) return
         // Gone, or no longer theirs to read
         const gone = error.status_code === 404
         if( gone ) forget_thread( thread_id )
@@ -591,8 +596,7 @@ export const watch_thread = thread_id => {
             return
         }
         thread_watchers.delete( thread_id )
-        const handler = thread_listeners.get( thread_id )
-        if( handler ) source?.removeEventListener( `thread:${ thread_id }`, handler )
+        thread_listeners.get( thread_id )?.()
         thread_listeners.delete( thread_id )
         // Unwatched, the copy goes stale: the next visit waits for its refetch
         set_thread( thread_id, { stale: true } )

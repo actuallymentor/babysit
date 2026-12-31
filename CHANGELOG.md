@@ -24,6 +24,18 @@ See when each subscription resets, and get a nudge to use up what is left. Web 0
 ### Changed
 - Web: Settings › System shows CPU, memory, swap and disk as four rings, less than half as tall. Tap CPU or Memory for containers and the heaviest threads, Swap for its size, Disk for what fills it
 - Account limits are also read while no thread runs, every 10 minutes by the web dispatcher. A Claude login without a readable usage page costs one 1-token request per reading, as before
+## 2.88.0 — 2026-12-30
+
+The web app is back at once after a phone lock or a network change. Web 0.113.0.
+
+### Changed
+- Web: unlocking the phone opens a new live connection right away, on fresh network connections, instead of waiting for the old one. Tries that hang are given up after a few seconds, no longer 20
+- Web: short breaks no longer say "Offline". After a moment it says **Reconnecting…**, and **Offline** only after 6 seconds
+- Web: messages that waited for the connection go out as soon as it is back
+- `/api/stream`: a `beat` event every 15 s (was a comment every 25 s), `beat_ms` in the snapshot, and `?tab=ID` to replace a page's previous stream
+
+### Fixed
+- Web: a connection that died without a word kept showing old data; now it is noticed within about 35 seconds while you read, and at once when you come back
 
 ## 2.87.0 — 2026-12-30
 

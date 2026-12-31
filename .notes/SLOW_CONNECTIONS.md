@@ -21,6 +21,12 @@ Goal (user, 2026-12-25): feel instant at 50 KB/s; at least 50% better on every a
 - Not done: loading a thread on press or hover (every scroll starts with a press: 25 KB for about 80 ms), leaving the terminal text out of session details (30 ms, and the terminal would open slower).
 - Not done: optimistic queue edits and freeze (the host answers in about 1–2 s and can refuse), service-worker data caching (the app keeps its own copies), HTTP/3.
 
+## Waking up (2.88.0)
+- User asked for faster recovery after a phone lock; picked A (better reconnect) + C (HTTP/2 on the proxy, done by the agent of that server: handover given 2026-12-30). Not now: one catch-up request (only if weak signal still feels slow), HTTP/3. WebSockets rejected: iOS drops them the same way, and WebKit bug 308073 reports new ones hanging after resume (iOS 26.3).
+- Before: 3 s when the connection was closed, over 25 s when it died silently. After: 0.13 s in both (`web/test/wake.e2e.js`, local, no latency). Not yet timed on the iPhone.
+- After a freeze the browser reuses dead idle connections one by one. Giving up a request closes its connection (HTTP/1.1), so waking gives up six at once. Under HTTP/2 that has no effect: the browser itself must notice a dead connection. Measured in Chrome with HTTP/2 in front: silently dead connections sometimes took 28 s to recover (old version: over 58 s). So time A on the iPhone first, then switch HTTP/2 on and compare; roll back if waking gets slower.
+- Beats must go out next to other frames: a page gets no event for a thread frame it doesn't listen to.
+
 ## Real devices
 - Chrome on the Android phone and Safari on the iPhone (iOS 16.7) both stream the compressed updates. The phones reach a test server that runs on ArjunMacbook (its LAN port is open; the container's is not): portable Node in our home folder there, removed afterwards.
 - Vite's `modulepreload` polyfill made iOS 16 download every part twice: it is off.

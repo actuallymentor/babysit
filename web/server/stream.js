@@ -33,7 +33,8 @@ const overview_signature = overview => JSON.stringify( {
  *   thread:<id>  { thread_id, marker }         a thread doc moved (live or dormant): refetch it
  * With `?delta` (the app), `snapshot` leaves out `threads`, and the session frames
  * are deltas (delta.js) against the frame before: `{ delta: { body, check } }`.
- * Comment frames (`: heartbeat`) keep proxies from idling the connection out.
+ * `beat` frames, at the rhythm the snapshot names (`beat_ms`), keep proxies from idling the
+ * connection out and tell the app it is alive: a page never sees comments, nor sockets that died.
  *
  * Multi-user: each client streams through its own scoped view (scope.js), so
  * snapshots, session lists and thread frames only ever name what that person
@@ -45,7 +46,7 @@ const overview_signature = overview => JSON.stringify( {
  */
 export class StreamHub {
 
-    constructor( bridge, { heartbeat_ms = 25_000, max_clients = 16, tick_ms = 1_000 } = {} ) {
+    constructor( bridge, { heartbeat_ms = 15_000, max_clients = 16, tick_ms = 1_000 } = {} ) {
         this.bridge = bridge
         this.clients = new Set()
         this.heartbeat_ms = heartbeat_ms
@@ -66,9 +67,11 @@ export class StreamHub {
      * @param {Function} [refresh] - Every tick: the viewer's current view, or null to end the stream (rotated key, logout, disabled)
      * @param {Object} [options]
      * @param {boolean} [options.delta=false] - Session frames as deltas
+     * @param {string|null} [options.tab=null] - The page asking: its new stream replaces its last, which may be dead without us knowing
      * @returns {boolean} False when the stream cap refused it (caller sends the 503)
      */
-    add( request, response, view, refresh = () => view, { delta = false } = {} ) {
+    add( request, response, view, refresh = () => view, { delta = false, tab = null } = {} ) {
+        if( tab ) for( const client of [ ...this.clients ] ) if( client.tab === tab && client.view.key === view.key ) this.remove( client )
         if( this.clients.size >= this.max_clients ) return false
 
         request.socket.setTimeout( 0 )
@@ -96,10 +99,11 @@ export class StreamHub {
             // What the app holds of the session list
             held: [],
             grants: grants_signature( view ),
-            last_write: Date.now(),
+            last_beat: Date.now(),
             refresh,
             response,
             sent: { host: view.host_markers(), sessions: view.sessions_marker(), sessions_sig: sig, threads: view.thread_markers() },
+            tab,
             view,
         }
         this.clients.add( client )
@@ -111,8 +115,9 @@ export class StreamHub {
         // Ending is not enough: a compressor with nobody reading never finishes, nor frees its memory
         if( packed ) response.on( `close`, () => out.destroy() )
 
-        this.write( client, `retry: 3000\n\n` )
-        const facts = { generated_at: new Date().toISOString(), host: client.sent.host }
+        // A beat first: on a slow line it says "I am here" long before the snapshot is in
+        this.write( client, `retry: 3000\n\n${ frame( `beat`, {} ) }` )
+        const facts = { generated_at: new Date().toISOString(), host: client.sent.host, beat_ms: this.heartbeat_ms }
         this.write( client, frame( `snapshot`, delta
             ? { ...facts, ...this.sessions_for( client, { overview } ) }
             : { ...overview, ...facts, threads: client.sent.threads } ) )
@@ -165,7 +170,6 @@ export class StreamHub {
             return this.remove( client )
         }
 
-        client.last_write = Date.now()
         client.out.write( chunk )
     }
 
@@ -228,7 +232,6 @@ export class StreamHub {
                     client.sent.host = {}
                 }
 
-                let wrote = false
                 const viewer = viewer_of( client )
                 const { marker, host, threads } = viewer
 
@@ -238,7 +241,6 @@ export class StreamHub {
                     if( client.sent.sessions_sig !== sig ) {
                         client.sent.sessions_sig = sig
                         this.write( client, client.delta ? frame( `sessions`, this.sessions_for( client, viewer ) ) : sessions_frame )
-                        wrote = true
                     }
                 }
 
@@ -246,17 +248,19 @@ export class StreamHub {
                 if( Object.keys( changed ).length ) {
                     client.sent.host = host
                     this.write( client, frame( `host`, { changed } ) )
-                    wrote = true
                 }
 
                 for( const [ thread_id, thread_marker ] of Object.entries( threads ) ) {
                     if( ( client.sent.threads[ thread_id ] ?? null ) === thread_marker ) continue
                     client.sent.threads[ thread_id ] = thread_marker
                     this.write( client, frame( `thread:${ thread_id }`, { marker: thread_marker, thread_id } ) )
-                    wrote = true
                 }
 
-                if( !wrote && now - client.last_write >= this.heartbeat_ms ) this.write( client, `: heartbeat\n\n` )
+                // Whatever else went out: the app may not listen to it (another thread's frame)
+                if( now - client.last_beat >= this.heartbeat_ms ) {
+                    client.last_beat = now
+                    this.write( client, frame( `beat`, {} ) )
+                }
             }
         } catch ( error ) {
             // A broken read must not kill the poll; the next tick retries

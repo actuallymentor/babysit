@@ -338,7 +338,7 @@ const read_route = ( request, response, pathname, identity, { access, query, vie
     }
 
     if( pathname === `/api/stream` ) {
-        if( hub.add( request, response, view, revalidate, { delta: query.has( `delta` ) } ) ) return
+        if( hub.add( request, response, view, revalidate, { delta: query.has( `delta` ), tab: query.get( `tab` ) } ) ) return
         return json( response, 503, { error: `Too many open streams` }, { 'Retry-After': `5` }, request )
     }
 
