@@ -5,6 +5,7 @@ import { list_sessions } from '../tmux/session.js'
 import { inspect_stored_sessions, list_stored_sessions } from '../sessions/store.js'
 import { web_bridge_initialized } from '../web_bridge/bridge.js'
 import { WEB_BRIDGE_DIR } from '../web_bridge/paths.js'
+import { ACCOUNT_USAGE_IDLE_MS, refresh_account_usage } from '../web_bridge/account_usage.js'
 import { log } from '../utils/log.js'
 import { read_web_roots } from './authorize.js'
 import { build_catalog } from './catalog.js'
@@ -45,6 +46,7 @@ const TICK_MS = 1_000
 const PUBLISH_MS = 3_000
 const PRUNE_MS = 60 * 60_000
 const UPDATE_CHECK_MS = 5 * 60_000
+const LIMITS_CHECK_MS = 60_000
 const ROOTS_TTL_MS = 5_000
 
 const sleep = ms => new Promise( resolve => setTimeout( resolve, ms ) )
@@ -176,6 +178,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
     let published_at = -Infinity
     let pruned_at = -Infinity
     let update_checked_at = -Infinity
+    let limits_checked_at = -Infinity
     let waiting_notice = false
 
     try {
@@ -191,6 +194,12 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
                     if( Date.now() - published_at >= PUBLISH_MS ) {
                         published_at = Date.now()
                         await publisher.publish_all()
+                    }
+                    // Account limits when no thread's monitor reads them; never waited for
+                    if( Date.now() - limits_checked_at >= LIMITS_CHECK_MS ) {
+                        limits_checked_at = Date.now()
+                        refresh_account_usage( { directory: bridge_dir, max_age_ms: ACCOUNT_USAGE_IDLE_MS } )
+                            .catch( error => log.debug( `Account limits not read: ${ error.message }` ) )
                     }
                 }
                 if( Date.now() - pruned_at >= PRUNE_MS ) {

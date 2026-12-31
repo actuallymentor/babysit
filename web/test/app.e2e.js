@@ -5790,6 +5790,47 @@ try {
         await page.close()
     } )
 
+    await step( `a week about to reset with much left: hourglass on its ring, a bar on the board, New thread on that subscription`, async () => {
+        const { usage, fleet } = fixture.state
+        const hours = count => new Date( Date.now() + count * 3_600_000 + 60_000 ).toISOString()
+        fixture.state.usage = { ...usage, agents: usage.agents.map( entry => entry.account !== `personal` ? entry : { ...entry, limits: entry.limits.map( limit => limit.name === `seven_day` ? { ...limit, resets_at: hours( 9 ) } : limit ) } ) }
+
+        const page = await open_page( { width: 1400 } )
+        await go( page, `/` )
+        const bar = await page.waitForSelector( `[data-reset-bar]` )
+        assert.match( await bar.evaluate( el => el.textContent ), /^Claude personal resets in 9h with 77% of its week left/ )
+        // The bar has a row of its own: the columns start under it
+        assert.ok( await page.evaluate( () => document.querySelector( `[data-columns]` ).getBoundingClientRect().top >= document.querySelector( `[data-reset-bar]` ).getBoundingClientRect().bottom ) )
+
+        await page.hover( `[data-usage-line]` )
+        await page.waitForSelector( `[data-server-load-popover] [data-soon]` )
+        assert.deepEqual( await page.$$eval( `[data-server-load-popover] [data-soon]`, all => all.map( el => el.textContent ) ), [ `resets in 9h` ] )
+        await page.keyboard.press( `Escape` )
+        await page.mouse.move( 900, 400 )
+
+        await ( await page.waitForSelector( `[data-reset-bar] [aria-label="Start a thread"]` ) ).click()
+        await page.waitForSelector( `dialog[open] [data-use-up]` )
+        assert.match( await page.$eval( `[data-use-up]`, el => el.textContent ), /^Runs on Claude personal: 77% of its week left, resets in 9h/ )
+        await page.focus( `#first-message` )
+        await page.keyboard.type( `Use it up` )
+        const before = fixture.requests.length
+        await page.keyboard.down( `Control` )
+        await page.keyboard.press( `Enter` )
+        await page.keyboard.up( `Control` )
+        await wait_until( () => fixture.requests.slice( before ).some( ( { body } ) => body?.kind === `launch` && body.account === `personal` && body.agent === `claude` ), `launches on the subscription about to reset` )
+
+        // Closed stays closed, also after a reload
+        await page.waitForFunction( () => !document.querySelector( `dialog[open]` ) )
+        await go( page, `/` )
+        await ( await page.waitForSelector( `[data-reset-bar] [aria-label="Close until the next reset"]` ) ).click()
+        await page.waitForFunction( () => !document.querySelector( `[data-reset-bar]` ) )
+        await page.reload()
+        await page.waitForSelector( `[data-columns]` )
+        assert.equal( await page.$( `[data-reset-bar]` ), null )
+        await page.close()
+        Object.assign( fixture.state, { usage, fleet } )
+    } )
+
     await step( `disk window: blocks by size, zoom in and back, what prune clears; an old map is measured again and follows along`, async () => {
         const asked = () => fixture.requests.filter( ( { body } ) => body?.kind === `measure_disk` ).length
         const calm = fixture.state.system
@@ -5854,7 +5895,7 @@ try {
         await phone.click( `[aria-label^="Settings"]` )
         await phone.waitForSelector( `dialog#settings[open]` )
         await ( await phone.waitForSelector( `dialog#settings ::-p-text(System)` ) ).click()
-        await ( await phone.waitForSelector( `dialog#settings ::-p-text(What is using it?)` ) ).click()
+        await ( await phone.waitForSelector( `dialog#settings [data-host-rings] > button[aria-label^="Disk"]` ) ).click()
         await phone.waitForSelector( `[data-disk-map]` )
         const sideways = await phone.$eval( `[data-disk-map]`, el => el.closest( `dialog` ).scrollWidth - el.closest( `dialog` ).clientWidth )
         assert.ok( sideways <= 0, `the disk window scrolls sideways` )
@@ -5911,6 +5952,9 @@ try {
         await page.waitForSelector( `dialog#settings[open]` )
         const sys_text = await page.$eval( `dialog#settings`, el => el.textContent )
         assert.ok( sys_text.includes( `Host · chonki` ) && sys_text.includes( `94%` ) && sys_text.includes( `Disk` ) && sys_text.includes( `Swap` ) && sys_text.includes( `64%` ), `Settings → System shows whole-host stats: ${ sys_text }` )
+        // A ring says the rest once tapped
+        await page.click( `[data-host-rings] > button[aria-label^="CPU"]` )
+        assert.match( await page.$eval( `[data-host-facts]`, el => el.textContent ), /^CPU Load .*Heaviest threads: / )
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
         // Closing Settings returns focus to the pill without spontaneously reopening the popover

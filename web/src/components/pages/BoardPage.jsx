@@ -5,6 +5,7 @@ import { Button } from '../atoms/Button.jsx'
 import { Chip } from '../atoms/Chip.jsx'
 import { GroupCard } from '../molecules/GroupCard.jsx'
 import { RepoFilter } from '../molecules/RepoFilter.jsx'
+import { ResetBar } from '../molecules/ResetBar.jsx'
 import { QueuedThread } from '../molecules/QueuedThread.jsx'
 import { ThreadCard } from '../molecules/ThreadCard.jsx'
 import { can_keep_idle, keep_idle } from '../../modules/actions.js'
@@ -32,6 +33,8 @@ const Page = styled.div`
     padding: 1rem;
     width: 100%;
 
+    &:has(> [data-reset-bar]) { grid-template-rows: auto auto minmax(0, 1fr); }
+
     > header { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
     > header h1 { font-size: 1.625rem; margin: 0; }
     > header p { color: var(--muted); margin: 0.125rem 0 0; }
@@ -42,7 +45,7 @@ const Page = styled.div`
     ${ stacked( `
         align-content: start;
         gap: 0.5rem;
-        grid-template-rows: none;
+        &, &:has(> [data-reset-bar]) { grid-template-rows: none; }
         height: auto;
         padding: 0.5rem 0.75rem 1rem;
         /* The filter stays on this line; the counts wrap under the title instead */
@@ -330,6 +333,7 @@ export function BoardPage() {
             </div>
         </header>
 
+        <ResetBar />
         <BoardColumns board={ board } />
     </Page>
 }
