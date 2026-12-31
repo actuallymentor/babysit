@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 
-const ROUTE_KEYS = [
+export const ROUTE_KEYS = [
     `provider`,
     `providers`,
     `model`,
@@ -10,6 +10,10 @@ const ROUTE_KEYS = [
     `enabled_providers`,
     `disabled_providers`,
 ]
+
+// What a session's seeded config carries: the route plus the user's MCP servers.
+// Auth probes and model resolution stay on ROUTE_KEYS: neither wants servers started.
+export const SESSION_KEYS = [ ...ROUTE_KEYS, `mcp` ]
 
 const is_plain_object = value =>
     Boolean( value && typeof value === `object` && !Array.isArray( value ) )
@@ -114,14 +118,15 @@ const existing_config_path = ( directory, path_exists ) => [
     join( directory, `opencode.json` ),
 ].find( path_exists ) || null
 
-const route_only = config => Object.fromEntries(
-    ROUTE_KEYS.filter( key => config[key] !== undefined ).map( key => [ key, config[key] ] )
+const pick_keys = ( config, keys ) => Object.fromEntries(
+    keys.filter( key => config[key] !== undefined ).map( key => [ key, config[key] ] )
 )
 
 /**
  * Resolve the safe provider/model subset used by OpenCode in the workspace.
- * Config sources follow OpenCode precedence; instructions, plugins, MCP, tools,
+ * Config sources follow OpenCode precedence; instructions, plugins, tools,
  * permissions, and user agents are deliberately omitted from the snapshot.
+ * MCP servers ride along only when asked for through `keys` (SESSION_KEYS).
  *
  * @param {Object} [options]
  * @param {string} [options.workspace=process.cwd()] - Active project directory
@@ -130,6 +135,7 @@ const route_only = config => Object.fromEntries(
  * @param {string} [options.home_dir=homedir()] - Host home directory
  * @param {Function} [options.path_exists=existsSync] - Filesystem seam
  * @param {Function} [options.read_file=readFileSync] - File reader seam
+ * @param {string[]} [options.keys=ROUTE_KEYS] - Top-level config keys to keep
  * @returns {Object} Sanitized merged route config
  */
 export const resolve_opencode_route_config = ( {
@@ -139,6 +145,7 @@ export const resolve_opencode_route_config = ( {
     home_dir = homedir(),
     path_exists = existsSync,
     read_file = path => readFileSync( path, `utf8` ),
+    keys = ROUTE_KEYS,
 } = {} ) => {
 
     const global_config = existing_config_path(
@@ -164,13 +171,13 @@ export const resolve_opencode_route_config = ( {
     ].filter( Boolean )
     const file_configs = file_paths.map( path => {
         try {
-            return route_only( parse_config( read_file( path ) ) )
+            return pick_keys( parse_config( read_file( path ) ), keys )
         } catch {
             return {}
         }
     } )
     const inline_config = include_host_preferences && env.OPENCODE_CONFIG_CONTENT
-        ? route_only( parse_config( env.OPENCODE_CONFIG_CONTENT ) )
+        ? pick_keys( parse_config( env.OPENCODE_CONFIG_CONTENT ), keys )
         : {}
 
     return [ ...file_configs, inline_config ].reduce( merge_config, {} )

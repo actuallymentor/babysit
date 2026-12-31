@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.88.0 — 2026-12-31
+
+Your MCP servers reach OpenCode and Antigravity sessions without a secret in any config file.
+
+### Added
+- OpenCode sessions get the MCP servers from your host `opencode.json`. Write secrets as `{env:NAME}`: the value comes from `~/.babysitrc`
+- Antigravity sessions fill in `${NAME}` in the `headers` and `env` of your host `mcp_config.json` from the session's `~/.babysitrc` variables. `agy` does not do this itself, so the host file no longer needs the secret written out. A name the session lacks stays as written
+- README: where each agent's MCP setup lives and how to name the secret
+
 ## 2.87.0 — 2026-12-30
 
 Add, order, pause and remove subscriptions for Claude, Codex and Antigravity in the web app. Web 0.112.0.

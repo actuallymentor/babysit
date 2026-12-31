@@ -417,6 +417,35 @@ describe( `antigravity launch seeds`, () => {
         } finally { rmSync( home, { recursive: true, force: true } ) }
     } )
 
+    it( `fills MCP header and env placeholders from the session environment only`, () => {
+        const home = mkdtempSync( join( tmpdir(), `babysit-agy-mcp-` ) )
+        const config = join( home, `.gemini`, `config` )
+        const run = env => spawnSync( `python3`, [ `-I`, `src/docker/assets/antigravity-settings.py`, `agy` ], { env: { PATH: process.env.PATH, HOME: home, ...env }, encoding: `utf8` } )
+        const mcp = () => JSON.parse( readFileSync( join( config, `mcp_config.json` ), `utf8` ) )
+        const staged = { mcpServers: {
+            voice: { serverUrl: `https://mcp.example.test/\${VOICE_TOKEN}`, headers: { Authorization: `Bearer \${VOICE_TOKEN}`, 'X-Other': `\${MISSING_TOKEN}` } },
+            local: { command: `npx`, args: [ `\${VOICE_TOKEN}` ], env: { KEY: `\${VOICE_TOKEN}` } },
+        } }
+        try {
+            mkdirSync( config, { recursive: true } )
+            writeFileSync( join( config, `mcp_config.json` ), JSON.stringify( staged ) )
+
+            // A session without the variable keeps the placeholder, so the server fails loudly
+            expect( run( {} ).status ).toBe( 0 )
+            expect( mcp() ).toEqual( staged )
+
+            // Only headers and env are filled in: URLs and args stay as written
+            expect( run( { VOICE_TOKEN: `s3cret` } ).status ).toBe( 0 )
+            expect( mcp().mcpServers.voice ).toEqual( { serverUrl: `https://mcp.example.test/\${VOICE_TOKEN}`, headers: { Authorization: `Bearer s3cret`, 'X-Other': `\${MISSING_TOKEN}` } } )
+            expect( mcp().mcpServers.local ).toEqual( { command: `npx`, args: [ `\${VOICE_TOKEN}` ], env: { KEY: `s3cret` } } )
+
+            // Other agents' sessions never touch the Antigravity MCP setup
+            writeFileSync( join( config, `mcp_config.json` ), JSON.stringify( staged ) )
+            expect( spawnSync( `python3`, [ `-I`, `src/docker/assets/antigravity-settings.py`, `claude` ], { env: { PATH: process.env.PATH, HOME: home, VOICE_TOKEN: `s3cret` }, encoding: `utf8` } ).status ).toBe( 0 )
+            expect( mcp() ).toEqual( staged )
+        } finally { rmSync( home, { recursive: true, force: true } ) }
+    } )
+
     it( `shapes completion hooks the way agy reads hooks.json`, () => {
         const hooks = add_antigravity_completion_hooks( {}, { helper: `/h.py` } )
         expect( hooks[ `babysit-completion` ].Stop ).toEqual( [ { type: `command`, command: `python3 /h.py antigravity Stop`, timeout: 5 } ] )

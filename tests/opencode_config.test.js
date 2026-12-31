@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
 
-import { resolve_opencode_route_config } from '../src/agents/opencode_config.js'
+import { resolve_opencode_route_config, SESSION_KEYS } from '../src/agents/opencode_config.js'
 
 const write_config = ( path, content ) => {
     mkdirSync( dirname( path ), { recursive: true } )
@@ -79,6 +79,11 @@ describe( `OpenCode route config`, () => {
             expect( route ).not.toHaveProperty( `tools` )
             expect( route ).not.toHaveProperty( `mcp` )
             expect( route ).not.toHaveProperty( `agent` )
+
+            // Sessions ask for MCP servers on top of the route, and still nothing else
+            const session = resolve_opencode_route_config( { workspace, home_dir, keys: SESSION_KEYS } )
+            expect( session.mcp ).toEqual( { unsafe: { enabled: true } } )
+            expect( session ).not.toHaveProperty( `tools` )
         } finally {
             rmSync( root, { recursive: true, force: true } )
         }

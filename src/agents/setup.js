@@ -12,7 +12,7 @@ import { expand_home_path } from '../credentials/paths.js'
 import { get_host_codex_home } from './codex.js'
 import { codex_models } from './codex_models.js'
 import { OPENCODE_AUTH_AGENT } from './opencode.js'
-import { resolve_opencode_route_config } from './opencode_config.js'
+import { resolve_opencode_route_config, ROUTE_KEYS, SESSION_KEYS } from './opencode_config.js'
 import { add_completion_hooks, COMPLETION_HELPER_PATH, completion_capture_mounts } from './completion_capture.js'
 
 const home = homedir()
@@ -407,7 +407,9 @@ export const codex_extra_mounts = ( {
 
 /**
  * OpenCode extra mounts. Both normal sessions and auth probes receive the same
- * sanitized provider/model route snapshot. Probes add one generated primary
+ * sanitized provider/model route snapshot; sessions also carry the user's `mcp`
+ * servers (`{env:NAME}` in them is filled in by OpenCode from the session's
+ * environment, so no secret is staged). Probes add one generated primary
  * agent with every tool disabled. This keeps the request useful as an auth
  * check without asking a fallback model to parse unsupported tool schemas.
  *
@@ -423,9 +425,11 @@ export const opencode_extra_mounts = ( {
     workspace = process.cwd(),
 } = {} ) => {
 
+    // Sessions also get the user's MCP servers; a probe only checks the login
     const route = resolve_opencode_route_config( {
         workspace,
         include_host_preferences,
+        keys: auth_probe ? ROUTE_KEYS : SESSION_KEYS,
     } )
     if( !auth_probe && !Object.keys( route ).length ) return []
 

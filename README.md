@@ -678,6 +678,17 @@ babysit config --transcripts-remote /mnt/nas/babysit   # PATH|off
 | `config.npu_memlock: true` | Unlimited memlock for NPU runtimes (XRT); needs rootful Docker |
 | `~/.babysitrc` | Shell setup sourced by host `babysit` commands and before agent launch (skipped by `--ignore-host-agents-md`) |
 
+**MCP servers.** Each agent's own host MCP setup reaches its sessions (not with `--ignore-host-agents-md`). Keep the secret in `~/.babysitrc` and name it in the config, so no file holds it:
+
+| Agent | Host file | Write the secret as |
+| --- | --- | --- |
+| Claude | `~/.claude.json` | `${NAME}` |
+| Codex | `~/.codex/config.toml` | `bearer_token_env_var = "NAME"` |
+| OpenCode | `~/.config/opencode/opencode.json` (`mcp`) | `{env:NAME}` |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `${NAME}` in `headers` or `env`; Babysit fills it in at launch, `agy` itself does not |
+
+A variable the session does not have (`--env-exclude`, a `default: false` group) leaves that server unauthenticated.
+
 **Per-session `~/.babysitrc` variables.** Launch menu → `Environment ▸` lists every variable, grouped by the comment above it (`→`/`←` expand/collapse, `Space` toggles a variable or a whole group). Picks are remembered per workspace and kept through resume, restart and forks. A group's `# default: false` line keeps it out unless picked; plain `babysit <agent>` launches honour that too.
 
 ```sh

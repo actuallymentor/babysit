@@ -607,6 +607,32 @@ describe( `opencode_extra_mounts`, () => {
 
     } )
 
+    it( `carries MCP servers into sessions with their env templates intact, never into probes`, () => {
+
+        const workspace = mkdtempSync( join( tmpdir(), `babysit-opencode-setup-mcp-` ) )
+        const mcp = {
+            voice: {
+                type: `remote`,
+                url: `https://mcp.example.test/mcp`,
+                headers: { Authorization: `Bearer {env:VOICE_TOKEN}` },
+            },
+        }
+        writeFileSync( join( workspace, `opencode.json` ), JSON.stringify( { mcp, plugin: [ `unsafe-plugin` ] } ) )
+        const [ session_mount ] = opencode_extra_mounts( { workspace, include_host_preferences: false } )
+        const [ probe_mount ] = opencode_extra_mounts( { workspace, include_host_preferences: false, auth_probe: true } )
+
+        try {
+            // The template is staged as written: OpenCode fills it in from the session's environment
+            expect( JSON.parse( readFileSync( session_mount.source, `utf8` ) ) ).toEqual( { mcp } )
+            expect( JSON.parse( readFileSync( probe_mount.source, `utf8` ) ) ).not.toHaveProperty( `mcp` )
+        } finally {
+            rmSync( session_mount.cleanup, { recursive: true, force: true } )
+            rmSync( probe_mount.cleanup, { recursive: true, force: true } )
+            rmSync( workspace, { recursive: true, force: true } )
+        }
+
+    } )
+
 } )
 
 describe( `get_extra_mounts`, () => {
