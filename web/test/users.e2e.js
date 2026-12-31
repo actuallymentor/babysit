@@ -363,6 +363,49 @@ try {
         await page.keyboard.press( `Escape` )
         await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
 
+        // Settings › Prompts: read, explain, replace, reset
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `dialog#settings nav button`, `Prompts` )
+        const loop = `dialog#settings [data-prompt="loop"]`
+        const pills = () => page.$$eval( `${ loop } header span span`, nodes => nodes.map( node => node.textContent ) )
+        await page.waitForSelector( loop )
+        await page.click( `${ loop } [aria-label="What Loop does"]` )
+        await page.waitForSelector( `dialog[open][aria-label="Loop"]` )
+        assert.match( await page.$eval( `dialog[open][aria-label="Loop"]`, node => node.textContent ), /goes idle/ )
+        // Escape closes the explanation, not Settings
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog[open][aria-label="Loop"]` ) )
+        await page.click( `${ loop } header > button` )
+        assert.equal( await page.$eval( `${ loop } textarea`, node => node.value ), `Keep going` )
+        await page.type( `${ loop } textarea`, `Now: ` )
+        assert.deepEqual( await pills(), [ `Unsaved` ] )
+        // An unsaved edit survives closing Settings
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
+        await page.click( `[aria-label="Settings"]` )
+        await click_text( page, `dialog#settings nav button`, `Prompts` )
+        await page.waitForSelector( loop )
+        assert.deepEqual( await pills(), [ `Unsaved` ] )
+        await page.click( `${ loop } header > button` )
+        await page.click( `${ loop } button[type="submit"]` )
+        const replaced = await posted( request => request.body?.kind === `prompt` && request.body.value )
+        assert.equal( replaced.body.key, `loop` )
+        assert.match( replaced.body.value, /Now: / )
+        await page.waitForFunction( selector => document.querySelector( `${ selector } header span span` )?.textContent === `Custom`, {}, loop )
+        await click_text( page, `${ loop } button`, `Reset to default` )
+        await page.click( `${ loop } button[type="submit"]` )
+        await posted( request => request.body?.kind === `prompt` && request.body.key === `loop` && !( `value` in request.body ) )
+        await page.waitForFunction( selector => !document.querySelector( `${ selector } header span span` ), {}, loop )
+        // The one that guards against losing work can be read, not changed
+        await page.click( `dialog#settings [data-prompt="close_check"] header > button` )
+        assert.equal( await page.$eval( `dialog#settings [data-prompt="close_check"] textarea`, node => node.readOnly ), true )
+        // The bundled menu prompts come back with one click
+        await click_text( page, `dialog#settings button`, `Restore defaults` )
+        const restored = await posted( request => request.body?.kind === `prefs` && request.body.patch?.prompts )
+        assert.deepEqual( restored.body.patch.prompts.map( ( { name } ) => name ).slice( -2 ), [ `remindme`, `safeclose` ] )
+        await page.keyboard.press( `Escape` )
+        await page.waitForFunction( () => !document.querySelector( `dialog#settings[open]` ) )
+
         // All users off hides Ada's thread on the board, not in the console
         const card = `[data-thread="${ session.thread_id }"]`
         await page.waitForSelector( card )

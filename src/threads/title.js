@@ -1,3 +1,4 @@
+import { prompt_text } from '../settings/prompt_store.js'
 import { log } from '../utils/log.js'
 import { MAX_NAME_CHARACTERS } from '../web_bridge/protocol.js'
 import { checked_display_name, rename_thread } from '../web_host/rename.js'
@@ -31,17 +32,21 @@ import { without_files } from './named_files.js'
 const MAX_TITLE = 60
 const MAX_INPUT_CHARS = 4_000
 
+// The admin can replace this part (Settings › Prompts › Thread names)
+export const TITLE_INSTRUCTIONS = `Reply with only the title: 2 to 6 words, sentence case, no quotes, no trailing punctuation. Name the task, not the person ("Fix login redirect loop", not "User wants a fix").`
+
 /**
  * @param {string} message - The person's first message
+ * @param {string} [instructions=TITLE_INSTRUCTIONS] - How to name it
  * @returns {string} Prompt
  */
-export const build_title_prompt = message => `Name this coding agent thread from the person's first message.
+export const build_title_prompt = ( message, instructions = TITLE_INSTRUCTIONS ) => `Name this coding agent thread from the person's first message.
 
 <message>
 ${ String( message ).slice( 0, MAX_INPUT_CHARS ) }
 </message>
 
-Reply with only the title: 2 to 6 words, sentence case, no quotes, no trailing punctuation. Name the task, not the person ("Fix login redirect loop", not "User wants a fix").`
+${ instructions }`
 
 /**
  * Pull a usable title out of a model reply (CLI output can carry a preamble: last line wins).
@@ -142,7 +147,7 @@ export const create_titler = ( {
 
     const title = async message => {
 
-        const name = parse_title( await model( build_title_prompt( message ) ) )
+        const name = parse_title( await model( build_title_prompt( message, prompt_text( `title`, TITLE_INSTRUCTIONS ) ) ) )
         if( !name ) throw new Error( `model answered without a usable title` )
 
         // Someone named it while the model thought: theirs wins (checked under the meta lock)

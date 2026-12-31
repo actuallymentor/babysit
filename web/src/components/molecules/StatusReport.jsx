@@ -9,7 +9,7 @@ import { await_report, report_op, send_op } from '../../modules/data.js'
 
 // The side chat's opening prompt, prefilled and editable. Sent unchanged it
 // asks for a plain status report (no question); edited, it is the question
-export const FIRST_QUESTION = `What's going on in this thread?`
+export const FIRST_QUESTION = `Catch me up`
 const FOLLOW_UPS = [ `What changed today?`, `Any risks?`, `What's in the queue?` ]
 const SECTIONS = [ [ `done`, `Done` ], [ `now`, `Happening now` ], [ `needs`, `Needs from you` ], [ `next`, `Next` ] ]
 

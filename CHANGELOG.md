@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.88.0 — 2026-12-31
+
+Read and change every prompt Babysit brings along. Web 0.113.0.
+
+### Added
+- Web: Settings › **Prompts** (admin) shows every text Babysit sends by itself: the opening prompt, what each switch adds, the nudges, and how threads are named and summarised. An (i) explains each one. Write your own version, or go back to the default for one or all. Threads use it once they start or restart
+- Web: a new install has `remindme` and `safeclose` in the prompt menu. On an existing one, Settings › Prompts › **Restore defaults** adds them
+
+### Changed
+- Web: the side chat starts with "Catch me up"
+- Web: the Settings window is bigger on desktop
+- Host request `prompt`; `GET /api/prompts`. Prompts saved in the web beat `~/.babysitrc.yaml`; a project's `babysit.yaml` still wins
+
 ## 2.87.0 — 2026-12-30
 
 Add, order, pause and remove subscriptions for Claude, Codex and Antigravity in the web app. Web 0.112.0.

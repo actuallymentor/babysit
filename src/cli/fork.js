@@ -15,7 +15,8 @@ import { attach_session, list_sessions } from '../tmux/session.js'
 import { post_attach_hint } from './exit_notice.js'
 import { follow_workspace } from './shell_init.js'
 import { list_stored_sessions, session_original_workspace, session_runtime, session_workspace } from '../sessions/store.js'
-import { build_handoff_markdown, read_parent_transcript } from '../sessions/handoff.js'
+import { HANDOFF_INTRO, build_handoff_markdown, read_parent_transcript } from '../sessions/handoff.js'
+import { prompt_text } from '../settings/prompt_store.js'
 import { replayable_options } from '../sessions/recovery.js'
 import { load_managed_clone } from '../prune.js'
 import { assert_clone_allowed, workspace_kind } from '../utils/workspace_kind.js'
@@ -615,6 +616,7 @@ export const cmd_fork = async ( cmd, {
             tree: { ...tree, unpushed: tree.unpushed_log },
             filesystem,
             transcript_path,
+            intro: prompt_text( `fork`, HANDOFF_INTRO ),
         } )
         const handoff_file = join( fork_dir, `handoff.md` )
         writeFileSync( handoff_file, markdown, { mode: 0o600 } )

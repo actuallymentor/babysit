@@ -188,6 +188,9 @@ export const read_parent_transcript = async ( parent, { live = false, run_comman
 const clip = ( text, max ) => text.length > max ? `${ text.slice( 0, max ) }\n[…truncated]` : text
 const quote = text => text.split( `\n` ).map( line => `> ${ line }` ).join( `\n` )
 
+// The admin can replace this (Settings › Prompts › Fork handoff)
+export const HANDOFF_INTRO = `You continue work started in another coding-agent session. Babysit summarised that session's transcript below; treat it as context. The user's original requests are the task.`
+
 /**
  * Build the handoff a fork reads as its first prompt: the parent's original
  * requests, its latest replies, the files it touched, and the tree state.
@@ -200,6 +203,7 @@ const quote = text => text.split( `\n` ).map( line => `> ${ line }` ).join( `\n`
  * @param {string} [options.filesystem] - `share`, `clone`, or `none`
  * @param {string|null} [options.transcript_path] - Path the fork can open for lookups
  * @param {number} [options.max_chars] - Hard size cap
+ * @param {string} [options.intro=HANDOFF_INTRO] - What the fork is told first
  * @returns {string} Markdown handoff
  */
 export const build_handoff_markdown = ( {
@@ -209,6 +213,7 @@ export const build_handoff_markdown = ( {
     filesystem = `share`,
     transcript_path = null,
     max_chars = HANDOFF_MAX_CHARS,
+    intro = HANDOFF_INTRO,
 } ) => {
 
     const prompts = ( transcript?.user || [] ).map( text => clip( text, PROMPT_MAX_CHARS ) )
@@ -223,7 +228,7 @@ export const build_handoff_markdown = ( {
     const header = [
         `# Babysit fork handoff`,
         ``,
-        `You continue work started in another coding-agent session. Babysit summarised that session's transcript below; treat it as context. The user's original requests are the task.`,
+        intro,
         ``,
         `- Parent: ${ parent.name ? `"${ parent.name }" ` : `` }${ parent.babysit_id } (${ parent.agent }, flags: ${ parent.modifiers?.length ? parent.modifiers.join( `,` ) : `none` })`,
         `- Your workspace: ${ workspace }`,

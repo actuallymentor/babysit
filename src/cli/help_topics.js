@@ -113,7 +113,8 @@ still running. \`babysit --config FILE\` opens the menu with its values.
 --global writes ~/.babysitrc.yaml, asking Y/n before replacing one. Layers,
 last wins: defaults < ~/.babysitrc.yaml < babysit.yaml (or --config) < flags.
 config: and prompts: merge key by key; a workspace babysit: list replaces the
-global one. launch: stays per workspace.
+global one. launch: stays per workspace. Prompts saved in Babysit Web
+(Settings › Prompts) beat ~/.babysitrc.yaml, not babysit.yaml.
 
 Rules run top-down; the first match wins:
   on:      idle | literal text | /regex/flags (matched against the last 10 pane lines)

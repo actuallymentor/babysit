@@ -971,10 +971,10 @@ try {
         await wait( 300 )
         assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length, before )
         // The default question waits, focused and editable; sent as is it is a plain report
-        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `What's going on in this thread?` )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `Catch me up` )
         assert.equal( await page.evaluate( () => document.activeElement?.getAttribute( `aria-label` ) ), `Side chat question` )
         // Selected, so typing replaces it
-        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `What's going on in this thread?`.length )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `Catch me up`.length )
         // A click into the already-focused opener places the caret (partial edits), then re-select for the next steps
         await page.click( `[aria-label="Side chat question"]` )
         assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), 0 )
@@ -1031,10 +1031,10 @@ try {
         const count = fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length
         await page.click( `dialog[open] button[aria-label="New chat"]` )
         await page.waitForFunction( () => !document.querySelector( `[aria-label="Side chat messages"]` ).textContent.trim() )
-        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `What's going on in this thread?` )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.value ), `Catch me up` )
         assert.equal( fixture.requests.filter( request => request.path === `/api/sessions/bs-ask/report` ).length, count )
         await page.waitForFunction( () => document.activeElement?.getAttribute( `aria-label` ) === `Side chat question` )
-        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `What's going on in this thread?`.length )
+        assert.equal( await page.$eval( `[aria-label="Side chat question"]`, element => element.selectionEnd - element.selectionStart ), `Catch me up`.length )
 
         // An edited opener is the question, with no chat context yet (typing replaces the selected default)
         await page.keyboard.type( `Is CI green?` )
@@ -1060,7 +1060,7 @@ try {
         await go( page, `/t/th-ask` )
         await page.waitForSelector( `[aria-label="Timeline"] [data-turn]` )
         // What 2.41.1 kept for an ask an update reload cut off: the bubble, no answer, no flag
-        await page.evaluate( () => sessionStorage.setItem( `babysit-keep:report:bs-ask`, JSON.stringify( [ { role: `user`, text: `What's going on in this thread?` } ] ) ) )
+        await page.evaluate( () => sessionStorage.setItem( `babysit-keep:report:bs-ask`, JSON.stringify( [ { role: `user`, text: `Catch me up` } ] ) ) )
         await page.evaluate( () => sessionStorage.setItem( `babysit-keep:modal:th-ask`, JSON.stringify( `report` ) ) )
         // As an update reload leaves it (a plain reload starts fresh)
         await page.evaluate( () => sessionStorage.setItem( `babysit-resume`, JSON.stringify( { at: Date.now(), path: location.pathname, ui: {}, scroll: {}, focus: null } ) ) )

@@ -32,7 +32,7 @@ ${ worktree_subagents( `/workspace` ) }
 ${ babysit_commands }`
 
 // Host mode, regular or clone: nothing between the agent and the machine
-const host_unguarded = `Nothing isolates you: files, processes, credentials and the network are the user's own, and every command runs as the user. Stay inside the workspace unless asked to leave it, never use sudo, and prefer reversible steps.`
+export const host_unguarded = `Nothing isolates you: files, processes, credentials and the network are the user's own, and every command runs as the user. Stay inside the workspace unless asked to leave it, never use sudo, and prefer reversible steps.`
 
 /**
  * Host mudbox/sandbox: what the agent's own OS sandbox does and does not do.
@@ -47,11 +47,12 @@ export const host_guard_rails = scratch => `A sandbox guards your shell commands
  * @param {string} workspace - Where the agent works: the real workspace, or the scratch dir when guarded
  * @param {Object} [options]
  * @param {boolean} [options.guarded] - Mudbox/sandbox: swap the "nothing isolates you" paragraph for the guard rails
+ * @param {string} [options.protection] - That paragraph, when the admin wrote their own
  * @returns {string} Base fragment
  */
-export const base_host = ( workspace, { guarded = false } = {} ) => `${ HOST_PROMPT_MARKER } No container: this is the user's real machine. Workspace: ${ workspace }. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
+export const base_host = ( workspace, { guarded = false, protection = guarded ? host_guard_rails( workspace ) : host_unguarded } = {} ) => `${ HOST_PROMPT_MARKER } No container: this is the user's real machine. Workspace: ${ workspace }. First, before anything else, read ~/.agents/AGENTS.md if it exists. Never add Co-Authored-By commit lines.
 
-${ guarded ? host_guard_rails( workspace ) : host_unguarded }
+${ protection }
 
 ${ worktree_subagents( workspace ) }
 
@@ -126,18 +127,21 @@ export const WORKSPACE_PROMPT_NAME_CHARACTERS = 60
 export const prompt_repo_name = name => clip( one_line( name ), WORKSPACE_PROMPT_NAME_CHARACTERS )
 
 /**
+ * The repos as one line, cut after WORKSPACE_PROMPT_REPO_LIMIT.
+ * @param {string[]} repos - Repo paths relative to the workspace
+ * @returns {string}
+ */
+export const repo_list = ( repos = [] ) => {
+    const names = repos.map( prompt_repo_name ).filter( Boolean )
+    const shown = names.slice( 0, WORKSPACE_PROMPT_REPO_LIMIT ).join( `, ` )
+    return names.length > WORKSPACE_PROMPT_REPO_LIMIT ? `${ shown }, …` : shown
+}
+
+/**
  * Regular sessions in a folder of git repos (~/dev): the folder is not a repo
  * itself, and `babysit threads` reaches the other threads working in it.
  * Names are relative to the workspace, so Docker and host read the same.
  * @param {string[]} repos - Repo paths relative to the workspace
  * @returns {string} Workspace fragment
  */
-export const workspace_prompt = ( repos = [] ) => {
-
-    const names = repos.map( prompt_repo_name ).filter( Boolean )
-    const shown = names.slice( 0, WORKSPACE_PROMPT_REPO_LIMIT ).join( `, ` )
-    const list = names.length > WORKSPACE_PROMPT_REPO_LIMIT ? `${ shown }, …` : shown
-
-    return `Folder of git repos (${ list }); not a repo itself: use git -C <repo>. \`babysit threads\` lists the other threads working in them; \`babysit threads read <id>\` and \`babysit threads send <id> "…"\` read and message them.`
-
-}
+export const workspace_prompt = ( repos = [] ) => `Folder of git repos (${ repo_list( repos ) }); not a repo itself: use git -C <repo>. \`babysit threads\` lists the other threads working in them; \`babysit threads read <id>\` and \`babysit threads send <id> "…"\` read and message them.`

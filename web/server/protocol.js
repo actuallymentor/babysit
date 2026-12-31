@@ -89,6 +89,15 @@ export const SHA256_HEX = /^[a-f0-9]{64}$/
 export const USER_KINDS = [ `user_accept`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add` ]
 // Admin: Babysit settings set from the web (src/settings/store.js SETTINGS, same names)
 export const SETTING_NAMES = [ `ARTIFICIAL_ANALYSIS_API_KEY` ]
+// Admin: bundled prompts the web may replace (src/settings/prompt_catalog.js says what each is)
+export const PROMPT_KEYS = [
+    `start`, `start_host`, `host_open`, `host_guarded`, `workspace`, `fork`,
+    `yolo`, `clone`, `clone_host`, `clone_readonly`, `sandbox`, `sandbox_host`, `mudbox`, `mudbox_host`, `docker`, `adb`, `ios`, `mac`, `windows`, `read_transcripts`, `no_host_files`, `colleague`, `colleague_github`,
+    `watchdog`, `check_in`, `loop`, `recovery`, `account_switch`,
+    `title`, `summary`, `stall_check`, `logo`,
+]
+// Small enough to travel in one request with its JSON escapes
+export const MAX_PROMPT_OVERRIDE_BYTES = 12 * 1_024
 export const ACTIONS = [ `read`, `shelve`, `freeze`, `unfreeze`, `restart`, `force_restart`, `summarize` ]
 export const KEYS = [ `esc`, `enter`, `up`, `down`, `tab`, `ctrl_c`, `left`, `right`, `space`, `backspace`, `delete`, `shift_tab`, `home`, `end`, `page_up`, `page_down` ]
 
@@ -113,7 +122,7 @@ export const MAX_LOOP_MOVE_MS = 7 * 86_400_000
 // Browser and host clocks may disagree this much on a moved loop's time
 export const CLOCK_SLACK_MS = 60_000
 
-export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, `update`, `count_usage`, `measure_disk`, `logo`, `subscription`, `signin`, ...USER_KINDS ]
+export const HOST_KINDS = [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `account`, `prefs`, `notify`, `ask`, `queue`, `artifact`, `public_link`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `voice_setup`, `update`, `count_usage`, `measure_disk`, `logo`, `subscription`, `signin`, `prompt`, ...USER_KINDS ]
 export const AGENTS = [ `claude`, `codex`, `opencode`, `antigravity` ]
 // Agents with subscriptions the admin adds, ranks and pauses (src/subscriptions/)
 export const SUBSCRIPTION_AGENTS = [ `claude`, `codex`, `antigravity` ]
@@ -211,6 +220,13 @@ const fail = message => {
 }
 
 // ── Small checks ────────────────────────────────────────────────────
+
+/**
+ * Whether a text may replace a bundled prompt: trimmed, not blank, no control or bidi characters.
+ * @param {*} text - Candidate
+ * @returns {boolean}
+ */
+export const valid_prompt_override = text => typeof text === `string` && !!text && text.trim() === text && !UNSAFE_INPUT_TEXT.test( text ) && Buffer.byteLength( text ) <= MAX_PROMPT_OVERRIDE_BYTES
 
 const is_object = value => !!value && typeof value === `object` && !Array.isArray( value )
 const is_identifier = value => typeof value === `string` && IDENTIFIER.test( value )
@@ -679,6 +695,8 @@ const HOST_SHAPES = {
     signin: [ [ `op` ], [ `agent`, `name`, `id`, `code` ] ],
     // Admin: set a Babysit setting, or clear it (no `value`). The value is never published
     setting: [ [ `name` ], [ `value` ] ],
+    // Admin: replace a bundled prompt, or go back to its default (no `value`); key `all` resets every one
+    prompt: [ [ `key` ], [ `value` ] ],
     // Launch later: `launch` holds the fields every agent shares, `agents` one `{ agent, model?, effort? }`
     // each. `replaces` = Edit: that queued launch, with its place in line, gets this content;
     // `rev` is the version the edit was made from
@@ -969,6 +987,10 @@ export const validate_host_request = request => {
     }
     if( kind === `subscription` ) validate_subscription( request )
     if( kind === `signin` ) validate_signin( request )
+    if( kind === `prompt` ) {
+        if( !is_one_of( request.key, [ ...PROMPT_KEYS, `all` ] ) ) fail( `Unknown prompt` )
+        if( request.value !== undefined && ( request.key === `all` || !valid_prompt_override( request.value ) ) ) fail( `Invalid prompt text` )
+    }
     if( kind === `setting` ) {
         if( !is_one_of( request.name, SETTING_NAMES ) ) fail( `Unknown setting` )
         const { value } = request

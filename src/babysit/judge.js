@@ -1,6 +1,7 @@
 import { tmpdir } from 'os'
 
 import { docker_command_prefix } from '../docker/run.js'
+import { prompt_text } from '../settings/prompt_store.js'
 import { run } from '../utils/exec.js'
 import { log } from '../utils/log.js'
 
@@ -41,21 +42,8 @@ const JUDGES = [
     },
 ]
 
-/**
- * Ask whether a quiet agent is parked on purpose or stalled.
- * @param {Object} options
- * @param {string} options.screen - ANSI-free tail of the agent's terminal
- * @param {'idle'|'waiting'} options.status - Activity while quiet
- * @param {number} options.quiet_minutes - Minutes since the agent last worked
- * @returns {string} Judge prompt
- */
-export const build_judge_prompt = ( { screen, status, quiet_minutes } ) => `You supervise an autonomous coding agent running in a terminal. It has done no work for ${ quiet_minutes } minutes. ${ status === `waiting`
-    ? `Its UI still lists background shells, terminals, or subagents as running.`
-    : `Its UI shows nothing running.` }
-
-Decide whether it is parked on purpose or stalled.
-
-Parked on purpose (do not nudge):
+// What counts as which: the admin can replace this part (Settings › Prompts › Stall check)
+export const STALL_INSTRUCTIONS = `Parked on purpose (do not nudge):
 - it finished its task and reported the result
 - it asked the human a question, or needs a decision, approval, credentials, or other input only the human can give
 - it is deliberately waiting on long-running work that is visibly still in progress
@@ -64,7 +52,24 @@ Parked on purpose (do not nudge):
 Stalled (nudge):
 - it said it would wait for subagents, background tasks, or tools that have since finished (e.g. "Completed", "finished", no running indicators left)
 - it stopped partway through a plan without asking anything
-- it is waiting for something that will never notify it
+- it is waiting for something that will never notify it`
+
+/**
+ * Ask whether a quiet agent is parked on purpose or stalled.
+ * @param {Object} options
+ * @param {string} options.screen - ANSI-free tail of the agent's terminal
+ * @param {'idle'|'waiting'} options.status - Activity while quiet
+ * @param {number} options.quiet_minutes - Minutes since the agent last worked
+ * @param {string} [options.instructions=STALL_INSTRUCTIONS] - What counts as parked, what as stalled
+ * @returns {string} Judge prompt
+ */
+export const build_judge_prompt = ( { screen, status, quiet_minutes, instructions = STALL_INSTRUCTIONS } ) => `You supervise an autonomous coding agent running in a terminal. It has done no work for ${ quiet_minutes } minutes. ${ status === `waiting`
+    ? `Its UI still lists background shells, terminals, or subagents as running.`
+    : `Its UI shows nothing running.` }
+
+Decide whether it is parked on purpose or stalled.
+
+${ instructions }
 
 Reply with only JSON: {"nudge": true or false, "reason": "<one short sentence>"}
 
@@ -136,7 +141,7 @@ export const judge_session = async ( { container_id, screen, status, quiet_minut
         return null
     }
 
-    const prompt = build_judge_prompt( { screen, status, quiet_minutes } )
+    const prompt = build_judge_prompt( { screen, status, quiet_minutes, instructions: prompt_text( `stall_check`, STALL_INSTRUCTIONS ) } )
     if( host ) return judge_on_host( prompt, host, run_command )
     const [ command, ...prefix ] = docker_command_prefix()
 
