@@ -37,6 +37,7 @@ import { session_workspace_kind } from '../utils/workspace_kind.js'
  *   state/host/artifacts.json  every artifact (+ whether it is served) and live public links
  *   state/host/files.json      uploaded files the host still stores, last used first
  *   state/host/locked_links.json  live public links behind a password, with their verifiers
+ *   state/host/prompts.json    Babysit's bundled prompts and the admin's versions, read when their panel opens
  *   state/host/system.json     whole-host CPU, memory, swap and disk usage
  *   state/threads/<id>.json closed threads (monitors publish live ones)
  *
@@ -476,6 +477,8 @@ export const create_publisher = ( {
     mounts = () => [],
     // Babysit settings: names and whether each is set, never a value (src/settings/store.js)
     settings = () => [],
+    // Bundled prompts for Settings › Prompts (src/settings/prompt_catalog.js); null publishes none
+    prompts = () => null,
     subscriptions = () => [],
     models = () => ( {} ),
     usage_index = USAGE_INDEX_PATH,
@@ -786,6 +789,8 @@ export const create_publisher = ( {
                 // The admin's file limits hold for everybody
                 files: prefs.files,
             } )
+            const bundled_prompts = safely( prompts )
+            if( bundled_prompts?.prompts ) offer( `prompts`, bundled_prompts )
             offer( `asks`, { asks } )
             if( offer_artifacts( threads, live, pass_cache ) ) written.push( `artifacts` )
             if( offer_files( prefs.files ) ) written.push( `files` )

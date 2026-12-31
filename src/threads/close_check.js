@@ -289,13 +289,16 @@ export const verdict_of = ( { hard, soft }, now ) => ( {
 
 // ── Side chat ───────────────────────────────────────────────────────
 
+// Shown in Settings › Prompts, not editable there: a changed text could close a thread with work left
+export const CLOSE_INSTRUCTIONS = `Unfinished means: a next step the agent said it would take and has not, an unfinished plan step, work it said is still in progress, or a question to the person it is still waiting on. A task it finished and reported is not unfinished. When the records do not tell, say unfinished.`
+
 // The prompt with `room` characters of activity
 const close_prompt = ( records, files_checked, room ) => `Instructions:
 Decide whether closing this coding agent's thread now would drop unfinished work. ${ files_checked
         ? `Its files are already checked: everything is committed and pushed.`
         : `It works in the person's own folder, so its files stay where they are; what matters is work it has not done yet.` }
 
-Unfinished means: a next step the agent said it would take and has not, an unfinished plan step, work it said is still in progress, or a question to the person it is still waiting on. A task it finished and reported is not unfinished. When the records do not tell, say unfinished.
+${ CLOSE_INSTRUCTIONS }
 
 ${ thread_records( { ...records, entries: ( records.entries || [] ).slice( -MODEL_ENTRIES ), plan: ( records.plan || [] ).slice( 0, MAX_PLAN_STEPS ) }, room ) }
 

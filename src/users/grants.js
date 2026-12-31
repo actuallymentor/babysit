@@ -44,6 +44,7 @@ export const KIND_POLICY = Object.freeze( {
     ready: `owner`,
     login_add: `self`,
     setting: `admin`,
+    prompt: `admin`,
     subscription: `admin`,
     signin: `admin`,
     // Its launch is checked like any launch, once when queued and again when it starts

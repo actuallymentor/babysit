@@ -11,6 +11,7 @@ import { build_catalog } from './catalog.js'
 import { cached_catalog, create_dispatcher } from './dispatcher.js'
 import { read_babysitrc_groups } from '../utils/babysitrc.js'
 import { read_mounts } from '../mounts/store.js'
+import { published_prompts } from '../settings/prompt_catalog.js'
 import { published_settings } from '../settings/store.js'
 import { published_subscriptions } from '../subscriptions/manage.js'
 import { create_disk_map } from './disk_map.js'
@@ -112,6 +113,7 @@ export const serve_dispatcher = async ( { print = console.log, bridge_dir = WEB_
         mounts: () => read_mounts().mounts.map( ( { name, target, readonly } ) => ( { name, target, readonly } ) ),
         env_groups: () => read_babysitrc_groups().map( ( { title, keys, default: on } ) => ( { title: safe_title( title ), keys, default: on } ) ),
         settings: () => published_settings(),
+        prompts: () => published_prompts(),
         subscriptions: published_subscriptions,
         models: () => ( { codex: codex_models() } ),
         skills: create_skill_reader(),

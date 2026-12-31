@@ -24,6 +24,7 @@ import { with_transcript } from '../../src/voice/store.js'
 import { parse_question } from '../../src/agents/question.js'
 // The host's own rules, so the fixture waits for what the real one waits for
 import { check_when } from '../../src/web_host/launch_when.js'
+import { published_prompts } from '../../src/settings/prompt_catalog.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -62,6 +63,7 @@ const HOST_REQUIRED = {
     voice_setup: [],
     count_usage: [],
     measure_disk: [],
+    prompt: [ `key` ],
     logo: [ `op` ],
     update: [],
     queued_launch: [ `id`, `op`, `rev` ],
@@ -700,7 +702,7 @@ const seed_state = ( { no_roots = false } = {} ) => {
         pulls: [ { number: 94, title: `Attach any file to a thread`, author: `me`, draft: false }, { number: 95, title: `Web fits tablets, phones and enlarged text`, author: `me`, draft: true } ],
         fleet: {
             version: `2.9.0`,
-            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage`, `measure_disk`, `logo` ],
+            host_kinds: [ `launch`, `fork`, `close`, `close_when_safe`, `resume`, `recover`, `dismiss`, `restart`, `freeze`, `archive`, `wake`, `unarchive`, `rename`, `group`, `prefs`, `prompt`, `notify`, `ask`, `queue`, `account`, `artifact`, `public_link`, `user_save`, `user_disable`, `merge_branch`, `ready`, `login_add`, `setting`, `queue_launch`, `queued_launch`, `pulls`, `voice`, `voice_clip`, `voice_setup`, `repo_sync`, `update`, `count_usage`, `measure_disk`, `logo` ],
             // The last `babysit update`; none yet
             update: null,
             host_features: [ `prompts`, `sections`, `loop_countdown`, `muted`, `launch_options`, `launch_model`, `launch_prompt`, `long_notes`, `snooze`, `snooze_open`, `groups`, `new_project`, `mounts`, `skills`, `public_passwords`, `files`, `launch_queue`, `voice`, `repo_sync`, `message_files` ],
@@ -740,6 +742,8 @@ const seed_state = ( { no_roots = false } = {} ) => {
         },
         usage_stats: seed_usage_stats( now ),
         disk_map: seed_disk_map( now ),
+        // The real catalogue, without anybody's own texts
+        prompts: published_prompts( { path: `/nonexistent/prompts.json`, yaml_path: `/nonexistent/babysitrc.yaml` } ),
         recent_threads: {
             // Newest first, live and closed alike
             threads: [ ...sessions, ...history ].filter( ( { thread_id }, index, all ) => all.findIndex( other => other.thread_id === thread_id ) === index ).slice( 0, 30 ).map( ( thread, index ) => ( {
@@ -1611,6 +1615,13 @@ export async function start_fixture_server( { port = 0, static_dir = null, sse =
             return { message: `Signed in`, ref: { state: `done`, message: `Added ${ signin.name }` }, host: [ `fleet` ] }
         }
 
+        if( body.kind === `prompt` ) {
+            if( fixture.me.user?.admin === false ) throw failure( 403, `Only the admin can do that` )
+            const prompts = state.prompts.prompts.map( prompt => [ prompt.key, `all` ].includes( body.key ) ? { ...prompt, custom: body.value ?? null } : prompt )
+            state.prompts = { ...state.prompts, prompts }
+            return { message: body.value === undefined ? `Back to its default` : `Saved`, host: [ `fleet` ] }
+        }
+
         if( body.kind === `setting` ) {
             // Like the host: admin only (the value was checked at ingress), status flips with the save
             if( fixture.me.user?.admin === false ) throw failure( 403, `Only the admin can do that` )
@@ -1696,6 +1707,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         '/api/usage-stats': () => fixture.state.usage_stats,
         '/api/recent-threads': () => fixture.state.recent_threads,
         '/api/disk-map': () => fixture.state.disk_map,
+        '/api/prompts': () => fixture.state.prompts,
         '/api/sessions': () => overview_doc( fixture.state, fixture.me ),
     }
 
@@ -1716,6 +1728,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
         }
         if( pathname === `/api/system` && !fixture.state.system ) return json( response, 404, { error: `Not published yet` } )
         if( pathname === `/api/usage-stats` && !fixture.state.usage_stats ) return json( response, 404, { error: `Not published yet` } )
+        if( pathname === `/api/prompts` && fixture.me.user?.admin === false ) return json( response, 404, { error: `Not published yet` } )
         if( pathname === `/api/disk-map` && ( !fixture.state.disk_map || fixture.me.user?.admin === false ) ) return json( response, 404, { error: `Not published yet` } )
         if( read_routes[ pathname ] ) return json( response, 200, read_routes[ pathname ]() )
 
@@ -1793,7 +1806,7 @@ ${ link.kind === `file` ? `<p style="padding: 1rem"><a download href="${ raw }?d
             // Only for the web server, which checks it against the login
             const { signed_in_as: _, ...host_body } = body
             // Queue requests too: a wrong shape here is a wrong shape on the host
-            if( host_body.files || [ `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `logo` ].includes( body.kind ) ) {
+            if( host_body.files || [ `queue_launch`, `queued_launch`, `pulls`, `repo_sync`, `voice`, `voice_clip`, `logo`, `prompt` ].includes( body.kind ) ) {
                 try {
                     validate_host_request( { ...host_body, request_id } )
                 } catch ( error ) {

@@ -47,7 +47,8 @@ import {
 } from '../docker/file_transport.js'
 import { warn_if_unrecognized_watchtower_is_running } from '../docker/watchtower.js'
 import { image_facts } from '../docker/facts.js'
-import { build_system_prompt, ensure_clone_safety_prompt } from '../modes/prompt.js'
+import { build_system_prompt, has_own_start, ensure_clone_safety_prompt } from '../modes/prompt.js'
+import { read_prompt_overrides } from '../settings/prompt_store.js'
 import { host_refusal, host_resume_refusal } from '../modes/host.js'
 import { check_dependencies } from '../deps/check.js'
 import { host_identity, prepare_host_launch, sweep_stale_host_sessions } from '../runtime/host/index.js'
@@ -2073,6 +2074,8 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         // Workspace sessions get the repo list (regular mode only, see build_system_prompt)
         workspace_kind: base_session_data.workspace_kind,
         repos: base_session_data.workspace_kind === `workspace` ? workspace_repo_names( workspace ) : [],
+        // The admin's own versions of the bundled prompts (Settings › Prompts)
+        texts: read_prompt_overrides(),
     }
 
     // Load the workspace config (or the --config file). Configs that omit
@@ -2081,6 +2084,8 @@ export const prepare_container = async ( launch, seams = LAUNCH_SEAMS ) => {
         default_initial_prompt: build_system_prompt( mode, paths ),
         config_path,
         source_dir: mode.clone ? launch.original_workspace : null,
+        web_prompts: paths.texts,
+        web_start: has_own_start( mode, paths.texts ),
     } )
 
     base_session_data.launch_spec.config_hash = workspace_config_hash( workspace, config_path )

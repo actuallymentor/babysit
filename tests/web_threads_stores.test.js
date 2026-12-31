@@ -377,7 +377,10 @@ describe( `receipts and prefs`, () => {
 
     it( `stores saved prompts and separate last-used defaults for threads and new-thread launches`, () => {
         const path = join( make_directory(), `prefs.json` )
-        expect( read_prefs( { path } ) ).toMatchObject( { prompts: [], last_prompt: null, last_launch_prompt: null } )
+        // A new install starts with the bundled ones; deleting them sticks
+        expect( read_prefs( { path } ) ).toMatchObject( { prompts: [ { name: `remindme` }, { name: `safeclose` } ], last_prompt: null, last_launch_prompt: null } )
+        patch_prefs( { prompts: [] }, { path } )
+        expect( read_prefs( { path } ).prompts ).toEqual( [] )
         const prompts = [ { id: `p1`, name: `Keep going`, body: `Keep going` }, { id: `p2`, name: `Review`, body: `Review\nthe diff` } ]
         patch_prefs( { prompts, last_prompt: `p2`, last_launch_prompt: `p1` }, { path } )
         expect( read_prefs( { path } ) ).toMatchObject( { prompts, last_prompt: `p2`, last_launch_prompt: `p1` } )

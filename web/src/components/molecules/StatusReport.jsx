@@ -9,7 +9,9 @@ import { await_report, report_op, send_op } from '../../modules/data.js'
 
 // The side chat's opening prompt, prefilled and editable. Sent unchanged it
 // asks for a plain status report (no question); edited, it is the question
-export const FIRST_QUESTION = `What's going on in this thread?`
+export const FIRST_QUESTION = `Catch me up`
+// What it was up to 2.87; a conversation kept from then may still hold it
+const OLD_FIRST_QUESTION = `What's going on in this thread?`
 const FOLLOW_UPS = [ `What changed today?`, `Any risks?`, `What's in the queue?` ]
 const SECTIONS = [ [ `done`, `Done` ], [ `now`, `Happening now` ], [ `needs`, `Needs from you` ], [ `next`, `Next` ] ]
 
@@ -114,7 +116,7 @@ export function use_report( session, progress = ``, prompt = `` ) {
         const last = messages.at( -1 )
         const settled = last?.role === `user` ? messages.slice( 0, -1 ) : messages
         // An unflagged lone opener is a plain report from before the flag (2.41)
-        const plain = last?.plain || last?.text === FIRST_QUESTION && !settled.length
+        const plain = last?.plain || [ FIRST_QUESTION, OLD_FIRST_QUESTION ].includes( last?.text ) && !settled.length
         if( last?.role !== `user` || plain ) return run( undefined, [], settled )
         return run( last.text, settled )
     }

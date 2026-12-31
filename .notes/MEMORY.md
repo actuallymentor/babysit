@@ -72,3 +72,4 @@
 | [BOARD_REPO_FILTER.md](BOARD_REPO_FILTER.md) | Filter the board by repository (built in 2.85.0): picks, promises, build notes | Before changing the board's repository filter |
 | [OUTDATED_MARKER.md](OUTDATED_MARKER.md) | Marker for threads on an old Babysit version: picks, promises, build notes (built in 2.86.0) | Before changing the old-version marker |
 | [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md) | Subscriptions per agent (2.87.0): ranking and pause rules, sign-in containers, wire contract, provider terms | Before touching account picking, `src/subscriptions/`, `signin`/`subscription` requests or Settings › Subscriptions |
+| [PROMPTS_PANEL.md](PROMPTS_PANEL.md) | Settings › Prompts and the default menu prompts (2.88.0): decisions, layers, what stays fixed | Before changing a bundled prompt, `src/settings/prompt_*` or the prompt menu's defaults |
