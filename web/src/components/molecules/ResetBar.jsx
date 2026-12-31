@@ -60,7 +60,8 @@ export function ResetBar() {
     const now = use_clock( at => Math.floor( at / 60_000 ) ) * 60_000
     const nudge = reset_nudge( { fleet, usage, closed, now } )
     const left = nudge && time_left( nudge.resets_at, now )
-    if( !left ) return null
+    // Without folders to launch in (or before the host's answer is here) there is nothing to start
+    if( !left || !fleet?.roots?.length ) return null
 
     return <Bar aria-label="Subscription about to reset" data-reset-bar role="region">
         <Hourglass aria-hidden="true" strokeWidth={ 1.5 } />
