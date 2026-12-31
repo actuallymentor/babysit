@@ -33,7 +33,7 @@ const MAX_TITLE = 60
 const MAX_INPUT_CHARS = 4_000
 
 // The admin can replace this part (Settings › Prompts › Thread names)
-export const TITLE_INSTRUCTIONS = `Reply with only the title: 2 to 6 words, sentence case, no quotes, no trailing punctuation. Name the task, not the person ("Fix login redirect loop", not "User wants a fix").`
+export const TITLE_INSTRUCTIONS = `2 to 6 words, sentence case, no quotes, no trailing punctuation. Name the task, not the person ("Fix login redirect loop", not "User wants a fix").`
 
 /**
  * @param {string} message - The person's first message
@@ -46,7 +46,7 @@ export const build_title_prompt = ( message, instructions = TITLE_INSTRUCTIONS )
 ${ String( message ).slice( 0, MAX_INPUT_CHARS ) }
 </message>
 
-${ instructions }`
+Reply with only the title: ${ instructions }`
 
 /**
  * Pull a usable title out of a model reply (CLI output can carry a preamble: last line wins).

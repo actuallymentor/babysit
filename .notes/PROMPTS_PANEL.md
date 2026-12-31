@@ -9,3 +9,5 @@ Asked (2026-12-31): side chat opener "Catch me up"; `safeclose` + `remindme` as 
 - Nudge layers: default < ~/.babysitrc.yaml < web < workspace yaml. The panel shows the yaml's text as "default" when it has one
 - Not changeable: the marker line (transcript readers), model prompts' data and answer format, the safe-to-close criteria (earlier owner decision: a person's text never steers that check; shown read-only). Not listed: the "respond with just ok" login probe
 - The side chat's opener itself ("Catch me up") is not editable in the panel: sent unchanged it means "status report"
+- When a change applies differs per group: a restart resumes the chat and sends no opening prompt, so start and switch texts only reach new threads; nudges are read when the monitor starts, but a running loop keeps the text seeded in its queue; model prompts are read on every use
+- Not listed either: a fork's notes (`fork_prompt_notes`), facts about that one fork rather than a fixed text

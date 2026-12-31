@@ -65,6 +65,9 @@ describe( `prompt catalogue`, () => {
         expect( docker.endsWith( `\n\nGo.` ) ).toBe( true )
         expect( docker ).toContain( `Clone: /workspace is a copy` )
 
+        // A container's own paths, never the host folder behind them
+        expect( build_system_prompt( {}, { ...PATHS, workspace_kind: `repo`, texts: { start: `In {workspace}, from {original}.` } } ) ).toBe( `${ DOCKER_PROMPT_MARKER } In /workspace, from /original.` )
+
         const texts = { start_host: `Work in {workspace}. {protection}`, host_open: `Careful.`, host_guarded: `Fenced to {scratch}.`, clone_host: `Copy of {original}.` }
         expect( build_system_prompt( { host: true, clone: true }, { ...PATHS, workspace_kind: `repo`, texts } ) ).toBe( `${ HOST_PROMPT_MARKER } Work in /home/me/app. Careful.\n\nCopy of /home/me/original.` )
         expect( build_system_prompt( { host: true, sandbox: true }, { ...PATHS, texts } ) ).toStartWith( `${ HOST_PROMPT_MARKER } Work in /tmp/scratch. Fenced to /tmp/scratch.` )
@@ -127,6 +130,7 @@ describe( `prompt overrides`, () => {
 
         writeFileSync( options.path, `{ nope` )
         expect( read_prompt_overrides( options ) ).toEqual( {} )
+        expect( published_prompts( { ...options, ...NO_YAML } ).problem ).toContain( `Unreadable prompts file` )
         expect( () => change_prompt( `loop`, `x`, options ) ).toThrow( `Unreadable prompts file` )
         expect( () => write_prompt_overrides( { nope: `x` }, store() ) ).toThrow( `Unknown prompt` )
     } )
@@ -143,7 +147,7 @@ describe( `prompt overrides`, () => {
     it( `background helpers keep their data and answer format around the admin's text`, () => {
         const prompt = build_title_prompt( `Fix the login`, `One word.` )
         expect( prompt ).toContain( `<message>\nFix the login\n</message>` )
-        expect( prompt ).toEndWith( `One word.` )
+        expect( prompt ).toEndWith( `Reply with only the title: One word.` )
     } )
 
     it( `the request: admin only, known prompts, clean text that fits`, () => {

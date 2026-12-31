@@ -13,16 +13,15 @@ test( `prompts document: junk dropped, grouped in the host's order`, () => {
     assert.deepEqual( [ prompts[ 1 ].custom, prompts[ 1 ].locked, prompts[ 0 ].custom, own_start ], [ `z`, true, null, false ] )
 } )
 
-test( `an edit back to the default, or to nothing, is stored as no override`, () => {
+test( `an edit back to the default is stored as no override`, () => {
     assert.equal( stored_prompt( ` Default \n`, `Default` ), null )
-    assert.equal( stored_prompt( `  `, `Default` ), null )
     assert.equal( stored_prompt( ` Mine `, `Default` ), `Mine` )
 } )
 
-test( `restoring the prompt menu puts bundled ones back and keeps the person's own`, () => {
+test( `restoring the prompt menu adds what is missing and never touches what is there`, () => {
     assert.deepEqual( with_saved_defaults( [], DEFAULTS ), DEFAULTS )
     assert.equal( with_saved_defaults( [ ...DEFAULTS, mine ], DEFAULTS ), null )
-    assert.deepEqual( with_saved_defaults( [ mine, { ...DEFAULTS[ 1 ], body: `Edited` } ], DEFAULTS ), [ mine, DEFAULTS[ 1 ], DEFAULTS[ 0 ] ] )
+    assert.deepEqual( with_saved_defaults( [ mine, { ...DEFAULTS[ 1 ], body: `Edited` } ], DEFAULTS ), [ mine, { ...DEFAULTS[ 1 ], body: `Edited` }, DEFAULTS[ 0 ] ] )
     // The same text saved by hand earlier is not added twice
     assert.equal( with_saved_defaults( DEFAULTS.map( ( prompt, index ) => ( { ...prompt, id: `own${ index }` } ) ), DEFAULTS ), null )
 } )

@@ -45,6 +45,10 @@ const fragments_of = ( { workspace, original, scratch, repos, texts = {} } ) => 
 
 }
 
+// In a container the project is mounted at fixed places: `{workspace}` in an admin's text
+// must not name the host folder there
+const as_agent_sees = ( mode, paths ) => mode.host ? paths : { ...paths, workspace: `/workspace`, original: `/original`, scratch: `/workspace` }
+
 /**
  * Build the full system prompt based on active mode flags
  * @param {Object} mode - { yolo, sandbox, mudbox, clone, docker, host, ignore_host_agents_md, read_transcripts, colleague, colleague_github }
@@ -59,7 +63,7 @@ const fragments_of = ( { workspace, original, scratch, repos, texts = {} } ) => 
  */
 export const build_system_prompt = ( mode, paths = {} ) => {
 
-    const say = fragments_of( paths )
+    const say = fragments_of( as_agent_sees( mode, paths ) )
 
     // The repo line is for regular sessions only: sandbox/mudbox have no threads helper
     const in_workspace = paths.workspace_kind === `workspace` && !mode.sandbox && !mode.mudbox
@@ -102,7 +106,7 @@ export const build_system_prompt = ( mode, paths = {} ) => {
  */
 const required_fragments = ( mode, paths ) => {
 
-    const say = fragments_of( paths )
+    const say = fragments_of( as_agent_sees( mode, paths ) )
 
     // Without the transcripts line a custom prompt leaves the mount undiscoverable;
     // a colleague's limits (read-only /original and ~/.agents, GitHub only with host env) always ride along

@@ -13,7 +13,7 @@ import { TITLE_INSTRUCTIONS } from '../threads/title.js'
 import { PROMPT_KEYS } from '../web_bridge/protocol.js'
 import { LOGO_INSTRUCTIONS } from '../web_host/logos.js'
 import { DEFAULT_SAVED_PROMPTS } from '../web_host/prefs.js'
-import { prompts_path, read_prompt_overrides, write_prompt_overrides } from './prompt_store.js'
+import { prompts_path, prompts_problem, read_prompt_overrides, write_prompt_overrides } from './prompt_store.js'
 
 /**
  * Every prompt bundled in Babysit, as Settings › Prompts shows it: what it is
@@ -43,7 +43,7 @@ const CATALOG = {
 
     start: [ START, `Opening prompt`, `The first thing every agent in a container reads: where it works, which tools it has and the babysit commands it can run. The switches below add their text after it.`, after_marker( DOCKER_PROMPT_MARKER, base ) ],
     start_host: [ START, `Opening prompt, without a container`, `The first thing an agent reads in a thread started with --host, which runs directly on your computer instead of in a container.`, after_marker( HOST_PROMPT_MARKER, base_host( `{workspace}`, { protection: `{protection}` } ) ) ],
-    host_open: [ START, `On this computer: open`, `Part of the opening prompt of a --host thread that nothing isolates: tells the agent to be careful with your files.`, host_unguarded ],
+    host_open: [ START, `On this computer: open`, `Part of the opening prompt of a --host thread that nothing isolates: tells the agent to be careful with your files. Sent where that prompt says {protection}.`, host_unguarded ],
     host_guarded: [ START, `On this computer: guarded`, `Part of the opening prompt of a --host thread in mudbox or sandbox mode: explains what the sandbox blocks. Always sent in those modes.`, host_guard_rails( `{scratch}` ) ],
     workspace: [ START, `Folder with several repositories`, `Added when a thread starts in a folder that holds repositories instead of in one: names them and explains how to reach the other threads there.`, workspace_prompt( [ `{repos}` ] ) ],
     fork: [ START, `Fork handoff`, `Opens the summary a forked thread reads when it can't take over the conversation itself. The earlier requests, replies and files follow it.`, HANDOFF_INTRO ],
@@ -68,7 +68,7 @@ const CATALOG = {
 
     watchdog: [ NUDGES, `Stalled agent`, `Typed when an agent went quiet halfway through and the stall check below says it won't continue by itself.`, DEFAULT_PROMPTS.watchdog ],
     check_in: [ NUDGES, `Waiting on background work`, `Typed every 15 minutes while an agent waits on its own background work, so that work that hangs or finished unnoticed gets found.`, DEFAULT_PROMPTS.check_in ],
-    loop: [ NUDGES, `Loop`, `Typed whenever a thread with the loop switch goes idle. A LOOP.md in the project or in ~/.agents is used instead when there is one.`, DEFAULT_PROMPTS.loop ],
+    loop: [ NUDGES, `Loop`, `Typed whenever a thread with the loop switch goes idle. A LOOP.md in the project or in ~/.agents is used instead when there is one. A loop that already runs keeps its text: change it in the thread's queue.`, DEFAULT_PROMPTS.loop ],
     recovery: [ NUDGES, `After a crash or restart`, `The first message to a thread that was interrupted and has been resumed.`, DEFAULT_PROMPTS.recovery ],
     account_switch: [ NUDGES, `After switching account`, `Typed when a Claude account reached its limit and Babysit moved the thread to another one.`, DEFAULT_PROMPTS.account_switch ],
 
@@ -104,7 +104,7 @@ const global_yaml = path => {
  * (the bundled default, or what ~/.babysitrc.yaml says: `from_yaml`), `custom`
  * the admin's own version or null.
  * @param {Object} [options] - `{ path, yaml_path }`
- * @returns {{ prompts: Object[], own_start: boolean, saved_defaults: Object[] }} `own_start`:
+ * @returns {{ prompts: Object[], own_start: boolean, problem: string|null, saved_defaults: Object[] }} `own_start`:
  *   ~/.babysitrc.yaml has its own opening prompt, so the bundled start texts are not sent
  */
 export const published_prompts = ( { path = prompts_path(), yaml_path } = {} ) => {
@@ -125,6 +125,7 @@ export const published_prompts = ( { path = prompts_path(), yaml_path } = {} ) =
             ...Object.entries( LOCKED ).map( ( [ key, row ] ) => ( { ...entry_of( key, row ), custom: null, locked: true } ) ),
         ],
         own_start: Object.hasOwn( yaml.config || {}, `initial_prompt` ),
+        problem: prompts_problem( { path } ),
         saved_defaults: DEFAULT_SAVED_PROMPTS,
     }
 

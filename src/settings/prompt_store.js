@@ -34,6 +34,23 @@ const read_raw = path => {
 }
 
 /**
+ * Why the stored overrides can't be read, for the panel.
+ * @param {Object} [options] - `{ path }`
+ * @returns {string|null} null when the file is fine or absent
+ */
+export const prompts_problem = ( { path = prompts_path() } = {} ) => {
+    try {
+        read_raw( path )
+        return null
+    } catch ( error ) {
+        return error.message
+    }
+}
+
+// The dispatcher reads the file every few seconds: say what is wrong with it once
+const warned = new Set()
+
+/**
  * The stored overrides, usable ones only. A missing or broken file means none.
  * @param {Object} [options] - `{ path }`
  * @returns {Object} `{ key: text }`
@@ -44,7 +61,8 @@ export const read_prompt_overrides = ( { path = prompts_path() } = {} ) => {
     try {
         values = read_raw( path )
     } catch ( error ) {
-        log.warn( error.message )
+        if( !warned.has( error.message ) ) log.warn( error.message )
+        warned.add( error.message )
     }
     return Object.fromEntries( Object.entries( values ).filter( ( [ key, text ] ) => PROMPT_KEYS.includes( key ) && valid_prompt_override( text ) ) )
 

@@ -393,7 +393,6 @@ try {
         assert.match( replaced.body.value, /Now: / )
         await page.waitForFunction( selector => document.querySelector( `${ selector } header span span` )?.textContent === `Custom`, {}, loop )
         await click_text( page, `${ loop } button`, `Reset to default` )
-        await page.click( `${ loop } button[type="submit"]` )
         await posted( request => request.body?.kind === `prompt` && request.body.key === `loop` && !( `value` in request.body ) )
         await page.waitForFunction( selector => !document.querySelector( `${ selector } header span span` ), {}, loop )
         // The one that guards against losing work can be read, not changed
